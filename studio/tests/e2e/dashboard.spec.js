@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const product = { id: "lsap", name: "智能定位平台", targets: ["linux", "windows"], targetConfig: { linux: { installDir: "/opt/lsap" }, windows: { installDir: "C:\\Program Files\\LSAP" } }, profiles: ["qa", "prod"], versions: ["latest", "1.0.0"], components: [{ id: "guard", required: true, source: { kind: "artifact-repository", repository: "minio", path: "guard/{{version}}/guard.tar.gz" } }], workloads: [{ id: "location-guard", component: "guard", module: "map", runtime: "docker", docker: { image: "registry.local/guard:{{version}}", ports: ["{{ports.web}}:8080"] } }], config: { ports: { web: 48000 }, customer: { name: "默认客户", license: "community" }, database: { passwordPolicy: "strong" }, modules: { map: true } } };
+const singleTargetProduct = { ...product, id: "single-target", name: "单目标产品", targets: ["linux"], targetConfig: { linux: { installDir: "/opt/single-target" } } };
 const lock = { productId: "lsap", config: product.config, components: [{ id: "guard", version: "1.0.0", uri: "minio://guard/1.0.0.tar.gz", sha256: "abc" }], workloads: product.workloads };
 const builds = [
   { id: "build-pending", productId: "lsap", target: "linux", profile: "qa", version: "latest", customer: "acme", status: "pending_approval", finalConfig: product.config, buildLock: { ...lock, buildId: "build-pending" }, updatedAt: "2026-05-28T06:00:00Z" },
@@ -14,7 +15,7 @@ async function mockApi(page) {
     const request = route.request(); const url = new URL(request.url()); const { pathname: path } = url; const method = request.method(); state.requests.push({ path, method });
     const json = (body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (method === "GET" && path === "/api/health") return json({ status: "ok" });
-    if (method === "GET" && path === "/api/products") return json([product]);
+    if (method === "GET" && path === "/api/products") return json([product, singleTargetProduct]);
     if (method === "GET" && path === "/api/builds") return json(state.builds.map(withRelease));
     if (method === "GET" && path === "/api/uploads") return json(Array.from({ length: 16 }, (_, i) => ({ id: `upload-${i}`, fileName: `artifact-${i}.tar.gz`, retentionStatus: i === 0 ? "expired" : "active", downloadPolicy: "platform" })));
     if (method === "POST" && path === "/api/uploads") return json({ id: "upload-component-1", uri: "artifact://uploads/upload-component-1" }, 201);
@@ -22,6 +23,7 @@ async function mockApi(page) {
     if (method === "GET" && path === "/api/notifications") return json([]);
     if (method === "GET" && path === "/api/audit-events") return json([{ id: "audit-1", time: "2026-05-28T06:00:00Z", action: "build.create", resourceType: "build", resourceId: "build-pending", actorId: "operator", status: "success", summary: "创建 Preview 构建", requestId: "req-1" }]);
     if (method === "GET" && path === "/api/products/lsap/manifest") return json(product);
+    if (method === "GET" && path === "/api/products/single-target/manifest") return json(singleTargetProduct);
     if (method === "GET" && /\/(manifest\/revisions|overlays\/profiles|overlays\/customers)$/.test(path)) return json([]);
     if (method === "POST" && path === "/api/builds") { const payload = JSON.parse(request.postData() || "{}"); state.creates.push(payload); const created = { ...state.builds[0], id: "build-created", customer: payload.customer, finalConfig: payload.configOverrides, buildLock: { ...lock, buildId: "build-created", config: payload.configOverrides } }; state.builds.unshift(created); return json(withRelease(created), 202); }
     const match = path.match(/^\/api\/builds\/([^/]+)\/(logs|lock|release-check|reproducibility-report)$/); if (match) { const [, id, part] = match; const build = state.builds.find((b) => b.id === id); if (part === "logs") return json([{ message: `logs for ${id}` }]); if (part === "lock") return json(build.buildLock); if (part === "release-check") { const ready = withRelease(build).releaseCheckSummary.releaseReady; return json({ releaseReady: ready, checks: ready ? [] : [{ id: "fixed-version", stage: "release", status: "blocked", title: "版本必须固定", reason: build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。" }] }); } return json({ reproducible: true }); }
@@ -87,13 +89,13 @@ test("创建向导提交 configOverrides 而非法端口不发请求", async ({ 
   await expect(page.getByText("构建请求已创建，等待审批")).toBeVisible(); expect(state.creates[0]).toMatchObject({ customer: "city-bank", configOverrides: { ports: { web: 49100 } } });
 });
 
-test("组件可切换固定链接和上传来源并实时更新 BuildLock 蓝图", async ({ page }, testInfo) => {
+test("组件可切换固定链接和上传来源且不显示 BuildLock 侧栏", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "mobile-chrome", "desktop source composition coverage");
   await mockApi(page); await page.goto("/"); await nav(page, "创建构建", testInfo.project.name);
   await page.getByRole("button", { name: "保存并继续" }).click();
   await page.locator("label").filter({ hasText: "固定链接" }).click();
   await page.getByPlaceholder("https://downloads.example.com/component.tar.gz").fill("https://downloads.example.com/guard.zip");
-  await expect(page.getByLabel("BuildLock 实时蓝图")).toContainText("1 个请求覆盖");
+  await expect(page.getByLabel("BuildLock 实时蓝图")).toHaveCount(0);
   await page.locator("label").filter({ hasText: "上传文件" }).click();
   await page.locator("input[type=file]").setInputFiles({ name: "guard.tar.gz", mimeType: "application/gzip", buffer: Buffer.from("guard") });
   await expect(page.getByText("文件已上传")).toBeVisible();
@@ -118,25 +120,53 @@ test("构建助手未配置时展示安全本地状态而不请求 Agent", async
   await page.getByRole("button", { name: "打开构建助手" }).click(); await expect(page.getByText(/Agent 服务未配置；不会发起 API 请求/)).toBeVisible(); expect(state.requests).toHaveLength(count);
 });
 
-test("Agentic UX 从工作台建议带进入带上下文的检查计划", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === "mobile-chrome", "desktop agent workspace coverage");
+test("总览不展示主动生成的 Agent 建议区", async ({ page }) => {
   await mockApi(page); await page.goto("/");
-  await expect(page.getByText("Vela Agent 建议")).toBeVisible();
-  await expect(page.getByText("先处理 build-pending")).toBeVisible();
-  await page.getByRole("button", { name: "查看分析计划" }).click();
-  await expect(page.getByLabel("当前 Agent 上下文")).toContainText("总览工作区");
-  await expect(page.getByLabel("Agent 消息输入")).toHaveValue(/最优先的构建 build-pending/);
-  await page.getByRole("button", { name: "发送" }).click();
-  await expect(page.getByText(/已保留问题和当前页面上下文/)).toBeVisible();
+  await expect(page.getByText("Vela Agent 建议")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "打开构建助手" })).toBeVisible();
 });
 
-test("构建蓝图的 Agent 配置诊断随输入更新", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === "mobile-chrome", "desktop build diagnosis coverage");
+test("创建构建页不展示蓝图诊断侧栏", async ({ page }, testInfo) => {
   await mockApi(page); await page.goto("/"); await nav(page, "创建构建", testInfo.project.name);
-  await expect(page.getByText("Agent 配置诊断")).toBeVisible();
-  await expect(page.getByText(/Preview 可以使用 latest/)).toBeVisible();
-  await page.getByRole("button", { name: "检查蓝图" }).click();
-  await expect(page.getByLabel("Agent 消息输入")).toHaveValue(/1 个组件，1 个 Workload/);
+  await expect(page.getByText("Agent 配置诊断")).toHaveCount(0);
+  await expect(page.getByLabel("BuildLock 实时蓝图")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "选择交付目标" })).toBeVisible();
+});
+
+test("减少动画模式下产品下拉可点击且目标选择宽度稳定", async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mockApi(page); await page.goto("/"); await nav(page, "创建构建", testInfo.project.name);
+  const select = page.locator("#vela-product-select");
+  const selectControl = select.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-select ')][1]");
+  const targets = page.locator(".vela-target-choice");
+  const initialTargetBox = await targets.boundingBox();
+  await selectControl.click();
+  const dropdown = page.locator(".ant-select-dropdown:visible");
+  const option = dropdown.locator(".ant-select-item-option").filter({ hasText: "单目标产品" });
+  await expect(option).toBeVisible();
+  const dropdownBox = await dropdown.boundingBox();
+  expect(dropdownBox).not.toBeNull();
+  expect(dropdownBox.x).toBeGreaterThanOrEqual(0);
+  expect(dropdownBox.y).toBeGreaterThanOrEqual(0);
+  await option.click();
+  await expect(selectControl).toContainText("单目标产品");
+  await expect(page).toHaveURL(/\/create\?product=single-target/);
+  await expect(page.getByText("Windows Installer", { exact: true })).toHaveCount(0);
+  const singleTargetBox = await targets.boundingBox();
+  expect(Math.abs(singleTargetBox.width - initialTargetBox.width)).toBeLessThanOrEqual(1);
+});
+
+test("菜单切换时内容区位置和宽度保持稳定", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "mobile-chrome", "desktop layout stability coverage");
+  await mockApi(page); await page.goto("/");
+  const content = page.locator(".vela-content-inner");
+  const initial = await content.boundingBox();
+  for (const name of ["创建构建", "构建记录", "总览"]) {
+    await nav(page, name, testInfo.project.name);
+    const current = await content.boundingBox();
+    expect(Math.abs(current.x - initial.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(current.width - initial.width)).toBeLessThanOrEqual(1);
+  }
 });
 
 test("审计和日志工作区可定位证据上下文", async ({ page }, testInfo) => {
@@ -185,6 +215,26 @@ test("总览待办指标直接进入对应构建队列", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "构建记录", exact: true })).toBeVisible();
   await expect(page.getByRole("row", { name: /build-pending/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /build-success/ })).toHaveCount(0);
+});
+
+test("URL 保存页面、筛选、构建 ID 和详情标签并支持历史返回", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "mobile-chrome", "desktop history coverage");
+  await mockApi(page); await page.goto("/"); await nav(page, "构建记录", testInfo.project.name);
+  await page.getByLabel("搜索构建 ID、产品、状态").fill("gated");
+  await page.getByRole("button", { name: /发布阻塞 1/ }).click();
+  await page.getByRole("button", { name: "build-gated" }).click();
+  const drawer = page.getByRole("dialog", { name: "构建详情" });
+  const detailTabs = drawer.locator(".vela-detail-tabs > .ant-tabs-nav");
+  await detailTabs.getByRole("tab", { name: "发布门禁" }).click();
+  await expect(page).toHaveURL(/\/builds\?q=gated&filter=blocked&build=build-gated&tab=release/);
+  await page.reload();
+  await expect(drawer).toBeVisible();
+  await expect(detailTabs.getByRole("tab", { name: "发布门禁" })).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(detailTabs.getByRole("tab", { name: "日志" })).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole("button", { name: /发布阻塞 1/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("窗口缩小后导航切换为移动抽屉且无页面横向溢出", async ({ page }, testInfo) => {
