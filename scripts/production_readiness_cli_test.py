@@ -137,6 +137,7 @@ class ProductionReadinessCliTest(unittest.TestCase):
             "--gitlab-expected-sha256",
             "1" * 64,
             "--gitlab-require-token",
+            "--gitlab-require-sidecar",
             "--windows-live",
             "--windows-packager-command",
             r"iscc C:\setup.iss",
@@ -171,7 +172,7 @@ class ProductionReadinessCliTest(unittest.TestCase):
         self.assertEqual(len(commands), 7)
         self.assertTrue(any("oidc_check_cli.py" in " ".join(command) and "--broker-live" in command for command in commands))
         self.assertTrue(any("rustfs_check.py" in " ".join(command) and "--object-lock" in command for command in commands))
-        self.assertTrue(any("gitlab_package_check_cli.py" in " ".join(command) and "--require-token" in command for command in commands))
+        self.assertTrue(any("gitlab_package_check_cli.py" in " ".join(command) and "--require-token" in command and "--require-sidecar" in command for command in commands))
         self.assertTrue(any("windows_runner_check_cli.py" in " ".join(command) and "--live" in command for command in commands))
         self.assertTrue(any("nomad_check_cli.py" in " ".join(command) and "--require-linux-node" in command and "--require-windows-node" in command for command in commands))
         self.assertTrue(any("artifact_retention_cli.py" in " ".join(command) and "--max-expired-artifacts" in command for command in commands))

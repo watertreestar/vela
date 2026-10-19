@@ -454,7 +454,7 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function downloadComponents(build, workspace) {
+export async function downloadComponents(build, workspace) {
   const componentsDir = path.join(workspace, "context", "components");
   const lockedComponents = new Map((build.buildLock?.components || []).map((component) => [component.id, component]));
   const manifest = [];
@@ -463,18 +463,15 @@ async function downloadComponents(build, workspace) {
       await log(build, `component skipped: ${component.id} has no uri`);
       continue;
     }
+    const locked = lockedComponents.get(component.id);
     const target = path.join(componentsDir, fileNameForComponent(component));
     if (component.uri.startsWith("http://") || component.uri.startsWith("https://")) {
       await downloadToFile(component.uri, target);
     } else if (component.uri.startsWith("local-upload://")) {
-      const locked = lockedComponents.get(component.id);
       if (!locked || locked.uri !== component.uri || !locked.sha256) {
         throw new Error(`component ${component.id} is not a locked local upload`);
       }
       await downloadToFile(`${API_URL}/api/runner/tasks/${build.id}/inputs/${locked.source?.uploadId || component.uri.split("//")[1].split("/")[0]}/download`, target);
-      if ((await sha256(target)).toLowerCase() !== locked.sha256.toLowerCase()) {
-        throw new Error(`component sha256 mismatch: ${component.id}`);
-      }
     } else if (component.uri.startsWith("minio://") && process.env.MINIO_PUBLIC_URL) {
       await downloadToFile(minioDownloadURL(component.uri), target);
     } else {
@@ -484,6 +481,9 @@ async function downloadComponents(build, workspace) {
           `cannot download ${component.id} from ${component.uri}; set MINIO_PUBLIC_URL or ARTIFACT_ROOT`,
         );
       }
+    }
+    if (locked?.sha256 && (await sha256(target)).toLowerCase() !== locked.sha256.toLowerCase()) {
+      throw new Error(`component sha256 mismatch: ${component.id}`);
     }
     manifest.push({ ...component, file: path.relative(path.join(workspace, "context"), target) });
     await log(build, `component downloaded: ${component.id}`);

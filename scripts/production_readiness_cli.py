@@ -289,6 +289,8 @@ def gitlab_command(args: argparse.Namespace, root: Path) -> list[str]:
     append_arg(command, "--expected-sha256", env_or(args.gitlab_expected_sha256, "GITLAB_PACKAGE_EXPECTED_SHA256"))
     if args.gitlab_require_token:
         command.append("--require-token")
+    if args.gitlab_require_sidecar:
+        command.append("--require-sidecar")
     return command
 
 
@@ -525,6 +527,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--gitlab-file", default="")
     check.add_argument("--gitlab-expected-sha256")
     check.add_argument("--gitlab-require-token", action="store_true")
+    check.add_argument("--gitlab-require-sidecar", action="store_true")
 
     check.add_argument("--runner-e2e-live", action="store_true", help="run auth-enabled runner E2E against an actual Nomad deployment")
     check.add_argument("--require-runner-e2e-live", action="store_true", help="fail if --runner-e2e-live is not supplied")

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +157,128 @@ func TestResolveArtifactSourceFromGitLabRejectsWildcard(t *testing.T) {
 	}
 	if !resolved {
 		t.Fatal("GitLab wildcard is handled by resolver and should return resolved=true with an error")
+	}
+}
+
+func TestResolveArtifactSourceFromGitLabEnforcesProjectAllowlist(t *testing.T) {
+	store, err := NewStore(config.Config{
+		DataDir:                      t.TempDir(),
+		APIBaseURL:                   "http://api.test",
+		ArtifactStore:                "local",
+		GitLabPackageBaseURL:         "https://gitlab.example.test",
+		GitLabPackageAllowedProjects: []string{"platform/*", "42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind:       "artifact-repository",
+		Repository: "gitlab:other/private",
+		Path:       "engine/{{version}}/engine.tar.gz",
+	}, "1.2.3")
+	if err == nil || !strings.Contains(err.Error(), "not allowed") {
+		t.Fatalf("expected project allowlist rejection, got %v", err)
+	}
+	if !resolved {
+		t.Fatal("GitLab allowlist rejection should be handled by the resolver")
+	}
+	if !gitLabProjectAllowed("platform%2Fengine", store.gitlabAllowedProjects) {
+		t.Fatal("expected encoded project under allowed prefix to pass")
+	}
+}
+
+func TestResolveArtifactSourceFromGitLabRequiresMatchingSHA256Sidecar(t *testing.T) {
+	payload := []byte("verified gitlab package")
+	digest := sha256.Sum256(payload)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sha256") {
+			_, _ = fmt.Fprintf(w, "%s  engine.tar.gz\n", hex.EncodeToString(digest[:]))
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+	store, err := NewStore(config.Config{
+		DataDir:                      t.TempDir(),
+		APIBaseURL:                   "http://api.test",
+		ArtifactStore:                "local",
+		GitLabPackageBaseURL:         server.URL,
+		GitLabPackageRequireSHA256:   true,
+		GitLabPackageAllowedProjects: []string{"42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind:       "artifact-repository",
+		Repository: "gitlab:42",
+		Path:       "engine/{{version}}/engine.tar.gz",
+	}, "1.2.3")
+	if err != nil || !resolved {
+		t.Fatalf("expected verified GitLab source, resolved=%v err=%v", resolved, err)
+	}
+	if resolution.SHA256 != hex.EncodeToString(digest[:]) {
+		t.Fatalf("unexpected verified digest: %s", resolution.SHA256)
+	}
+}
+
+func TestResolveArtifactSourceFromGitLabRejectsSHA256Mismatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sha256") {
+			_, _ = fmt.Fprintln(w, strings.Repeat("0", 64), " engine.tar.gz")
+			return
+		}
+		_, _ = w.Write([]byte("tampered package"))
+	}))
+	defer server.Close()
+	store, err := NewStore(config.Config{
+		DataDir:                    t.TempDir(),
+		APIBaseURL:                 "http://api.test",
+		ArtifactStore:              "local",
+		GitLabPackageBaseURL:       server.URL,
+		GitLabPackageRequireSHA256: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind:       "artifact-repository",
+		Repository: "gitlab:42",
+		Path:       "engine/1.2.3/engine.tar.gz",
+	}, "1.2.3")
+	if err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("expected sha256 mismatch, got %v", err)
+	}
+	if !resolved {
+		t.Fatal("GitLab checksum mismatch should be handled by the resolver")
+	}
+}
+
+func TestResolveArtifactSourceFromGitLabEnforcesMaximumSize(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("too large"))
+	}))
+	defer server.Close()
+	store, err := NewStore(config.Config{
+		DataDir:               t.TempDir(),
+		APIBaseURL:            "http://api.test",
+		ArtifactStore:         "local",
+		GitLabPackageBaseURL:  server.URL,
+		GitLabPackageMaxBytes: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind:       "artifact-repository",
+		Repository: "gitlab:42",
+		Path:       "engine/1.2.3/engine.tar.gz",
+	}, "1.2.3")
+	if err == nil || !strings.Contains(err.Error(), "maximum size") {
+		t.Fatalf("expected maximum size rejection, got %v", err)
+	}
+	if !resolved {
+		t.Fatal("GitLab size rejection should be handled by the resolver")
 	}
 }
 

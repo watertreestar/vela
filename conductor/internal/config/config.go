@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -97,6 +98,11 @@ type Config struct {
 	VaultNamespace            string
 	VaultKVMount              string
 	VaultSecretField          string
+
+	GitLabPackageAllowedProjects []string
+	GitLabPackageRequireSHA256   bool
+	GitLabPackageMaxBytes        int64
+	GitLabPackageTimeout         time.Duration
 }
 
 func Load() Config {
@@ -191,6 +197,11 @@ func Load() Config {
 		VaultNamespace:            os.Getenv("VAULT_NAMESPACE"),
 		VaultKVMount:              env("VAULT_KV_MOUNT", "secret"),
 		VaultSecretField:          env("VAULT_SECRET_FIELD", "value"),
+
+		GitLabPackageAllowedProjects: envList("GITLAB_PACKAGE_ALLOWED_PROJECTS"),
+		GitLabPackageRequireSHA256:   env("GITLAB_PACKAGE_REQUIRE_SHA256", "false") == "true",
+		GitLabPackageMaxBytes:        envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
+		GitLabPackageTimeout:         envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
 	}
 }
 
@@ -246,4 +257,26 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+func envInt64(key string, fallback int64) int64 {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func envList(key string) []string {
+	values := []string{}
+	for _, value := range strings.Split(os.Getenv(key), ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }

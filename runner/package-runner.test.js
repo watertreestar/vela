@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   runnerTaskRequest,
   resolveRunnerTokenPath,
   downloadToFile,
+  downloadComponents,
   setExecutionCapabilityForTest,
   setRunnerBearerForTest,
   upload,
@@ -22,6 +23,37 @@ afterEach(() => {
   process.env.PACKAGING_API_URL = originalAPIURL;
   setRunnerBearerForTest(null);
   setExecutionCapabilityForTest(null);
+});
+
+describe("component integrity", () => {
+  test("verifies the BuildLock sha256 for HTTP and GitLab components", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-components-"));
+    const payload = "gitlab component";
+    const digest = new Bun.CryptoHasher("sha256").update(payload).digest("hex");
+    globalThis.fetch = async () => new Response(payload, { status: 200 });
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      const component = {
+        id: "engine",
+        uri: "https://gitlab.example.test/api/v4/projects/42/packages/generic/engine/1.2.3/engine.tar.gz",
+      };
+      await downloadComponents({
+        id: "build-1",
+        components: [component],
+        buildLock: { components: [{ ...component, sha256: digest }] },
+      }, directory);
+      expect(await readFile(path.join(directory, "context", "components", "engine-engine.tar.gz"), "utf8")).toBe(payload);
+
+      await expect(downloadComponents({
+        id: "build-2",
+        components: [component],
+        buildLock: { components: [{ ...component, sha256: "0".repeat(64) }] },
+      }, directory)).rejects.toThrow("component sha256 mismatch: engine");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("runner task request routing", () => {

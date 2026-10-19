@@ -1,0 +1,28 @@
+package config
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestLoadGitLabPackagePolicy(t *testing.T) {
+	t.Setenv("GITLAB_PACKAGE_ALLOWED_PROJECTS", "42, platform/*, ")
+	t.Setenv("GITLAB_PACKAGE_REQUIRE_SHA256", "true")
+	t.Setenv("GITLAB_PACKAGE_MAX_BYTES", "4096")
+	t.Setenv("GITLAB_PACKAGE_TIMEOUT_SECONDS", "12")
+
+	cfg := Load()
+	if !reflect.DeepEqual(cfg.GitLabPackageAllowedProjects, []string{"42", "platform/*"}) {
+		t.Fatalf("unexpected allowed projects: %#v", cfg.GitLabPackageAllowedProjects)
+	}
+	if !cfg.GitLabPackageRequireSHA256 {
+		t.Fatal("expected GitLab sha256 sidecar policy to be enabled")
+	}
+	if cfg.GitLabPackageMaxBytes != 4096 {
+		t.Fatalf("unexpected GitLab max bytes: %d", cfg.GitLabPackageMaxBytes)
+	}
+	if cfg.GitLabPackageTimeout != 12*time.Second {
+		t.Fatalf("unexpected GitLab timeout: %s", cfg.GitLabPackageTimeout)
+	}
+}

@@ -175,7 +175,7 @@ python scripts/artifact_retention_cli.py check --api-url "$PACKAGING_API_URL"
 python scripts/notification_routing_cli.py check --api-url "$PACKAGING_API_URL" --route critical=https://alert-router.internal/packaging/critical --route error=https://alert-router.internal/packaging/default
 python scripts/correlation_trace_cli.py trace --api-url "$PACKAGING_API_URL" --correlation-id "$PACKAGING_CORRELATION_ID"
 python scripts/nomad_check_cli.py check --production --address "$NOMAD_ADDR" --require-token --require-acl --require-mtls --require-linux-node --require-windows-node
-python scripts/gitlab_package_check_cli.py check --production --base-url "$GITLAB_PACKAGE_BASE_URL" --token "$GITLAB_PACKAGE_TOKEN" --path "42/engine/1.2.3/engine.tar.gz" --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256"
+python scripts/gitlab_package_check_cli.py check --production --base-url "$GITLAB_PACKAGE_BASE_URL" --token "$GITLAB_PACKAGE_TOKEN" --path "42/engine/1.2.3/engine.tar.gz" --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" --require-token --require-sidecar
 python scripts/oidc_check_cli.py check --issuer https://idp.example.test --audience vela --jwks-url https://idp.example.test/certs --token "$OIDC_CHECK_TOKEN" --api-url http://127.0.0.1:8080
 python scripts/oidc_check_cli.py check --production --issuer "$OIDC_ISSUER" --audience "$OIDC_AUDIENCE" --jwks-url "$OIDC_JWKS_URL" --discovery-url "$OIDC_ISSUER/.well-known/openid-configuration" --authorization-url "$OIDC_AUTHORIZATION_URL" --token-url "$OIDC_TOKEN_URL" --expected-role "$OIDC_OPERATOR_ROLE" --token "$OIDC_CHECK_TOKEN" --api-url https://packaging-api.example.com
 python scripts/oidc_check_cli.py check --api-url https://packaging-api.example.com --broker-live --broker-code "$OIDC_BROKER_CODE" --broker-code-verifier "$OIDC_BROKER_CODE_VERIFIER" --broker-redirect-uri "$OIDC_REDIRECT_URI" --broker-logout --require-session-store
@@ -259,6 +259,10 @@ Conductor variables:
 - `ARTIFACT_ROOT` - local artifact mirror path for test runners.
 - `GITLAB_PACKAGE_BASE_URL` - optional GitLab base URL, for example `https://gitlab.example.com`, used to resolve and download GitLab Generic Package Registry component sources.
 - `GITLAB_PACKAGE_TOKEN` - optional GitLab token sent as `PRIVATE-TOKEN` when resolving package sources and when runner downloads matching GitLab package URLs.
+- `GITLAB_PACKAGE_ALLOWED_PROJECTS` - optional comma-separated allowlist of GitLab project IDs or paths; `platform/*` permits a namespace. Empty preserves the legacy allow-all behavior.
+- `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
+- `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
+- `GITLAB_PACKAGE_TIMEOUT_SECONDS` - timeout for each GitLab package or checksum request, default `30`.
 - `LSAPCTL_BUILD_CMD`
 - `DAGGER_LINUX_BASE_IMAGE`
 - `DAGGER_LINUX_INSTALL_TOOLS`

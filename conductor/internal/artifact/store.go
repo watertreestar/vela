@@ -34,6 +34,9 @@ type Store struct {
 	artifactRoot              string
 	gitlabPackageBaseURL      string
 	gitlabPackageToken        string
+	gitlabAllowedProjects     []string
+	gitlabRequireSHA256       bool
+	gitlabMaxBytes            int64
 	auditArchiveRetentionMode string
 	auditArchiveRetentionDays int
 	auditArchiveLegalHold     bool
@@ -55,10 +58,19 @@ func NewStore(cfg config.Config) (*Store, error) {
 		artifactRoot:              cfg.ArtifactRoot,
 		gitlabPackageBaseURL:      strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
 		gitlabPackageToken:        cfg.GitLabPackageToken,
+		gitlabAllowedProjects:     append([]string(nil), cfg.GitLabPackageAllowedProjects...),
+		gitlabRequireSHA256:       cfg.GitLabPackageRequireSHA256,
+		gitlabMaxBytes:            cfg.GitLabPackageMaxBytes,
 		auditArchiveRetentionMode: strings.ToUpper(strings.TrimSpace(cfg.AuditArchiveRetentionMode)),
 		auditArchiveRetentionDays: cfg.AuditArchiveRetentionDays,
 		auditArchiveLegalHold:     cfg.AuditArchiveLegalHold,
-		httpClient:                http.DefaultClient,
+		httpClient:                &http.Client{Timeout: cfg.GitLabPackageTimeout},
+	}
+	if store.gitlabMaxBytes <= 0 {
+		store.gitlabMaxBytes = 1 << 30
+	}
+	if store.httpClient.Timeout <= 0 {
+		store.httpClient.Timeout = 30 * time.Second
 	}
 	if store.backend == "minio" {
 		if cfg.MinIOEndpoint == "" || cfg.MinIOAccessKey == "" || cfg.MinIOSecretKey == "" {
@@ -110,36 +122,106 @@ func (s *Store) resolveGitLabPackage(repository string, objectPath string) (doma
 	if hasWildcard(objectPath) {
 		return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab package resolver requires exact file path: %s", objectPath)
 	}
-	downloadURL, err := s.gitlabPackageDownloadURL(repository, objectPath)
+	coordinates, err := parseGitLabPackageCoordinates(repository, objectPath)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
-	request, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if !gitLabProjectAllowed(coordinates.project, s.gitlabAllowedProjects) {
+		return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab project is not allowed: %s", coordinates.project)
+	}
+	downloadURL := s.gitlabPackageDownloadURL(coordinates)
+	digest, err := s.hashGitLabPackage(downloadURL)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
+	}
+	if s.gitlabRequireSHA256 {
+		expected, err := s.readGitLabSHA256(downloadURL + ".sha256")
+		if err != nil {
+			return domain.ArtifactResolution{}, true, err
+		}
+		if expected != digest {
+			return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab package sha256 mismatch: expected %s, got %s", expected, digest)
+		}
+	}
+	return domain.ArtifactResolution{
+		URI:    downloadURL,
+		SHA256: digest,
+	}, true, nil
+}
+
+func (s *Store) newGitLabRequest(downloadURL string) (*http.Request, error) {
+	request, err := http.NewRequest(http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return nil, err
 	}
 	if s.gitlabPackageToken != "" {
 		request.Header.Set("PRIVATE-TOKEN", s.gitlabPackageToken)
 	}
+	return request, nil
+}
+
+func (s *Store) hashGitLabPackage(downloadURL string) (string, error) {
+	request, err := s.newGitLabRequest(downloadURL)
+	if err != nil {
+		return "", err
+	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return domain.ArtifactResolution{}, true, err
+		return "", err
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab package download failed: %d", response.StatusCode)
+		return "", fmt.Errorf("gitlab package download failed: %d", response.StatusCode)
+	}
+	if response.ContentLength > s.gitlabMaxBytes {
+		return "", fmt.Errorf("gitlab package exceeds maximum size of %d bytes", s.gitlabMaxBytes)
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, response.Body); err != nil {
-		return domain.ArtifactResolution{}, true, err
+	written, err := io.Copy(hash, io.LimitReader(response.Body, s.gitlabMaxBytes+1))
+	if err != nil {
+		return "", err
 	}
-	return domain.ArtifactResolution{
-		URI:    downloadURL,
-		SHA256: hex.EncodeToString(hash.Sum(nil)),
-	}, true, nil
+	if written > s.gitlabMaxBytes {
+		return "", fmt.Errorf("gitlab package exceeds maximum size of %d bytes", s.gitlabMaxBytes)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (s *Store) gitlabPackageDownloadURL(repository string, objectPath string) (string, error) {
+func (s *Store) readGitLabSHA256(sidecarURL string) (string, error) {
+	request, err := s.newGitLabRequest(sidecarURL)
+	if err != nil {
+		return "", err
+	}
+	response, err := s.httpClient.Do(request)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", fmt.Errorf("gitlab package sha256 sidecar download failed: %d", response.StatusCode)
+	}
+	payload, err := io.ReadAll(io.LimitReader(response.Body, 16*1024+1))
+	if err != nil {
+		return "", err
+	}
+	if len(payload) > 16*1024 {
+		return "", fmt.Errorf("gitlab package sha256 sidecar exceeds maximum size")
+	}
+	digest := parseSHA256Sidecar(string(payload))
+	if digest == "" {
+		return "", fmt.Errorf("gitlab package sha256 sidecar is invalid")
+	}
+	return digest, nil
+}
+
+type gitLabPackageCoordinates struct {
+	project        string
+	packageName    string
+	packageVersion string
+	fileParts      []string
+}
+
+func parseGitLabPackageCoordinates(repository string, objectPath string) (gitLabPackageCoordinates, error) {
 	project := ""
 	if _, value, ok := strings.Cut(repository, ":"); ok {
 		project = strings.TrimSpace(value)
@@ -151,7 +233,7 @@ func (s *Store) gitlabPackageDownloadURL(repository string, objectPath string) (
 	switch {
 	case project != "":
 		if len(parts) < 3 {
-			return "", fmt.Errorf("gitlab path requires package/version/file when repository contains project: %s", objectPath)
+			return gitLabPackageCoordinates{}, fmt.Errorf("gitlab path requires package/version/file when repository contains project: %s", objectPath)
 		}
 		packageName, packageVersion, fileParts = parts[0], parts[1], parts[2:]
 	case len(parts) >= 7 && parts[0] == "projects" && parts[2] == "packages" && parts[3] == "generic":
@@ -161,16 +243,47 @@ func (s *Store) gitlabPackageDownloadURL(repository string, objectPath string) (
 	case len(parts) >= 4:
 		project, packageName, packageVersion, fileParts = parts[0], parts[1], parts[2], parts[3:]
 	default:
-		return "", fmt.Errorf("gitlab path requires project/package/version/file: %s", objectPath)
+		return gitLabPackageCoordinates{}, fmt.Errorf("gitlab path requires project/package/version/file: %s", objectPath)
 	}
 	if project == "" || packageName == "" || packageVersion == "" || len(fileParts) == 0 {
-		return "", fmt.Errorf("gitlab path requires project/package/version/file: %s", objectPath)
+		return gitLabPackageCoordinates{}, fmt.Errorf("gitlab path requires project/package/version/file: %s", objectPath)
 	}
+	return gitLabPackageCoordinates{project: project, packageName: packageName, packageVersion: packageVersion, fileParts: fileParts}, nil
+}
+
+func (s *Store) gitlabPackageDownloadURL(coordinates gitLabPackageCoordinates) string {
 	return strings.TrimRight(s.gitlabPackageBaseURL, "/") +
-		"/api/v4/projects/" + gitlabProjectPath(project) +
-		"/packages/generic/" + pathEscape(packageName) +
-		"/" + pathEscape(packageVersion) +
-		"/" + escapePathParts(fileParts), nil
+		"/api/v4/projects/" + gitlabProjectPath(coordinates.project) +
+		"/packages/generic/" + pathEscape(coordinates.packageName) +
+		"/" + pathEscape(coordinates.packageVersion) +
+		"/" + escapePathParts(coordinates.fileParts)
+}
+
+func gitLabProjectAllowed(project string, allowedProjects []string) bool {
+	if len(allowedProjects) == 0 {
+		return true
+	}
+	normalizedProject, err := url.PathUnescape(strings.TrimSpace(project))
+	if err != nil {
+		normalizedProject = strings.TrimSpace(project)
+	}
+	for _, allowed := range allowedProjects {
+		allowed = strings.TrimSpace(allowed)
+		if decoded, err := url.PathUnescape(allowed); err == nil {
+			allowed = decoded
+		}
+		if strings.HasSuffix(allowed, "/*") {
+			prefix := strings.TrimSuffix(allowed, "*")
+			if strings.HasPrefix(normalizedProject, prefix) {
+				return true
+			}
+			continue
+		}
+		if normalizedProject == allowed {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) SaveUpload(file multipart.File, header *multipart.FileHeader) (domain.UploadRecord, error) {

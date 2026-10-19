@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -127,6 +128,23 @@ def download_and_hash(url: str, token: str, timeout: int) -> tuple[int, int, str
         return response.status, size, hash_value.hexdigest()
 
 
+def download_text(url: str, token: str, timeout: int, max_bytes: int = 16 * 1024) -> tuple[int, str]:
+    headers = {"Accept": "text/plain"}
+    if token:
+        headers["PRIVATE-TOKEN"] = token
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = response.read(max_bytes + 1)
+        if len(payload) > max_bytes:
+            raise ValueError("GitLab sha256 sidecar exceeds maximum size")
+        return response.status, payload.decode("utf-8", errors="replace")
+
+
+def parse_sha256_sidecar(value: str) -> str:
+    match = re.match(r"^\s*([a-fA-F0-9]{64})(?:\s+.*)?$", value.strip())
+    return match.group(1).lower() if match else ""
+
+
 def validate(args: argparse.Namespace) -> list[CheckResult]:
     base_url = env_or(args.base_url, "GITLAB_PACKAGE_BASE_URL")
     token = env_or(args.token, "GITLAB_PACKAGE_TOKEN")
@@ -151,6 +169,28 @@ def validate(args: argparse.Namespace) -> list[CheckResult]:
         return results
     results.append(CheckResult("GitLab package download", "ok" if 200 <= status < 300 else "fail", f"HTTP {status}, bytes={size}"))
     results.append(CheckResult("GitLab package sha256", "ok", digest))
+
+    if args.require_sidecar:
+        try:
+            sidecar_status, sidecar_payload = download_text(url + ".sha256", token, args.timeout)
+        except urllib.error.HTTPError as exc:
+            results.append(CheckResult("GitLab sha256 sidecar", "fail", f"HTTP {exc.code} from GitLab package registry"))
+            return results
+        except (urllib.error.URLError, ValueError) as exc:
+            detail = str(exc.reason) if isinstance(exc, urllib.error.URLError) else str(exc)
+            results.append(CheckResult("GitLab sha256 sidecar", "fail", detail))
+            return results
+        sidecar_digest = parse_sha256_sidecar(sidecar_payload)
+        if not sidecar_digest:
+            results.append(CheckResult("GitLab sha256 sidecar", "fail", "sidecar does not contain a valid sha256"))
+            return results
+        results.append(
+            CheckResult(
+                "GitLab sha256 sidecar",
+                "ok" if 200 <= sidecar_status < 300 and sidecar_digest == digest else "fail",
+                f"expected={sidecar_digest} actual={digest}",
+            )
+        )
     expected = (args.expected_sha256 or "").strip().lower()
     if expected:
         results.append(
@@ -195,6 +235,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--file", help="package file path; used when --path is omitted")
     check.add_argument("--expected-sha256", help="optional expected sha256 digest")
     check.add_argument("--require-token", action="store_true", help="fail if no GitLab package token is configured")
+    check.add_argument("--require-sidecar", action="store_true", help="download <file>.sha256 and require it to match the package")
     check.add_argument("--production", action="store_true", help="strict production readiness: require HTTPS and exact file path")
     check.add_argument("--timeout", type=int, default=30)
     return parser

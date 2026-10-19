@@ -42,6 +42,8 @@ python scripts/production_readiness_cli.py check \
   --gitlab-token "$GITLAB_PACKAGE_TOKEN" \
   --gitlab-path "42/engine/1.2.3/engine.tar.gz" \
   --gitlab-expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" \
+  --gitlab-require-token \
+  --gitlab-require-sidecar \
   --require-nomad-live \
   --nomad-live \
   --nomad-address "$NOMAD_ADDR" \
@@ -272,7 +274,9 @@ python scripts/gitlab_package_check_cli.py check \
   --base-url "$GITLAB_PACKAGE_BASE_URL" \
   --token "$GITLAB_PACKAGE_TOKEN" \
   --path "42/engine/1.2.3/engine.tar.gz" \
-  --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256"
+  --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" \
+  --require-token \
+  --require-sidecar
 ```
 
 也可以使用 `repository=gitlab:<project>` 风格：
@@ -294,3 +298,6 @@ python scripts/gitlab_package_check_cli.py check \
 - 脚本能从 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>` 下载文件。
 - 下载内容的 sha256 与 `--expected-sha256` 匹配；如果不提供 expected sha，脚本会输出计算值并给出 warning，不能作为强发布门禁。
 - 如果生产 GitLab package 是私有项目，发布门禁应加 `--require-token`，确认 `GITLAB_PACKAGE_TOKEN` 已配置。
+- 如果 Conductor 设置 `GITLAB_PACKAGE_REQUIRE_SHA256=true`，发布门禁必须加 `--require-sidecar`，确认 `<file>.sha256` 存在且与实际下载内容一致。
+- `GITLAB_PACKAGE_ALLOWED_PROJECTS` 必须限制为获准的 project ID/path 或 namespace；生产配置不得依赖空 allowlist 的兼容行为。
+- `GITLAB_PACKAGE_MAX_BYTES` 和 `GITLAB_PACKAGE_TIMEOUT_SECONDS` 必须按组件规模设定，避免无限下载占用 Conductor 资源。

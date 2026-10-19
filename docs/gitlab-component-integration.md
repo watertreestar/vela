@@ -329,6 +329,8 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：在不改变现有构建主流程的前提下，让所有现有 Workload 组件无需手工上传或填写 URL 即可从 GitLab 构建产物解析。
 
+实施状态：解析器的项目 allowlist、可强制 `.sha256` sidecar、下载大小/超时限制、Runner 二次摘要验证以及 live gate sidecar 检查已经实现。真实 `products/lsap/product.json` 来源迁移和私有 GitLab live 验收仍需部署方提供 base URL、项目 ID/path、Package 名称与文件名约定后完成。
+
 交付：
 
 - 定义组件仓库的 Generic Package 命名、版本、文件名和 checksum 规范。

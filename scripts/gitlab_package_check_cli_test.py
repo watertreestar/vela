@@ -19,6 +19,13 @@ class GitLabPackageHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.__class__.last_private_token = self.headers.get("PRIVATE-TOKEN", "")
+        if self.path == "/api/v4/projects/42/packages/generic/engine/1.2.3/engine.tar.gz.sha256":
+            digest = hashlib.sha256(self.payload).hexdigest()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(f"{digest}  engine.tar.gz\n".encode("utf-8"))
+            return
         if self.path != "/api/v4/projects/42/packages/generic/engine/1.2.3/engine.tar.gz":
             self.send_response(404)
             self.send_header("Content-Type", "application/json")
@@ -46,6 +53,7 @@ def args(**overrides):
         "file": "",
         "expected_sha256": "",
         "require_token": False,
+        "require_sidecar": False,
         "production": False,
         "timeout": 10,
     }
@@ -98,6 +106,14 @@ class GitLabPackageCheckCliTest(unittest.TestCase):
 
         self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 1)
         self.assertTrue(any(result.name == "GitLab expected sha256" and result.status == "fail" for result in results))
+
+    def test_required_sidecar_matches_downloaded_package(self):
+        results = gitlab_package_check_cli.validate(
+            args(base_url=self.base_url, require_sidecar=True)
+        )
+
+        self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 0, results)
+        self.assertTrue(any(result.name == "GitLab sha256 sidecar" and result.status == "ok" for result in results))
 
     def test_production_requires_https_and_rejects_wildcard(self):
         results = gitlab_package_check_cli.validate(

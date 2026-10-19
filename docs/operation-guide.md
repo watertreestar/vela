@@ -349,6 +349,9 @@ Windows 示例：
 - `repository=gitlab`：需要配置 `GITLAB_PACKAGE_BASE_URL`，`path` 写 `project/package/{{version}}/file`，例如 `42/location-guard/{{version}}/location-guard.tar.gz`。
 - `repository=gitlab:<project>`：project 写在 repository 中，`path` 写 `package/{{version}}/file`，例如 `location-guard/{{version}}/location-guard.tar.gz`。
 - GitLab project 可以使用数字 ID，也可以使用 URL 编码后的项目路径，例如 `platform%2Fbackend`。GitLab source 目前只支持精确文件，不支持通配符；API 会下载 package 文件计算 sha256，runner 下载同一 URL 时会对匹配 `GITLAB_PACKAGE_BASE_URL` 的地址带上 `PRIVATE-TOKEN`。
+- 生产环境应设置 `GITLAB_PACKAGE_ALLOWED_PROJECTS`。条目可以是精确 project ID/path，或以 `/*` 结尾的 namespace，例如 `42,platform/*`。未配置时为兼容旧部署允许全部项目。
+- 设置 `GITLAB_PACKAGE_REQUIRE_SHA256=true` 后，Conductor 还会下载 `<file>.sha256`，并在创建 BuildLock 前拒绝缺失、格式错误或摘要不匹配的组件。
+- Runner 下载任何带 BuildLock `sha256` 的组件后都会重新计算摘要；GitLab 中同名文件在解析后被替换会导致任务失败，而不会被静默打入安装包。
 
 手动上传组件示例：
 
@@ -1166,9 +1169,13 @@ MINIO_BUCKET=packaging-artifacts
 ```bash
 GITLAB_PACKAGE_BASE_URL=https://gitlab.example.com
 GITLAB_PACKAGE_TOKEN=<token>
+GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
+GITLAB_PACKAGE_REQUIRE_SHA256=true
+GITLAB_PACKAGE_MAX_BYTES=1073741824
+GITLAB_PACKAGE_TIMEOUT_SECONDS=30
 ```
 
-GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。`GITLAB_PACKAGE_TOKEN` 会以 `PRIVATE-TOKEN` 发送给 GitLab；Nomad runner 也会收到这两个变量，仅在下载 URL 匹配 `GITLAB_PACKAGE_BASE_URL` 时附加该 token。
+GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PACKAGE_TOKEN` 会以 `PRIVATE-TOKEN` 发送给 GitLab；Nomad runner 也会收到这两个变量，仅在下载 URL 匹配 `GITLAB_PACKAGE_BASE_URL` 时附加该 token。后续 Provider Phase 会把该长期凭据迁移到统一 Secret Backend；当前生产环境不得使用个人 PAT。
 
 GitLab live 验收可以在发布前单独执行：
 
@@ -1178,10 +1185,12 @@ python scripts/gitlab_package_check_cli.py check \
   --base-url "$GITLAB_PACKAGE_BASE_URL" \
   --token "$GITLAB_PACKAGE_TOKEN" \
   --path "42/engine/1.2.3/engine.tar.gz" \
-  --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256"
+  --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" \
+  --require-token \
+  --require-sidecar
 ```
 
-生产模式会要求 GitLab base URL 使用 HTTPS，并拒绝通配符路径。私有项目建议加 `--require-token`；如果没有 `--expected-sha256`，脚本只会输出计算得到的 sha256 并给 warning，不能作为强发布门禁。
+生产模式会要求 GitLab base URL 使用 HTTPS，并拒绝通配符路径。私有项目应加 `--require-token`；启用生产 sidecar 策略时应同时加 `--require-sidecar`。如果没有 `--expected-sha256`，脚本仍会输出计算值；当 sidecar 已强制且匹配时可以作为来源完整性证据，否则 warning 不能作为强发布门禁。
 
 ## 16. 代理和网络
 
