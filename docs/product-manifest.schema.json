@@ -47,7 +47,7 @@
             "required": ["kind"],
             "properties": {
               "kind": {
-                "enum": ["artifact-repository", "gitlab-package", "gitlab-job-artifact", "manual-upload", "fixed-url", "previous-build"]
+                "enum": ["artifact-repository", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image", "manual-upload", "fixed-url", "previous-build"]
               },
               "repository": { "type": "string" },
               "path": { "type": "string" },
@@ -67,7 +67,15 @@
               "commitSha": { "type": "string" },
               "pipelineId": { "type": "integer", "minimum": 1 },
               "jobId": { "type": "integer", "minimum": 1 },
-              "artifactPath": { "type": "string" }
+              "artifactPath": { "type": "string" },
+              "registryRepositoryId": { "type": "integer", "minimum": 1 },
+              "imageRepository": { "type": "string", "minLength": 1 },
+              "tag": { "type": "string", "minLength": 1 },
+              "digest": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" },
+              "platform": { "enum": ["linux/amd64", "linux/arm64"] },
+              "deliveryMode": { "enum": ["online", "offline"] },
+              "sbomUri": { "type": "string", "format": "uri" },
+              "provenanceUri": { "type": "string", "format": "uri" }
             }
           }
         }

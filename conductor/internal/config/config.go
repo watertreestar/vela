@@ -99,12 +99,16 @@ type Config struct {
 	VaultKVMount              string
 	VaultSecretField          string
 
-	GitLabPackageAllowedProjects []string
-	GitLabPackageRequireSHA256   bool
-	GitLabPackageMaxBytes        int64
-	GitLabPackageTimeout         time.Duration
-	GitLabProviderID             string
-	GitLabProviderSecretRef      string
+	GitLabPackageAllowedProjects   []string
+	GitLabPackageRequireSHA256     bool
+	GitLabPackageMaxBytes          int64
+	GitLabPackageTimeout           time.Duration
+	GitLabProviderID               string
+	GitLabProviderSecretRef        string
+	GitLabRegistryUsername         string
+	GitLabRegistryScheme           string
+	GitLabRegistryMaxBytes         int64
+	GitLabRegistryAllowedPlatforms []string
 }
 
 func Load() Config {
@@ -200,12 +204,16 @@ func Load() Config {
 		VaultKVMount:              env("VAULT_KV_MOUNT", "secret"),
 		VaultSecretField:          env("VAULT_SECRET_FIELD", "value"),
 
-		GitLabPackageAllowedProjects: envList("GITLAB_PACKAGE_ALLOWED_PROJECTS"),
-		GitLabPackageRequireSHA256:   env("GITLAB_PACKAGE_REQUIRE_SHA256", "false") == "true",
-		GitLabPackageMaxBytes:        envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
-		GitLabPackageTimeout:         envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
-		GitLabProviderID:             env("GITLAB_PROVIDER_ID", "default"),
-		GitLabProviderSecretRef:      os.Getenv("GITLAB_PROVIDER_SECRET_REF"),
+		GitLabPackageAllowedProjects:   envList("GITLAB_PACKAGE_ALLOWED_PROJECTS"),
+		GitLabPackageRequireSHA256:     env("GITLAB_PACKAGE_REQUIRE_SHA256", "false") == "true",
+		GitLabPackageMaxBytes:          envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
+		GitLabPackageTimeout:           envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
+		GitLabProviderID:               env("GITLAB_PROVIDER_ID", "default"),
+		GitLabProviderSecretRef:        os.Getenv("GITLAB_PROVIDER_SECRET_REF"),
+		GitLabRegistryUsername:         env("GITLAB_REGISTRY_USERNAME", "oauth2"),
+		GitLabRegistryScheme:           strings.ToLower(strings.TrimSpace(os.Getenv("GITLAB_REGISTRY_SCHEME"))),
+		GitLabRegistryMaxBytes:         envInt64("GITLAB_REGISTRY_MAX_BYTES", 8<<30),
+		GitLabRegistryAllowedPlatforms: envListDefault("GITLAB_REGISTRY_ALLOWED_PLATFORMS", []string{"linux/amd64", "linux/arm64"}),
 	}
 }
 
@@ -281,6 +289,14 @@ func envList(key string) []string {
 		if value = strings.TrimSpace(value); value != "" {
 			values = append(values, value)
 		}
+	}
+	return values
+}
+
+func envListDefault(key string, fallback []string) []string {
+	values := envList(key)
+	if len(values) == 0 {
+		return append([]string(nil), fallback...)
 	}
 	return values
 }

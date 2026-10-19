@@ -13,10 +13,42 @@ import {
   setExecutionCapabilityForTest,
   setRunnerBearerForTest,
   upload,
+  verifyOCIArchive,
 } from "./package-runner.js";
 
 const originalFetch = globalThis.fetch;
 const originalAPIURL = process.env.PACKAGING_API_URL;
+
+function tarEntry(name, payload) {
+  const body = Buffer.from(payload);
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 100, "utf8");
+  header.write("0000644\0", 100, 8, "ascii");
+  header.write("0000000\0", 108, 8, "ascii");
+  header.write("0000000\0", 116, 8, "ascii");
+  header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, 12, "ascii");
+  header.write("00000000000\0", 136, 12, "ascii");
+  header.fill(0x20, 148, 156);
+  header.write("0", 156, 1, "ascii");
+  header.write("ustar\0", 257, 6, "ascii");
+  const checksum = [...header].reduce((sum, value) => sum + value, 0);
+  header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+  return Buffer.concat([header, body, Buffer.alloc((512 - (body.length % 512)) % 512)]);
+}
+
+function ociArchive() {
+  const manifest = Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json" }));
+  const digest = `sha256:${new Bun.CryptoHasher("sha256").update(manifest).digest("hex")}`;
+  const index = Buffer.from(JSON.stringify({ schemaVersion: 2, manifests: [{ digest }] }));
+  return {
+    digest,
+    payload: Buffer.concat([
+      tarEntry("index.json", index),
+      tarEntry(`blobs/sha256/${digest.slice(7)}`, manifest),
+      Buffer.alloc(1024),
+    ]),
+  };
+}
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -83,6 +115,48 @@ describe("component integrity", () => {
       expect(componentCall.headers.get("Authorization")).toBe("Bearer runner-test-token");
       expect(componentCall.headers.get("X-Runner-Execution")).toBe("execution-test-token");
       expect(componentCall.headers.get("PRIVATE-TOKEN")).toBeNull();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps online images digest-pinned and verifies offline OCI archives", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-oci-image-"));
+    const archive = ociArchive();
+    const calls = [];
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return new Response(archive.payload, { status: 200 });
+    };
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      const base = {
+        id: "api-image",
+        uri: `docker://registry.example.test/platform/api@${archive.digest}`,
+        source: { kind: "gitlab-container-image" },
+        sourceIdentity: {
+          providerId: "corp-gitlab",
+          imageRepository: "registry.example.test/platform/api",
+          imageDigest: archive.digest,
+        },
+      };
+      await downloadComponents({
+        id: "build-online",
+        components: [base],
+        buildLock: { components: [{ ...base, sourceIdentity: { ...base.sourceIdentity, deliveryMode: "online" } }] },
+      }, directory);
+      expect(calls.filter((url) => url.includes("/components/"))).toHaveLength(0);
+
+      await downloadComponents({
+        id: "build-offline",
+        components: [base],
+        buildLock: { components: [{ ...base, sourceIdentity: { ...base.sourceIdentity, deliveryMode: "offline" } }] },
+      }, directory);
+      const output = path.join(directory, "context", "components", "api-image.oci.tar");
+      expect(await verifyOCIArchive(output, archive.digest)).toBe(true);
+      expect(calls.find((url) => url.includes("/components/api-image/download"))).toContain("/api/runner/tasks/build-offline/components/api-image/download");
+      await expect(verifyOCIArchive(output, `sha256:${"0".repeat(64)}`)).rejects.toThrow("does not reference");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

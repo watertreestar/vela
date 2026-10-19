@@ -33,6 +33,9 @@ func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, v
 	if source.Kind == "gitlab-job-artifact" {
 		key = source.ArtifactPath
 	}
+	if source.Kind == "gitlab-container-image" {
+		key = source.ImageRepository + ":" + source.Tag
+	}
 	resolution, ok := s.artifacts[key+"@"+version]
 	return resolution, ok, nil
 }
@@ -123,6 +126,47 @@ func TestResolveBuildLocksGitLabJobArtifactWithoutMinIOFallback(t *testing.T) {
 	_, _, _, err = ResolveBuild(product, domain.BuildRequest{ProductID: "lsap", Target: "linux", Version: "1.0.0"}, "build-no-job-provider", nil)
 	if err == nil || !strings.Contains(err.Error(), "GitLab job artifact could not be resolved") {
 		t.Fatalf("expected missing job artifact provider error without MinIO fallback, got %v", err)
+	}
+}
+
+func TestResolveBuildPinsGitLabContainerImageIntoDockerWorkload(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	product := domain.Product{
+		ID: "lsap",
+		Components: []domain.Component{{
+			ID: "api-image", Type: "docker-image", Required: true,
+			Source: domain.ComponentSource{
+				Kind: "gitlab-container-image", Project: "42", RegistryRepositoryID: 7,
+				ImageRepository: "registry.test/platform/api", Tag: "stable", Platform: "linux/amd64", DeliveryMode: "offline",
+			},
+		}},
+		Workloads: []domain.Workload{{
+			ID: "api", Runtime: "docker", Component: "api-image", Docker: map[string]any{"image": "registry.test/platform/api:stable"},
+		}},
+	}
+	identity := &domain.ComponentSourceIdentity{
+		ProviderID: "corp-gitlab", ProjectID: "42", RegistryRepositoryID: 7,
+		ImageRepository: "registry.test/platform/api", ImageDigest: digest, Platform: "linux/amd64", DeliveryMode: "offline",
+	}
+	store := fakeOverlayStore{artifacts: map[string]domain.ArtifactResolution{
+		"registry.test/platform/api:stable@1.0.0": {
+			URI: "docker://registry.test/platform/api@" + digest, SHA256: strings.TrimPrefix(digest, "sha256:"), SourceIdentity: identity,
+		},
+	}}
+	_, components, lock, err := ResolveBuild(product, domain.BuildRequest{ProductID: "lsap", Target: "linux", Version: "1.0.0"}, "build-image", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if components[0].SourceIdentity != identity || lock.Workloads[0].Docker["image"] != "registry.test/platform/api@"+digest ||
+		lock.Workloads[0].Docker["platform"] != "linux/amd64" || lock.Workloads[0].Docker["imageArchive"] != "components/api-image.oci.tar" {
+		t.Fatalf("container image was not immutably projected into workload: %#v %#v", components[0], lock.Workloads[0])
+	}
+
+	product.Workloads[0].Runtime = "systemd"
+	product.Workloads[0].Systemd = &domain.SystemdWorkload{ExecStart: "/bin/true"}
+	_, _, _, err = ResolveBuild(product, domain.BuildRequest{ProductID: "lsap", Target: "linux", Version: "1.0.0"}, "build-image-invalid", store)
+	if err == nil || !strings.Contains(err.Error(), "not docker") {
+		t.Fatalf("expected image component/runtime mismatch, got %v", err)
 	}
 }
 

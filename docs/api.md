@@ -87,6 +87,8 @@ GET /api/source-providers/{id}/package-files?project=42&packageId=7&page=1&perPa
 GET /api/source-providers/{id}/pipelines?project=42&ref=main&sha=<commit>&page=1&perPage=20
 GET /api/source-providers/{id}/jobs?project=42&pipelineId=1842&page=1&perPage=20
 GET /api/source-providers/{id}/job-artifact-files?project=42&jobId=9917&page=1&perPage=20
+GET /api/source-providers/{id}/registry-repositories?project=42&page=1&perPage=20
+GET /api/source-providers/{id}/registry-tags?project=42&registryRepositoryId=17&page=1&perPage=20
 POST /api/component-sources/resolve
 ```
 
@@ -129,6 +131,27 @@ Job Artifact preview request:
 Pipeline catalog results are restricted to successful pipelines. Job results are restricted to successful jobs with a non-erased, non-expired artifact archive and a commit matching the selected pipeline. File listing downloads a size-limited ZIP archive in Conductor and returns normalized exact paths; wildcard paths are rejected. Resolution revalidates the project allowlist, pipeline status/ref/commit, job status/pipeline/commit, and expiry before hashing the exact raw artifact file. The BuildLock records provider, project, commit, pipeline, job, path, SHA-256, and the expiration time when GitLab supplies one.
 
 `gitlab-job-artifact` is a Preview source. The Release Gate check `release.gitlab-job-artifact-policy` blocks direct Release publication even when the source identity is complete. Promote the file to a Generic Package or controlled long-term object storage before Release.
+
+Container image preview request:
+
+```json
+{
+  "source": {
+    "kind": "gitlab-container-image",
+    "providerId": "corp-gitlab",
+    "project": "42",
+    "registryRepositoryId": 17,
+    "imageRepository": "registry.gitlab.example.com/platform/location-guard/api",
+    "tag": "1.8.0",
+    "platform": "linux/amd64",
+    "deliveryMode": "offline"
+  }
+}
+```
+
+Conductor verifies that the registry repository belongs to the allowlisted project, completes the Registry V2 Bearer challenge with server-side credentials, selects the requested platform from an OCI/Docker manifest list, and records the platform manifest digest rather than trusting the tag. `sourceIdentity` also records media type, image size, delivery mode, and optional SBOM/provenance URIs. Online Docker workloads are rewritten to `repository@sha256:...`. Offline Runner tasks retrieve a generated OCI archive through the build-scoped component proxy and independently verify that `index.json` and the manifest blob contain the locked digest.
+
+Release checks `release.gitlab-image-digest` and `release.gitlab-image-policy` reject mutable/incomplete identities or failed platform, size, signature, and vulnerability policy state. Current built-in policy enforces the provider platform allowlist, maximum image size, exact digests, and fail-closed policy state; signature and vulnerability status are recorded as `not-required` until a deployment enables a trusted verifier/scanner integration.
 
 ## Products
 

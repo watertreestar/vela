@@ -29,23 +29,28 @@ import (
 )
 
 type Store struct {
-	dataDir                   string
-	baseURL                   string
-	backend                   string
-	bucket                    string
-	publicURL                 string
-	artifactRoot              string
-	gitlabPackageBaseURL      string
-	gitlabPackageToken        string
-	gitlabAllowedProjects     []string
-	gitlabRequireSHA256       bool
-	gitlabMaxBytes            int64
-	gitlabProviderID          string
-	auditArchiveRetentionMode string
-	auditArchiveRetentionDays int
-	auditArchiveLegalHold     bool
-	minioClient               *minio.Client
-	httpClient                *http.Client
+	dataDir                        string
+	baseURL                        string
+	backend                        string
+	bucket                         string
+	publicURL                      string
+	artifactRoot                   string
+	gitlabPackageBaseURL           string
+	gitlabPackageToken             string
+	gitlabAllowedProjects          []string
+	gitlabRequireSHA256            bool
+	gitlabMaxBytes                 int64
+	gitlabProviderID               string
+	gitlabRegistryUsername         string
+	gitlabRegistryScheme           string
+	gitlabRegistryMaxBytes         int64
+	gitlabRegistryAllowedPlatforms []string
+	auditArchiveRetentionMode      string
+	auditArchiveRetentionDays      int
+	auditArchiveLegalHold          bool
+	minioClient                    *minio.Client
+	httpClient                     *http.Client
+	registryClient                 *http.Client
 }
 
 func NewStore(cfg config.Config) (*Store, error) {
@@ -65,22 +70,27 @@ func NewStore(cfg config.Config) (*Store, error) {
 		}
 	}
 	store := &Store{
-		dataDir:                   cfg.DataDir,
-		baseURL:                   cfg.APIBaseURL,
-		backend:                   cfg.ArtifactStore,
-		bucket:                    cfg.MinIOBucket,
-		publicURL:                 cfg.MinIOPublicURL,
-		artifactRoot:              cfg.ArtifactRoot,
-		gitlabPackageBaseURL:      strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
-		gitlabPackageToken:        gitlabPackageToken,
-		gitlabAllowedProjects:     append([]string(nil), cfg.GitLabPackageAllowedProjects...),
-		gitlabRequireSHA256:       cfg.GitLabPackageRequireSHA256,
-		gitlabMaxBytes:            cfg.GitLabPackageMaxBytes,
-		gitlabProviderID:          strings.TrimSpace(cfg.GitLabProviderID),
-		auditArchiveRetentionMode: strings.ToUpper(strings.TrimSpace(cfg.AuditArchiveRetentionMode)),
-		auditArchiveRetentionDays: cfg.AuditArchiveRetentionDays,
-		auditArchiveLegalHold:     cfg.AuditArchiveLegalHold,
-		httpClient:                &http.Client{Timeout: cfg.GitLabPackageTimeout},
+		dataDir:                        cfg.DataDir,
+		baseURL:                        cfg.APIBaseURL,
+		backend:                        cfg.ArtifactStore,
+		bucket:                         cfg.MinIOBucket,
+		publicURL:                      cfg.MinIOPublicURL,
+		artifactRoot:                   cfg.ArtifactRoot,
+		gitlabPackageBaseURL:           strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
+		gitlabPackageToken:             gitlabPackageToken,
+		gitlabAllowedProjects:          append([]string(nil), cfg.GitLabPackageAllowedProjects...),
+		gitlabRequireSHA256:            cfg.GitLabPackageRequireSHA256,
+		gitlabMaxBytes:                 cfg.GitLabPackageMaxBytes,
+		gitlabProviderID:               strings.TrimSpace(cfg.GitLabProviderID),
+		gitlabRegistryUsername:         strings.TrimSpace(cfg.GitLabRegistryUsername),
+		gitlabRegistryScheme:           strings.TrimSpace(cfg.GitLabRegistryScheme),
+		gitlabRegistryMaxBytes:         cfg.GitLabRegistryMaxBytes,
+		gitlabRegistryAllowedPlatforms: append([]string(nil), cfg.GitLabRegistryAllowedPlatforms...),
+		auditArchiveRetentionMode:      strings.ToUpper(strings.TrimSpace(cfg.AuditArchiveRetentionMode)),
+		auditArchiveRetentionDays:      cfg.AuditArchiveRetentionDays,
+		auditArchiveLegalHold:          cfg.AuditArchiveLegalHold,
+		httpClient:                     &http.Client{Timeout: cfg.GitLabPackageTimeout},
+		registryClient:                 &http.Client{Timeout: cfg.GitLabPackageTimeout},
 	}
 	store.httpClient.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if !sameURLOrigin(request.URL.String(), store.gitlabPackageBaseURL) {
@@ -91,8 +101,26 @@ func NewStore(cfg config.Config) (*Store, error) {
 		}
 		return nil
 	}
+	store.registryClient.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if len(via) == 0 || !sameURLOrigin(request.URL.String(), via[0].URL.String()) {
+			return fmt.Errorf("registry redirect changed origin")
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("too many registry redirects")
+		}
+		return nil
+	}
 	if store.gitlabMaxBytes <= 0 {
 		store.gitlabMaxBytes = 1 << 30
+	}
+	if store.gitlabRegistryMaxBytes <= 0 {
+		store.gitlabRegistryMaxBytes = 8 << 30
+	}
+	if store.gitlabRegistryUsername == "" {
+		store.gitlabRegistryUsername = "oauth2"
+	}
+	if len(store.gitlabRegistryAllowedPlatforms) == 0 {
+		store.gitlabRegistryAllowedPlatforms = []string{"linux/amd64", "linux/arm64"}
 	}
 	if store.gitlabProviderID == "" {
 		store.gitlabProviderID = "default"
@@ -125,6 +153,9 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 	}
 	if source.Kind == "gitlab-job-artifact" {
 		return s.resolveGitLabJobArtifact(source)
+	}
+	if source.Kind == "gitlab-container-image" {
+		return s.resolveGitLabContainerImage(source)
 	}
 	if source.Kind != "" && source.Kind != "artifact-repository" {
 		return domain.ArtifactResolution{}, false, nil
@@ -382,6 +413,9 @@ func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, c
 	}
 	if component.SourceIdentity.ExpiresAt != nil && !component.SourceIdentity.ExpiresAt.After(time.Now().UTC()) {
 		return fmt.Errorf("locked GitLab component has expired")
+	}
+	if component.Source.Kind == "gitlab-container-image" {
+		return s.serveGitLabContainerImage(w, r, component)
 	}
 	if strings.TrimSpace(component.SHA256) == "" || !sameURLOrigin(component.URI, s.gitlabPackageBaseURL) {
 		return fmt.Errorf("component does not have a valid locked GitLab source")

@@ -97,21 +97,43 @@ type ComponentSource struct {
 	PipelineID     int64  `json:"pipelineId,omitempty"`
 	JobID          int64  `json:"jobId,omitempty"`
 	ArtifactPath   string `json:"artifactPath,omitempty"`
+
+	RegistryRepositoryID int64  `json:"registryRepositoryId,omitempty"`
+	ImageRepository      string `json:"imageRepository,omitempty"`
+	Tag                  string `json:"tag,omitempty"`
+	Digest               string `json:"digest,omitempty"`
+	Platform             string `json:"platform,omitempty"`
+	DeliveryMode         string `json:"deliveryMode,omitempty"`
+	SBOMURI              string `json:"sbomUri,omitempty"`
+	ProvenanceURI        string `json:"provenanceUri,omitempty"`
 }
 
 type ComponentSourceIdentity struct {
-	ProviderID     string     `json:"providerId,omitempty"`
-	ProjectID      string     `json:"projectId,omitempty"`
-	ProjectPath    string     `json:"projectPath,omitempty"`
-	PackageName    string     `json:"packageName,omitempty"`
-	PackageVersion string     `json:"packageVersion,omitempty"`
-	File           string     `json:"file,omitempty"`
-	CommitSHA      string     `json:"commitSha,omitempty"`
-	PipelineID     int64      `json:"pipelineId,omitempty"`
-	JobID          int64      `json:"jobId,omitempty"`
-	ArtifactPath   string     `json:"artifactPath,omitempty"`
-	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
-	ResolvedAt     time.Time  `json:"resolvedAt,omitempty"`
+	ProviderID           string     `json:"providerId,omitempty"`
+	ProjectID            string     `json:"projectId,omitempty"`
+	ProjectPath          string     `json:"projectPath,omitempty"`
+	PackageName          string     `json:"packageName,omitempty"`
+	PackageVersion       string     `json:"packageVersion,omitempty"`
+	File                 string     `json:"file,omitempty"`
+	CommitSHA            string     `json:"commitSha,omitempty"`
+	PipelineID           int64      `json:"pipelineId,omitempty"`
+	JobID                int64      `json:"jobId,omitempty"`
+	ArtifactPath         string     `json:"artifactPath,omitempty"`
+	ExpiresAt            *time.Time `json:"expiresAt,omitempty"`
+	RegistryRepositoryID int64      `json:"registryRepositoryId,omitempty"`
+	ImageRepository      string     `json:"imageRepository,omitempty"`
+	ImageTag             string     `json:"imageTag,omitempty"`
+	ImageDigest          string     `json:"imageDigest,omitempty"`
+	Platform             string     `json:"platform,omitempty"`
+	MediaType            string     `json:"mediaType,omitempty"`
+	ImageSize            int64      `json:"imageSize,omitempty"`
+	DeliveryMode         string     `json:"deliveryMode,omitempty"`
+	SBOMURI              string     `json:"sbomUri,omitempty"`
+	ProvenanceURI        string     `json:"provenanceUri,omitempty"`
+	SignatureStatus      string     `json:"signatureStatus,omitempty"`
+	VulnerabilityStatus  string     `json:"vulnerabilityStatus,omitempty"`
+	PolicyStatus         string     `json:"policyStatus,omitempty"`
+	ResolvedAt           time.Time  `json:"resolvedAt,omitempty"`
 }
 
 type ResolvedComponent struct {
@@ -206,6 +228,26 @@ type GitLabJob struct {
 type GitLabJobArtifactFile struct {
 	Path string `json:"path"`
 	Size int64  `json:"size"`
+}
+
+type GitLabRegistryRepository struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	Location  string `json:"location"`
+	Status    string `json:"status,omitempty"`
+	TagsCount int64  `json:"tagsCount,omitempty"`
+}
+
+type GitLabRegistryTag struct {
+	Name        string `json:"name"`
+	Path        string `json:"path,omitempty"`
+	Location    string `json:"location,omitempty"`
+	Digest      string `json:"digest,omitempty"`
+	MediaType   string `json:"mediaType,omitempty"`
+	TotalSize   int64  `json:"totalSize,omitempty"`
+	CreatedAt   string `json:"createdAt,omitempty"`
+	PublishedAt string `json:"publishedAt,omitempty"`
 }
 
 type ComponentSourceResolveRequest struct {

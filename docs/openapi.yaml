@@ -262,6 +262,53 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Job artifact is unavailable, expired, or erased, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/registry-repositories:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderRegistryRepositories
+      summary: List Container Registry repositories for an allowlisted GitLab project
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Registry repositories owned by the selected project.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabRegistryRepositoryPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/registry-tags:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderRegistryTags
+      summary: List tags for a Container Registry repository owned by the selected project
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+        - {name: registryRepositoryId, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Tags available in the selected registry repository.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabRegistryTagPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Repository does not belong to the selected allowlisted project, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/component-sources/resolve:
     post:
       tags: [Source Providers]
@@ -1236,7 +1283,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [artifact-repository, gitlab-package, gitlab-job-artifact, manual-upload, fixed-url, previous-build]
+          enum: [artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
         repository: {type: string}
         path: {type: string}
         url: {type: string}
@@ -1255,6 +1302,14 @@ components:
         pipelineId: {type: integer, format: int64, minimum: 1}
         jobId: {type: integer, format: int64, minimum: 1}
         artifactPath: {type: string, description: Exact normalized file path inside a GitLab Job Artifact ZIP; wildcards are rejected.}
+        registryRepositoryId: {type: integer, format: int64, minimum: 1, description: GitLab Container Registry repository ID owned by the selected project.}
+        imageRepository: {type: string, description: Exact registry host and repository path returned by GitLab.}
+        tag: {type: string, description: Mutable selector resolved to an immutable platform manifest digest.}
+        digest: {type: string, pattern: '^sha256:[a-fA-F0-9]{64}$', description: Optional already-pinned image manifest digest.}
+        platform: {type: string, enum: [linux/amd64, linux/arm64]}
+        deliveryMode: {type: string, enum: [online, offline]}
+        sbomUri: {type: string, format: uri}
+        provenanceUri: {type: string, format: uri}
     SourceProvider:
       type: object
       required: [id, name, kind, baseUrl, enabled, authConfigured]
@@ -1334,6 +1389,28 @@ components:
       properties:
         path: {type: string}
         size: {type: integer, format: int64, minimum: 0}
+    GitLabRegistryRepository:
+      type: object
+      required: [id, name, path, location]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        path: {type: string}
+        location: {type: string}
+        status: {type: string}
+        tagsCount: {type: integer, format: int64, minimum: 0}
+    GitLabRegistryTag:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        path: {type: string}
+        location: {type: string}
+        digest: {type: string}
+        mediaType: {type: string}
+        totalSize: {type: integer, format: int64, minimum: 0}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        publishedAt: {$ref: '#/components/schemas/DateTime'}
     GitLabProjectPage:
       allOf:
         - {$ref: '#/components/schemas/SourceCatalogPage'}
@@ -1358,6 +1435,14 @@ components:
       allOf:
         - {$ref: '#/components/schemas/SourceCatalogPage'}
         - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabJobArtifactFile'}}}}
+    GitLabRegistryRepositoryPage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabRegistryRepository'}}}}
+    GitLabRegistryTagPage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabRegistryTag'}}}}
     SourceCatalogPage:
       type: object
       required: [items, page, perPage]
@@ -1616,6 +1701,19 @@ components:
         jobId: {type: integer, format: int64}
         artifactPath: {type: string}
         expiresAt: {$ref: '#/components/schemas/DateTime'}
+        registryRepositoryId: {type: integer, format: int64}
+        imageRepository: {type: string}
+        imageTag: {type: string}
+        imageDigest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+        platform: {type: string, enum: [linux/amd64, linux/arm64]}
+        mediaType: {type: string}
+        imageSize: {type: integer, format: int64, minimum: 0}
+        deliveryMode: {type: string, enum: [online, offline]}
+        sbomUri: {type: string, format: uri}
+        provenanceUri: {type: string, format: uri}
+        signatureStatus: {type: string, enum: [verified, not-required, failed, unknown]}
+        vulnerabilityStatus: {type: string, enum: [passed, not-required, failed, unknown]}
+        policyStatus: {type: string, enum: [pass, blocked]}
         resolvedAt: {$ref: '#/components/schemas/DateTime'}
     ResolvedWorkload:
       type: object

@@ -265,8 +265,12 @@ Conductor variables:
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
 - `GITLAB_PACKAGE_TIMEOUT_SECONDS` - timeout for each GitLab package or checksum request, default `30`.
+- `GITLAB_REGISTRY_USERNAME` - username used with the server-side Provider token for the GitLab Registry Bearer challenge, default `oauth2`; set the Deploy Token username when applicable.
+- `GITLAB_REGISTRY_SCHEME` - optional `https`/`http` override for the registry endpoint; production should use `https`, while `http` is intended only for controlled local registries.
+- `GITLAB_REGISTRY_MAX_BYTES` - maximum selected image size and offline OCI archive payload, default `8589934592` (8 GiB).
+- `GITLAB_REGISTRY_ALLOWED_PLATFORMS` - comma-separated platform allowlist, default `linux/amd64,linux/arm64`.
 
-Authenticated Studio clients browse allowlisted GitLab projects and Generic Packages through `GET /api/source-providers/...`; `POST /api/component-sources/resolve` previews the exact URI, SHA-256, and immutable source identity without creating a build. GitLab credentials remain server-side. Runner downloads provider components through a build-scoped Conductor endpoint, so neither the token nor a `PRIVATE-TOKEN` header exists in the Nomad task.
+Authenticated Studio clients browse allowlisted GitLab projects, Generic Packages, Job Artifacts, and Container Registry repositories through `GET /api/source-providers/...`; `POST /api/component-sources/resolve` previews the exact URI, SHA-256/digest, and immutable source identity without creating a build. GitLab credentials remain server-side. Runner downloads provider components and offline OCI archives through a build-scoped Conductor endpoint, so neither the token nor a `PRIVATE-TOKEN`/Registry Authorization header exists in the Nomad task.
 
 - `LSAPCTL_BUILD_CMD`
 - `DAGGER_LINUX_BASE_IMAGE`

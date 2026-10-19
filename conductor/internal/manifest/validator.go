@@ -9,12 +9,13 @@ import (
 )
 
 var sourceKinds = map[string]bool{
-	"artifact-repository": true,
-	"gitlab-package":      true,
-	"gitlab-job-artifact": true,
-	"manual-upload":       true,
-	"fixed-url":           true,
-	"previous-build":      true,
+	"artifact-repository":    true,
+	"gitlab-package":         true,
+	"gitlab-job-artifact":    true,
+	"gitlab-container-image": true,
+	"manual-upload":          true,
+	"fixed-url":              true,
+	"previous-build":         true,
 }
 
 func ValidateProduct(raw json.RawMessage) (domain.Product, []string) {
@@ -143,6 +144,25 @@ func validateSource(errors *[]string, path string, source domain.ComponentSource
 		}
 		if strings.ContainsAny(source.ArtifactPath, "*?[") {
 			*errors = append(*errors, path+" gitlab-job-artifact artifactPath 必须是精确路径")
+		}
+	case "gitlab-container-image":
+		if strings.TrimSpace(source.Project) == "" {
+			*errors = append(*errors, path+" gitlab-container-image 需要 project")
+		}
+		if source.RegistryRepositoryID <= 0 {
+			*errors = append(*errors, path+" gitlab-container-image 需要 registryRepositoryId")
+		}
+		if strings.TrimSpace(source.ImageRepository) == "" {
+			*errors = append(*errors, path+" gitlab-container-image 需要 imageRepository")
+		}
+		if strings.TrimSpace(source.Tag) == "" && strings.TrimSpace(source.Digest) == "" {
+			*errors = append(*errors, path+" gitlab-container-image 需要 tag 或 digest")
+		}
+		if source.Platform != "linux/amd64" && source.Platform != "linux/arm64" {
+			*errors = append(*errors, path+" gitlab-container-image platform 必须是 linux/amd64 或 linux/arm64")
+		}
+		if source.DeliveryMode != "online" && source.DeliveryMode != "offline" {
+			*errors = append(*errors, path+" gitlab-container-image deliveryMode 必须是 online 或 offline")
 		}
 	case "fixed-url":
 		if strings.TrimSpace(source.URL) == "" {

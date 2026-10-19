@@ -122,6 +122,8 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/source-providers/{id}/pipelines", s.withAuth(s.listSourceProviderPipelines, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/jobs", s.withAuth(s.listSourceProviderJobs, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/job-artifact-files", s.withAuth(s.listSourceProviderJobArtifactFiles, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/source-providers/{id}/registry-repositories", s.withAuth(s.listSourceProviderRegistryRepositories, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/source-providers/{id}/registry-tags", s.withAuth(s.listSourceProviderRegistryTags, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/component-sources/resolve", s.withAuth(s.resolveComponentSource, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/products", s.listProducts)
 	mux.HandleFunc("GET /api/products/{id}", s.getProduct)
@@ -2380,6 +2382,8 @@ var errorDetailKeys = map[string]struct {
 	"release.fixed-component-versions":   {"release.check.fixedComponentVersions.title", "release.check.fixedComponentVersions.reason"},
 	"release.gitlab-source-identity":     {"release.check.gitlabSourceIdentity.title", "release.check.gitlabSourceIdentity.reason"},
 	"release.gitlab-job-artifact-policy": {"release.check.gitlabJobArtifactPolicy.title", "release.check.gitlabJobArtifactPolicy.reason"},
+	"release.gitlab-image-digest":        {"release.check.gitlabImageDigest.title", "release.check.gitlabImageDigest.reason"},
+	"release.gitlab-image-policy":        {"release.check.gitlabImagePolicy.title", "release.check.gitlabImagePolicy.reason"},
 	"release.artifact":                   {"release.check.releaseArtifact.title", "release.check.releaseArtifact.reason"},
 	"release.no-build-error":             {"release.check.noBuildError.title", "release.check.noBuildError.reason"},
 }
@@ -3168,6 +3172,8 @@ func buildReleaseCheck(build domain.Build) domain.ReleaseCheckResult {
 		releaseCheckItem("release.fixed-component-versions", "release", "组件版本固定", componentVersionsFixed(components), "release requires fixed component versions"),
 		releaseCheckItem("release.gitlab-source-identity", "release", "GitLab 组件来源不可变", gitLabSourceIdentitiesLocked(components), "release requires complete GitLab source identity and sha256"),
 		releaseCheckItem("release.gitlab-job-artifact-policy", "release", "Release 来源使用长期制品", gitLabJobArtifactsPromoted(components), "release requires GitLab job artifacts to be promoted to a Generic Package or controlled long-term storage"),
+		releaseCheckItem("release.gitlab-image-digest", "release", "容器镜像已锁定 digest 与平台", gitLabContainerImagesDigestLocked(components), "release requires GitLab container images to lock an exact digest, repository, and platform"),
+		releaseCheckItem("release.gitlab-image-policy", "release", "容器镜像满足安全策略", gitLabContainerImagePoliciesPassed(components), "release requires GitLab container images to pass size, platform, signature, and vulnerability policy"),
 		releaseCheckItem("release.artifact", "release", "Release 制品已验证", build.ArtifactUploadID != "" && build.ChecksumUploadID != "" && build.ArtifactVerifiedAt != nil, "release requires a verified runner artifact binding"),
 		releaseCheckItem("release.no-build-error", "release", "构建无错误记录", strings.TrimSpace(build.Error) == "", "release requires a build without errors"),
 	}
@@ -3406,7 +3412,7 @@ func componentVersionsFixed(components []domain.ResolvedComponent) bool {
 func gitLabSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
 	for _, component := range components {
 		kind := component.Source.Kind
-		if kind != "gitlab-package" && kind != "gitlab-job-artifact" {
+		if kind != "gitlab-package" && kind != "gitlab-job-artifact" && kind != "gitlab-container-image" {
 			continue
 		}
 		identity := component.SourceIdentity
@@ -3423,6 +3429,10 @@ func gitLabSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
 			identity.JobID <= 0 || strings.TrimSpace(identity.ArtifactPath) == "") {
 			return false
 		}
+		if kind == "gitlab-container-image" && (identity.RegistryRepositoryID <= 0 || strings.TrimSpace(identity.ImageRepository) == "" ||
+			!validLockedImageDigest(identity.ImageDigest) || strings.TrimSpace(identity.Platform) == "" || identity.ImageSize <= 0) {
+			return false
+		}
 	}
 	return true
 }
@@ -3430,6 +3440,49 @@ func gitLabSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
 func gitLabJobArtifactsPromoted(components []domain.ResolvedComponent) bool {
 	for _, component := range components {
 		if component.Source.Kind == "gitlab-job-artifact" {
+			return false
+		}
+	}
+	return true
+}
+
+func gitLabContainerImagesDigestLocked(components []domain.ResolvedComponent) bool {
+	for _, component := range components {
+		if component.Source.Kind != "gitlab-container-image" {
+			continue
+		}
+		identity := component.SourceIdentity
+		if identity == nil || strings.TrimSpace(identity.ImageRepository) == "" || !validLockedImageDigest(identity.ImageDigest) ||
+			(identity.Platform != "linux/amd64" && identity.Platform != "linux/arm64") ||
+			component.URI != "docker://"+identity.ImageRepository+"@"+identity.ImageDigest {
+			return false
+		}
+	}
+	return true
+}
+
+func gitLabContainerImagePoliciesPassed(components []domain.ResolvedComponent) bool {
+	for _, component := range components {
+		if component.Source.Kind != "gitlab-container-image" {
+			continue
+		}
+		identity := component.SourceIdentity
+		if identity == nil || identity.ImageSize <= 0 || identity.PolicyStatus != "pass" ||
+			(identity.SignatureStatus != "verified" && identity.SignatureStatus != "not-required") ||
+			(identity.VulnerabilityStatus != "passed" && identity.VulnerabilityStatus != "not-required") {
+			return false
+		}
+	}
+	return true
+}
+
+func validLockedImageDigest(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(value, "sha256:") || len(value) != len("sha256:")+64 {
+		return false
+	}
+	for _, character := range value[len("sha256:"):] {
+		if !strings.ContainsRune("0123456789abcdef", character) {
 			return false
 		}
 	}

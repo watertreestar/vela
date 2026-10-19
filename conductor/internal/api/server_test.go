@@ -745,6 +745,53 @@ func TestReleaseCheckAllowsPreviewButBlocksGitLabJobArtifacts(t *testing.T) {
 	}
 }
 
+func TestReleaseCheckRequiresDigestLockedPolicyCompliantGitLabImages(t *testing.T) {
+	now := time.Now().UTC()
+	digest := "sha256:" + strings.Repeat("a", 64)
+	component := domain.ResolvedComponent{
+		ID: "api-image", Type: "docker-image", Version: "1.0.0", Required: true,
+		Source: domain.ComponentSource{Kind: "gitlab-container-image"},
+		URI:    "docker://registry.test/platform/api@" + digest, SHA256: strings.TrimPrefix(digest, "sha256:"),
+		SourceIdentity: &domain.ComponentSourceIdentity{
+			ProviderID: "corp-gitlab", ProjectID: "42", RegistryRepositoryID: 7,
+			ImageRepository: "registry.test/platform/api", ImageDigest: digest, Platform: "linux/amd64",
+			ImageSize: 1024, DeliveryMode: "online", SignatureStatus: "not-required", VulnerabilityStatus: "not-required", PolicyStatus: "pass",
+		},
+	}
+	originalIdentity := *component.SourceIdentity
+	build := domain.Build{
+		ID: "build-gitlab-image", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0",
+		ReleaseChannel: "preview", Status: domain.BuildPreviewValidated,
+		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now,
+		BuildLock: domain.BuildLock{
+			BuildID: "build-gitlab-image", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
+			Components: []domain.ResolvedComponent{component},
+		},
+	}
+	check := buildReleaseCheck(build)
+	for _, id := range []string{"release.gitlab-source-identity", "release.gitlab-image-digest", "release.gitlab-image-policy"} {
+		if !hasReleaseCheck(check.Checks, id, "pass") {
+			t.Fatalf("expected %s to pass: %#v", id, check.Checks)
+		}
+	}
+	if !check.ReleaseReady {
+		t.Fatalf("expected compliant image build to be release ready: %#v", check)
+	}
+
+	build.BuildLock.Components[0].SourceIdentity.ImageDigest = "sha256:mutable"
+	check = buildReleaseCheck(build)
+	if !hasReleaseCheck(check.Checks, "release.gitlab-image-digest", "blocked") || check.ReleaseReady {
+		t.Fatalf("expected mutable digest to block release: %#v", check)
+	}
+	build.BuildLock.Components[0] = component
+	build.BuildLock.Components[0].SourceIdentity = &originalIdentity
+	build.BuildLock.Components[0].SourceIdentity.VulnerabilityStatus = "failed"
+	check = buildReleaseCheck(build)
+	if !hasReleaseCheck(check.Checks, "release.gitlab-image-policy", "blocked") || check.ReleaseReady {
+		t.Fatalf("expected failed vulnerability policy to block release: %#v", check)
+	}
+}
+
 func TestMetricsEndpointExposesOperationalCounters(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	server := NewServer(store, nil, nil).Routes()

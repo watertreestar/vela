@@ -13,6 +13,10 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_PACKAGE_TIMEOUT_SECONDS", "12")
 	t.Setenv("GITLAB_PROVIDER_ID", "corp-gitlab")
 	t.Setenv("GITLAB_PROVIDER_SECRET_REF", "secret:gitlab/corp-reader")
+	t.Setenv("GITLAB_REGISTRY_USERNAME", "deploy-reader")
+	t.Setenv("GITLAB_REGISTRY_SCHEME", "https")
+	t.Setenv("GITLAB_REGISTRY_MAX_BYTES", "8192")
+	t.Setenv("GITLAB_REGISTRY_ALLOWED_PLATFORMS", "linux/amd64, linux/arm64")
 
 	cfg := Load()
 	if !reflect.DeepEqual(cfg.GitLabPackageAllowedProjects, []string{"42", "platform/*"}) {
@@ -32,5 +36,9 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	}
 	if cfg.GitLabProviderSecretRef != "secret:gitlab/corp-reader" {
 		t.Fatalf("unexpected GitLab provider secret ref: %s", cfg.GitLabProviderSecretRef)
+	}
+	if cfg.GitLabRegistryUsername != "deploy-reader" || cfg.GitLabRegistryScheme != "https" || cfg.GitLabRegistryMaxBytes != 8192 ||
+		!reflect.DeepEqual(cfg.GitLabRegistryAllowedPlatforms, []string{"linux/amd64", "linux/arm64"}) {
+		t.Fatalf("unexpected GitLab registry config: %#v", cfg)
 	}
 }

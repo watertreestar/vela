@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { cp, copyFile, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 const API_URL = process.env.PACKAGING_API_URL || "http://localhost:8080";
@@ -418,8 +421,91 @@ export async function downloadToFile(url, target) {
   if (!response.ok) {
     throw new Error(`download failed ${response.status}: ${url}`);
   }
-  const data = Buffer.from(await response.arrayBuffer());
-  await writeFile(target, data);
+  if (!response.body) throw new Error(`download returned no body: ${url}`);
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(target, { flags: "w" }));
+}
+
+function tarString(buffer, start, length) {
+  return buffer.subarray(start, start + length).toString("utf8").replace(/\0.*$/, "").trim();
+}
+
+function tarSize(buffer) {
+  const raw = buffer.subarray(124, 136);
+  if ((raw[0] & 0x80) !== 0) {
+    let value = BigInt(raw[0] & 0x7f);
+    for (const byte of raw.subarray(1)) value = (value << 8n) | BigInt(byte);
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("OCI archive tar size is too large");
+    return Number(value);
+  }
+  const value = tarString(buffer, 124, 12).replace(/\s/g, "");
+  if (!/^[0-7]+$/.test(value || "0")) throw new Error("OCI archive contains an invalid tar size");
+  return Number.parseInt(value || "0", 8);
+}
+
+async function hashFileRange(handle, offset, size) {
+  const hash = createHash("sha256");
+  const chunk = Buffer.alloc(Math.min(1024 * 1024, Math.max(1, size)));
+  let position = offset;
+  let remaining = size;
+  while (remaining > 0) {
+    const length = Math.min(chunk.length, remaining);
+    const { bytesRead } = await handle.read(chunk, 0, length, position);
+    if (bytesRead <= 0) throw new Error("OCI archive entry ended unexpectedly");
+    hash.update(chunk.subarray(0, bytesRead));
+    position += bytesRead;
+    remaining -= bytesRead;
+  }
+  return hash.digest("hex");
+}
+
+export async function verifyOCIArchive(file, expectedDigest) {
+  const normalizedDigest = String(expectedDigest || "").toLowerCase();
+  if (!/^sha256:[a-f0-9]{64}$/.test(normalizedDigest)) throw new Error("locked image digest is invalid");
+  const handle = await open(file, "r");
+  try {
+    const info = await handle.stat();
+    let offset = 0;
+    let index;
+    let manifestVerified = false;
+    while (offset + 512 <= info.size) {
+      const header = Buffer.alloc(512);
+      const { bytesRead } = await handle.read(header, 0, 512, offset);
+      if (bytesRead !== 512) throw new Error("OCI archive has a truncated tar header");
+      if (header.every((value) => value === 0)) break;
+      const baseName = tarString(header, 0, 100);
+      const prefix = tarString(header, 345, 155);
+      const name = prefix ? `${prefix}/${baseName}` : baseName;
+      const normalized = path.posix.normalize(name);
+      if (!name || name.startsWith("/") || normalized !== name || normalized.startsWith("../")) {
+        throw new Error("OCI archive contains an unsafe path");
+      }
+      const size = tarSize(header);
+      const bodyOffset = offset + 512;
+      if (!Number.isSafeInteger(size) || size < 0 || bodyOffset + size > info.size) {
+        throw new Error("OCI archive entry exceeds the archive boundary");
+      }
+      if (name === "index.json") {
+        if (size > 1024 * 1024) throw new Error("OCI archive index is too large");
+        const payload = Buffer.alloc(size);
+        const result = await handle.read(payload, 0, size, bodyOffset);
+        if (result.bytesRead !== size) throw new Error("OCI archive index is truncated");
+        index = JSON.parse(payload.toString("utf8"));
+      }
+      if (name === `blobs/sha256/${normalizedDigest.slice(7)}`) {
+        const digest = await hashFileRange(handle, bodyOffset, size);
+        if (`sha256:${digest}` !== normalizedDigest) throw new Error("OCI archive manifest digest mismatch");
+        manifestVerified = true;
+      }
+      offset = bodyOffset + Math.ceil(size / 512) * 512;
+    }
+    if (!index?.manifests?.some((item) => String(item?.digest || "").toLowerCase() === normalizedDigest)) {
+      throw new Error("OCI archive index does not reference the locked image digest");
+    }
+    if (!manifestVerified) throw new Error("OCI archive does not contain the locked image manifest");
+    return true;
+  } finally {
+    await handle.close();
+  }
 }
 
 async function resolveLocalArtifact(uri, target) {
@@ -458,7 +544,13 @@ export async function downloadComponents(build, workspace) {
       continue;
     }
     const locked = lockedComponents.get(component.id);
-    const target = path.join(componentsDir, fileNameForComponent(component));
+    const imageSource = locked?.source?.kind === "gitlab-container-image";
+    if (imageSource && locked?.sourceIdentity?.deliveryMode === "online") {
+      manifest.push({ ...component, image: `${locked.sourceIdentity.imageRepository}@${locked.sourceIdentity.imageDigest}`, file: null });
+      await log(build, `container image locked for online delivery: ${component.id}@${locked.sourceIdentity.imageDigest}`);
+      continue;
+    }
+    const target = path.join(componentsDir, imageSource ? `${component.id}.oci.tar` : fileNameForComponent(component));
     if (locked?.sourceIdentity?.providerId) {
       await downloadToFile(
         `${API_URL}/api/runner/tasks/${build.id}/components/${encodeURIComponent(component.id)}/download`,
@@ -481,7 +573,9 @@ export async function downloadComponents(build, workspace) {
         );
       }
     }
-    if (locked?.sha256 && (await sha256(target)).toLowerCase() !== locked.sha256.toLowerCase()) {
+    if (imageSource) {
+      await verifyOCIArchive(target, locked?.sourceIdentity?.imageDigest);
+    } else if (locked?.sha256 && (await sha256(target)).toLowerCase() !== locked.sha256.toLowerCase()) {
       throw new Error(`component sha256 mismatch: ${component.id}`);
     }
     manifest.push({ ...component, file: path.relative(path.join(workspace, "context"), target) });

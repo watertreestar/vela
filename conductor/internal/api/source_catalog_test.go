@@ -45,6 +45,10 @@ func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"id":7,"name":"engine","version":"2.3.1","package_type":"generic","status":"default"}]`))
 		case "/api/v4/projects/42/packages/7/package_files":
 			_, _ = w.Write([]byte(`[{"id":11,"package_id":7,"file_name":"engine-linux.tar.gz","size":123}]`))
+		case "/api/v4/projects/42/registry/repositories":
+			_, _ = w.Write([]byte(`[{"id":8,"name":"engine","path":"platform/engine","location":"registry.test/platform/engine","tags_count":2}]`))
+		case "/api/v4/registry/repositories/8/tags":
+			_, _ = w.Write([]byte(`[{"name":"2.3.1","path":"platform/engine:2.3.1","location":"registry.test/platform/engine:2.3.1"}]`))
 		case "/api/v4/projects/42/packages/generic/engine/2.3.1/engine-linux.tar.gz":
 			_, _ = w.Write([]byte("component payload"))
 		default:
@@ -91,6 +95,14 @@ func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"fileName":"engine-linux.tar.gz"`) {
 		t.Fatalf("unexpected package file response: %d %s", response.Code, response.Body.String())
 	}
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/registry-repositories?project=42", "", bearer("viewer-token"))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"location":"registry.test/platform/engine"`) {
+		t.Fatalf("unexpected registry repository response: %d %s", response.Code, response.Body.String())
+	}
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/registry-tags?project=42&registryRepositoryId=8", "", bearer("viewer-token"))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"name":"2.3.1"`) {
+		t.Fatalf("unexpected registry tag response: %d %s", response.Code, response.Body.String())
+	}
 
 	resolveBody := `{"source":{"kind":"gitlab-package","providerId":"corp-gitlab","project":"42","packageName":"engine","packageVersion":"2.3.1","file":"engine-linux.tar.gz"}}`
 	response = doRequestWithHeaders(t, handler, http.MethodPost, "/api/component-sources/resolve", resolveBody, bearer("viewer-token"))
@@ -113,7 +125,7 @@ func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 	for _, event := range events {
 		actions[event.Action] = true
 	}
-	for _, expected := range []string{"source.provider.projects.list", "source.provider.packages.list", "source.provider.package_files.list", "component_source.resolve"} {
+	for _, expected := range []string{"source.provider.projects.list", "source.provider.packages.list", "source.provider.package_files.list", "source.provider.registry_repositories.list", "source.provider.registry_tags.list", "component_source.resolve"} {
 		if !actions[expected] {
 			t.Fatalf("missing source catalog audit action %s in %#v", expected, actions)
 		}
@@ -142,6 +154,8 @@ func TestSourceCatalogRoutesValidateProviderAndParameters(t *testing.T) {
 	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/jobs?project=42&pipelineId=0", "", bearer("viewer-token"))
 	assertStatus(t, response, http.StatusBadRequest)
 	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/job-artifact-files?project=42&jobId=bad", "", bearer("viewer-token"))
+	assertStatus(t, response, http.StatusBadRequest)
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/registry-tags?project=42&registryRepositoryId=bad", "", bearer("viewer-token"))
 	assertStatus(t, response, http.StatusBadRequest)
 	response = doRequestWithHeaders(t, handler, http.MethodPost, "/api/component-sources/resolve", `{"source":{}}`, bearer("viewer-token"))
 	assertStatus(t, response, http.StatusBadRequest)

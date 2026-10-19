@@ -1176,17 +1176,26 @@ GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
 GITLAB_PACKAGE_REQUIRE_SHA256=true
 GITLAB_PACKAGE_MAX_BYTES=1073741824
 GITLAB_PACKAGE_TIMEOUT_SECONDS=30
+GITLAB_REGISTRY_USERNAME=oauth2
+GITLAB_REGISTRY_MAX_BYTES=8589934592
+GITLAB_REGISTRY_ALLOWED_PLATFORMS=linux/amd64,linux/arm64
+# 仅限受控本地 HTTP Registry；生产环境省略并使用自动 HTTPS：
+# GITLAB_REGISTRY_SCHEME=http
 ```
 
 GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 通过当前 `SECRET_BACKEND` 解析，并优先于兼容的 `GITLAB_PACKAGE_TOKEN`；当前认证以 `PRIVATE-TOKEN` 发送给 GitLab。生产环境应使用只读 Deploy Token 或最小权限 Project Access Token，不得使用个人 PAT。
 
 Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 
-Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages`、`/{id}/package-files`、`/{id}/pipelines`、`/{id}/jobs` 和 `/{id}/job-artifact-files` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package、Pipeline、Job 和文件查询都会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256 和来源身份。以上响应和审计记录不会包含 GitLab token。
+Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages`、`/{id}/package-files`、`/{id}/pipelines`、`/{id}/jobs`、`/{id}/job-artifact-files`、`/{id}/registry-repositories` 和 `/{id}/registry-tags` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package、Pipeline、Job、文件和 Registry 查询都会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256/digest 和来源身份。以上响应和审计记录不会包含 GitLab token。
 
 GitLab Job Artifact 仅用于 Preview 候选制品。Studio 按 Project → branch/tag/commit → 成功 Pipeline → 成功且有未过期制品的 Job → ZIP 内精确文件选择。Conductor 在解析时重新核对 pipeline/ref/commit/job 归属、成功状态、擦除与过期状态，然后将 project、commit、pipeline、job、artifact path、SHA-256 和 GitLab 返回的过期时间写入 BuildLock。Runner 仍通过 build-scoped Conductor proxy 下载并二次校验摘要；Runner 和浏览器都不会获得 GitLab token。
 
 不要把 Job Artifact 当作长期发布仓库。Release Gate `release.gitlab-job-artifact-policy` 默认阻止包含 `gitlab-job-artifact` 的构建发布；发布前应由 GitLab CI 将同一文件晋升到 Generic Package，或迁入具有明确保留策略的受控对象存储。制品已过期、被擦除、Job/Pipeline 非成功或身份发生漂移时，构建必须失败，不得自动选择较新的 Pipeline。
+
+GitLab Container Registry 来源按 Project → Registry Repository → tag → platform 选择。Conductor 不把 tag 当作构建锁：解析时通过 Registry V2 获取 OCI/Docker manifest，选择 `linux/amd64` 或 `linux/arm64` 的平台 manifest，并将实际 `sha256:` digest、媒体类型、估算体积、平台和策略状态写入 BuildLock。Repository 必须属于选中的 allowlist 项目；Registry Bearer challenge 的 realm 必须属于 GitLab Provider 或 Registry origin，跨域 realm 和 digest/平台漂移都会失败。
+
+`deliveryMode=online` 会把 Docker Workload 的 `image` 改写为 `repository@sha256:...`。`deliveryMode=offline` 会让 Runner 通过 build-scoped Conductor proxy 下载 OCI archive，校验 `index.json` 引用和 manifest blob digest 后把 `<component>.oci.tar` 纳入 Linux 安装包。Runner 不持有 Registry token。`release.gitlab-image-digest` 与 `release.gitlab-image-policy` 会阻止未锁定 digest/platform、超限或策略状态失败的镜像；当前签名和漏洞状态默认为 `not-required`，接入可信 verifier/scanner 后必须由服务端写入验证结果，不能接受 Manifest 中的自报结果。
 
 GitLab live 验收可以在发布前单独执行：
 

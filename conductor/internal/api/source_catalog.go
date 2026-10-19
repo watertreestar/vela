@@ -17,6 +17,51 @@ type sourceCatalog interface {
 	ListGitLabPipelines(providerID string, project string, ref string, sha string, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabPipeline], error)
 	ListGitLabPipelineJobs(providerID string, project string, pipelineID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabJob], error)
 	ListGitLabJobArtifactFiles(providerID string, project string, jobID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabJobArtifactFile], error)
+	ListGitLabRegistryRepositories(providerID string, project string, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabRegistryRepository], error)
+	ListGitLabRegistryTags(providerID string, project string, repositoryID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabRegistryTag], error)
+}
+
+func (s Server) listSourceProviderRegistryRepositories(w http.ResponseWriter, r *http.Request) {
+	catalog, ok := s.sourceCatalog(w)
+	if !ok {
+		return
+	}
+	providerID := strings.TrimSpace(r.PathValue("id"))
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	page, perPage := catalogPagination(r)
+	result, err := catalog.ListGitLabRegistryRepositories(providerID, project, page, perPage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.recordSourceCatalogAudit(r, "source.provider.registry_repositories.list", "source_provider", providerID, map[string]string{
+		"project": project, "count": strconv.Itoa(len(result.Items)),
+	})
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s Server) listSourceProviderRegistryTags(w http.ResponseWriter, r *http.Request) {
+	catalog, ok := s.sourceCatalog(w)
+	if !ok {
+		return
+	}
+	providerID := strings.TrimSpace(r.PathValue("id"))
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	repositoryID, err := positiveCatalogID(r, "registryRepositoryId")
+	if err != nil {
+		writeCatalogIDError(w, "registryRepositoryId")
+		return
+	}
+	page, perPage := catalogPagination(r)
+	result, err := catalog.ListGitLabRegistryTags(providerID, project, repositoryID, page, perPage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.recordSourceCatalogAudit(r, "source.provider.registry_tags.list", "source_provider", providerID, map[string]string{
+		"project": project, "registryRepositoryId": strconv.FormatInt(repositoryID, 10), "count": strconv.Itoa(len(result.Items)),
+	})
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s Server) listSourceProviderPipelines(w http.ResponseWriter, r *http.Request) {

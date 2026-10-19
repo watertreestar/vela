@@ -74,7 +74,7 @@ func ResolveBuild(
 		}
 		resolved = append(resolved, item)
 	}
-	workloads, err := resolveWorkloads(product.Workloads, config, resolved)
+	workloads, err := resolveWorkloads(product.Workloads, config, resolved, request.Target)
 	if err != nil {
 		return nil, nil, domain.BuildLock{}, err
 	}
@@ -146,7 +146,7 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
 		switch source.Kind {
-		case "artifact-repository", "", "gitlab-package", "gitlab-job-artifact":
+		case "artifact-repository", "", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image":
 			if resolver, ok := uploads.(ArtifactSourceResolver); ok {
 				resolution, resolved, err := resolver.ResolveArtifactSource(source, version)
 				if err != nil {
@@ -178,6 +178,14 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					apperr.KindDependency,
 					"ARTIFACT_RESOLVE_FAILED",
 					fmt.Sprintf("component %s GitLab job artifact could not be resolved", component.ID),
+				).WithField("components.source.providerId").WithParam("componentId", component.ID)
+			}
+			if source.Kind == "gitlab-container-image" {
+				return domain.ResolvedComponent{}, apperr.Wrap(
+					fmt.Errorf("GitLab provider did not resolve the container image"),
+					apperr.KindDependency,
+					"ARTIFACT_RESOLVE_FAILED",
+					fmt.Sprintf("component %s GitLab container image could not be resolved", component.ID),
 				).WithField("components.source.providerId").WithParam("componentId", component.ID)
 			}
 			uri = artifactRepositoryURI(source, version)
@@ -237,10 +245,12 @@ func artifactRepositoryURI(source domain.ComponentSource, version string) string
 	return fmt.Sprintf("%s://%s", repo, strings.TrimLeft(path, "/"))
 }
 
-func resolveWorkloads(workloads []domain.Workload, config map[string]any, components []domain.ResolvedComponent) ([]domain.ResolvedWorkload, error) {
+func resolveWorkloads(workloads []domain.Workload, config map[string]any, components []domain.ResolvedComponent, target string) ([]domain.ResolvedWorkload, error) {
 	componentIDs := map[string]bool{}
+	componentsByID := map[string]domain.ResolvedComponent{}
 	for _, component := range components {
 		componentIDs[component.ID] = true
+		componentsByID[component.ID] = component
 	}
 
 	resolved := make([]domain.ResolvedWorkload, 0, len(workloads))
@@ -260,17 +270,50 @@ func resolveWorkloads(workloads []domain.Workload, config map[string]any, compon
 				WithParam("workloadId", workload.ID).
 				WithParam("componentId", workload.Component)
 		}
+		docker := workload.Docker
+		if enabled && workload.Component != "" {
+			component := componentsByID[workload.Component]
+			if component.Source.Kind == "gitlab-container-image" {
+				if target != "linux" {
+					return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("workload %s container image supports linux package targets only", workload.ID)).
+						WithField("target").WithParam("workloadId", workload.ID)
+				}
+				if workload.Runtime != "docker" {
+					return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("workload %s uses a container image component but is not docker", workload.ID)).
+						WithField("workloads.runtime").WithParam("workloadId", workload.ID)
+				}
+				if component.SourceIdentity == nil || strings.TrimSpace(component.SourceIdentity.ImageRepository) == "" || strings.TrimSpace(component.SourceIdentity.ImageDigest) == "" {
+					return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("workload %s container image is not digest locked", workload.ID)).
+						WithField("workloads.component").WithParam("workloadId", workload.ID)
+				}
+				docker = cloneAnyMap(workload.Docker)
+				docker["image"] = component.SourceIdentity.ImageRepository + "@" + component.SourceIdentity.ImageDigest
+				docker["platform"] = component.SourceIdentity.Platform
+				docker["deliveryMode"] = component.SourceIdentity.DeliveryMode
+				if component.SourceIdentity.DeliveryMode == "offline" {
+					docker["imageArchive"] = "components/" + component.ID + ".oci.tar"
+				}
+			}
+		}
 		resolved = append(resolved, domain.ResolvedWorkload{
 			ID:        workload.ID,
 			Runtime:   workload.Runtime,
 			Component: workload.Component,
 			Module:    workload.Module,
 			Enabled:   enabled,
-			Docker:    workload.Docker,
+			Docker:    docker,
 			Systemd:   workload.Systemd,
 		})
 	}
 	return resolved, nil
+}
+
+func cloneAnyMap(source map[string]any) map[string]any {
+	cloned := make(map[string]any, len(source)+3)
+	for key, value := range source {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func workloadEnabled(workload domain.Workload, config map[string]any) bool {

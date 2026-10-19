@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -85,5 +86,39 @@ func TestValidateProductRejectsIncompleteOrWildcardGitLabJobArtifact(t *testing.
 	_, errors := ValidateProduct(raw)
 	if len(errors) != 5 {
 		t.Fatalf("expected project, commit, pipeline, job and exact-path errors, got %#v", errors)
+	}
+}
+
+func TestValidateProductAcceptsGitLabContainerImageSource(t *testing.T) {
+	raw := json.RawMessage(`{
+  "id":"image-product","name":"Image Product","targets":["linux"],
+  "targetConfig":{"linux":{"installDir":"/opt/image-product","packageName":"image-product"}},
+  "profiles":["qa"],"versions":["1.0.0"],"config":{},
+  "components":[{"id":"api-image","type":"docker-image","required":true,
+    "source":{"kind":"gitlab-container-image","providerId":"corp-gitlab","project":"42","registryRepositoryId":7,"imageRepository":"registry.example/platform/api","tag":"stable","platform":"linux/amd64","deliveryMode":"offline"}
+  }],
+  "workloads":[{"id":"api","runtime":"docker","component":"api-image","docker":{"image":"registry.example/platform/api:stable"}}]
+}`)
+	product, errors := ValidateProduct(raw)
+	if len(errors) != 0 || product.Components[0].Source.RegistryRepositoryID != 7 {
+		t.Fatalf("unexpected validation result: %#v %#v", product, errors)
+	}
+}
+
+func TestValidateProductRejectsMutableOrIncompleteGitLabContainerImageSource(t *testing.T) {
+	raw := json.RawMessage(`{
+  "id":"image-product","name":"Image Product","targets":["linux"],
+  "targetConfig":{"linux":{"installDir":"/opt/image-product","packageName":"image-product"}},
+  "profiles":["qa"],"versions":["1.0.0"],"config":{},
+  "components":[{"id":"api-image","type":"docker-image","required":true,
+    "source":{"kind":"gitlab-container-image","project":"","registryRepositoryId":0,"imageRepository":"","platform":"linux/s390x","deliveryMode":"cache"}
+  }]
+}`)
+	_, errors := ValidateProduct(raw)
+	joined := strings.Join(errors, "\n")
+	for _, expected := range []string{"需要 project", "registryRepositoryId", "imageRepository", "tag 或 digest", "platform", "deliveryMode"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing validation error %q in %s", expected, joined)
+		}
 	}
 }
