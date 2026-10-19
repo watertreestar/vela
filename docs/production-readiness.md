@@ -301,3 +301,6 @@ python scripts/gitlab_package_check_cli.py check \
 - 如果 Conductor 设置 `GITLAB_PACKAGE_REQUIRE_SHA256=true`，发布门禁必须加 `--require-sidecar`，确认 `<file>.sha256` 存在且与实际下载内容一致。
 - `GITLAB_PACKAGE_ALLOWED_PROJECTS` 必须限制为获准的 project ID/path 或 namespace；生产配置不得依赖空 allowlist 的兼容行为。
 - `GITLAB_PACKAGE_MAX_BYTES` 和 `GITLAB_PACKAGE_TIMEOUT_SECONDS` 必须按组件规模设定，避免无限下载占用 Conductor 资源。
+- 使用 viewer bearer 调用 `GET /api/source-providers`，应只看到安全 Provider 元数据和 `authConfigured` 布尔值，不得出现 token。
+- `GET /api/source-providers/{id}/projects` 只能返回 allowlist 内项目；对 allowlist 外项目调用 Package/文件查询必须在访问具体 Package 前被拒绝。
+- `POST /api/component-sources/resolve` 应返回精确 URI、SHA-256 和 `sourceIdentity`，并在 `/api/audit-events` 中留下 `component_source.resolve`；响应、审计和普通日志中不得出现 token。

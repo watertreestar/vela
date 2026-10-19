@@ -58,7 +58,7 @@ flowchart LR
 | `internal/manifest` | 产品 manifest 语义校验 | [`conductor/internal/manifest`](../conductor/internal/manifest) |
 | `internal/resolver` | 解析 config/component/workload，生成 BuildLock | [`conductor/internal/resolver`](../conductor/internal/resolver) |
 | `internal/store` | PostgreSQL 和 JSON store 抽象 | [`conductor/internal/store`](../conductor/internal/store) |
-| `internal/artifact` | 本地/S3-compatible 制品、GitLab package、归档 | [`conductor/internal/artifact`](../conductor/internal/artifact) |
+| `internal/artifact` | 本地/S3-compatible 制品、GitLab package 下载与 allowlist 目录代理、归档 | [`conductor/internal/artifact`](../conductor/internal/artifact) |
 | `internal/nomad` | dry-run / Nomad scheduler adapter | [`conductor/internal/nomad`](../conductor/internal/nomad) |
 | `internal/lifecycle` | 心跳、Nomad allocation、通知保留期 reconciliation | [`conductor/internal/lifecycle`](../conductor/internal/lifecycle) |
 | `internal/secret` | secret reference 的受控解析 | [`conductor/internal/secret`](../conductor/internal/secret) |
@@ -247,7 +247,7 @@ PostgreSQL 保存：
 |---|---|---|
 | local | 本地开发保存 uploads 与 archives | 无 WORM 语义；不能替代生产持久化存储 |
 | S3-compatible（配置仍名为 `minio`） | RustFS/MinIO 兼容对象存储 | 需要 endpoint、non-default access key、secret key、bucket、TLS；Object Lock 需 bucket 创建阶段启用 |
-| GitLab Generic Packages | component source 解析 | 仅允许 exact package path，后端下载并算 SHA-256 |
+| GitLab Generic Packages | component source 解析与 Studio 目录代理 | 仅返回 allowlist 内项目；Package/文件查询和 exact package 下载全部由 Conductor 使用服务端凭据完成，下载后计算 SHA-256 |
 
 浏览器不应直接拥有 S3/RustFS 凭据。所有上传走 `POST /api/uploads`，下载走受控下载 endpoint 或后端返回的已批准 URL。
 

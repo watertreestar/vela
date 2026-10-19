@@ -1169,6 +1169,7 @@ MINIO_BUCKET=packaging-artifacts
 ```bash
 GITLAB_PACKAGE_BASE_URL=https://gitlab.example.com
 GITLAB_PACKAGE_TOKEN=<token>
+GITLAB_PROVIDER_ID=corp-gitlab
 GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
 GITLAB_PACKAGE_REQUIRE_SHA256=true
 GITLAB_PACKAGE_MAX_BYTES=1073741824
@@ -1176,6 +1177,8 @@ GITLAB_PACKAGE_TIMEOUT_SECONDS=30
 ```
 
 GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PACKAGE_TOKEN` 会以 `PRIVATE-TOKEN` 发送给 GitLab；Nomad runner 也会收到这两个变量，仅在下载 URL 匹配 `GITLAB_PACKAGE_BASE_URL` 时附加该 token。后续 Provider Phase 会把该长期凭据迁移到统一 Secret Backend；当前生产环境不得使用个人 PAT。
+
+Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages` 和 `/{id}/package-files` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package/文件查询会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256 和来源身份。以上响应和审计记录不会包含 GitLab token。
 
 GitLab live 验收可以在发布前单独执行：
 

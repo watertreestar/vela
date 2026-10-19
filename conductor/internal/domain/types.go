@@ -119,9 +119,58 @@ type ResolvedComponent struct {
 }
 
 type ArtifactResolution struct {
-	URI            string
-	SHA256         string
-	SourceIdentity *ComponentSourceIdentity
+	URI            string                   `json:"uri"`
+	SHA256         string                   `json:"sha256"`
+	SourceIdentity *ComponentSourceIdentity `json:"sourceIdentity,omitempty"`
+}
+
+type SourceProvider struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Kind            string   `json:"kind"`
+	BaseURL         string   `json:"baseUrl"`
+	Enabled         bool     `json:"enabled"`
+	AuthConfigured  bool     `json:"authConfigured"`
+	AllowedProjects []string `json:"allowedProjects,omitempty"`
+}
+
+type SourceCatalogPage[T any] struct {
+	Items    []T `json:"items"`
+	Page     int `json:"page"`
+	PerPage  int `json:"perPage"`
+	NextPage int `json:"nextPage,omitempty"`
+}
+
+type GitLabProject struct {
+	ID                int64  `json:"id"`
+	Name              string `json:"name"`
+	Path              string `json:"path"`
+	PathWithNamespace string `json:"pathWithNamespace"`
+	WebURL            string `json:"webUrl,omitempty"`
+	Archived          bool   `json:"archived"`
+}
+
+type GitLabPackage struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	PackageType string `json:"packageType"`
+	Status      string `json:"status"`
+	CreatedAt   string `json:"createdAt,omitempty"`
+}
+
+type GitLabPackageFile struct {
+	ID         int64  `json:"id"`
+	PackageID  int64  `json:"packageId"`
+	FileName   string `json:"fileName"`
+	Size       int64  `json:"size"`
+	FileSHA256 string `json:"fileSha256,omitempty"`
+	CreatedAt  string `json:"createdAt,omitempty"`
+}
+
+type ComponentSourceResolveRequest struct {
+	Source  ComponentSource `json:"source"`
+	Version string          `json:"version,omitempty"`
 }
 
 type BuildLock struct {

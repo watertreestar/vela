@@ -30,6 +30,8 @@ tags:
     description: OIDC broker and platform-session lifecycle.
   - name: Products
     description: Declarative product manifests, overlays, and revisions.
+  - name: Source Providers
+    description: Server-side component source catalogs and immutable resolution previews.
   - name: Builds
     description: Build lifecycle, release gates, artifacts, logs, and evidence.
   - name: Uploads
@@ -102,6 +104,114 @@ paths:
               schema: {$ref: '#/components/schemas/LogoutResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/source-providers:
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviders
+      summary: List configured component source providers without credentials
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Safe provider metadata. Tokens and secret values are never returned.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SourceProvider'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/source-providers/{id}/projects:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderProjects
+      summary: Search GitLab projects visible through the provider allowlist
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: search, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Allowlisted GitLab projects.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabProjectPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/packages:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderPackages
+      summary: List Generic Packages for an allowlisted GitLab project
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}, description: GitLab project ID or path.}
+        - {name: search, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Generic Package versions ordered newest first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabPackagePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/package-files:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderPackageFiles
+      summary: List files belonging to one Generic Package record
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+        - {name: packageId, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Exact package files.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabPackageFilePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-sources/resolve:
+    post:
+      tags: [Source Providers]
+      operationId: resolveComponentSource
+      summary: Resolve a component source without creating a Build
+      description: Downloads and hashes the exact source using server-side credentials. It never returns credentials.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ComponentSourceResolveRequest'}
+      responses:
+        '200':
+          description: Immutable source URI, digest, and source identity preview.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArtifactResolution'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {description: Unsupported or unresolved component source, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: Source resolver is unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   /api/products:
     get:
       tags: [Products]
@@ -810,6 +920,20 @@ components:
       required: true
       schema: {type: string}
       description: Product identifier.
+    ProviderId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+      description: Server-configured source provider identifier.
+    Page:
+      name: page
+      in: query
+      schema: {type: integer, minimum: 1, default: 1}
+    PerPage:
+      name: perPage
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
     BuildId:
       name: id
       in: path
@@ -1053,6 +1177,82 @@ components:
         packageName: {type: string}
         packageVersion: {type: string, description: Exact version or a template using component version.}
         file: {type: string, description: Exact Generic Package file path; wildcards are rejected.}
+    SourceProvider:
+      type: object
+      required: [id, name, kind, baseUrl, enabled, authConfigured]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string, const: gitlab}
+        baseUrl: {type: string, format: uri}
+        enabled: {type: boolean}
+        authConfigured: {type: boolean, description: Indicates whether server-side authentication exists without exposing it.}
+        allowedProjects:
+          type: array
+          items: {type: string}
+    GitLabProject:
+      type: object
+      required: [id, name, path, pathWithNamespace, archived]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        path: {type: string}
+        pathWithNamespace: {type: string}
+        webUrl: {type: string, format: uri}
+        archived: {type: boolean}
+    GitLabPackage:
+      type: object
+      required: [id, name, version, packageType, status]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        version: {type: string}
+        packageType: {type: string, const: generic}
+        status: {type: string}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+    GitLabPackageFile:
+      type: object
+      required: [id, packageId, fileName, size]
+      properties:
+        id: {type: integer, format: int64}
+        packageId: {type: integer, format: int64}
+        fileName: {type: string}
+        size: {type: integer, format: int64, minimum: 0}
+        fileSha256: {type: string}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+    GitLabProjectPage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabProject'}}}}
+    GitLabPackagePage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabPackage'}}}}
+    GitLabPackageFilePage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabPackageFile'}}}}
+    SourceCatalogPage:
+      type: object
+      required: [items, page, perPage]
+      properties:
+        items: {type: array, items: {}}
+        page: {type: integer, minimum: 1}
+        perPage: {type: integer, minimum: 1, maximum: 100}
+        nextPage: {type: integer, minimum: 1}
+    ComponentSourceResolveRequest:
+      type: object
+      required: [source]
+      properties:
+        source: {$ref: '#/components/schemas/ComponentSource'}
+        version: {type: string, description: 'Compatibility fallback used by templates such as packageVersion={{version}}.'}
+    ArtifactResolution:
+      type: object
+      required: [uri, sha256]
+      properties:
+        uri: {type: string, format: uri}
+        sha256: {type: string}
+        sourceIdentity: {$ref: '#/components/schemas/ComponentSourceIdentity'}
     Workload:
       type: object
       required: [id, runtime, component, module]

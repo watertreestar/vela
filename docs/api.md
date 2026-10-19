@@ -75,6 +75,37 @@ Key metric families:
 
 Runner cache metrics are parsed from the latest runner `cache <stage>:` heartbeat/log summaries. The same snapshots are still written by the runner under `context/rendered/runner-cache-<stage>.json`.
 
+## Source providers
+
+All source-provider endpoints require viewer, operator, or admin authentication when `AUTH_ENABLED=true`. Studio and other clients call Conductor only; they never receive the GitLab token or call GitLab directly.
+
+```http
+GET /api/source-providers
+GET /api/source-providers/{id}/projects?search=engine&page=1&perPage=20
+GET /api/source-providers/{id}/packages?project=42&search=engine&page=1&perPage=20
+GET /api/source-providers/{id}/package-files?project=42&packageId=7&page=1&perPage=20
+POST /api/component-sources/resolve
+```
+
+The provider response contains safe metadata only: provider id, kind, base URL, enabled/auth-configured booleans, and the project allowlist. Catalog responses use `{items, page, perPage, nextPage}`. Project results are filtered against `GITLAB_PACKAGE_ALLOWED_PROJECTS`; Package and file queries first resolve the project through GitLab and enforce the same allowlist against both project ID and full namespace path.
+
+Resolve preview request:
+
+```json
+{
+  "source": {
+    "kind": "gitlab-package",
+    "providerId": "corp-gitlab",
+    "project": "42",
+    "packageName": "location-guard",
+    "packageVersion": "1.8.0",
+    "file": "location-guard-linux-amd64.tar.gz"
+  }
+}
+```
+
+The response contains the exact URI, computed SHA-256, and `sourceIdentity`, but does not create a Build. Catalog and successful resolution operations are written to the audit log. GitLab failures use stable Vela errors; the token and raw GitLab response body are never returned.
+
 ## Products
 
 ```http

@@ -264,6 +264,8 @@ Conductor variables:
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
 - `GITLAB_PACKAGE_TIMEOUT_SECONDS` - timeout for each GitLab package or checksum request, default `30`.
+
+Authenticated Studio clients browse allowlisted GitLab projects and Generic Packages through `GET /api/source-providers/...`; `POST /api/component-sources/resolve` previews the exact URI, SHA-256, and immutable source identity without creating a build. GitLab credentials remain server-side and are never returned by these APIs.
 - `LSAPCTL_BUILD_CMD`
 - `DAGGER_LINUX_BASE_IMAGE`
 - `DAGGER_LINUX_INSTALL_TOOLS`
