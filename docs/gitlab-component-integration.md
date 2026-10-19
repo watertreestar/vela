@@ -69,17 +69,17 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 
 ### 2.2 当前限制
 
-- GitLab 只作为 Generic Package 精确文件下载源，没有一等的 GitLab Provider 模型。
-- Studio 只能手工填写 `repository` 和 `path`，不能浏览项目、Package、版本、Pipeline 或 Job。
+- GitLab Generic Package 已有一等的 Provider 与 `gitlab-package` 来源模型；旧 `artifact-repository + repository=gitlab:<project>` 路径继续兼容。
+- Studio 已能通过 Conductor 浏览 allowlist 内项目、Generic Package、版本和精确文件；Pipeline、Job Artifact 与容器镜像浏览仍待后续 Phase。
 - 不支持直接解析 GitLab CI Job Artifact。
 - 不支持将 GitLab Container Registry 镜像按 digest 锁定并导出到离线安装包。
 - 不支持由 Vela 触发 GitLab Pipeline、等待结果并自动回填组件。
-- 所有组件继承构建请求的顶层 `version`；尚无独立的组件版本选择。
+- 构建请求已支持 `componentVersions`，同一次产品构建可以为不同组件选择独立版本。
 - GitLab Generic Package 不支持通配符，必须提供精确文件名。
 - 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
 - 当前产品 Manifest 默认组件仍主要指向 `minio`，尚未迁移为 GitLab 来源。
 
-因此，“组件已托管在 GitLab”只有在 GitLab CI 已将其发布为 Generic Package，并在 Manifest/构建覆盖中填写精确路径时，才能被当前 Vela 直接消费。源码仓库本身和普通 Pipeline 页面不是可解析的组件来源。
+因此，“组件已托管在 GitLab”仍要求 GitLab CI 先将构建结果发布为 Generic Package；但 Provider 配置完成后，操作者可直接在 Studio 级联选择项目、Package、版本和文件，无需上传组件或复制下载 URL。源码仓库本身和普通 Pipeline 页面仍不是当前可解析的组件来源。
 
 ## 3. 目标用户流程
 
@@ -266,11 +266,12 @@ internal/source
 | API | 用途 |
 |---|---|
 | `GET /api/source-providers` | 返回用户有权使用的 Provider，不返回 secret |
-| `GET /api/source-providers/{id}/gitlab/projects?search=` | 搜索 allowlist 内项目 |
-| `GET /api/source-providers/{id}/gitlab/projects/{project}/packages` | 列出 Generic Packages |
-| `GET /api/source-providers/{id}/gitlab/projects/{project}/package-versions` | 列出可选版本和文件 |
-| `GET /api/source-providers/{id}/gitlab/projects/{project}/pipelines` | 列出成功流水线 |
-| `GET /api/source-providers/{id}/gitlab/projects/{project}/jobs` | 列出可用 Job Artifacts |
+| `GET /api/source-providers/{id}/projects?search=&page=&perPage=` | 搜索 allowlist 内项目 |
+| `GET /api/source-providers/{id}/packages?project=&search=&page=&perPage=` | 列出 Generic Packages 与版本 |
+| `GET /api/source-providers/{id}/package-files?project=&packageId=&page=&perPage=` | 列出指定 Package 版本的精确文件 |
+| `POST /api/component-sources/resolve` | 解析并校验来源，返回不可变 URI、摘要和来源身份 |
+| `GET /api/source-providers/{id}/pipelines?...` | Phase 3：列出成功流水线（规划） |
+| `GET /api/source-providers/{id}/jobs?...` | Phase 3：列出可用 Job Artifacts（规划） |
 | `POST /api/component-sources/resolve` | 预解析并返回不可变身份，不创建构建 |
 | `POST /api/integrations/gitlab/events/{providerId}` | 接收经过签名校验的 GitLab webhook |
 
@@ -353,7 +354,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：消除自由文本路径和“所有组件共用一个版本”的限制。
 
-实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Conductor 已提供安全 Provider 元数据、allowlist 内项目搜索、Generic Package/文件分页查询和来源解析预览 API，并记录目录/解析审计事件。Provider token 可通过统一 Secret Backend 引用解析；GitLab 组件由 Runner 通过 build-scoped Conductor proxy 下载，Nomad task environment 不再注入 GitLab token。Studio 级联选择器和真实私有 GitLab 验收仍待完成。
+实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Conductor 已提供安全 Provider 元数据、allowlist 内项目搜索、Generic Package/文件分页查询和来源解析预览 API，并记录目录/解析审计事件。Provider token 可通过统一 Secret Backend 引用解析；GitLab 组件由 Runner 通过 build-scoped Conductor proxy 下载，Nomad task environment 不再注入 GitLab token。Studio 已实现 Provider → Project → Package → Version → File 级联选择、组件独立版本和解析预览，并通过单元测试、桌面/窄屏空态及键盘交互验收。真实私有 GitLab live 验收仍需部署方提供 Provider、项目与 Package 约定后完成。
 
 交付：
 

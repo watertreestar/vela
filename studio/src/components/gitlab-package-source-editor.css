@@ -1,0 +1,56 @@
+.vela-gitlab-source {
+  display: grid;
+  gap: 12px;
+}
+
+.vela-gitlab-source-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vela-gitlab-source-grid .ant-form-item {
+  margin-bottom: 0;
+}
+
+.vela-gitlab-source-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.vela-gitlab-resolution {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #f9fafb;
+}
+
+.vela-gitlab-resolution .ant-descriptions {
+  margin-top: 8px;
+}
+
+.vela-gitlab-resolution .ant-typography {
+  max-width: 100%;
+}
+
+@media (max-width: 1100px) {
+  .vela-gitlab-source-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .vela-gitlab-source-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .vela-gitlab-source-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

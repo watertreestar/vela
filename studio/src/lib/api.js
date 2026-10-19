@@ -404,6 +404,36 @@ export function getHealth() {
   return request("/api/health");
 }
 
+export function listSourceProviders() {
+  return request("/api/source-providers");
+}
+
+export function listSourceProviderProjects(providerId, options = {}) {
+  const params = new URLSearchParams();
+  if (options.search) params.set("search", options.search);
+  params.set("page", String(options.page || 1));
+  params.set("perPage", String(options.perPage || 50));
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/projects?${params}`);
+}
+
+export function listSourceProviderPackages(providerId, project, options = {}) {
+  const params = new URLSearchParams({ project: String(project), page: String(options.page || 1), perPage: String(options.perPage || 100) });
+  if (options.search) params.set("search", options.search);
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/packages?${params}`);
+}
+
+export function listSourceProviderPackageFiles(providerId, project, packageId, options = {}) {
+  const params = new URLSearchParams({ project: String(project), packageId: String(packageId), page: String(options.page || 1), perPage: String(options.perPage || 100) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/package-files?${params}`);
+}
+
+export function resolveComponentSource(source, version = "") {
+  return request("/api/component-sources/resolve", {
+    method: "POST",
+    body: JSON.stringify({ source, version }),
+  });
+}
+
 export function listBuilds() {
   return request("/api/builds");
 }

@@ -26,6 +26,7 @@ import {
 } from "./lib/api";
 import { translateError, translateErrorDetail, translateUserAction } from "./lib/i18n";
 import { AgentCopilotPanel } from "./features/agent/AgentCopilot";
+import { GitLabPackageSourceEditor } from "./components/GitLabPackageSourceEditor";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -315,7 +316,7 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [loading, setLoading] = useState(true), [error, setError] = useState("");
   const [health, setHealth] = useState({ state: "checking", checkedAt: "" });
-  const [form, setForm] = useState({ productId: initialRoute.productId, target: "linux", profile: "qa", customer: "", version: "latest", releaseChannel: "preview", installDir: "", webPort: "48000", serviceVersion: "latest", customerName: "", license: "community", passwordPolicy: "strong", modules: {}, variablesText: "{}", componentOverridesText: "{}" });
+  const [form, setForm] = useState({ productId: initialRoute.productId, target: "linux", profile: "qa", customer: "", version: "latest", releaseChannel: "preview", installDir: "", webPort: "48000", serviceVersion: "latest", customerName: "", license: "community", passwordPolicy: "strong", modules: {}, variablesText: "{}", componentOverridesText: "{}", componentVersionsText: "{}" });
   const [manifest, setManifest] = useState("{}"), [savedManifest, setSavedManifest] = useState("{}"), [revisions, setRevisions] = useState([]), [dryRun, setDryRun] = useState(null);
   const [overlayKind, setOverlayKind] = useState("profiles"), [overlayName, setOverlayName] = useState(""), [overlayText, setOverlayText] = useState("{}"), [savedOverlay, setSavedOverlay] = useState("{}"), [overlays, setOverlays] = useState({ profiles: [], customers: [] });
   const [detail, setDetail] = useState(null), [detailData, setDetailData] = useState(emptyBuildDetail), [detailOpen, setDetailOpen] = useState(false);
@@ -464,7 +465,7 @@ export default function App() {
     const config = next.targetConfig?.[target] || {};
     setRouteProductId(next.id);
     if (options.syncRoute !== false) updateBrowserRoute(page, { product: next.id });
-    setForm((old) => ({ ...old, productId: next.id, target, profile: next.profiles?.[0] || "qa", version: next.versions?.[0] || "latest", installDir: config.installDir || "", webPort: String(next.config?.ports?.web || 48000), serviceVersion: next.versions?.[0] || "latest", customerName: next.config?.customer?.name || "", license: next.config?.customer?.license || "community", passwordPolicy: next.config?.database?.passwordPolicy || "strong", modules: next.config?.modules || {}, componentOverridesText: "{}" }));
+    setForm((old) => ({ ...old, productId: next.id, target, profile: next.profiles?.[0] || "qa", version: next.versions?.[0] || "latest", installDir: config.installDir || "", webPort: String(next.config?.ports?.web || 48000), serviceVersion: next.versions?.[0] || "latest", customerName: next.config?.customer?.name || "", license: next.config?.customer?.license || "community", passwordPolicy: next.config?.database?.passwordPolicy || "strong", modules: next.config?.modules || {}, componentOverridesText: "{}", componentVersionsText: "{}" }));
     if (!load) return;
     try {
       const [m, h, profiles, customers] = await Promise.all([getProductManifest(next.id), listProductManifestRevisions(next.id), listProductOverlays(next.id, "profiles"), listProductOverlays(next.id, "customers")]);
@@ -490,7 +491,7 @@ export default function App() {
     const port = Number(form.webPort);
     if (!form.productId) throw new Error("请选择产品");
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Web 端口必须在 1 到 65535 之间");
-    return { productId: form.productId, target: form.target, profile: form.profile, customer: form.customer, version: form.version, releaseChannel: form.releaseChannel, variables: parseObject(form.variablesText, "构建变量"), componentOverrides: parseObject(form.componentOverridesText, "组件覆盖"), configOverrides: { installDir: form.installDir, serviceVersion: form.serviceVersion, ports: { web: port }, customer: { name: form.customerName, license: form.license }, database: { passwordPolicy: form.passwordPolicy }, modules: form.modules } };
+    return { productId: form.productId, target: form.target, profile: form.profile, customer: form.customer, version: form.version, releaseChannel: form.releaseChannel, variables: parseObject(form.variablesText, "构建变量"), componentOverrides: parseObject(form.componentOverridesText, "组件覆盖"), componentVersions: parseObject(form.componentVersionsText, "组件版本"), configOverrides: { installDir: form.installDir, serviceVersion: form.serviceVersion, ports: { web: port }, customer: { name: form.customerName, license: form.license }, database: { passwordPolicy: form.passwordPolicy }, modules: form.modules } };
   }
   async function create() { if (!permitted("build.create")) return; setBusy("create"); try { const created = await createBuild(payload()); await refresh(); changePage("builds", { build: created.id }); await inspect(created, { syncRoute: false, resetTab: true }); notice.success("构建请求已创建，等待审批"); } catch (e) { setError(e); } finally { setBusy(""); } }
   async function inspect(build, options = {}) {
@@ -702,7 +703,7 @@ function resolveWorkloadText(value, form) {
     .replaceAll("{{ports.web}}", form.webPort || "{port}");
 }
 function componentSourceLabel(source) {
-  return ({ "artifact-repository": "制品仓库", "manual-upload": "上传文件", "fixed-url": "固定链接", "previous-build": "历史构建" }[source?.kind] || "产品默认");
+  return ({ "artifact-repository": "制品仓库", "gitlab-package": "GitLab Package", "manual-upload": "上传文件", "fixed-url": "固定链接", "previous-build": "历史构建" }[source?.kind] || "产品默认");
 }
 function CreateForm({ form, setForm, products, product, selectProduct, upload, create, auth, busy }) {
   const [step, setStep] = useState(0);
@@ -712,9 +713,11 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
   const components = product?.components || [];
   const workloads = product?.workloads || [];
   const overrides = useMemo(() => parseDraftObject(form.componentOverridesText), [form.componentOverridesText]);
+  const componentVersions = useMemo(() => parseDraftObject(form.componentVersionsText), [form.componentVersionsText]);
   const variablesInspection = useMemo(() => inspectJson(form.variablesText), [form.variablesText]);
   const overridesInspection = useMemo(() => inspectJson(form.componentOverridesText), [form.componentOverridesText]);
-  const advancedReady = variablesInspection.valid && overridesInspection.valid;
+  const componentVersionsInspection = useMemo(() => inspectJson(form.componentVersionsText), [form.componentVersionsText]);
+  const advancedReady = variablesInspection.valid && overridesInspection.valid && componentVersionsInspection.valid;
   const enabledWorkloads = workloads.filter((workload) => workload.enabled !== false && form.modules?.[workload.module] !== false);
   const overrideCount = Object.keys(overrides).length;
   const targetReady = Boolean(form.productId && form.target && form.profile && form.version);
@@ -725,6 +728,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     if (source.kind === "fixed-url") return Boolean(source.url || source.uri);
     if (source.kind === "previous-build") return Boolean(source.uri);
     if (source.kind === "artifact-repository") return Boolean(source.path || source.uri);
+    if (source.kind === "gitlab-package") return Boolean(source.providerId && source.project && source.packageName && source.packageVersion && source.file);
     return false;
   };
   const componentsReady = components.every(sourceReady);
@@ -736,6 +740,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     { label: "产品默认", value: "manifest" },
     { label: "上传文件", value: "manual-upload" },
     { label: "固定链接", value: "fixed-url" },
+    { label: "GitLab Package", value: "gitlab-package" },
     { label: "仓库路径", value: "artifact-repository" },
     { label: "历史构建", value: "previous-build" },
   ];
@@ -743,6 +748,11 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     const value = { ...overrides };
     if (!next) delete value[id]; else value[id] = next;
     patch("componentOverridesText", asJson(value));
+  };
+  const updateComponentVersion = (id, version) => {
+    const value = { ...componentVersions };
+    if (!version) delete value[id]; else value[id] = version;
+    patch("componentVersionsText", asJson(value));
   };
   const changeSourceMode = (component, kind) => {
     if (kind === "manifest") return updateOverride(component.id, null);
@@ -768,11 +778,13 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     const source = override || component.source || {};
     const mode = override ? override.kind : "manifest";
     const setSource = (next) => updateOverride(component.id, { ...source, ...next });
-    if (mode === "manual-upload") return <Upload.Dragger className="vela-component-upload" accept={(source.accept || component.source?.accept || []).join(",")} showUploadList={false} beforeUpload={async (file) => { updateOverride(component.id, { kind: "manual-upload" }); return upload(file, component.id); }}><InboxOutlined /><p>拖入文件或点击上传</p><Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text></Upload.Dragger>;
-    if (mode === "fixed-url") return <Form.Item label={<FieldLabel tip="后端会下载该 URL、计算 SHA256 并写入 BuildLock。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}><Input prefix={<LinkOutlined />} placeholder="https://downloads.example.com/component.tar.gz" value={source.url || ""} onChange={(event) => setSource({ kind: "fixed-url", url: event.target.value })} /></Form.Item>;
-    if (mode === "artifact-repository") return <div className="vela-source-grid"><Form.Item label="仓库"><Input prefix={<DatabaseOutlined />} placeholder="gitlab 或 minio" value={source.repository || ""} onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })} /></Form.Item><Form.Item label="精确包路径"><Input placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz" value={source.path || ""} onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })} /></Form.Item></div>;
-    if (mode === "previous-build") return <Form.Item label={<FieldLabel tip="填写已批准的历史构建制品 URI；服务端仍会重新解析和校验。">历史制品 URI</FieldLabel>}><Input prefix={<HistoryOutlined />} placeholder="artifact://builds/build-123/output" value={source.uri || ""} onChange={(event) => setSource({ kind: "previous-build", uri: event.target.value })} /></Form.Item>;
-    return <div className="vela-source-default"><CheckCircleOutlined /><div><Text strong>{componentSourceLabel(component.source)}</Text><Text type="secondary">{component.source?.path || component.source?.url || component.source?.uri || "由产品 Manifest 在服务端解析"}</Text></div></div>;
+    let editor = <div className="vela-source-default"><CheckCircleOutlined /><div><Text strong>{componentSourceLabel(component.source)}</Text><Text type="secondary">{component.source?.path || component.source?.url || component.source?.uri || "由产品 Manifest 在服务端解析"}</Text></div></div>;
+    if (mode === "manual-upload") editor = <Upload.Dragger className="vela-component-upload" accept={(source.accept || component.source?.accept || []).join(",")} showUploadList={false} beforeUpload={async (file) => { updateOverride(component.id, { kind: "manual-upload" }); return upload(file, component.id); }}><InboxOutlined /><p>拖入文件或点击上传</p><Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text></Upload.Dragger>;
+    if (mode === "fixed-url") editor = <Form.Item label={<FieldLabel tip="后端会下载该 URL、计算 SHA256 并写入 BuildLock。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}><Input prefix={<LinkOutlined />} placeholder="https://downloads.example.com/component.tar.gz" value={source.url || ""} onChange={(event) => setSource({ kind: "fixed-url", url: event.target.value })} /></Form.Item>;
+    if (mode === "artifact-repository") editor = <div className="vela-source-grid"><Form.Item label="仓库"><Input prefix={<DatabaseOutlined />} placeholder="gitlab 或 minio" value={source.repository || ""} onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })} /></Form.Item><Form.Item label="精确包路径"><Input placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz" value={source.path || ""} onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })} /></Form.Item></div>;
+    if (mode === "gitlab-package") editor = <GitLabPackageSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
+    if (mode === "previous-build") editor = <Form.Item label={<FieldLabel tip="填写已批准的历史构建制品 URI；服务端仍会重新解析和校验。">历史制品 URI</FieldLabel>}><Input prefix={<HistoryOutlined />} placeholder="artifact://builds/build-123/output" value={source.uri || ""} onChange={(event) => setSource({ kind: "previous-build", uri: event.target.value })} /></Form.Item>;
+    return <><Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按 Manifest 默认和产品版本回退。">组件版本</FieldLabel>}><Input aria-label={`${component.id} 组件版本`} placeholder={component.version || form.version || "例如 1.8.0"} value={componentVersions[component.id] || ""} onChange={(event) => updateComponentVersion(component.id, event.target.value)} /></Form.Item>{editor}</>;
   };
   const targetPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>选择交付目标</Title><Text type="secondary">产品定义决定平台、Profile、组件目录与打包模板。</Text></div><Tag color="blue">Preview</Tag></div><Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载 Manifest 默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}><Select id="vela-product-select" size="large" value={form.productId || undefined} placeholder="选择产品定义" options={products.map((item) => ({ value: item.id, label: item.name || item.id, title: item.description }))} onChange={(id) => selectProduct(products.find((item) => item.id === id))} /></Form.Item>{product && <div className="vela-product-choice"><div><Text strong>{product.name || product.id}</Text><Text type="secondary">{product.description || `${components.length} 个组件，${workloads.length} 个 Workload`}</Text></div><span>{components.length} 组件 / {workloads.length} Workload</span></div>}<div className="vela-form-grid"><Form.Item className="is-wide" label={<FieldLabel tip="目标平台会改变安装目录、模板和 Runner 调度约束。">目标平台</FieldLabel>}><Radio.Group className="vela-target-choice" optionType="button" buttonStyle="solid" value={form.target} onChange={(event) => changeTarget(event.target.value)} options={(product?.targets || []).map((value) => ({ value, label: value === "windows" ? "Windows Installer" : "Linux Package" }))} /></Form.Item><Form.Item htmlFor="vela-profile-select" label={<FieldLabel tip="Profile overlay 在 target 之后合并，本次请求参数仍拥有更高优先级。">Profile</FieldLabel>}><Select id="vela-profile-select" value={form.profile} options={(product?.profiles || []).map((value) => ({ value }))} onChange={(value) => patch("profile", value)} /></Form.Item><Form.Item label={<FieldLabel tip="填写后会合并同名客户 overlay；留空表示不应用客户覆盖。">客户标识</FieldLabel>}><Input placeholder="可选，例如 city-bank" value={form.customer} onChange={(event) => patch("customer", event.target.value)} /></Form.Item><Form.Item className="is-wide" label={<FieldLabel tip="latest 可用于 Preview，但 Release 门禁要求固定版本。">构建版本</FieldLabel>}><Input list="vela-version-options" value={form.version} onChange={(event) => patch("version", event.target.value)} placeholder="例如 1.4.2 或 latest" /><datalist id="vela-version-options">{(product?.versions || []).map((value) => <option key={value} value={value} />)}</datalist></Form.Item></div></section>;
   const componentsPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>选择组件来源</Title><Text type="secondary">默认来源不产生 override；只为本次构建替换的组件写入 ComponentSource。</Text></div><Tag>{overrideCount} 个覆盖</Tag></div>{components.length ? <div className="vela-component-studio">{components.map((component) => { const source = overrides[component.id] || component.source || {}; const mode = overrides[component.id] ? source.kind : "manifest"; return <article className={`vela-component-editor ${sourceReady(component) ? "is-ready" : "has-error"}`} key={component.id}><div className="vela-component-heading"><div className="vela-component-identity"><span><CloudServerOutlined /></span><div><Space size={6}><Text strong>{component.id}</Text>{component.required ? <Tag color="orange">必需</Tag> : <Tag>可选</Tag>}</Space><Text type="secondary">{component.type || "artifact"} / 当前：{mode === "manifest" ? componentSourceLabel(component.source) : componentSourceLabel(source)}</Text></div></div><Radio.Group size="small" value={mode} onChange={(event) => changeSourceMode(component, event.target.value)} options={sourceModes} optionType="button" /></div><div className="vela-component-source">{sourceEditor(component)}</div></article>; })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该产品没有外部组件；可直接进入 Workload 配置" />}</section>;
@@ -794,6 +806,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
         <Alert type="warning" showIcon message="高级输入会参与服务端合并，请勿填写凭据" style={{ marginBottom: 16 }} />
         <Form.Item label={<FieldLabel tip="必须是 JSON 对象。">构建变量 JSON</FieldLabel>}><JsonEditor label="构建变量 JSON" rows={9} value={form.variablesText} onChange={(value) => patch("variablesText", value)} /></Form.Item>
         <Form.Item label={<FieldLabel tip="键为组件 ID，值须符合 ComponentSource。">组件覆盖 JSON</FieldLabel>}><JsonEditor label="组件覆盖 JSON" rows={13} value={form.componentOverridesText} onChange={(value) => patch("componentOverridesText", value)} /></Form.Item>
+        <Form.Item label={<FieldLabel tip="键为组件 ID，值为独立组件版本。">组件版本 JSON</FieldLabel>}><JsonEditor label="组件版本 JSON" rows={8} value={form.componentVersionsText} onChange={(value) => patch("componentVersionsText", value)} /></Form.Item>
       </Drawer>
     </Form>
   </div>;
