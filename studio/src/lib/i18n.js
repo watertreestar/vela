@@ -68,6 +68,8 @@ const detailMessages = {
   "release.fixed-version": "Release 需要固定版本，不能使用 latest",
   "release.exact-component-uris": "组件 URI 不能包含通配符",
   "release.fixed-component-versions": "组件版本不能使用 latest",
+  "release.gitlab-source-identity": "GitLab 组件必须锁定完整来源身份和 SHA-256",
+  "release.gitlab-job-artifact-policy": "Job Artifact 必须先晋升为 Generic Package 或受控长期制品",
   "release.artifact": "Release 制品不可下载",
   "release.no-build-error": "构建存在错误记录",
 };
@@ -83,6 +85,8 @@ const detailTitleMessages = {
   "release.fixed-version": "构建版本固定",
   "release.exact-component-uris": "组件 URI 精确",
   "release.fixed-component-versions": "组件版本固定",
+  "release.gitlab-source-identity": "GitLab 组件来源不可变",
+  "release.gitlab-job-artifact-policy": "Release 来源使用长期制品",
   "release.artifact": "Release 制品可下载",
   "release.no-build-error": "构建无错误记录",
 };
@@ -98,6 +102,8 @@ const legacyReasonMessages = {
   "release requires a fixed build version": "Release 需要固定版本，不能使用 latest",
   "release requires exact component URIs without wildcards": "组件 URI 不能包含通配符",
   "release requires fixed component versions": "组件版本不能使用 latest",
+  "release requires complete GitLab source identity and sha256": "GitLab 组件必须锁定完整来源身份和 SHA-256",
+  "release requires GitLab job artifacts to be promoted to a Generic Package or controlled long-term storage": "Job Artifact 必须先晋升为 Generic Package 或受控长期制品",
   "release artifact is not available": "Release 制品不可下载",
   "release requires a build without errors": "构建存在错误记录",
 };

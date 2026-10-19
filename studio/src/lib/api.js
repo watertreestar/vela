@@ -427,6 +427,23 @@ export function listSourceProviderPackageFiles(providerId, project, packageId, o
   return request(`/api/source-providers/${encodeURIComponent(providerId)}/package-files?${params}`);
 }
 
+export function listSourceProviderPipelines(providerId, project, options = {}) {
+  const params = new URLSearchParams({ project: String(project), page: String(options.page || 1), perPage: String(options.perPage || 50) });
+  if (options.ref) params.set("ref", options.ref);
+  if (options.sha) params.set("sha", options.sha);
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/pipelines?${params}`);
+}
+
+export function listSourceProviderJobs(providerId, project, pipelineId, options = {}) {
+  const params = new URLSearchParams({ project: String(project), pipelineId: String(pipelineId), page: String(options.page || 1), perPage: String(options.perPage || 100) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/jobs?${params}`);
+}
+
+export function listSourceProviderJobArtifactFiles(providerId, project, jobId, options = {}) {
+  const params = new URLSearchParams({ project: String(project), jobId: String(jobId), page: String(options.page || 1), perPage: String(options.perPage || 100) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/job-artifact-files?${params}`);
+}
+
 export function resolveComponentSource(source, version = "") {
   return request("/api/component-sources/resolve", {
     method: "POST",
