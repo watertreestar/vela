@@ -1182,7 +1182,11 @@ GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>
 
 Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 
-Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages` 和 `/{id}/package-files` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package/文件查询会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256 和来源身份。以上响应和审计记录不会包含 GitLab token。
+Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages`、`/{id}/package-files`、`/{id}/pipelines`、`/{id}/jobs` 和 `/{id}/job-artifact-files` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package、Pipeline、Job 和文件查询都会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256 和来源身份。以上响应和审计记录不会包含 GitLab token。
+
+GitLab Job Artifact 仅用于 Preview 候选制品。Studio 按 Project → branch/tag/commit → 成功 Pipeline → 成功且有未过期制品的 Job → ZIP 内精确文件选择。Conductor 在解析时重新核对 pipeline/ref/commit/job 归属、成功状态、擦除与过期状态，然后将 project、commit、pipeline、job、artifact path、SHA-256 和 GitLab 返回的过期时间写入 BuildLock。Runner 仍通过 build-scoped Conductor proxy 下载并二次校验摘要；Runner 和浏览器都不会获得 GitLab token。
+
+不要把 Job Artifact 当作长期发布仓库。Release Gate `release.gitlab-job-artifact-policy` 默认阻止包含 `gitlab-job-artifact` 的构建发布；发布前应由 GitLab CI 将同一文件晋升到 Generic Package，或迁入具有明确保留策略的受控对象存储。制品已过期、被擦除、Job/Pipeline 非成功或身份发生漂移时，构建必须失败，不得自动选择较新的 Pipeline。
 
 GitLab live 验收可以在发布前单独执行：
 

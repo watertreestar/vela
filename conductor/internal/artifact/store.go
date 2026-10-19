@@ -22,6 +22,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
 	"vela/conductor/internal/secret"
@@ -122,6 +123,9 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 	if source.Kind == "gitlab-package" {
 		return s.resolveFirstClassGitLabPackage(source, version)
 	}
+	if source.Kind == "gitlab-job-artifact" {
+		return s.resolveGitLabJobArtifact(source)
+	}
 	if source.Kind != "" && source.Kind != "artifact-repository" {
 		return domain.ArtifactResolution{}, false, nil
 	}
@@ -146,6 +150,82 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 		return s.resolveMinIOArtifact(repository, objectPath)
 	}
 	return domain.ArtifactResolution{}, false, nil
+}
+
+func (s *Store) resolveGitLabJobArtifact(source domain.ComponentSource) (domain.ArtifactResolution, bool, error) {
+	if s.gitlabPackageBaseURL == "" {
+		return domain.ArtifactResolution{}, false, nil
+	}
+	providerID := strings.TrimSpace(source.ProviderID)
+	if providerID == "" {
+		providerID = s.gitlabProviderID
+	}
+	if err := s.validateGitLabProvider(providerID); err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	project := strings.TrimSpace(source.Project)
+	commitSHA := strings.TrimSpace(source.CommitSHA)
+	artifactPath, err := cleanArtifactPath(source.ArtifactPath)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	if artifactPath != strings.TrimSpace(source.ArtifactPath) {
+		return domain.ArtifactResolution{}, true, apperr.Validation("VALIDATION_INVALID_REQUEST", "gitlab-job-artifact artifactPath must be an exact normalized archive path").WithField("artifactPath")
+	}
+	if project == "" || commitSHA == "" || source.PipelineID <= 0 || source.JobID <= 0 || artifactPath == "" {
+		return domain.ArtifactResolution{}, true, apperr.Validation("VALIDATION_INVALID_REQUEST", "gitlab-job-artifact requires project, commitSha, pipelineId, jobId, and artifactPath")
+	}
+	if hasWildcard(artifactPath) {
+		return domain.ArtifactResolution{}, true, apperr.Validation("VALIDATION_INVALID_REQUEST", "gitlab-job-artifact requires an exact artifactPath").WithField("artifactPath")
+	}
+	projectID, err := s.allowedGitLabProjectID(providerID, project)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	pipeline, err := s.gitLabPipeline(projectID, source.PipelineID)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	if pipeline.Status != "success" {
+		return domain.ArtifactResolution{}, true, apperr.Business("GITLAB_PIPELINE_NOT_SUCCESSFUL", "GitLab pipeline must be successful before its artifact can be used")
+	}
+	if !strings.EqualFold(pipeline.SHA, commitSHA) {
+		return domain.ArtifactResolution{}, true, apperr.Business("GITLAB_PIPELINE_COMMIT_MISMATCH", "GitLab pipeline commit does not match the selected commit")
+	}
+	if ref := strings.TrimSpace(source.Ref); ref != "" && pipeline.Ref != ref {
+		return domain.ArtifactResolution{}, true, apperr.Business("GITLAB_PIPELINE_REF_MISMATCH", "GitLab pipeline ref does not match the selected ref")
+	}
+	job, err := s.gitLabJob(projectID, source.JobID)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	if err := validateGitLabJobArtifact(job, source.PipelineID, commitSHA, time.Now().UTC()); err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	expiresAt, err := parseGitLabTime(job.Expires)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, apperr.Dependency("GITLAB_API_FAILED", "GitLab job returned an invalid artifact expiry time", err)
+	}
+	downloadURL := s.gitLabJobArtifactDownloadURL(projectID, source.JobID, artifactPath)
+	digest, err := s.hashGitLabJobArtifact(downloadURL)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	identity := &domain.ComponentSourceIdentity{
+		ProviderID: providerID, ProjectID: strconv.FormatInt(projectID, 10), CommitSHA: pipeline.SHA,
+		PipelineID: source.PipelineID, JobID: source.JobID, File: artifactPath, ArtifactPath: artifactPath,
+		ExpiresAt: expiresAt, ResolvedAt: time.Now().UTC(),
+	}
+	if _, parseErr := strconv.ParseInt(project, 10, 64); parseErr != nil {
+		identity.ProjectPath = project
+	}
+	return domain.ArtifactResolution{URI: downloadURL, SHA256: digest, SourceIdentity: identity}, true, nil
+}
+
+func (s *Store) gitLabJobArtifactDownloadURL(projectID int64, jobID int64, artifactPath string) string {
+	parts := strings.Split(strings.TrimSpace(artifactPath), "/")
+	return s.gitlabPackageBaseURL + "/api/v4/projects/" + strconv.FormatInt(projectID, 10) +
+		"/jobs/" + strconv.FormatInt(jobID, 10) + "/artifacts/" + escapePathParts(parts)
 }
 
 func (s *Store) resolveFirstClassGitLabPackage(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
@@ -266,9 +346,42 @@ func (s *Store) hashGitLabPackage(downloadURL string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+func (s *Store) hashGitLabJobArtifact(downloadURL string) (string, error) {
+	request, err := s.newGitLabRequest(downloadURL)
+	if err != nil {
+		return "", err
+	}
+	response, err := s.httpClient.Do(request)
+	if err != nil {
+		return "", apperr.Dependency("GITLAB_API_FAILED", "GitLab job artifact download failed", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+		return "", apperr.Business("GITLAB_JOB_ARTIFACT_EXPIRED", "GitLab job artifact file is missing, expired, or erased")
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", apperr.Dependency("GITLAB_API_FAILED", fmt.Sprintf("GitLab job artifact download returned HTTP %d", response.StatusCode), nil)
+	}
+	if response.ContentLength > s.gitlabMaxBytes {
+		return "", apperr.Business("GITLAB_JOB_ARTIFACT_TOO_LARGE", fmt.Sprintf("GitLab job artifact file exceeds maximum size of %d bytes", s.gitlabMaxBytes))
+	}
+	hash := sha256.New()
+	written, err := io.Copy(hash, io.LimitReader(response.Body, s.gitlabMaxBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if written > s.gitlabMaxBytes {
+		return "", apperr.Business("GITLAB_JOB_ARTIFACT_TOO_LARGE", fmt.Sprintf("GitLab job artifact file exceeds maximum size of %d bytes", s.gitlabMaxBytes))
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
 func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error {
 	if component.SourceIdentity == nil || component.SourceIdentity.ProviderID != s.gitlabProviderID {
 		return fmt.Errorf("component is not owned by the configured GitLab provider")
+	}
+	if component.SourceIdentity.ExpiresAt != nil && !component.SourceIdentity.ExpiresAt.After(time.Now().UTC()) {
+		return fmt.Errorf("locked GitLab component has expired")
 	}
 	if strings.TrimSpace(component.SHA256) == "" || !sameURLOrigin(component.URI, s.gitlabPackageBaseURL) {
 		return fmt.Errorf("component does not have a valid locked GitLab source")

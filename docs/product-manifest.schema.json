@@ -47,7 +47,7 @@
             "required": ["kind"],
             "properties": {
               "kind": {
-                "enum": ["artifact-repository", "gitlab-package", "manual-upload", "fixed-url", "previous-build"]
+                "enum": ["artifact-repository", "gitlab-package", "gitlab-job-artifact", "manual-upload", "fixed-url", "previous-build"]
               },
               "repository": { "type": "string" },
               "path": { "type": "string" },
@@ -62,7 +62,12 @@
               "project": { "type": "string" },
               "packageName": { "type": "string" },
               "packageVersion": { "type": "string" },
-              "file": { "type": "string" }
+              "file": { "type": "string" },
+              "ref": { "type": "string" },
+              "commitSha": { "type": "string" },
+              "pipelineId": { "type": "integer", "minimum": 1 },
+              "jobId": { "type": "integer", "minimum": 1 },
+              "artifactPath": { "type": "string" }
             }
           }
         }

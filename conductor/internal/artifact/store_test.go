@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
 )
@@ -199,6 +201,95 @@ func TestResolveFirstClassGitLabPackageRejectsUnknownProvider(t *testing.T) {
 	}, "1.0.0")
 	if err == nil || !strings.Contains(err.Error(), "provider is not configured") || !resolved {
 		t.Fatalf("expected unknown provider rejection, resolved=%v err=%v", resolved, err)
+	}
+}
+
+func TestResolveGitLabJobArtifactLocksImmutableIdentityAndRejectsDrift(t *testing.T) {
+	payload := []byte("job artifact payload")
+	pipelineStatus := "success"
+	pipelineSHA := "abc123"
+	pipelineRef := "main"
+	jobStatus := "success"
+	jobPipelineID := int64(101)
+	jobCommit := "abc123"
+	expiresAt := "2999-01-01T00:00:00Z"
+	rawStatus := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/projects/42":
+			_, _ = w.Write([]byte(`{"id":42,"path_with_namespace":"platform/engine"}`))
+		case "/api/v4/projects/42/pipelines/101":
+			_, _ = fmt.Fprintf(w, `{"id":101,"project_id":42,"sha":%q,"ref":%q,"status":%q}`, pipelineSHA, pipelineRef, pipelineStatus)
+		case "/api/v4/projects/42/jobs/201":
+			_, _ = fmt.Fprintf(w, `{"id":201,"name":"package","status":%q,"pipeline":{"id":%d},"commit":{"id":%q},"artifacts_file":{"filename":"artifacts.zip","size":%d},"artifacts_expire_at":%q}`,
+				jobStatus, jobPipelineID, jobCommit, len(payload), expiresAt)
+		case "/api/v4/projects/42/jobs/201/artifacts/dist/engine.tar.gz":
+			w.WriteHeader(rawStatus)
+			if rawStatus == http.StatusOK {
+				_, _ = w.Write(payload)
+			}
+		default:
+			t.Fatalf("unexpected GitLab path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	store, err := NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: server.URL, GitLabProviderID: "corp-gitlab", GitLabPackageAllowedProjects: []string{"42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := domain.ComponentSource{
+		Kind: "gitlab-job-artifact", ProviderID: "corp-gitlab", Project: "42", Ref: "main", CommitSHA: "abc123",
+		PipelineID: 101, JobID: 201, ArtifactPath: "dist/engine.tar.gz",
+	}
+	resolution, handled, err := store.ResolveArtifactSource(source, "1.0.0")
+	if err != nil || !handled {
+		t.Fatalf("expected job artifact resolution, handled=%v err=%v", handled, err)
+	}
+	digest := sha256.Sum256(payload)
+	identity := resolution.SourceIdentity
+	if resolution.SHA256 != hex.EncodeToString(digest[:]) || identity == nil || identity.ProviderID != "corp-gitlab" ||
+		identity.ProjectID != "42" || identity.CommitSHA != "abc123" || identity.PipelineID != 101 || identity.JobID != 201 ||
+		identity.ArtifactPath != "dist/engine.tar.gz" || identity.ExpiresAt == nil || identity.ExpiresAt.Year() != 2999 {
+		t.Fatalf("unexpected locked job artifact: %#v", resolution)
+	}
+
+	tests := []struct {
+		name string
+		code string
+		edit func(*domain.ComponentSource)
+	}{
+		{name: "pipeline is not successful", code: "GITLAB_PIPELINE_NOT_SUCCESSFUL", edit: func(*domain.ComponentSource) { pipelineStatus = "failed" }},
+		{name: "pipeline commit drift", code: "GITLAB_PIPELINE_COMMIT_MISMATCH", edit: func(value *domain.ComponentSource) { value.CommitSHA = "different" }},
+		{name: "pipeline ref drift", code: "GITLAB_PIPELINE_REF_MISMATCH", edit: func(value *domain.ComponentSource) { value.Ref = "release" }},
+		{name: "job is not successful", code: "GITLAB_JOB_NOT_SUCCESSFUL", edit: func(*domain.ComponentSource) { jobStatus = "failed" }},
+		{name: "job pipeline drift", code: "GITLAB_JOB_PIPELINE_MISMATCH", edit: func(*domain.ComponentSource) { jobPipelineID = 102 }},
+		{name: "job commit drift", code: "GITLAB_JOB_COMMIT_MISMATCH", edit: func(*domain.ComponentSource) { jobCommit = "different" }},
+		{name: "artifact expired", code: "GITLAB_JOB_ARTIFACT_EXPIRED", edit: func(*domain.ComponentSource) { expiresAt = "2000-01-01T00:00:00Z" }},
+		{name: "raw artifact missing", code: "GITLAB_JOB_ARTIFACT_EXPIRED", edit: func(*domain.ComponentSource) { rawStatus = http.StatusNotFound }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			pipelineStatus, pipelineSHA, pipelineRef = "success", "abc123", "main"
+			jobStatus, jobPipelineID, jobCommit = "success", 101, "abc123"
+			expiresAt, rawStatus = "2999-01-01T00:00:00Z", http.StatusOK
+			candidate := source
+			test.edit(&candidate)
+			_, handled, err := store.ResolveArtifactSource(candidate, "1.0.0")
+			var appErr *apperr.AppError
+			if !handled || !errors.As(err, &appErr) || appErr.Code != test.code {
+				t.Fatalf("expected handled %s, got handled=%v err=%v", test.code, handled, err)
+			}
+		})
+	}
+
+	invalidPath := source
+	invalidPath.ArtifactPath = "/dist/engine.tar.gz"
+	_, handled, err = store.ResolveArtifactSource(invalidPath, "1.0.0")
+	if !handled || err == nil || !strings.Contains(err.Error(), "normalized archive path") {
+		t.Fatalf("expected non-normalized artifact path rejection, handled=%v err=%v", handled, err)
 	}
 }
 

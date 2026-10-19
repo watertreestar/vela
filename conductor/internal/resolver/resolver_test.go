@@ -30,6 +30,9 @@ func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, v
 	if source.Kind == "gitlab-package" {
 		key = source.PackageName
 	}
+	if source.Kind == "gitlab-job-artifact" {
+		key = source.ArtifactPath
+	}
 	resolution, ok := s.artifacts[key+"@"+version]
 	return resolution, ok, nil
 }
@@ -88,6 +91,38 @@ func TestResolveBuildDoesNotFallbackGitLabPackageToMinIO(t *testing.T) {
 	_, _, _, err := ResolveBuild(product, domain.BuildRequest{ProductID: "lsap", Target: "linux", Version: "1.0.0"}, "build-no-provider", nil)
 	if err == nil || !strings.Contains(err.Error(), "GitLab package could not be resolved") {
 		t.Fatalf("expected missing GitLab provider error, got %v", err)
+	}
+}
+
+func TestResolveBuildLocksGitLabJobArtifactWithoutMinIOFallback(t *testing.T) {
+	product := domain.Product{ID: "lsap", Components: []domain.Component{{
+		ID: "engine", Type: "archive", Version: "1.2.3", Required: true,
+		Source: domain.ComponentSource{
+			Kind: "gitlab-job-artifact", Project: "42", CommitSHA: "abc123", PipelineID: 101, JobID: 201,
+			ArtifactPath: "dist/engine-{{version}}.tar.gz",
+		},
+	}}}
+	identity := &domain.ComponentSourceIdentity{
+		ProviderID: "corp-gitlab", ProjectID: "42", CommitSHA: "abc123", PipelineID: 101, JobID: 201, ArtifactPath: "dist/engine-2.0.0.tar.gz",
+	}
+	store := fakeOverlayStore{artifacts: map[string]domain.ArtifactResolution{
+		"dist/engine-2.0.0.tar.gz@2.0.0": {
+			URI: "https://gitlab.test/api/v4/projects/42/jobs/201/artifacts/dist/engine-2.0.0.tar.gz", SHA256: "job-sha", SourceIdentity: identity,
+		},
+	}}
+	_, components, lock, err := ResolveBuild(product, domain.BuildRequest{
+		ProductID: "lsap", Target: "linux", Version: "2026.10.0", ComponentVersions: map[string]string{"engine": "2.0.0"},
+	}, "build-job-artifact", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if components[0].Source.ArtifactPath != "dist/engine-2.0.0.tar.gz" || components[0].SourceIdentity != identity || lock.Components[0].SHA256 != "job-sha" {
+		t.Fatalf("job artifact was not resolved into BuildLock: %#v", lock.Components[0])
+	}
+
+	_, _, _, err = ResolveBuild(product, domain.BuildRequest{ProductID: "lsap", Target: "linux", Version: "1.0.0"}, "build-no-job-provider", nil)
+	if err == nil || !strings.Contains(err.Error(), "GitLab job artifact could not be resolved") {
+		t.Fatalf("expected missing job artifact provider error without MinIO fallback, got %v", err)
 	}
 }
 

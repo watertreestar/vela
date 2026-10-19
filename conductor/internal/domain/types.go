@@ -92,19 +92,26 @@ type ComponentSource struct {
 	PackageName    string `json:"packageName,omitempty"`
 	PackageVersion string `json:"packageVersion,omitempty"`
 	File           string `json:"file,omitempty"`
+	Ref            string `json:"ref,omitempty"`
+	CommitSHA      string `json:"commitSha,omitempty"`
+	PipelineID     int64  `json:"pipelineId,omitempty"`
+	JobID          int64  `json:"jobId,omitempty"`
+	ArtifactPath   string `json:"artifactPath,omitempty"`
 }
 
 type ComponentSourceIdentity struct {
-	ProviderID     string    `json:"providerId,omitempty"`
-	ProjectID      string    `json:"projectId,omitempty"`
-	ProjectPath    string    `json:"projectPath,omitempty"`
-	PackageName    string    `json:"packageName,omitempty"`
-	PackageVersion string    `json:"packageVersion,omitempty"`
-	File           string    `json:"file,omitempty"`
-	CommitSHA      string    `json:"commitSha,omitempty"`
-	PipelineID     int64     `json:"pipelineId,omitempty"`
-	JobID          int64     `json:"jobId,omitempty"`
-	ResolvedAt     time.Time `json:"resolvedAt,omitempty"`
+	ProviderID     string     `json:"providerId,omitempty"`
+	ProjectID      string     `json:"projectId,omitempty"`
+	ProjectPath    string     `json:"projectPath,omitempty"`
+	PackageName    string     `json:"packageName,omitempty"`
+	PackageVersion string     `json:"packageVersion,omitempty"`
+	File           string     `json:"file,omitempty"`
+	CommitSHA      string     `json:"commitSha,omitempty"`
+	PipelineID     int64      `json:"pipelineId,omitempty"`
+	JobID          int64      `json:"jobId,omitempty"`
+	ArtifactPath   string     `json:"artifactPath,omitempty"`
+	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
+	ResolvedAt     time.Time  `json:"resolvedAt,omitempty"`
 }
 
 type ResolvedComponent struct {
@@ -166,6 +173,39 @@ type GitLabPackageFile struct {
 	Size       int64  `json:"size"`
 	FileSHA256 string `json:"fileSha256,omitempty"`
 	CreatedAt  string `json:"createdAt,omitempty"`
+}
+
+type GitLabPipeline struct {
+	ID        int64  `json:"id"`
+	IID       int64  `json:"iid"`
+	ProjectID int64  `json:"projectId"`
+	SHA       string `json:"sha"`
+	Ref       string `json:"ref"`
+	Status    string `json:"status"`
+	Source    string `json:"source,omitempty"`
+	WebURL    string `json:"webUrl,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+type GitLabJob struct {
+	ID                int64  `json:"id"`
+	PipelineID        int64  `json:"pipelineId"`
+	Name              string `json:"name"`
+	Stage             string `json:"stage"`
+	Status            string `json:"status"`
+	Ref               string `json:"ref,omitempty"`
+	CommitSHA         string `json:"commitSha,omitempty"`
+	ArtifactFileName  string `json:"artifactFileName,omitempty"`
+	ArtifactSize      int64  `json:"artifactSize,omitempty"`
+	ArtifactsExpireAt string `json:"artifactsExpireAt,omitempty"`
+	FinishedAt        string `json:"finishedAt,omitempty"`
+	WebURL            string `json:"webUrl,omitempty"`
+}
+
+type GitLabJobArtifactFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 type ComponentSourceResolveRequest struct {

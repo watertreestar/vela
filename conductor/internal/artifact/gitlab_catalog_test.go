@@ -1,6 +1,8 @@
 package artifact
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +14,25 @@ import (
 	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/config"
 )
+
+func gitLabArtifactArchive(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var payload bytes.Buffer
+	archive := zip.NewWriter(&payload)
+	for name, contents := range files {
+		entry, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(contents)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return payload.Bytes()
+}
 
 func TestGitLabCatalogListsOnlyAllowedProjectsPackagesAndFiles(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,5 +162,73 @@ func TestGitLabProviderTokenResolvesFromSecretBackend(t *testing.T) {
 	}
 	if _, err := store.ListGitLabProjects("corp-gitlab", "", 1, 20); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGitLabJobArtifactCatalogFiltersAndPagesExactFiles(t *testing.T) {
+	archive := gitLabArtifactArchive(t, map[string]string{
+		"dist/z-last.zip":  "last",
+		"dist/a-first.zip": "first",
+		"../unsafe.txt":    "unsafe",
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/projects/42":
+			_, _ = w.Write([]byte(`{"id":42,"path_with_namespace":"platform/engine"}`))
+		case "/api/v4/projects/42/pipelines":
+			if r.URL.Query().Get("status") != "success" || r.URL.Query().Get("ref") != "main" || r.URL.Query().Get("sha") != "abc123" {
+				t.Fatalf("unexpected pipeline query: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"id":101,"iid":12,"project_id":42,"sha":"abc123","ref":"main","status":"success"},
+				{"id":102,"iid":13,"project_id":42,"sha":"def456","ref":"main","status":"failed"}
+			]`))
+		case "/api/v4/projects/42/pipelines/101":
+			_, _ = w.Write([]byte(`{"id":101,"project_id":42,"sha":"abc123","ref":"main","status":"success"}`))
+		case "/api/v4/projects/42/pipelines/101/jobs":
+			if r.URL.Query().Get("scope[]") != "success" {
+				t.Fatalf("job request did not scope successful jobs: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"id":201,"name":"package","stage":"build","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"artifacts.zip","size":99},"artifacts_expire_at":"2999-01-01T00:00:00Z"},
+				{"id":202,"name":"failed","status":"failed","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"failed.zip","size":2}},
+				{"id":203,"name":"empty","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{}},
+				{"id":204,"name":"expired","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"old.zip","size":2},"artifacts_expire_at":"2000-01-01T00:00:00Z"},
+				{"id":205,"name":"erased","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"gone.zip","size":2},"erased_at":"2026-01-01T00:00:00Z"},
+				{"id":206,"name":"wrong-commit","status":"success","pipeline":{"id":101},"commit":{"id":"other"},"artifacts_file":{"filename":"other.zip","size":2}}
+			]`))
+		case "/api/v4/projects/42/jobs/201":
+			_, _ = w.Write([]byte(`{"id":201,"name":"package","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"artifacts.zip","size":99},"artifacts_expire_at":"2999-01-01T00:00:00Z"}`))
+		case "/api/v4/projects/42/jobs/201/artifacts":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(archive)
+		default:
+			t.Fatalf("unexpected GitLab path: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	store, err := NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: server.URL, GitLabProviderID: "corp-gitlab", GitLabPackageAllowedProjects: []string{"42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipelines, err := store.ListGitLabPipelines("corp-gitlab", "42", "main", "abc123", 1, 20)
+	if err != nil || len(pipelines.Items) != 1 || pipelines.Items[0].ID != 101 {
+		t.Fatalf("unexpected successful pipelines: %#v err=%v", pipelines, err)
+	}
+	jobs, err := store.ListGitLabPipelineJobs("corp-gitlab", "42", 101, 1, 20)
+	if err != nil || len(jobs.Items) != 1 || jobs.Items[0].ID != 201 {
+		t.Fatalf("unexpected selectable jobs: %#v err=%v", jobs, err)
+	}
+	first, err := store.ListGitLabJobArtifactFiles("corp-gitlab", "42", 201, 1, 1)
+	if err != nil || len(first.Items) != 1 || first.Items[0].Path != "dist/a-first.zip" || first.NextPage != 2 {
+		t.Fatalf("unexpected first artifact page: %#v err=%v", first, err)
+	}
+	second, err := store.ListGitLabJobArtifactFiles("corp-gitlab", "42", 201, 2, 1)
+	if err != nil || len(second.Items) != 1 || second.Items[0].Path != "dist/z-last.zip" || second.NextPage != 0 {
+		t.Fatalf("unexpected second artifact page: %#v err=%v", second, err)
 	}
 }

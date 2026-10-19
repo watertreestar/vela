@@ -119,6 +119,9 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/source-providers/{id}/projects", s.withAuth(s.listSourceProviderProjects, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/packages", s.withAuth(s.listSourceProviderPackages, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/package-files", s.withAuth(s.listSourceProviderPackageFiles, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/source-providers/{id}/pipelines", s.withAuth(s.listSourceProviderPipelines, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/source-providers/{id}/jobs", s.withAuth(s.listSourceProviderJobs, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/source-providers/{id}/job-artifact-files", s.withAuth(s.listSourceProviderJobArtifactFiles, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/component-sources/resolve", s.withAuth(s.resolveComponentSource, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/products", s.listProducts)
 	mux.HandleFunc("GET /api/products/{id}", s.getProduct)
@@ -2365,19 +2368,20 @@ var errorDetailKeys = map[string]struct {
 	TitleKey   string
 	MessageKey string
 }{
-	"preview.succeeded":                {"release.check.previewSucceeded.title", "release.check.previewSucceeded.reason"},
-	"preview.channel":                  {"release.check.previewChannel.title", "release.check.previewChannel.reason"},
-	"preview.artifact":                 {"release.check.previewArtifact.title", "release.check.previewArtifact.reason"},
-	"preview.build-lock":               {"release.check.previewBuildLock.title", "release.check.previewBuildLock.reason"},
-	"preview.lock-identity":            {"release.check.previewLockIdentity.title", "release.check.previewLockIdentity.reason"},
-	"preview.required-components":      {"release.check.previewRequiredComponents.title", "release.check.previewRequiredComponents.reason"},
-	"release.preview-validated":        {"release.check.previewValidated.title", "release.check.previewValidated.reason"},
-	"release.fixed-version":            {"release.check.fixedVersion.title", "release.check.fixedVersion.reason"},
-	"release.exact-component-uris":     {"release.check.exactComponentUris.title", "release.check.exactComponentUris.reason"},
-	"release.fixed-component-versions": {"release.check.fixedComponentVersions.title", "release.check.fixedComponentVersions.reason"},
-	"release.gitlab-source-identity":   {"release.check.gitlabSourceIdentity.title", "release.check.gitlabSourceIdentity.reason"},
-	"release.artifact":                 {"release.check.releaseArtifact.title", "release.check.releaseArtifact.reason"},
-	"release.no-build-error":           {"release.check.noBuildError.title", "release.check.noBuildError.reason"},
+	"preview.succeeded":                  {"release.check.previewSucceeded.title", "release.check.previewSucceeded.reason"},
+	"preview.channel":                    {"release.check.previewChannel.title", "release.check.previewChannel.reason"},
+	"preview.artifact":                   {"release.check.previewArtifact.title", "release.check.previewArtifact.reason"},
+	"preview.build-lock":                 {"release.check.previewBuildLock.title", "release.check.previewBuildLock.reason"},
+	"preview.lock-identity":              {"release.check.previewLockIdentity.title", "release.check.previewLockIdentity.reason"},
+	"preview.required-components":        {"release.check.previewRequiredComponents.title", "release.check.previewRequiredComponents.reason"},
+	"release.preview-validated":          {"release.check.previewValidated.title", "release.check.previewValidated.reason"},
+	"release.fixed-version":              {"release.check.fixedVersion.title", "release.check.fixedVersion.reason"},
+	"release.exact-component-uris":       {"release.check.exactComponentUris.title", "release.check.exactComponentUris.reason"},
+	"release.fixed-component-versions":   {"release.check.fixedComponentVersions.title", "release.check.fixedComponentVersions.reason"},
+	"release.gitlab-source-identity":     {"release.check.gitlabSourceIdentity.title", "release.check.gitlabSourceIdentity.reason"},
+	"release.gitlab-job-artifact-policy": {"release.check.gitlabJobArtifactPolicy.title", "release.check.gitlabJobArtifactPolicy.reason"},
+	"release.artifact":                   {"release.check.releaseArtifact.title", "release.check.releaseArtifact.reason"},
+	"release.no-build-error":             {"release.check.noBuildError.title", "release.check.noBuildError.reason"},
 }
 
 func enrichErrorDetails(details []domain.APIErrorDetail) []domain.APIErrorDetail {
@@ -3162,7 +3166,8 @@ func buildReleaseCheck(build domain.Build) domain.ReleaseCheckResult {
 		releaseCheckItem("release.fixed-version", "release", "构建版本固定", build.Version != "" && build.Version != "latest", "release requires a fixed build version"),
 		releaseCheckItem("release.exact-component-uris", "release", "组件 URI 精确", componentURIsExact(components), "release requires exact component URIs without wildcards"),
 		releaseCheckItem("release.fixed-component-versions", "release", "组件版本固定", componentVersionsFixed(components), "release requires fixed component versions"),
-		releaseCheckItem("release.gitlab-source-identity", "release", "GitLab 组件来源不可变", gitLabSourceIdentitiesLocked(components), "release requires GitLab package source identity and sha256"),
+		releaseCheckItem("release.gitlab-source-identity", "release", "GitLab 组件来源不可变", gitLabSourceIdentitiesLocked(components), "release requires complete GitLab source identity and sha256"),
+		releaseCheckItem("release.gitlab-job-artifact-policy", "release", "Release 来源使用长期制品", gitLabJobArtifactsPromoted(components), "release requires GitLab job artifacts to be promoted to a Generic Package or controlled long-term storage"),
 		releaseCheckItem("release.artifact", "release", "Release 制品已验证", build.ArtifactUploadID != "" && build.ChecksumUploadID != "" && build.ArtifactVerifiedAt != nil, "release requires a verified runner artifact binding"),
 		releaseCheckItem("release.no-build-error", "release", "构建无错误记录", strings.TrimSpace(build.Error) == "", "release requires a build without errors"),
 	}
@@ -3400,14 +3405,31 @@ func componentVersionsFixed(components []domain.ResolvedComponent) bool {
 
 func gitLabSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
 	for _, component := range components {
-		if component.Source.Kind != "gitlab-package" {
+		kind := component.Source.Kind
+		if kind != "gitlab-package" && kind != "gitlab-job-artifact" {
 			continue
 		}
 		identity := component.SourceIdentity
 		if identity == nil || strings.TrimSpace(identity.ProviderID) == "" ||
 			(strings.TrimSpace(identity.ProjectID) == "" && strings.TrimSpace(identity.ProjectPath) == "") ||
-			strings.TrimSpace(identity.PackageName) == "" || strings.TrimSpace(identity.PackageVersion) == "" ||
-			strings.TrimSpace(identity.File) == "" || strings.TrimSpace(component.SHA256) == "" {
+			strings.TrimSpace(component.SHA256) == "" {
+			return false
+		}
+		if kind == "gitlab-package" && (strings.TrimSpace(identity.PackageName) == "" ||
+			strings.TrimSpace(identity.PackageVersion) == "" || strings.TrimSpace(identity.File) == "") {
+			return false
+		}
+		if kind == "gitlab-job-artifact" && (strings.TrimSpace(identity.CommitSHA) == "" || identity.PipelineID <= 0 ||
+			identity.JobID <= 0 || strings.TrimSpace(identity.ArtifactPath) == "") {
+			return false
+		}
+	}
+	return true
+}
+
+func gitLabJobArtifactsPromoted(components []domain.ResolvedComponent) bool {
+	for _, component := range components {
+		if component.Source.Kind == "gitlab-job-artifact" {
 			return false
 		}
 	}

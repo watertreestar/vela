@@ -65,6 +65,9 @@ func ResolveBuild(
 			}
 			source.File = strings.ReplaceAll(source.File, "{{version}}", componentVersion)
 		}
+		if source.Kind == "gitlab-job-artifact" {
+			source.ArtifactPath = strings.ReplaceAll(source.ArtifactPath, "{{version}}", componentVersion)
+		}
 		item, err := resolveComponent(component, source, componentVersion, overlays)
 		if err != nil {
 			return nil, nil, domain.BuildLock{}, err
@@ -143,7 +146,7 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
 		switch source.Kind {
-		case "artifact-repository", "", "gitlab-package":
+		case "artifact-repository", "", "gitlab-package", "gitlab-job-artifact":
 			if resolver, ok := uploads.(ArtifactSourceResolver); ok {
 				resolution, resolved, err := resolver.ResolveArtifactSource(source, version)
 				if err != nil {
@@ -167,6 +170,14 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					apperr.KindDependency,
 					"ARTIFACT_RESOLVE_FAILED",
 					fmt.Sprintf("component %s GitLab package could not be resolved", component.ID),
+				).WithField("components.source.providerId").WithParam("componentId", component.ID)
+			}
+			if source.Kind == "gitlab-job-artifact" {
+				return domain.ResolvedComponent{}, apperr.Wrap(
+					fmt.Errorf("GitLab provider did not resolve the job artifact"),
+					apperr.KindDependency,
+					"ARTIFACT_RESOLVE_FAILED",
+					fmt.Sprintf("component %s GitLab job artifact could not be resolved", component.ID),
 				).WithField("components.source.providerId").WithParam("componentId", component.ID)
 			}
 			uri = artifactRepositoryURI(source, version)

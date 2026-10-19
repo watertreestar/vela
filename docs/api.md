@@ -84,6 +84,9 @@ GET /api/source-providers
 GET /api/source-providers/{id}/projects?search=engine&page=1&perPage=20
 GET /api/source-providers/{id}/packages?project=42&search=engine&page=1&perPage=20
 GET /api/source-providers/{id}/package-files?project=42&packageId=7&page=1&perPage=20
+GET /api/source-providers/{id}/pipelines?project=42&ref=main&sha=<commit>&page=1&perPage=20
+GET /api/source-providers/{id}/jobs?project=42&pipelineId=1842&page=1&perPage=20
+GET /api/source-providers/{id}/job-artifact-files?project=42&jobId=9917&page=1&perPage=20
 POST /api/component-sources/resolve
 ```
 
@@ -105,6 +108,27 @@ Resolve preview request:
 ```
 
 The response contains the exact URI, computed SHA-256, and `sourceIdentity`, but does not create a Build. Catalog and successful resolution operations are written to the audit log. GitLab failures use stable Vela errors; the token and raw GitLab response body are never returned.
+
+Job Artifact preview request:
+
+```json
+{
+  "source": {
+    "kind": "gitlab-job-artifact",
+    "providerId": "corp-gitlab",
+    "project": "42",
+    "ref": "main",
+    "commitSha": "a31f98c...",
+    "pipelineId": 1842,
+    "jobId": 9917,
+    "artifactPath": "dist/location-guard.tar.gz"
+  }
+}
+```
+
+Pipeline catalog results are restricted to successful pipelines. Job results are restricted to successful jobs with a non-erased, non-expired artifact archive and a commit matching the selected pipeline. File listing downloads a size-limited ZIP archive in Conductor and returns normalized exact paths; wildcard paths are rejected. Resolution revalidates the project allowlist, pipeline status/ref/commit, job status/pipeline/commit, and expiry before hashing the exact raw artifact file. The BuildLock records provider, project, commit, pipeline, job, path, SHA-256, and the expiration time when GitLab supplies one.
+
+`gitlab-job-artifact` is a Preview source. The Release Gate check `release.gitlab-job-artifact-policy` blocks direct Release publication even when the source identity is complete. Promote the file to a Generic Package or controlled long-term object storage before Release.
 
 ## Products
 

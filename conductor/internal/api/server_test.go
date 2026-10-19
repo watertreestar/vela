@@ -706,6 +706,45 @@ func TestReleaseCheckRequiresGitLabPackageSourceIdentity(t *testing.T) {
 	}
 }
 
+func TestReleaseCheckAllowsPreviewButBlocksGitLabJobArtifacts(t *testing.T) {
+	now := time.Now().UTC()
+	build := domain.Build{
+		ID: "build-gitlab-job-artifact", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0",
+		ReleaseChannel: "preview", Status: domain.BuildSucceeded,
+		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now,
+		BuildLock: domain.BuildLock{
+			BuildID: "build-gitlab-job-artifact", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
+			Components: []domain.ResolvedComponent{{
+				ID: "engine", Version: "1.0.0", Required: true, URI: "https://gitlab.test/api/v4/projects/42/jobs/201/artifacts/dist/engine.tar.gz", SHA256: "sha",
+				Source: domain.ComponentSource{Kind: "gitlab-job-artifact"},
+				SourceIdentity: &domain.ComponentSourceIdentity{
+					ProviderID: "corp-gitlab", ProjectID: "42", CommitSHA: "abc123", PipelineID: 101, JobID: 201, ArtifactPath: "dist/engine.tar.gz",
+				},
+			}},
+		},
+	}
+	check := buildReleaseCheck(build)
+	if !check.PreviewReady || !hasReleaseCheck(check.Checks, "release.gitlab-source-identity", "pass") {
+		t.Fatalf("expected complete job artifact identity to support Preview: %#v", check)
+	}
+	if hasReleaseCheck(check.Checks, "release.gitlab-job-artifact-policy", "pass") || check.ReleaseReady {
+		t.Fatalf("expected job artifact policy to block Release: %#v", check)
+	}
+	build.BuildLock.Components[0].SourceIdentity.ArtifactPath = ""
+	check = buildReleaseCheck(build)
+	if !hasReleaseCheck(check.Checks, "release.gitlab-source-identity", "blocked") {
+		t.Fatalf("expected incomplete job artifact identity to block Release: %#v", check.Checks)
+	}
+	build.BuildLock.Components[0].Source.Kind = "gitlab-package"
+	build.BuildLock.Components[0].SourceIdentity = &domain.ComponentSourceIdentity{
+		ProviderID: "corp-gitlab", ProjectID: "42", PackageName: "engine", PackageVersion: "1.0.0", File: "engine.tar.gz",
+	}
+	check = buildReleaseCheck(build)
+	if !hasReleaseCheck(check.Checks, "release.gitlab-job-artifact-policy", "pass") {
+		t.Fatalf("expected promoted Generic Package to pass job artifact policy: %#v", check.Checks)
+	}
+}
+
 func TestMetricsEndpointExposesOperationalCounters(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	server := NewServer(store, nil, nil).Routes()

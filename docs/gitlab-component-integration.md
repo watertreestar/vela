@@ -45,6 +45,8 @@ flowchart LR
 | `kind` | 用途 |
 |---|---|
 | `artifact-repository` | 从本地、RustFS/MinIO 或 GitLab Generic Package Registry 解析组件 |
+| `gitlab-package` | 通过一等 GitLab Provider 选择 Generic Package 的精确版本与文件 |
+| `gitlab-job-artifact` | 从成功 Pipeline/Job 的 ZIP 制品中选择精确文件，用于 Preview |
 | `manual-upload` | 为一次构建上传组件 |
 | `fixed-url` | 使用显式下载地址 |
 | `previous-build` | 复用历史构建制品 |
@@ -70,8 +72,8 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 ### 2.2 当前限制
 
 - GitLab Generic Package 已有一等的 Provider 与 `gitlab-package` 来源模型；旧 `artifact-repository + repository=gitlab:<project>` 路径继续兼容。
-- Studio 已能通过 Conductor 浏览 allowlist 内项目、Generic Package、版本和精确文件；Pipeline、Job Artifact 与容器镜像浏览仍待后续 Phase。
-- 不支持直接解析 GitLab CI Job Artifact。
+- Studio 已能通过 Conductor 浏览 allowlist 内项目、Generic Package、成功 Pipeline、可用 Job Artifact 和精确文件；容器镜像浏览仍待后续 Phase。
+- GitLab CI Job Artifact 已支持 Preview 解析；Release Gate 默认阻止直接发布，要求先晋升为 Generic Package 或受控长期制品。
 - 不支持将 GitLab Container Registry 镜像按 digest 锁定并导出到离线安装包。
 - 不支持由 Vela 触发 GitLab Pipeline、等待结果并自动回填组件。
 - 构建请求已支持 `componentVersions`，同一次产品构建可以为不同组件选择独立版本。
@@ -79,7 +81,7 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 - 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
 - 当前产品 Manifest 默认组件仍主要指向 `minio`，尚未迁移为 GitLab 来源。
 
-因此，“组件已托管在 GitLab”仍要求 GitLab CI 先将构建结果发布为 Generic Package；但 Provider 配置完成后，操作者可直接在 Studio 级联选择项目、Package、版本和文件，无需上传组件或复制下载 URL。源码仓库本身和普通 Pipeline 页面仍不是当前可解析的组件来源。
+因此，“组件已托管在 GitLab”不再要求操作者上传组件或复制下载 URL。Provider 配置完成后，操作者可在 Studio 选择项目、Generic Package，或从指定成功 Pipeline 的 Job Artifact 中选择精确文件。Generic Package 仍是 Release 的推荐交付接口；Job Artifact 只适合作为会过期的 Preview 候选来源。源码仓库本身不会由 Vela Runner 隐式克隆并重新构建。
 
 ## 3. 目标用户流程
 
@@ -167,6 +169,8 @@ Vela 必须再次解析和验证来源，不能直接信任回调中的 URL 或�
   "kind": "gitlab-job-artifact",
   "providerId": "corp-gitlab",
   "project": "platform/location-guard",
+  "ref": "main",
+  "commitSha": "a31f98c...",
   "pipelineId": 1842,
   "jobId": 9917,
   "artifactPath": "dist/location-guard.tar.gz"
@@ -269,10 +273,10 @@ internal/source
 | `GET /api/source-providers/{id}/projects?search=&page=&perPage=` | 搜索 allowlist 内项目 |
 | `GET /api/source-providers/{id}/packages?project=&search=&page=&perPage=` | 列出 Generic Packages 与版本 |
 | `GET /api/source-providers/{id}/package-files?project=&packageId=&page=&perPage=` | 列出指定 Package 版本的精确文件 |
+| `GET /api/source-providers/{id}/pipelines?project=&ref=&sha=&page=&perPage=` | 列出匹配 ref/commit 的成功 Pipeline |
+| `GET /api/source-providers/{id}/jobs?project=&pipelineId=&page=&perPage=` | 列出成功且制品可用的 Job |
+| `GET /api/source-providers/{id}/job-artifact-files?project=&jobId=&page=&perPage=` | 分页列出 Job Artifact ZIP 内的安全精确路径 |
 | `POST /api/component-sources/resolve` | 解析并校验来源，返回不可变 URI、摘要和来源身份 |
-| `GET /api/source-providers/{id}/pipelines?...` | Phase 3：列出成功流水线（规划） |
-| `GET /api/source-providers/{id}/jobs?...` | Phase 3：列出可用 Job Artifacts（规划） |
-| `POST /api/component-sources/resolve` | 预解析并返回不可变身份，不创建构建 |
 | `POST /api/integrations/gitlab/events/{providerId}` | 接收经过签名校验的 GitLab webhook |
 
 列表 API 必须有分页、搜索、短时缓存和速率限制；错误应映射为 Vela 结构化错误，不能把 GitLab 原始响应或 token 回显到客户端。
@@ -377,6 +381,8 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 ### Phase 3 - GitLab CI Job Artifact
 
 目标：消费尚未发布为正式 Package、但已经由成功 CI Job 产出的 Preview 制品。
+
+实施状态：`gitlab-job-artifact` 后端解析、成功 Pipeline/Job 目录 API、受限 ZIP 文件枚举、过期/擦除/身份漂移校验、BuildLock 来源身份、Runner 代理二次摘要校验和 Release 默认阻止策略已经实现。Studio 已提供 Provider → Project → ref/commit → Pipeline → Job → artifact path 选择器，并明确显示过期时间与“仅 Preview”策略。真实私有 GitLab live 验收仍需部署方提供 Provider、项目、Pipeline/Job 和 Artifact 保留策略后完成。
 
 交付：
 

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,23 @@ import (
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
 )
+
+func sourceCatalogArtifactArchive(t *testing.T) []byte {
+	t.Helper()
+	var payload bytes.Buffer
+	archive := zip.NewWriter(&payload)
+	entry, err := archive.Create("dist/engine.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("component payload")); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return payload.Bytes()
+}
 
 func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +139,83 @@ func TestSourceCatalogRoutesValidateProviderAndParameters(t *testing.T) {
 	assertStatus(t, response, http.StatusNotFound)
 	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/package-files?project=42&packageId=bad", "", bearer("viewer-token"))
 	assertStatus(t, response, http.StatusBadRequest)
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/jobs?project=42&pipelineId=0", "", bearer("viewer-token"))
+	assertStatus(t, response, http.StatusBadRequest)
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/job-artifact-files?project=42&jobId=bad", "", bearer("viewer-token"))
+	assertStatus(t, response, http.StatusBadRequest)
 	response = doRequestWithHeaders(t, handler, http.MethodPost, "/api/component-sources/resolve", `{"source":{}}`, bearer("viewer-token"))
 	assertStatus(t, response, http.StatusBadRequest)
+}
+
+func TestSourceCatalogRoutesExposeGitLabJobArtifactsAndAudit(t *testing.T) {
+	archive := sourceCatalogArtifactArchive(t)
+	payload := []byte("component payload")
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "server-only-token" {
+			t.Fatal("missing server-side GitLab authentication")
+		}
+		switch r.URL.Path {
+		case "/api/v4/projects/42":
+			_, _ = w.Write([]byte(`{"id":42,"path_with_namespace":"platform/engine"}`))
+		case "/api/v4/projects/42/pipelines":
+			_, _ = w.Write([]byte(`[{"id":101,"iid":12,"project_id":42,"sha":"abc123","ref":"main","status":"success"}]`))
+		case "/api/v4/projects/42/pipelines/101":
+			_, _ = w.Write([]byte(`{"id":101,"project_id":42,"sha":"abc123","ref":"main","status":"success"}`))
+		case "/api/v4/projects/42/pipelines/101/jobs":
+			_, _ = w.Write([]byte(`[{"id":201,"name":"package","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"artifacts.zip","size":99},"artifacts_expire_at":"2999-01-01T00:00:00Z"}]`))
+		case "/api/v4/projects/42/jobs/201":
+			_, _ = w.Write([]byte(`{"id":201,"name":"package","status":"success","pipeline":{"id":101},"commit":{"id":"abc123"},"artifacts_file":{"filename":"artifacts.zip","size":99},"artifacts_expire_at":"2999-01-01T00:00:00Z"}`))
+		case "/api/v4/projects/42/jobs/201/artifacts":
+			_, _ = w.Write(archive)
+		case "/api/v4/projects/42/jobs/201/artifacts/dist/engine.tar.gz":
+			_, _ = w.Write(payload)
+		default:
+			t.Fatalf("unexpected GitLab path: %s", r.URL.Path)
+		}
+	}))
+	defer gitlab.Close()
+
+	dataStore, _ := newTestServerStore(t)
+	artifacts, err := artifact.NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: gitlab.URL, GitLabPackageToken: "server-only-token", GitLabProviderID: "corp-gitlab",
+		GitLabPackageAllowedProjects: []string{"42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewServerWithAuth(dataStore, nil, artifacts, testAuthConfig()).Routes()
+	tests := []struct {
+		path string
+		want string
+	}{
+		{path: "/api/source-providers/corp-gitlab/pipelines?project=42&ref=main&sha=abc123", want: `"id":101`},
+		{path: "/api/source-providers/corp-gitlab/jobs?project=42&pipelineId=101", want: `"id":201`},
+		{path: "/api/source-providers/corp-gitlab/job-artifact-files?project=42&jobId=201", want: `"path":"dist/engine.tar.gz"`},
+	}
+	for _, test := range tests {
+		response := doRequestWithHeaders(t, handler, http.MethodGet, test.path, "", bearer("viewer-token"))
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), test.want) {
+			t.Fatalf("unexpected catalog response for %s: %d %s", test.path, response.Code, response.Body.String())
+		}
+	}
+	resolveBody := `{"source":{"kind":"gitlab-job-artifact","providerId":"corp-gitlab","project":"42","ref":"main","commitSha":"abc123","pipelineId":101,"jobId":201,"artifactPath":"dist/engine.tar.gz"}}`
+	response := doRequestWithHeaders(t, handler, http.MethodPost, "/api/component-sources/resolve", resolveBody, bearer("viewer-token"))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"artifactPath":"dist/engine.tar.gz"`) {
+		t.Fatalf("unexpected job artifact resolution: %d %s", response.Code, response.Body.String())
+	}
+
+	events, err := dataStore.ListAuditEvents(domain.AuditEventFilter{ResourceID: "corp-gitlab", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]bool{}
+	for _, event := range events {
+		actions[event.Action] = true
+	}
+	for _, expected := range []string{"source.provider.pipelines.list", "source.provider.jobs.list", "source.provider.job_artifact_files.list", "component_source.resolve"} {
+		if !actions[expected] {
+			t.Fatalf("missing source catalog audit action %s in %#v", expected, actions)
+		}
+	}
 }

@@ -189,6 +189,79 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/pipelines:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderPipelines
+      summary: List successful pipelines for an allowlisted GitLab project
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+        - {name: ref, in: query, schema: {type: string}, description: Optional branch or tag filter.}
+        - {name: sha, in: query, schema: {type: string}, description: Optional exact commit SHA filter.}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Successful pipelines ordered by GitLab update time.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabPipelinePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/jobs:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderPipelineJobs
+      summary: List successful jobs with available artifacts for a successful pipeline
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+        - {name: pipelineId, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Successful jobs whose artifact archive exists and is not expired or erased.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabJobPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Pipeline or project cannot be selected, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/job-artifact-files:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: listSourceProviderJobArtifactFiles
+      summary: List exact files in an available GitLab Job Artifact ZIP archive
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+        - {name: jobId, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/PerPage'}
+      responses:
+        '200':
+          description: Safe normalized file paths from the Job Artifact archive.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabJobArtifactFilePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {description: Job artifact is unavailable, expired, or erased, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/component-sources/resolve:
     post:
       tags: [Source Providers]
@@ -1163,7 +1236,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [artifact-repository, gitlab-package, manual-upload, fixed-url, previous-build]
+          enum: [artifact-repository, gitlab-package, gitlab-job-artifact, manual-upload, fixed-url, previous-build]
         repository: {type: string}
         path: {type: string}
         url: {type: string}
@@ -1177,6 +1250,11 @@ components:
         packageName: {type: string}
         packageVersion: {type: string, description: Exact version or a template using component version.}
         file: {type: string, description: Exact Generic Package file path; wildcards are rejected.}
+        ref: {type: string, description: Optional GitLab branch or tag asserted against the selected pipeline.}
+        commitSha: {type: string, description: Exact GitLab commit SHA required for Job Artifact sources.}
+        pipelineId: {type: integer, format: int64, minimum: 1}
+        jobId: {type: integer, format: int64, minimum: 1}
+        artifactPath: {type: string, description: Exact normalized file path inside a GitLab Job Artifact ZIP; wildcards are rejected.}
     SourceProvider:
       type: object
       required: [id, name, kind, baseUrl, enabled, authConfigured]
@@ -1220,6 +1298,42 @@ components:
         size: {type: integer, format: int64, minimum: 0}
         fileSha256: {type: string}
         createdAt: {$ref: '#/components/schemas/DateTime'}
+    GitLabPipeline:
+      type: object
+      required: [id, iid, projectId, sha, ref, status]
+      properties:
+        id: {type: integer, format: int64}
+        iid: {type: integer, format: int64}
+        projectId: {type: integer, format: int64}
+        sha: {type: string}
+        ref: {type: string}
+        status: {type: string, const: success}
+        source: {type: string}
+        webUrl: {type: string, format: uri}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+    GitLabJob:
+      type: object
+      required: [id, pipelineId, name, stage, status]
+      properties:
+        id: {type: integer, format: int64}
+        pipelineId: {type: integer, format: int64}
+        name: {type: string}
+        stage: {type: string}
+        status: {type: string, const: success}
+        ref: {type: string}
+        commitSha: {type: string}
+        artifactFileName: {type: string}
+        artifactSize: {type: integer, format: int64, minimum: 0}
+        artifactsExpireAt: {$ref: '#/components/schemas/DateTime'}
+        finishedAt: {$ref: '#/components/schemas/DateTime'}
+        webUrl: {type: string, format: uri}
+    GitLabJobArtifactFile:
+      type: object
+      required: [path, size]
+      properties:
+        path: {type: string}
+        size: {type: integer, format: int64, minimum: 0}
     GitLabProjectPage:
       allOf:
         - {$ref: '#/components/schemas/SourceCatalogPage'}
@@ -1232,6 +1346,18 @@ components:
       allOf:
         - {$ref: '#/components/schemas/SourceCatalogPage'}
         - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabPackageFile'}}}}
+    GitLabPipelinePage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabPipeline'}}}}
+    GitLabJobPage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabJob'}}}}
+    GitLabJobArtifactFilePage:
+      allOf:
+        - {$ref: '#/components/schemas/SourceCatalogPage'}
+        - {type: object, properties: {items: {type: array, items: {$ref: '#/components/schemas/GitLabJobArtifactFile'}}}}
     SourceCatalogPage:
       type: object
       required: [items, page, perPage]
@@ -1488,6 +1614,8 @@ components:
         commitSha: {type: string}
         pipelineId: {type: integer, format: int64}
         jobId: {type: integer, format: int64}
+        artifactPath: {type: string}
+        expiresAt: {$ref: '#/components/schemas/DateTime'}
         resolvedAt: {$ref: '#/components/schemas/DateTime'}
     ResolvedWorkload:
       type: object

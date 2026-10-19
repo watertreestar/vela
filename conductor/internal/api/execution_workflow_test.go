@@ -198,3 +198,63 @@ func TestAuthEnabledRunnerDownloadsLockedGitLabComponentThroughConductor(t *test
 		t.Fatalf("expected unlocked component rejection, got %d: %s", response.Code, response.Body.String())
 	}
 }
+
+func TestAuthEnabledRunnerDownloadsLockedGitLabJobArtifactThroughConductor(t *testing.T) {
+	payload := []byte("private GitLab job artifact")
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/projects/42/jobs/201/artifacts/dist/engine.tar.gz" {
+			t.Fatalf("unexpected GitLab path: %s", r.URL.Path)
+		}
+		if r.Header.Get("PRIVATE-TOKEN") != "conductor-only-token" {
+			t.Fatal("GitLab token missing from Conductor request")
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer gitlab.Close()
+
+	store, _ := newTestServerStore(t)
+	artifacts, err := artifact.NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: gitlab.URL, GitLabPackageToken: "conductor-only-token", GitLabProviderID: "corp-gitlab",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewServerWithAuth(store, &fakeScheduler{}, artifacts, testAuthConfig()).Routes()
+	now := time.Now().UTC()
+	executionExpires := now.Add(time.Hour)
+	artifactExpires := now.Add(24 * time.Hour)
+	digest := sha256.Sum256(payload)
+	build := domain.Build{
+		ID: "locked-gitlab-job-input", ProductID: "lsap", Target: "linux", Status: domain.BuildRunning,
+		Attempt: 1, RunnerID: "nomad-locked-gitlab-job-input-a1", ExecutionJTI: "locked-gitlab-job-jti", ExecutionExpiresAt: &executionExpires,
+		BuildLock: domain.BuildLock{Components: []domain.ResolvedComponent{{
+			ID: "engine", Type: "archive", URI: gitlab.URL + "/api/v4/projects/42/jobs/201/artifacts/dist/engine.tar.gz",
+			SHA256: hex.EncodeToString(digest[:]), Required: true,
+			Source: domain.ComponentSource{
+				Kind: "gitlab-job-artifact", ProviderID: "corp-gitlab", Project: "42", CommitSHA: "abc123", PipelineID: 101, JobID: 201, ArtifactPath: "dist/engine.tar.gz",
+			},
+			SourceIdentity: &domain.ComponentSourceIdentity{
+				ProviderID: "corp-gitlab", ProjectID: "42", CommitSHA: "abc123", PipelineID: 101, JobID: 201,
+				File: "dist/engine.tar.gz", ArtifactPath: "dist/engine.tar.gz", ExpiresAt: &artifactExpires,
+			},
+		}}},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.SaveBuild(build); err != nil {
+		t.Fatal(err)
+	}
+	capability, err := issueExecutionCapability("test-runner-execution-key", domain.ExecutionClaims{
+		BuildID: build.ID, Attempt: build.Attempt, Target: build.Target, RunnerID: build.RunnerID,
+		JTI: build.ExecutionJTI, IssuedAt: now.Add(-time.Minute), ExpiresAt: executionExpires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := bearer("runner-token")
+	headers["X-Runner-Execution"] = capability
+	response := doRequestWithHeaders(t, server, http.MethodGet, "/api/runner/tasks/"+build.ID+"/components/engine/download", "", headers)
+	if response.Code != http.StatusOK || response.Body.String() != string(payload) {
+		t.Fatalf("expected proxied GitLab job artifact, got %d: %s", response.Code, response.Body.String())
+	}
+}

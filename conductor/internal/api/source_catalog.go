@@ -14,6 +14,78 @@ type sourceCatalog interface {
 	ListGitLabProjects(providerID string, search string, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabProject], error)
 	ListGitLabPackages(providerID string, project string, search string, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabPackage], error)
 	ListGitLabPackageFiles(providerID string, project string, packageID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabPackageFile], error)
+	ListGitLabPipelines(providerID string, project string, ref string, sha string, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabPipeline], error)
+	ListGitLabPipelineJobs(providerID string, project string, pipelineID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabJob], error)
+	ListGitLabJobArtifactFiles(providerID string, project string, jobID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabJobArtifactFile], error)
+}
+
+func (s Server) listSourceProviderPipelines(w http.ResponseWriter, r *http.Request) {
+	catalog, ok := s.sourceCatalog(w)
+	if !ok {
+		return
+	}
+	providerID := strings.TrimSpace(r.PathValue("id"))
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
+	sha := strings.TrimSpace(r.URL.Query().Get("sha"))
+	page, perPage := catalogPagination(r)
+	result, err := catalog.ListGitLabPipelines(providerID, project, ref, sha, page, perPage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.recordSourceCatalogAudit(r, "source.provider.pipelines.list", "source_provider", providerID, map[string]string{
+		"project": project, "ref": ref, "sha": sha, "count": strconv.Itoa(len(result.Items)),
+	})
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s Server) listSourceProviderJobs(w http.ResponseWriter, r *http.Request) {
+	catalog, ok := s.sourceCatalog(w)
+	if !ok {
+		return
+	}
+	providerID := strings.TrimSpace(r.PathValue("id"))
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	pipelineID, err := positiveCatalogID(r, "pipelineId")
+	if err != nil {
+		writeCatalogIDError(w, "pipelineId")
+		return
+	}
+	page, perPage := catalogPagination(r)
+	result, err := catalog.ListGitLabPipelineJobs(providerID, project, pipelineID, page, perPage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.recordSourceCatalogAudit(r, "source.provider.jobs.list", "source_provider", providerID, map[string]string{
+		"project": project, "pipelineId": strconv.FormatInt(pipelineID, 10), "count": strconv.Itoa(len(result.Items)),
+	})
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s Server) listSourceProviderJobArtifactFiles(w http.ResponseWriter, r *http.Request) {
+	catalog, ok := s.sourceCatalog(w)
+	if !ok {
+		return
+	}
+	providerID := strings.TrimSpace(r.PathValue("id"))
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	jobID, err := positiveCatalogID(r, "jobId")
+	if err != nil {
+		writeCatalogIDError(w, "jobId")
+		return
+	}
+	page, perPage := catalogPagination(r)
+	result, err := catalog.ListGitLabJobArtifactFiles(providerID, project, jobID, page, perPage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.recordSourceCatalogAudit(r, "source.provider.job_artifact_files.list", "source_provider", providerID, map[string]string{
+		"project": project, "jobId": strconv.FormatInt(jobID, 10), "count": strconv.Itoa(len(result.Items)),
+	})
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s Server) listSourceProviders(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +214,21 @@ func catalogPagination(r *http.Request) (int, int) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	perPage, _ := strconv.Atoi(r.URL.Query().Get("perPage"))
 	return page, perPage
+}
+
+func positiveCatalogID(r *http.Request, name string) (int64, error) {
+	value, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get(name)), 10, 64)
+	if err != nil || value <= 0 {
+		return 0, strconv.ErrSyntax
+	}
+	return value, nil
+}
+
+func writeCatalogIDError(w http.ResponseWriter, name string) {
+	message := name + " must be a positive integer"
+	writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_REQUEST", message, []domain.APIErrorDetail{{
+		Code: "VALIDATION_INVALID_REQUEST", Field: name, Message: message,
+	}})
 }
 
 func (s Server) recordSourceCatalogAudit(r *http.Request, action string, resourceType string, resourceID string, metadata map[string]string) {

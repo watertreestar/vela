@@ -11,6 +11,7 @@ import (
 var sourceKinds = map[string]bool{
 	"artifact-repository": true,
 	"gitlab-package":      true,
+	"gitlab-job-artifact": true,
 	"manual-upload":       true,
 	"fixed-url":           true,
 	"previous-build":      true,
@@ -123,6 +124,25 @@ func validateSource(errors *[]string, path string, source domain.ComponentSource
 		}
 		if strings.ContainsAny(source.File, "*?[") {
 			*errors = append(*errors, path+" gitlab-package file 必须是精确路径")
+		}
+	case "gitlab-job-artifact":
+		if strings.TrimSpace(source.Project) == "" {
+			*errors = append(*errors, path+" gitlab-job-artifact 需要 project")
+		}
+		if strings.TrimSpace(source.CommitSHA) == "" {
+			*errors = append(*errors, path+" gitlab-job-artifact 需要 commitSha")
+		}
+		if source.PipelineID <= 0 {
+			*errors = append(*errors, path+" gitlab-job-artifact 需要 pipelineId")
+		}
+		if source.JobID <= 0 {
+			*errors = append(*errors, path+" gitlab-job-artifact 需要 jobId")
+		}
+		if strings.TrimSpace(source.ArtifactPath) == "" {
+			*errors = append(*errors, path+" gitlab-job-artifact 需要 artifactPath")
+		}
+		if strings.ContainsAny(source.ArtifactPath, "*?[") {
+			*errors = append(*errors, path+" gitlab-job-artifact artifactPath 必须是精确路径")
 		}
 	case "fixed-url":
 		if strings.TrimSpace(source.URL) == "" {
