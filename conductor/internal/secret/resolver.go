@@ -125,6 +125,14 @@ func (r Resolver) ResolveBuild(build domain.Build) (map[string]string, error) {
 	return resolved, nil
 }
 
+func (r Resolver) ResolveRef(ref string) (string, error) {
+	name, ok := ParseRef(ref)
+	if !ok {
+		return "", fmt.Errorf("invalid secret reference")
+	}
+	return r.lookup(name)
+}
+
 func (r Resolver) lookup(name string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(r.cfg.SecretBackend)) {
 	case "disabled", "none":

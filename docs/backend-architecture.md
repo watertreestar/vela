@@ -251,6 +251,8 @@ PostgreSQL 保存：
 
 浏览器不应直接拥有 S3/RustFS 凭据。所有上传走 `POST /api/uploads`，下载走受控下载 endpoint 或后端返回的已批准 URL。
 
+GitLab Provider 凭据同样只存在于 Conductor。Runner 通过 `/api/runner/tasks/{buildId}/components/{componentId}/download` 和当前 build execution capability 获取已经锁定的组件；Conductor 校验 BuildLock ownership、GitLab origin 和 SHA-256 后才返回内容。Nomad task environment 不包含 GitLab base URL 或 token。
+
 ### Nomad
 
 - `DRY_RUN=true`：批准仅生成模拟 job ID；
@@ -263,7 +265,7 @@ PostgreSQL 保存：
 
 ### Secret resolution
 
-build config 中 `secret:` / `secret://` 仅作为引用存在。解析器支持 environment、file、SOPS、Vault 和 Nomad Variables。审计记录 ref 名称与计数，禁止记录 value。
+build config 中 `secret:` / `secret://` 仅作为引用存在。解析器支持 environment、file、SOPS、Vault 和 Nomad Variables。`GITLAB_PROVIDER_SECRET_REF` 使用同一解析器在 Conductor 启动时取得 Provider token，并优先于兼容环境变量。审计记录 ref 名称与计数，禁止记录 value。
 
 **实现边界：**当前代码的实际 secret-to-Nomad 注入方式必须配合生产 rollout 安全模型验证；前端不得读取、回显或尝试验证 secrets。
 

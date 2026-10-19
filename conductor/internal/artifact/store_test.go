@@ -347,6 +347,38 @@ func TestResolveArtifactSourceFromGitLabEnforcesMaximumSize(t *testing.T) {
 	}
 }
 
+func TestGitLabRequestsDoNotForwardTokenAcrossRedirectOrigins(t *testing.T) {
+	var redirectedRequests int
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectedRequests++
+		if r.Header.Get("PRIVATE-TOKEN") != "" {
+			t.Fatal("GitLab token leaked to redirect target")
+		}
+		_, _ = w.Write([]byte("unexpected"))
+	}))
+	defer redirectTarget.Close()
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL+"/stolen", http.StatusFound)
+	}))
+	defer gitlab.Close()
+	store, err := NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: gitlab.URL, GitLabPackageToken: "private-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind: "gitlab-package", Project: "42", PackageName: "engine", PackageVersion: "1.0.0", File: "engine.tar.gz",
+	}, "1.0.0")
+	if err == nil || !strings.Contains(err.Error(), "redirect changed origin") || !resolved {
+		t.Fatalf("expected cross-origin redirect rejection, resolved=%v err=%v", resolved, err)
+	}
+	if redirectedRequests != 0 {
+		t.Fatalf("redirect target received %d requests", redirectedRequests)
+	}
+}
+
 func TestMinIOBucketObjectUsesRepositoryOrPathBucket(t *testing.T) {
 	store := Store{bucket: "packaging-artifacts"}
 	bucket, objectName := store.minioBucketObject("service-artifacts", "Publish/engine/app.tar.gz")

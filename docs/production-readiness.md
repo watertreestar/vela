@@ -297,10 +297,12 @@ python scripts/gitlab_package_check_cli.py check \
 - path 必须是精确文件，不能包含 `*`、`?` 或 `[` 通配符。
 - 脚本能从 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>` 下载文件。
 - 下载内容的 sha256 与 `--expected-sha256` 匹配；如果不提供 expected sha，脚本会输出计算值并给出 warning，不能作为强发布门禁。
-- 如果生产 GitLab package 是私有项目，发布门禁应加 `--require-token`，确认 `GITLAB_PACKAGE_TOKEN` 已配置。
+- 如果生产 GitLab package 是私有项目，发布门禁应加 `--require-token`，并通过受控环境变量向验收脚本提供只读 token；应用运行时应由 `GITLAB_PROVIDER_SECRET_REF` 解析同等权限的凭据。
 - 如果 Conductor 设置 `GITLAB_PACKAGE_REQUIRE_SHA256=true`，发布门禁必须加 `--require-sidecar`，确认 `<file>.sha256` 存在且与实际下载内容一致。
 - `GITLAB_PACKAGE_ALLOWED_PROJECTS` 必须限制为获准的 project ID/path 或 namespace；生产配置不得依赖空 allowlist 的兼容行为。
 - `GITLAB_PACKAGE_MAX_BYTES` 和 `GITLAB_PACKAGE_TIMEOUT_SECONDS` 必须按组件规模设定，避免无限下载占用 Conductor 资源。
 - 使用 viewer bearer 调用 `GET /api/source-providers`，应只看到安全 Provider 元数据和 `authConfigured` 布尔值，不得出现 token。
 - `GET /api/source-providers/{id}/projects` 只能返回 allowlist 内项目；对 allowlist 外项目调用 Package/文件查询必须在访问具体 Package 前被拒绝。
 - `POST /api/component-sources/resolve` 应返回精确 URI、SHA-256 和 `sourceIdentity`，并在 `/api/audit-events` 中留下 `component_source.resolve`；响应、审计和普通日志中不得出现 token。
+- 生产配置应设置 `GITLAB_PROVIDER_SECRET_REF` 并由已验收的 Secret Backend 解析；`GITLAB_PACKAGE_TOKEN` 仅作为迁移兼容项。
+- 检查真实 Nomad Job `Task.Env` 与 allocation 日志：不得包含 `GITLAB_PACKAGE_TOKEN`、`PRIVATE-TOKEN` 或 token 值。Runner 应通过 build-scoped component download API 获取 GitLab 组件，错误 build/component/capability 必须被拒绝。

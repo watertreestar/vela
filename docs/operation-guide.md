@@ -348,7 +348,7 @@ Windows 示例：
 - `repository=<bucket>`：MinIO/RustFS 会把 `repository` 当作 bucket，`path` 当作 object key。
 - `repository=gitlab`：需要配置 `GITLAB_PACKAGE_BASE_URL`，`path` 写 `project/package/{{version}}/file`，例如 `42/location-guard/{{version}}/location-guard.tar.gz`。
 - `repository=gitlab:<project>`：project 写在 repository 中，`path` 写 `package/{{version}}/file`，例如 `location-guard/{{version}}/location-guard.tar.gz`。
-- GitLab project 可以使用数字 ID，也可以使用 URL 编码后的项目路径，例如 `platform%2Fbackend`。GitLab source 目前只支持精确文件，不支持通配符；API 会下载 package 文件计算 sha256，runner 下载同一 URL 时会对匹配 `GITLAB_PACKAGE_BASE_URL` 的地址带上 `PRIVATE-TOKEN`。
+- GitLab project 可以使用数字 ID，也可以使用 URL 编码后的项目路径，例如 `platform%2Fbackend`。GitLab source 目前只支持精确文件，不支持通配符；API 会下载 package 文件计算 sha256，Runner 随后通过 build-scoped Conductor proxy 获取并复核同一锁定内容，不持有 GitLab 凭据。
 - 生产环境应设置 `GITLAB_PACKAGE_ALLOWED_PROJECTS`。条目可以是精确 project ID/path，或以 `/*` 结尾的 namespace，例如 `42,platform/*`。未配置时为兼容旧部署允许全部项目。
 - 设置 `GITLAB_PACKAGE_REQUIRE_SHA256=true` 后，Conductor 还会下载 `<file>.sha256`，并在创建 BuildLock 前拒绝缺失、格式错误或摘要不匹配的组件。
 - Runner 下载任何带 BuildLock `sha256` 的组件后都会重新计算摘要；GitLab 中同名文件在解析后被替换会导致任务失败，而不会被静默打入安装包。
@@ -1168,15 +1168,19 @@ MINIO_BUCKET=packaging-artifacts
 
 ```bash
 GITLAB_PACKAGE_BASE_URL=https://gitlab.example.com
-GITLAB_PACKAGE_TOKEN=<token>
 GITLAB_PROVIDER_ID=corp-gitlab
+GITLAB_PROVIDER_SECRET_REF=secret:gitlab/corp-package-reader
+# 仅用于迁移兼容；设置 secret ref 后不再读取：
+# GITLAB_PACKAGE_TOKEN=<token>
 GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
 GITLAB_PACKAGE_REQUIRE_SHA256=true
 GITLAB_PACKAGE_MAX_BYTES=1073741824
 GITLAB_PACKAGE_TIMEOUT_SECONDS=30
 ```
 
-GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PACKAGE_TOKEN` 会以 `PRIVATE-TOKEN` 发送给 GitLab；Nomad runner 也会收到这两个变量，仅在下载 URL 匹配 `GITLAB_PACKAGE_BASE_URL` 时附加该 token。后续 Provider Phase 会把该长期凭据迁移到统一 Secret Backend；当前生产环境不得使用个人 PAT。
+GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 通过当前 `SECRET_BACKEND` 解析，并优先于兼容的 `GITLAB_PACKAGE_TOKEN`；当前认证以 `PRIVATE-TOKEN` 发送给 GitLab。生产环境应使用只读 Deploy Token 或最小权限 Project Access Token，不得使用个人 PAT。
+
+Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 
 Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages` 和 `/{id}/package-files` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package/文件查询会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256 和来源身份。以上响应和审计记录不会包含 GitLab token。
 

@@ -65,7 +65,7 @@ GitLab Generic Package Registry 已支持精确文件解析：
 GET /api/v4/projects/42/packages/generic/location-guard/<version>/location-guard.tar.gz
 ```
 
-Conductor 下载文件并计算 SHA-256，Runner 下载同一锁定 URL。生产检查能够验证 HTTPS、精确文件路径、凭据存在性和期望摘要。
+Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 经 Conductor 代理下载同一锁定内容，Conductor 再次校验摘要，因此 Runner 不持有 GitLab token。生产检查能够验证 HTTPS、精确文件路径、凭据存在性和期望摘要。
 
 ### 2.2 当前限制
 
@@ -76,7 +76,7 @@ Conductor 下载文件并计算 SHA-256，Runner 下载同一锁定 URL。生产
 - 不支持由 Vela 触发 GitLab Pipeline、等待结果并自动回填组件。
 - 所有组件继承构建请求的顶层 `version`；尚无独立的组件版本选择。
 - GitLab Generic Package 不支持通配符，必须提供精确文件名。
-- 当前运行时认证只发送 `PRIVATE-TOKEN`，还没有 Deploy Token、Job Token 和 Secret Backend 文件注入的统一抽象。
+- 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
 - 当前产品 Manifest 默认组件仍主要指向 `minio`，尚未迁移为 GitLab 来源。
 
 因此，“组件已托管在 GitLab”只有在 GitLab CI 已将其发布为 Generic Package，并在 Manifest/构建覆盖中填写精确路径时，才能被当前 Vela 直接消费。源码仓库本身和普通 Pipeline 页面不是可解析的组件来源。
@@ -353,7 +353,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：消除自由文本路径和“所有组件共用一个版本”的限制。
 
-实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Conductor 已提供安全 Provider 元数据、allowlist 内项目搜索、Generic Package/文件分页查询和来源解析预览 API，并记录目录/解析审计事件。统一 Secret Backend 凭据、避免向 Nomad task 注入长期 token，以及 Studio 级联选择器仍待完成。
+实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Conductor 已提供安全 Provider 元数据、allowlist 内项目搜索、Generic Package/文件分页查询和来源解析预览 API，并记录目录/解析审计事件。Provider token 可通过统一 Secret Backend 引用解析；GitLab 组件由 Runner 通过 build-scoped Conductor proxy 下载，Nomad task environment 不再注入 GitLab token。Studio 级联选择器和真实私有 GitLab 验收仍待完成。
 
 交付：
 

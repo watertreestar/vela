@@ -410,13 +410,7 @@ function minioDownloadURL(uri) {
 }
 
 function downloadHeaders(url) {
-  const headers = url.startsWith(API_URL.replace(/\/$/, "")) ? runnerHeaders({}) : {};
-  const gitlabBaseURL = process.env.GITLAB_PACKAGE_BASE_URL || "";
-  const gitlabToken = process.env.GITLAB_PACKAGE_TOKEN || "";
-  if (gitlabBaseURL && gitlabToken && url.startsWith(gitlabBaseURL.replace(/\/$/, ""))) {
-    headers["PRIVATE-TOKEN"] = gitlabToken;
-  }
-  return headers;
+  return url.startsWith(API_URL.replace(/\/$/, "")) ? runnerHeaders({}) : {};
 }
 
 export async function downloadToFile(url, target) {
@@ -465,7 +459,12 @@ export async function downloadComponents(build, workspace) {
     }
     const locked = lockedComponents.get(component.id);
     const target = path.join(componentsDir, fileNameForComponent(component));
-    if (component.uri.startsWith("http://") || component.uri.startsWith("https://")) {
+    if (locked?.sourceIdentity?.providerId) {
+      await downloadToFile(
+        `${API_URL}/api/runner/tasks/${build.id}/components/${encodeURIComponent(component.id)}/download`,
+        target,
+      );
+    } else if (component.uri.startsWith("http://") || component.uri.startsWith("https://")) {
       await downloadToFile(component.uri, target);
     } else if (component.uri.startsWith("local-upload://")) {
       if (!locked || locked.uri !== component.uri || !locked.sha256) {

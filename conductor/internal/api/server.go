@@ -156,6 +156,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/runner/tasks/{id}/artifacts/checksum", s.withAuth(s.uploadRunnerChecksum, roleRunner, roleAdmin))
 	mux.HandleFunc("POST /api/runner/tasks/{id}/heartbeat", s.withAuth(s.runnerHeartbeat, roleRunner, roleAdmin))
 	mux.HandleFunc("GET /api/runner/tasks/{id}/inputs/{uploadId}/download", s.withAuth(s.downloadRunnerInput, roleRunner, roleAdmin))
+	mux.HandleFunc("GET /api/runner/tasks/{id}/components/{componentId}/download", s.withAuth(s.downloadRunnerComponent, roleRunner, roleAdmin))
 	mux.HandleFunc("POST /api/runner/heartbeat", s.withAuth(s.runnerHeartbeat, roleRunner, roleAdmin)) // auth-disabled compatibility only
 	mux.HandleFunc("GET /api/runners", s.listRunners)
 	mux.HandleFunc("POST /api/uploads", s.withAuth(s.uploadArtifact, roleOperator, roleAdmin))
@@ -1475,6 +1476,55 @@ func (s Server) downloadRunnerInput(w http.ResponseWriter, r *http.Request) {
 	if err := s.artifacts.ServeUpload(w, r, uploadID); err != nil {
 		writeError(w, http.StatusNotFound, err)
 	}
+}
+
+type resolvedComponentStore interface {
+	ServeResolvedComponent(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error
+}
+
+func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) {
+	buildID, componentID := r.PathValue("id"), r.PathValue("componentId")
+	if s.auth.Enabled {
+		if _, err := s.authorizeExecution(r, buildID, domain.BuildRunning); err != nil {
+			writeErrorText(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
+	build, err := s.store.ReadBuild(buildID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	if build.Status != domain.BuildRunning {
+		writeAPIError(w, http.StatusConflict, "BUILD_STATE_CONFLICT", "component inputs are available only while the build is running", nil)
+		return
+	}
+	var locked *domain.ResolvedComponent
+	for index := range build.BuildLock.Components {
+		component := &build.BuildLock.Components[index]
+		if component.ID == componentID && component.SourceIdentity != nil && strings.TrimSpace(component.SHA256) != "" {
+			locked = component
+			break
+		}
+	}
+	if locked == nil {
+		writeErrorText(w, http.StatusForbidden, "component is not locked for this build")
+		return
+	}
+	componentStore, ok := s.artifacts.(resolvedComponentStore)
+	if !ok {
+		writeAPIError(w, http.StatusServiceUnavailable, "SOURCE_PROVIDER_UNAVAILABLE", "Component input proxy is unavailable", nil)
+		return
+	}
+	if err := componentStore.ServeResolvedComponent(w, r, *locked); err != nil {
+		writeAPIErrorWithCause(w, http.StatusBadGateway, "COMPONENT_INPUT_DOWNLOAD_FAILED", "Locked component could not be downloaded", nil, err)
+		return
+	}
+	s.recordAudit(r, domain.AuditEvent{
+		Action: "runner.component.download", ResourceType: "component", ResourceID: locked.ID,
+		BuildID: build.ID, Status: "success", Summary: "runner downloaded locked component through conductor",
+		Metadata: map[string]string{"providerId": locked.SourceIdentity.ProviderID, "sha256": locked.SHA256},
+	})
 }
 
 func (s Server) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {

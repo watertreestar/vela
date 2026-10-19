@@ -1,7 +1,11 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,5 +130,71 @@ func TestAuthEnabledRunnerDownloadsLockedLocalUploadWithFilenameURI(t *testing.T
 	response := doRequestWithHeaders(t, server, http.MethodGet, "/api/runner/tasks/"+build.ID+"/inputs/"+upload.ID+"/download", "", headers)
 	if response.Code != http.StatusOK || response.Body.String() != "component-data" {
 		t.Fatalf("expected locked local upload download, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAuthEnabledRunnerDownloadsLockedGitLabComponentThroughConductor(t *testing.T) {
+	payload := []byte("private GitLab component")
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/projects/42/packages/generic/engine/2.3.1/engine.tar.gz" {
+			t.Fatalf("unexpected GitLab path: %s", r.URL.Path)
+		}
+		if r.Header.Get("PRIVATE-TOKEN") != "conductor-only-token" {
+			t.Fatalf("GitLab token missing from Conductor request")
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer gitlab.Close()
+
+	store, _ := newTestServerStore(t)
+	artifacts, err := artifact.NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: gitlab.URL, GitLabPackageToken: "conductor-only-token", GitLabProviderID: "corp-gitlab",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewServerWithAuth(store, &fakeScheduler{}, artifacts, testAuthConfig()).Routes()
+	now := time.Now().UTC()
+	expires := now.Add(time.Hour)
+	digest := sha256.Sum256(payload)
+	build := domain.Build{
+		ID: "locked-gitlab-input", ProductID: "lsap", Target: "linux", Status: domain.BuildRunning,
+		Attempt: 1, RunnerID: "nomad-locked-gitlab-input-a1", ExecutionJTI: "locked-gitlab-jti", ExecutionExpiresAt: &expires,
+		BuildLock: domain.BuildLock{Components: []domain.ResolvedComponent{{
+			ID: "engine", Type: "archive", URI: gitlab.URL + "/api/v4/projects/42/packages/generic/engine/2.3.1/engine.tar.gz",
+			SHA256: hex.EncodeToString(digest[:]), Required: true,
+			Source:         domain.ComponentSource{Kind: "gitlab-package", ProviderID: "corp-gitlab", Project: "42", PackageName: "engine", PackageVersion: "2.3.1", File: "engine.tar.gz"},
+			SourceIdentity: &domain.ComponentSourceIdentity{ProviderID: "corp-gitlab", ProjectID: "42", PackageName: "engine", PackageVersion: "2.3.1", File: "engine.tar.gz"},
+		}}},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.SaveBuild(build); err != nil {
+		t.Fatal(err)
+	}
+	capability, err := issueExecutionCapability("test-runner-execution-key", domain.ExecutionClaims{
+		BuildID: build.ID, Attempt: build.Attempt, Target: build.Target, RunnerID: build.RunnerID,
+		JTI: build.ExecutionJTI, IssuedAt: now.Add(-time.Minute), ExpiresAt: expires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := bearer("runner-token")
+	headers["X-Runner-Execution"] = capability
+	response := doRequestWithHeaders(t, server, http.MethodGet, "/api/runner/tasks/"+build.ID+"/components/engine/download", "", headers)
+	if response.Code != http.StatusOK || response.Body.String() != string(payload) {
+		t.Fatalf("expected proxied GitLab component, got %d: %s", response.Code, response.Body.String())
+	}
+	build.BuildLock.Components[0].SHA256 = strings.Repeat("0", 64)
+	if err := store.SaveBuild(build); err != nil {
+		t.Fatal(err)
+	}
+	response = doRequestWithHeaders(t, server, http.MethodGet, "/api/runner/tasks/"+build.ID+"/components/engine/download", "", headers)
+	if response.Code != http.StatusBadGateway || strings.Contains(response.Body.String(), string(payload)) {
+		t.Fatalf("expected changed component rejection without payload, got %d: %s", response.Code, response.Body.String())
+	}
+	response = doRequestWithHeaders(t, server, http.MethodGet, "/api/runner/tasks/"+build.ID+"/components/missing/download", "", headers)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("expected unlocked component rejection, got %d: %s", response.Code, response.Body.String())
 	}
 }

@@ -104,6 +104,7 @@ type Config struct {
 	GitLabPackageMaxBytes        int64
 	GitLabPackageTimeout         time.Duration
 	GitLabProviderID             string
+	GitLabProviderSecretRef      string
 }
 
 func Load() Config {
@@ -204,6 +205,7 @@ func Load() Config {
 		GitLabPackageMaxBytes:        envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
 		GitLabPackageTimeout:         envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
 		GitLabProviderID:             env("GITLAB_PROVIDER_ID", "default"),
+		GitLabProviderSecretRef:      os.Getenv("GITLAB_PROVIDER_SECRET_REF"),
 	}
 }
 

@@ -12,6 +12,7 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_PACKAGE_MAX_BYTES", "4096")
 	t.Setenv("GITLAB_PACKAGE_TIMEOUT_SECONDS", "12")
 	t.Setenv("GITLAB_PROVIDER_ID", "corp-gitlab")
+	t.Setenv("GITLAB_PROVIDER_SECRET_REF", "secret:gitlab/corp-reader")
 
 	cfg := Load()
 	if !reflect.DeepEqual(cfg.GitLabPackageAllowedProjects, []string{"42", "platform/*"}) {
@@ -28,5 +29,8 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	}
 	if cfg.GitLabProviderID != "corp-gitlab" {
 		t.Fatalf("unexpected GitLab provider id: %s", cfg.GitLabProviderID)
+	}
+	if cfg.GitLabProviderSecretRef != "secret:gitlab/corp-reader" {
+		t.Fatalf("unexpected GitLab provider secret ref: %s", cfg.GitLabProviderSecretRef)
 	}
 }

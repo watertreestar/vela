@@ -30,6 +30,21 @@ func TestResolverFindsAndResolvesEnvSecrets(t *testing.T) {
 	}
 }
 
+func TestResolverResolvesExplicitSecretReference(t *testing.T) {
+	t.Setenv("PACKAGING_SECRET_GITLAB_CORP_READER", "provider-token")
+	resolver, err := NewResolver(config.Config{SecretBackend: "env", SecretEnvPrefix: "PACKAGING_SECRET_"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := resolver.ResolveRef("secret:gitlab/corp-reader")
+	if err != nil || value != "provider-token" {
+		t.Fatalf("explicit secret reference did not resolve: value=%q err=%v", value, err)
+	}
+	if _, err := resolver.ResolveRef("gitlab/corp-reader"); err == nil {
+		t.Fatal("expected non-reference value to be rejected")
+	}
+}
+
 func TestResolverReadsFileSecrets(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "secrets.json")
 	if err := os.WriteFile(file, []byte(`{"db/root-password":"from-file"}`), 0o600); err != nil {

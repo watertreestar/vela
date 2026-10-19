@@ -166,8 +166,6 @@ func (s NomadScheduler) buildJobWithSecrets(build domain.Build, product domain.P
 		"MINIO_BUCKET":      s.cfg.MinIOBucket,
 	}
 	addEnv(env, "MINIO_PUBLIC_URL", s.cfg.MinIOPublicURL)
-	addEnv(env, "GITLAB_PACKAGE_BASE_URL", s.cfg.GitLabPackageBaseURL)
-	addEnv(env, "GITLAB_PACKAGE_TOKEN", s.cfg.GitLabPackageToken)
 	if build.Target == "linux" && s.cfg.ArtifactRoot != "" {
 		addEnv(env, "ARTIFACT_ROOT", "/artifacts")
 	} else {

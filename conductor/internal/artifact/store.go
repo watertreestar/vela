@@ -24,6 +24,7 @@ import (
 
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
+	"vela/conductor/internal/secret"
 )
 
 type Store struct {
@@ -51,6 +52,17 @@ func NewStore(cfg config.Config) (*Store, error) {
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		return nil, err
 	}
+	gitlabPackageToken := cfg.GitLabPackageToken
+	if strings.TrimSpace(cfg.GitLabProviderSecretRef) != "" {
+		resolver, err := secret.NewResolver(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("configure GitLab provider secret: %w", err)
+		}
+		gitlabPackageToken, err = resolver.ResolveRef(cfg.GitLabProviderSecretRef)
+		if err != nil {
+			return nil, fmt.Errorf("resolve GitLab provider secret: %w", err)
+		}
+	}
 	store := &Store{
 		dataDir:                   cfg.DataDir,
 		baseURL:                   cfg.APIBaseURL,
@@ -59,7 +71,7 @@ func NewStore(cfg config.Config) (*Store, error) {
 		publicURL:                 cfg.MinIOPublicURL,
 		artifactRoot:              cfg.ArtifactRoot,
 		gitlabPackageBaseURL:      strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
-		gitlabPackageToken:        cfg.GitLabPackageToken,
+		gitlabPackageToken:        gitlabPackageToken,
 		gitlabAllowedProjects:     append([]string(nil), cfg.GitLabPackageAllowedProjects...),
 		gitlabRequireSHA256:       cfg.GitLabPackageRequireSHA256,
 		gitlabMaxBytes:            cfg.GitLabPackageMaxBytes,
@@ -68,6 +80,15 @@ func NewStore(cfg config.Config) (*Store, error) {
 		auditArchiveRetentionDays: cfg.AuditArchiveRetentionDays,
 		auditArchiveLegalHold:     cfg.AuditArchiveLegalHold,
 		httpClient:                &http.Client{Timeout: cfg.GitLabPackageTimeout},
+	}
+	store.httpClient.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if !sameURLOrigin(request.URL.String(), store.gitlabPackageBaseURL) {
+			return fmt.Errorf("gitlab redirect changed origin")
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("too many gitlab redirects")
+		}
+		return nil
 	}
 	if store.gitlabMaxBytes <= 0 {
 		store.gitlabMaxBytes = 1 << 30
@@ -243,6 +264,60 @@ func (s *Store) hashGitLabPackage(downloadURL string) (string, error) {
 		return "", fmt.Errorf("gitlab package exceeds maximum size of %d bytes", s.gitlabMaxBytes)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error {
+	if component.SourceIdentity == nil || component.SourceIdentity.ProviderID != s.gitlabProviderID {
+		return fmt.Errorf("component is not owned by the configured GitLab provider")
+	}
+	if strings.TrimSpace(component.SHA256) == "" || !sameURLOrigin(component.URI, s.gitlabPackageBaseURL) {
+		return fmt.Errorf("component does not have a valid locked GitLab source")
+	}
+	request, err := s.newGitLabRequest(component.URI)
+	if err != nil {
+		return err
+	}
+	request = request.WithContext(r.Context())
+	response, err := s.httpClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("gitlab component download failed: %d", response.StatusCode)
+	}
+	if response.ContentLength > s.gitlabMaxBytes {
+		return fmt.Errorf("gitlab component exceeds maximum size of %d bytes", s.gitlabMaxBytes)
+	}
+	temporary, err := os.CreateTemp(s.dataDir, "gitlab-component-*")
+	if err != nil {
+		return err
+	}
+	temporaryName := temporary.Name()
+	defer os.Remove(temporaryName)
+	defer temporary.Close()
+	hash := sha256.New()
+	written, err := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(response.Body, s.gitlabMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if written > s.gitlabMaxBytes {
+		return fmt.Errorf("gitlab component exceeds maximum size of %d bytes", s.gitlabMaxBytes)
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if !strings.EqualFold(digest, component.SHA256) {
+		return fmt.Errorf("gitlab component sha256 mismatch")
+	}
+	if _, err := temporary.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	fileName := pathpkg.Base(strings.TrimSpace(component.SourceIdentity.File))
+	if fileName == "." || fileName == "/" || fileName == "" {
+		fileName = component.ID + ".artifact"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", strings.ReplaceAll(fileName, `"`, "")))
+	http.ServeContent(w, r, fileName, time.Time{}, temporary)
+	return nil
 }
 
 func (s *Store) readGitLabSHA256(sidecarURL string) (string, error) {
@@ -834,6 +909,15 @@ func escapePathParts(parts []string) string {
 
 func pathEscape(value string) string {
 	return url.PathEscape(strings.TrimSpace(value))
+}
+
+func sameURLOrigin(candidate string, base string) bool {
+	candidateURL, candidateErr := url.Parse(strings.TrimSpace(candidate))
+	baseURL, baseErr := url.Parse(strings.TrimSpace(base))
+	if candidateErr != nil || baseErr != nil || candidateURL.Scheme == "" || candidateURL.Host == "" {
+		return false
+	}
+	return strings.EqualFold(candidateURL.Scheme, baseURL.Scheme) && strings.EqualFold(candidateURL.Host, baseURL.Host)
 }
 
 func hasWildcard(value string) bool {

@@ -121,3 +121,25 @@ func TestGitLabCatalogRejectsProviderMismatchAndDisallowedProject(t *testing.T) 
 		t.Fatalf("package endpoint was called for a disallowed project")
 	}
 }
+
+func TestGitLabProviderTokenResolvesFromSecretBackend(t *testing.T) {
+	t.Setenv("PACKAGING_SECRET_GITLAB_CORP_READER", "secret-backend-token")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "secret-backend-token" {
+			t.Fatalf("provider did not use Secret Backend token")
+		}
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	store, err := NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		GitLabPackageBaseURL: server.URL, GitLabPackageToken: "legacy-token", GitLabProviderID: "corp-gitlab",
+		GitLabProviderSecretRef: "secret:gitlab/corp-reader", SecretBackend: "env", SecretEnvPrefix: "PACKAGING_SECRET_",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ListGitLabProjects("corp-gitlab", "", 1, 20); err != nil {
+		t.Fatal(err)
+	}
+}

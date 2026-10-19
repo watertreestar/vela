@@ -54,6 +54,39 @@ describe("component integrity", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  test("downloads provider components through the build-scoped Conductor proxy", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-provider-component-"));
+    const payload = "proxied component";
+    const digest = new Bun.CryptoHasher("sha256").update(payload).digest("hex");
+    const calls = [];
+    setRunnerBearerForTest("runner-test-token");
+    setExecutionCapabilityForTest("execution-test-token");
+    globalThis.fetch = async (url, options = {}) => {
+      calls.push({ url: String(url), headers: new Headers(options.headers) });
+      return new Response(payload, { status: 200 });
+    };
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      const component = {
+        id: "engine",
+        uri: "https://gitlab.example.test/api/v4/projects/42/packages/generic/engine/1.2.3/engine.tar.gz",
+      };
+      await downloadComponents({
+        id: "build-provider",
+        components: [component],
+        buildLock: { components: [{ ...component, sha256: digest, sourceIdentity: { providerId: "corp-gitlab" } }] },
+      }, directory);
+      const componentCall = calls.find((call) => call.url.includes("/components/engine/download"));
+      expect(componentCall.url).toBe("http://localhost:8080/api/runner/tasks/build-provider/components/engine/download");
+      expect(componentCall.headers.get("Authorization")).toBe("Bearer runner-test-token");
+      expect(componentCall.headers.get("X-Runner-Execution")).toBe("execution-test-token");
+      expect(componentCall.headers.get("PRIVATE-TOKEN")).toBeNull();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("runner task request routing", () => {

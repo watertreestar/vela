@@ -258,14 +258,16 @@ Conductor variables:
 - `MINIO_BUCKET`
 - `ARTIFACT_ROOT` - local artifact mirror path for test runners.
 - `GITLAB_PACKAGE_BASE_URL` - optional GitLab base URL, for example `https://gitlab.example.com`, used to resolve and download GitLab Generic Package Registry component sources.
-- `GITLAB_PACKAGE_TOKEN` - optional GitLab token sent as `PRIVATE-TOKEN` when resolving package sources and when runner downloads matching GitLab package URLs.
+- `GITLAB_PACKAGE_TOKEN` - legacy Conductor-only GitLab token. It is never injected into Runner tasks; prefer `GITLAB_PROVIDER_SECRET_REF` in production.
 - `GITLAB_PROVIDER_ID` - stable identifier used by first-class `gitlab-package` sources, default `default`.
+- `GITLAB_PROVIDER_SECRET_REF` - optional `secret:` / `secret://` reference resolved through the configured env/file/SOPS/Vault/Nomad Variables Secret Backend; takes precedence over `GITLAB_PACKAGE_TOKEN`.
 - `GITLAB_PACKAGE_ALLOWED_PROJECTS` - optional comma-separated allowlist of GitLab project IDs or paths; `platform/*` permits a namespace. Empty preserves the legacy allow-all behavior.
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
 - `GITLAB_PACKAGE_TIMEOUT_SECONDS` - timeout for each GitLab package or checksum request, default `30`.
 
-Authenticated Studio clients browse allowlisted GitLab projects and Generic Packages through `GET /api/source-providers/...`; `POST /api/component-sources/resolve` previews the exact URI, SHA-256, and immutable source identity without creating a build. GitLab credentials remain server-side and are never returned by these APIs.
+Authenticated Studio clients browse allowlisted GitLab projects and Generic Packages through `GET /api/source-providers/...`; `POST /api/component-sources/resolve` previews the exact URI, SHA-256, and immutable source identity without creating a build. GitLab credentials remain server-side. Runner downloads provider components through a build-scoped Conductor endpoint, so neither the token nor a `PRIVATE-TOKEN` header exists in the Nomad task.
+
 - `LSAPCTL_BUILD_CMD`
 - `DAGGER_LINUX_BASE_IMAGE`
 - `DAGGER_LINUX_INSTALL_TOOLS`

@@ -56,7 +56,7 @@ func TestNomadJobRunsPackagingRunner(t *testing.T) {
 	}
 }
 
-func TestNomadJobPassesGitLabPackageResolverEnvironment(t *testing.T) {
+func TestNomadJobDoesNotPassGitLabCredentialsToRunner(t *testing.T) {
 	scheduler := NomadScheduler{cfg: config.Config{
 		APIBaseURL:           "http://packaging-api:8080",
 		MinIOBucket:          "packaging-artifacts",
@@ -75,11 +75,11 @@ func TestNomadJobPassesGitLabPackageResolverEnvironment(t *testing.T) {
 	}, domain.Product{ID: "lsap", Name: "LSAP"})
 
 	task := job.TaskGroups[0].Tasks[0]
-	if task.Env["GITLAB_PACKAGE_BASE_URL"] != "https://gitlab.example.test" {
-		t.Fatalf("gitlab base url env missing: %#v", task.Env)
+	if _, ok := task.Env["GITLAB_PACKAGE_BASE_URL"]; ok {
+		t.Fatalf("gitlab base URL must stay in Conductor: %#v", task.Env)
 	}
-	if task.Env["GITLAB_PACKAGE_TOKEN"] != "gitlab-token" {
-		t.Fatalf("gitlab token env missing: %#v", task.Env)
+	if _, ok := task.Env["GITLAB_PACKAGE_TOKEN"]; ok {
+		t.Fatalf("gitlab token must stay in Conductor: %#v", task.Env)
 	}
 }
 

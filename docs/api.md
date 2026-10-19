@@ -575,6 +575,16 @@ POST /api/runner/tasks/{id}/complete
 POST /api/runner/heartbeat
 ```
 
+Runner downloads a GitLab-backed component through the build-scoped Conductor proxy:
+
+```http
+GET /api/runner/tasks/{id}/components/{componentId}/download
+Authorization: Bearer <runner-token>
+X-Runner-Execution: <build capability>
+```
+
+Conductor accepts only a component present in that Build Lock with a provider identity and SHA-256, downloads it with the server-side provider credential, rechecks the digest, then returns the file. The GitLab token is not placed in Nomad `Task.Env`, BuildLock, Runner logs, or this response.
+
 ```json
 {
   "status": "succeeded",
