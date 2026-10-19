@@ -353,6 +353,8 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：消除自由文本路径和“所有组件共用一个版本”的限制。
 
+实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Provider 项目/Package 浏览 API、统一 Secret Backend 凭据和 Studio 级联选择器仍待完成。
+
 交付：
 
 - `GitLabProvider` 配置、Secret Backend 引用和项目 allowlist。

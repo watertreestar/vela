@@ -108,9 +108,30 @@ PUT /api/products/{id}/overlays/customers/{name}
   "releaseChannel": "preview",
   "configOverrides": {},
   "componentOverrides": {},
+  "componentVersions": {
+    "location-engine": "2.3.1",
+    "ui": "4.2.5"
+  },
   "variables": {}
 }
 ```
+
+`componentVersions` allows each component to use a version independent from the product build version. Resolution precedence is explicit `componentOverrides[componentId].packageVersion`, `componentVersions[componentId]`, the component Manifest default, then the top-level build `version`.
+
+First-class GitLab Generic Package source:
+
+```json
+{
+  "kind": "gitlab-package",
+  "providerId": "corp-gitlab",
+  "project": "platform/location-guard",
+  "packageName": "location-guard",
+  "packageVersion": "1.8.0",
+  "file": "location-guard-linux-amd64.tar.gz"
+}
+```
+
+The resolved component and Build Lock include `sourceIdentity` with the provider, project, package version, exact file and resolution time. GitLab credentials are never included in that identity.
 
 Response:
 

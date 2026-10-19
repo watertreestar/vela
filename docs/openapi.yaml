@@ -1031,6 +1031,7 @@ components:
       properties:
         id: {type: string}
         type: {type: string}
+        version: {type: string, description: Optional component default version; falls back to the product build version.}
         required: {type: boolean}
         source: {$ref: '#/components/schemas/ComponentSource'}
     ComponentSource:
@@ -1038,7 +1039,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [artifact-repository, manual-upload, fixed-url, previous-build]
+          enum: [artifact-repository, gitlab-package, manual-upload, fixed-url, previous-build]
         repository: {type: string}
         path: {type: string}
         url: {type: string}
@@ -1047,6 +1048,11 @@ components:
         accept:
           type: array
           items: {type: string}
+        providerId: {type: string, description: Server-configured GitLab provider; defaults to the configured provider.}
+        project: {type: string, description: GitLab project ID or path.}
+        packageName: {type: string}
+        packageVersion: {type: string, description: Exact version or a template using component version.}
+        file: {type: string, description: Exact Generic Package file path; wildcards are rejected.}
     Workload:
       type: object
       required: [id, runtime, component, module]
@@ -1119,6 +1125,9 @@ components:
         componentOverrides:
           type: object
           additionalProperties: {$ref: '#/components/schemas/ComponentSource'}
+        componentVersions:
+          type: object
+          additionalProperties: {type: string}
     ManifestDryRunResult:
       type: object
       required: [valid, errors]
@@ -1156,6 +1165,9 @@ components:
         componentOverrides:
           type: object
           additionalProperties: {$ref: '#/components/schemas/ComponentSource'}
+        componentVersions:
+          type: object
+          additionalProperties: {type: string}
     PublishBuildRequest:
       type: object
       description: Optional artifact field updates recognized by the current publish handler.
@@ -1208,6 +1220,9 @@ components:
         variables:
           type: object
           additionalProperties: true
+        componentVersions:
+          type: object
+          additionalProperties: {type: string}
         finalConfig:
           type: object
           additionalProperties: true
@@ -1260,6 +1275,20 @@ components:
         uri: {type: string}
         sha256: {type: string}
         required: {type: boolean}
+        sourceIdentity: {$ref: '#/components/schemas/ComponentSourceIdentity'}
+    ComponentSourceIdentity:
+      type: object
+      properties:
+        providerId: {type: string}
+        projectId: {type: string}
+        projectPath: {type: string}
+        packageName: {type: string}
+        packageVersion: {type: string}
+        file: {type: string}
+        commitSha: {type: string}
+        pipelineId: {type: integer, format: int64}
+        jobId: {type: integer, format: int64}
+        resolvedAt: {$ref: '#/components/schemas/DateTime'}
     ResolvedWorkload:
       type: object
       required: [id, runtime, component, module, enabled]

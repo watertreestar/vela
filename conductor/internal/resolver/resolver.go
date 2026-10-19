@@ -53,10 +53,19 @@ func ResolveBuild(
 	resolved := make([]domain.ResolvedComponent, 0, len(components))
 	for _, component := range components {
 		source := component.Source
-		if override, ok := request.ComponentOverrides[component.ID]; ok {
+		override, overridden := request.ComponentOverrides[component.ID]
+		if overridden {
 			source = override
 		}
-		item, err := resolveComponent(component, source, request.Version, overlays)
+		componentVersion := resolveComponentVersion(component, source, request, overridden)
+		if source.Kind == "gitlab-package" {
+			source.PackageVersion = strings.ReplaceAll(source.PackageVersion, "{{version}}", componentVersion)
+			if strings.TrimSpace(source.PackageVersion) == "" {
+				source.PackageVersion = componentVersion
+			}
+			source.File = strings.ReplaceAll(source.File, "{{version}}", componentVersion)
+		}
+		item, err := resolveComponent(component, source, componentVersion, overlays)
 		if err != nil {
 			return nil, nil, domain.BuildLock{}, err
 		}
@@ -82,6 +91,32 @@ func ResolveBuild(
 	return config, resolved, lock, nil
 }
 
+func resolveComponentVersion(component domain.Component, source domain.ComponentSource, request domain.BuildRequest, overridden bool) string {
+	version := strings.TrimSpace(request.Version)
+	if candidate := strings.TrimSpace(component.Version); candidate != "" {
+		version = candidate
+	} else if candidate := explicitPackageVersion(component.Source.PackageVersion); candidate != "" {
+		version = candidate
+	}
+	if candidate := strings.TrimSpace(request.ComponentVersions[component.ID]); candidate != "" {
+		version = candidate
+	}
+	if overridden {
+		if candidate := explicitPackageVersion(source.PackageVersion); candidate != "" {
+			version = candidate
+		}
+	}
+	return version
+}
+
+func explicitPackageVersion(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.Contains(value, "{{") {
+		return ""
+	}
+	return value
+}
+
 func normalizeComponents(product domain.Product) []domain.Component {
 	if len(product.Components) > 0 {
 		return product.Components
@@ -105,9 +140,10 @@ func normalizeComponents(product domain.Product) []domain.Component {
 func resolveComponent(component domain.Component, source domain.ComponentSource, version string, uploads OverlayReader) (domain.ResolvedComponent, error) {
 	uri := source.URI
 	sha256 := ""
+	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
 		switch source.Kind {
-		case "artifact-repository", "":
+		case "artifact-repository", "", "gitlab-package":
 			if resolver, ok := uploads.(ArtifactSourceResolver); ok {
 				resolution, resolved, err := resolver.ResolveArtifactSource(source, version)
 				if err != nil {
@@ -121,8 +157,17 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 				if resolved {
 					uri = resolution.URI
 					sha256 = resolution.SHA256
+					sourceIdentity = resolution.SourceIdentity
 					break
 				}
+			}
+			if source.Kind == "gitlab-package" {
+				return domain.ResolvedComponent{}, apperr.Wrap(
+					fmt.Errorf("GitLab provider did not resolve the package"),
+					apperr.KindDependency,
+					"ARTIFACT_RESOLVE_FAILED",
+					fmt.Sprintf("component %s GitLab package could not be resolved", component.ID),
+				).WithField("components.source.providerId").WithParam("componentId", component.ID)
 			}
 			uri = artifactRepositoryURI(source, version)
 		case "manual-upload":
@@ -161,13 +206,14 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 		}
 	}
 	return domain.ResolvedComponent{
-		ID:       component.ID,
-		Type:     component.Type,
-		Version:  version,
-		Source:   source,
-		URI:      uri,
-		SHA256:   sha256,
-		Required: component.Required,
+		ID:             component.ID,
+		Type:           component.Type,
+		Version:        version,
+		Source:         source,
+		URI:            uri,
+		SHA256:         sha256,
+		Required:       component.Required,
+		SourceIdentity: sourceIdentity,
 	}, nil
 }
 

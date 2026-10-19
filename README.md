@@ -259,6 +259,7 @@ Conductor variables:
 - `ARTIFACT_ROOT` - local artifact mirror path for test runners.
 - `GITLAB_PACKAGE_BASE_URL` - optional GitLab base URL, for example `https://gitlab.example.com`, used to resolve and download GitLab Generic Package Registry component sources.
 - `GITLAB_PACKAGE_TOKEN` - optional GitLab token sent as `PRIVATE-TOKEN` when resolving package sources and when runner downloads matching GitLab package URLs.
+- `GITLAB_PROVIDER_ID` - stable identifier used by first-class `gitlab-package` sources, default `default`.
 - `GITLAB_PACKAGE_ALLOWED_PROJECTS` - optional comma-separated allowlist of GitLab project IDs or paths; `platform/*` permits a namespace. Empty preserves the legacy allow-all behavior.
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).

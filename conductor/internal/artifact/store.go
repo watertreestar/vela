@@ -15,6 +15,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ type Store struct {
 	gitlabAllowedProjects     []string
 	gitlabRequireSHA256       bool
 	gitlabMaxBytes            int64
+	gitlabProviderID          string
 	auditArchiveRetentionMode string
 	auditArchiveRetentionDays int
 	auditArchiveLegalHold     bool
@@ -61,6 +63,7 @@ func NewStore(cfg config.Config) (*Store, error) {
 		gitlabAllowedProjects:     append([]string(nil), cfg.GitLabPackageAllowedProjects...),
 		gitlabRequireSHA256:       cfg.GitLabPackageRequireSHA256,
 		gitlabMaxBytes:            cfg.GitLabPackageMaxBytes,
+		gitlabProviderID:          strings.TrimSpace(cfg.GitLabProviderID),
 		auditArchiveRetentionMode: strings.ToUpper(strings.TrimSpace(cfg.AuditArchiveRetentionMode)),
 		auditArchiveRetentionDays: cfg.AuditArchiveRetentionDays,
 		auditArchiveLegalHold:     cfg.AuditArchiveLegalHold,
@@ -68,6 +71,9 @@ func NewStore(cfg config.Config) (*Store, error) {
 	}
 	if store.gitlabMaxBytes <= 0 {
 		store.gitlabMaxBytes = 1 << 30
+	}
+	if store.gitlabProviderID == "" {
+		store.gitlabProviderID = "default"
 	}
 	if store.httpClient.Timeout <= 0 {
 		store.httpClient.Timeout = 30 * time.Second
@@ -92,6 +98,9 @@ func NewStore(cfg config.Config) (*Store, error) {
 }
 
 func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
+	if source.Kind == "gitlab-package" {
+		return s.resolveFirstClassGitLabPackage(source, version)
+	}
 	if source.Kind != "" && source.Kind != "artifact-repository" {
 		return domain.ArtifactResolution{}, false, nil
 	}
@@ -107,7 +116,7 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 		if s.gitlabPackageBaseURL == "" {
 			return domain.ArtifactResolution{}, false, nil
 		}
-		return s.resolveGitLabPackage(repository, objectPath)
+		return s.resolveGitLabPackage(repository, objectPath, s.gitlabProviderID)
 	}
 	if s.artifactRoot != "" {
 		return s.resolveLocalArtifact(repository, objectPath)
@@ -118,7 +127,35 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 	return domain.ArtifactResolution{}, false, nil
 }
 
-func (s *Store) resolveGitLabPackage(repository string, objectPath string) (domain.ArtifactResolution, bool, error) {
+func (s *Store) resolveFirstClassGitLabPackage(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
+	if s.gitlabPackageBaseURL == "" {
+		return domain.ArtifactResolution{}, false, nil
+	}
+	providerID := strings.TrimSpace(source.ProviderID)
+	if providerID == "" {
+		providerID = s.gitlabProviderID
+	}
+	if providerID != s.gitlabProviderID {
+		return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab provider is not configured: %s", providerID)
+	}
+	project := strings.TrimSpace(source.Project)
+	packageName := strings.TrimSpace(source.PackageName)
+	packageVersion := strings.TrimSpace(strings.ReplaceAll(source.PackageVersion, "{{version}}", version))
+	file := strings.TrimSpace(strings.ReplaceAll(source.File, "{{version}}", version))
+	if packageVersion == "" {
+		packageVersion = version
+	}
+	if project == "" || packageName == "" || packageVersion == "" || file == "" {
+		return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab-package requires project, packageName, packageVersion, and file")
+	}
+	objectPath, err := cleanArtifactPath(strings.Join([]string{packageName, packageVersion, file}, "/"))
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	return s.resolveGitLabPackage("gitlab:"+project, objectPath, providerID)
+}
+
+func (s *Store) resolveGitLabPackage(repository string, objectPath string, providerID string) (domain.ArtifactResolution, bool, error) {
 	if hasWildcard(objectPath) {
 		return domain.ArtifactResolution{}, true, fmt.Errorf("gitlab package resolver requires exact file path: %s", objectPath)
 	}
@@ -144,9 +181,30 @@ func (s *Store) resolveGitLabPackage(repository string, objectPath string) (doma
 		}
 	}
 	return domain.ArtifactResolution{
-		URI:    downloadURL,
-		SHA256: digest,
+		URI:            downloadURL,
+		SHA256:         digest,
+		SourceIdentity: gitLabPackageSourceIdentity(providerID, coordinates),
 	}, true, nil
+}
+
+func gitLabPackageSourceIdentity(providerID string, coordinates gitLabPackageCoordinates) *domain.ComponentSourceIdentity {
+	identity := &domain.ComponentSourceIdentity{
+		ProviderID:     providerID,
+		PackageName:    coordinates.packageName,
+		PackageVersion: coordinates.packageVersion,
+		File:           strings.Join(coordinates.fileParts, "/"),
+		ResolvedAt:     time.Now().UTC(),
+	}
+	project := strings.TrimSpace(coordinates.project)
+	if decoded, err := url.PathUnescape(project); err == nil {
+		project = decoded
+	}
+	if _, err := strconv.ParseInt(project, 10, 64); err == nil {
+		identity.ProjectID = project
+	} else {
+		identity.ProjectPath = project
+	}
+	return identity
 }
 
 func (s *Store) newGitLabRequest(downloadURL string) (*http.Request, error) {

@@ -270,6 +270,7 @@ func (s Server) dryRunProductManifest(w http.ResponseWriter, r *http.Request) {
 		Variables:          request.Variables,
 		ConfigOverrides:    request.ConfigOverrides,
 		ComponentOverrides: request.ComponentOverrides,
+		ComponentVersions:  request.ComponentVersions,
 	}
 	config, components, lock, err := resolver.ResolveBuild(product, buildRequest, "dry-run", s.resolveDependencies())
 	if err != nil {
@@ -475,18 +476,19 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	build := domain.Build{
-		ID:             randomID(),
-		ProductID:      request.ProductID,
-		Target:         request.Target,
-		Profile:        request.Profile,
-		Customer:       request.Customer,
-		Version:        request.Version,
-		ReleaseChannel: request.ReleaseChannel,
-		Status:         domain.BuildPendingApproval,
-		Variables:      request.Variables,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		Logs:           []domain.BuildLog{logEntryForRequest(r, "system", "build request created and waiting for approval")},
+		ID:                randomID(),
+		ProductID:         request.ProductID,
+		Target:            request.Target,
+		Profile:           request.Profile,
+		Customer:          request.Customer,
+		Version:           request.Version,
+		ReleaseChannel:    request.ReleaseChannel,
+		Status:            domain.BuildPendingApproval,
+		Variables:         request.Variables,
+		ComponentVersions: request.ComponentVersions,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		Logs:              []domain.BuildLog{logEntryForRequest(r, "system", "build request created and waiting for approval")},
 	}
 	build.Logs[0].Time = now
 	if build.Profile == "" && len(product.Profiles) > 0 {
@@ -2318,6 +2320,7 @@ var errorDetailKeys = map[string]struct {
 	"release.fixed-version":            {"release.check.fixedVersion.title", "release.check.fixedVersion.reason"},
 	"release.exact-component-uris":     {"release.check.exactComponentUris.title", "release.check.exactComponentUris.reason"},
 	"release.fixed-component-versions": {"release.check.fixedComponentVersions.title", "release.check.fixedComponentVersions.reason"},
+	"release.gitlab-source-identity":   {"release.check.gitlabSourceIdentity.title", "release.check.gitlabSourceIdentity.reason"},
 	"release.artifact":                 {"release.check.releaseArtifact.title", "release.check.releaseArtifact.reason"},
 	"release.no-build-error":           {"release.check.noBuildError.title", "release.check.noBuildError.reason"},
 }
@@ -3104,6 +3107,7 @@ func buildReleaseCheck(build domain.Build) domain.ReleaseCheckResult {
 		releaseCheckItem("release.fixed-version", "release", "构建版本固定", build.Version != "" && build.Version != "latest", "release requires a fixed build version"),
 		releaseCheckItem("release.exact-component-uris", "release", "组件 URI 精确", componentURIsExact(components), "release requires exact component URIs without wildcards"),
 		releaseCheckItem("release.fixed-component-versions", "release", "组件版本固定", componentVersionsFixed(components), "release requires fixed component versions"),
+		releaseCheckItem("release.gitlab-source-identity", "release", "GitLab 组件来源不可变", gitLabSourceIdentitiesLocked(components), "release requires GitLab package source identity and sha256"),
 		releaseCheckItem("release.artifact", "release", "Release 制品已验证", build.ArtifactUploadID != "" && build.ChecksumUploadID != "" && build.ArtifactVerifiedAt != nil, "release requires a verified runner artifact binding"),
 		releaseCheckItem("release.no-build-error", "release", "构建无错误记录", strings.TrimSpace(build.Error) == "", "release requires a build without errors"),
 	}
@@ -3143,13 +3147,14 @@ func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time)
 	sourceArtifacts := make([]domain.ReproducibilitySourceArtifact, 0, len(components))
 	for _, component := range components {
 		sourceArtifacts = append(sourceArtifacts, domain.ReproducibilitySourceArtifact{
-			ComponentID: component.ID,
-			Type:        component.Type,
-			Version:     component.Version,
-			SourceKind:  component.Source.Kind,
-			URI:         component.URI,
-			SHA256:      component.SHA256,
-			Required:    component.Required,
+			ComponentID:    component.ID,
+			Type:           component.Type,
+			Version:        component.Version,
+			SourceKind:     component.Source.Kind,
+			URI:            component.URI,
+			SHA256:         component.SHA256,
+			Required:       component.Required,
+			SourceIdentity: component.SourceIdentity,
 		})
 	}
 	output := domain.ReproducibilityArtifact{
@@ -3332,6 +3337,22 @@ func componentURIsExact(components []domain.ResolvedComponent) bool {
 func componentVersionsFixed(components []domain.ResolvedComponent) bool {
 	for _, component := range components {
 		if component.Version == "latest" {
+			return false
+		}
+	}
+	return true
+}
+
+func gitLabSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
+	for _, component := range components {
+		if component.Source.Kind != "gitlab-package" {
+			continue
+		}
+		identity := component.SourceIdentity
+		if identity == nil || strings.TrimSpace(identity.ProviderID) == "" ||
+			(strings.TrimSpace(identity.ProjectID) == "" && strings.TrimSpace(identity.ProjectPath) == "") ||
+			strings.TrimSpace(identity.PackageName) == "" || strings.TrimSpace(identity.PackageVersion) == "" ||
+			strings.TrimSpace(identity.File) == "" || strings.TrimSpace(component.SHA256) == "" {
 			return false
 		}
 	}

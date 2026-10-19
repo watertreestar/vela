@@ -103,6 +103,7 @@ type Config struct {
 	GitLabPackageRequireSHA256   bool
 	GitLabPackageMaxBytes        int64
 	GitLabPackageTimeout         time.Duration
+	GitLabProviderID             string
 }
 
 func Load() Config {
@@ -202,6 +203,7 @@ func Load() Config {
 		GitLabPackageRequireSHA256:   env("GITLAB_PACKAGE_REQUIRE_SHA256", "false") == "true",
 		GitLabPackageMaxBytes:        envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
 		GitLabPackageTimeout:         envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
+		GitLabProviderID:             env("GITLAB_PROVIDER_ID", "default"),
 	}
 }
 

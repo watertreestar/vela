@@ -38,6 +38,7 @@ type TargetConfig struct {
 type Component struct {
 	ID       string          `json:"id"`
 	Type     string          `json:"type"`
+	Version  string          `json:"version,omitempty"`
 	Required bool            `json:"required"`
 	Source   ComponentSource `json:"source"`
 }
@@ -85,21 +86,42 @@ type ComponentSource struct {
 	UploadID   string   `json:"uploadId"`
 	URI        string   `json:"uri"`
 	Accept     []string `json:"accept"`
+
+	ProviderID     string `json:"providerId,omitempty"`
+	Project        string `json:"project,omitempty"`
+	PackageName    string `json:"packageName,omitempty"`
+	PackageVersion string `json:"packageVersion,omitempty"`
+	File           string `json:"file,omitempty"`
+}
+
+type ComponentSourceIdentity struct {
+	ProviderID     string    `json:"providerId,omitempty"`
+	ProjectID      string    `json:"projectId,omitempty"`
+	ProjectPath    string    `json:"projectPath,omitempty"`
+	PackageName    string    `json:"packageName,omitempty"`
+	PackageVersion string    `json:"packageVersion,omitempty"`
+	File           string    `json:"file,omitempty"`
+	CommitSHA      string    `json:"commitSha,omitempty"`
+	PipelineID     int64     `json:"pipelineId,omitempty"`
+	JobID          int64     `json:"jobId,omitempty"`
+	ResolvedAt     time.Time `json:"resolvedAt,omitempty"`
 }
 
 type ResolvedComponent struct {
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
-	Version  string          `json:"version"`
-	Source   ComponentSource `json:"source"`
-	URI      string          `json:"uri"`
-	SHA256   string          `json:"sha256"`
-	Required bool            `json:"required"`
+	ID             string                   `json:"id"`
+	Type           string                   `json:"type"`
+	Version        string                   `json:"version"`
+	Source         ComponentSource          `json:"source"`
+	URI            string                   `json:"uri"`
+	SHA256         string                   `json:"sha256"`
+	Required       bool                     `json:"required"`
+	SourceIdentity *ComponentSourceIdentity `json:"sourceIdentity,omitempty"`
 }
 
 type ArtifactResolution struct {
-	URI    string
-	SHA256 string
+	URI            string
+	SHA256         string
+	SourceIdentity *ComponentSourceIdentity
 }
 
 type BuildLock struct {
@@ -125,6 +147,7 @@ type BuildRequest struct {
 	Variables          map[string]any             `json:"variables"`
 	ConfigOverrides    map[string]any             `json:"configOverrides"`
 	ComponentOverrides map[string]ComponentSource `json:"componentOverrides"`
+	ComponentVersions  map[string]string          `json:"componentVersions,omitempty"`
 }
 
 type ManifestDryRunRequest struct {
@@ -137,6 +160,7 @@ type ManifestDryRunRequest struct {
 	Variables          map[string]any             `json:"variables"`
 	ConfigOverrides    map[string]any             `json:"configOverrides"`
 	ComponentOverrides map[string]ComponentSource `json:"componentOverrides"`
+	ComponentVersions  map[string]string          `json:"componentVersions,omitempty"`
 }
 
 type ManifestDryRunResult struct {
@@ -217,13 +241,14 @@ type ReleaseEvidenceArchive struct {
 }
 
 type ReproducibilitySourceArtifact struct {
-	ComponentID string `json:"componentId"`
-	Type        string `json:"type"`
-	Version     string `json:"version"`
-	SourceKind  string `json:"sourceKind"`
-	URI         string `json:"uri"`
-	SHA256      string `json:"sha256,omitempty"`
-	Required    bool   `json:"required"`
+	ComponentID    string                   `json:"componentId"`
+	Type           string                   `json:"type"`
+	Version        string                   `json:"version"`
+	SourceKind     string                   `json:"sourceKind"`
+	URI            string                   `json:"uri"`
+	SHA256         string                   `json:"sha256,omitempty"`
+	Required       bool                     `json:"required"`
+	SourceIdentity *ComponentSourceIdentity `json:"sourceIdentity,omitempty"`
 }
 
 type ReproducibilityArtifact struct {
@@ -401,6 +426,7 @@ type Build struct {
 	ArtifactVerificationStatus string               `json:"artifactVerificationStatus,omitempty"`
 	Error                      string               `json:"error"`
 	Variables                  map[string]any       `json:"variables"`
+	ComponentVersions          map[string]string    `json:"componentVersions,omitempty"`
 	FinalConfig                map[string]any       `json:"finalConfig"`
 	Components                 []ResolvedComponent  `json:"components"`
 	Workloads                  []ResolvedWorkload   `json:"workloads"`

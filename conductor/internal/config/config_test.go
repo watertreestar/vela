@@ -11,6 +11,7 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_PACKAGE_REQUIRE_SHA256", "true")
 	t.Setenv("GITLAB_PACKAGE_MAX_BYTES", "4096")
 	t.Setenv("GITLAB_PACKAGE_TIMEOUT_SECONDS", "12")
+	t.Setenv("GITLAB_PROVIDER_ID", "corp-gitlab")
 
 	cfg := Load()
 	if !reflect.DeepEqual(cfg.GitLabPackageAllowedProjects, []string{"42", "platform/*"}) {
@@ -24,5 +25,8 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	}
 	if cfg.GitLabPackageTimeout != 12*time.Second {
 		t.Fatalf("unexpected GitLab timeout: %s", cfg.GitLabPackageTimeout)
+	}
+	if cfg.GitLabProviderID != "corp-gitlab" {
+		t.Fatalf("unexpected GitLab provider id: %s", cfg.GitLabProviderID)
 	}
 }

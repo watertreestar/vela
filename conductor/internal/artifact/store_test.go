@@ -137,6 +137,71 @@ func TestResolveArtifactSourceFromGitLabGenericPackage(t *testing.T) {
 	}
 }
 
+func TestResolveFirstClassGitLabPackageCapturesSourceIdentity(t *testing.T) {
+	payload := []byte("first class gitlab package")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/projects/42/packages/generic/engine/2.3.1/engine-linux.tar.gz" {
+			t.Fatalf("unexpected gitlab request path: %s", r.URL.Path)
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+	store, err := NewStore(config.Config{
+		DataDir:                      t.TempDir(),
+		APIBaseURL:                   "http://api.test",
+		ArtifactStore:                "local",
+		GitLabPackageBaseURL:         server.URL,
+		GitLabProviderID:             "corp-gitlab",
+		GitLabPackageAllowedProjects: []string{"42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resolution, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind:           "gitlab-package",
+		ProviderID:     "corp-gitlab",
+		Project:        "42",
+		PackageName:    "engine",
+		PackageVersion: "{{version}}",
+		File:           "engine-linux.tar.gz",
+	}, "2.3.1")
+	if err != nil || !resolved {
+		t.Fatalf("expected first-class GitLab package to resolve, resolved=%v err=%v", resolved, err)
+	}
+	identity := resolution.SourceIdentity
+	if identity == nil || identity.ProviderID != "corp-gitlab" || identity.ProjectID != "42" || identity.PackageVersion != "2.3.1" || identity.File != "engine-linux.tar.gz" {
+		t.Fatalf("unexpected GitLab source identity: %#v", identity)
+	}
+	if identity.ResolvedAt.IsZero() {
+		t.Fatal("expected source identity resolution time")
+	}
+}
+
+func TestResolveFirstClassGitLabPackageRejectsUnknownProvider(t *testing.T) {
+	store, err := NewStore(config.Config{
+		DataDir:              t.TempDir(),
+		APIBaseURL:           "http://api.test",
+		ArtifactStore:        "local",
+		GitLabPackageBaseURL: "https://gitlab.example.test",
+		GitLabProviderID:     "corp-gitlab",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
+		Kind:           "gitlab-package",
+		ProviderID:     "other-gitlab",
+		Project:        "42",
+		PackageName:    "engine",
+		PackageVersion: "1.0.0",
+		File:           "engine.tar.gz",
+	}, "1.0.0")
+	if err == nil || !strings.Contains(err.Error(), "provider is not configured") || !resolved {
+		t.Fatalf("expected unknown provider rejection, resolved=%v err=%v", resolved, err)
+	}
+}
+
 func TestResolveArtifactSourceFromGitLabRejectsWildcard(t *testing.T) {
 	store, err := NewStore(config.Config{
 		DataDir:              t.TempDir(),

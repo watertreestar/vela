@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -25,8 +26,69 @@ func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, v
 	if s.artifacts == nil {
 		return domain.ArtifactResolution{}, false, nil
 	}
-	resolution, ok := s.artifacts[source.Path+"@"+version]
+	key := source.Path
+	if source.Kind == "gitlab-package" {
+		key = source.PackageName
+	}
+	resolution, ok := s.artifacts[key+"@"+version]
 	return resolution, ok, nil
+}
+
+func TestResolveBuildUsesIndependentComponentVersionsAndSourceIdentity(t *testing.T) {
+	product := domain.Product{
+		ID: "lsap",
+		Components: []domain.Component{
+			{
+				ID: "engine", Type: "archive", Version: "1.0.0", Required: true,
+				Source: domain.ComponentSource{Kind: "gitlab-package", Project: "42", PackageName: "engine", PackageVersion: "{{version}}", File: "engine.tar.gz"},
+			},
+			{
+				ID: "ui", Type: "archive", Version: "4.0.0", Required: true,
+				Source: domain.ComponentSource{Kind: "gitlab-package", Project: "43", PackageName: "ui", PackageVersion: "{{version}}", File: "ui.zip"},
+			},
+		},
+	}
+	identity := &domain.ComponentSourceIdentity{ProviderID: "corp-gitlab", ProjectID: "42", PackageVersion: "2.0.0"}
+	store := fakeOverlayStore{artifacts: map[string]domain.ArtifactResolution{
+		"engine@2.0.0": {URI: "https://gitlab.test/engine/2.0.0/engine.tar.gz", SHA256: "engine-sha", SourceIdentity: identity},
+		"ui@5.0.0":     {URI: "https://gitlab.test/ui/5.0.0/ui.zip", SHA256: "ui-sha"},
+	}}
+
+	_, components, lock, err := ResolveBuild(product, domain.BuildRequest{
+		ProductID: "lsap",
+		Target:    "linux",
+		Version:   "2026.10.0",
+		ComponentVersions: map[string]string{
+			"engine": "2.0.0",
+			"ui":     "4.5.0",
+		},
+		ComponentOverrides: map[string]domain.ComponentSource{
+			"ui": {Kind: "gitlab-package", Project: "43", PackageName: "ui", PackageVersion: "5.0.0", File: "ui.zip"},
+		},
+	}, "build-independent", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if components[0].Version != "2.0.0" || components[0].Source.PackageVersion != "2.0.0" {
+		t.Fatalf("componentVersions did not override manifest default: %#v", components[0])
+	}
+	if components[1].Version != "5.0.0" || components[1].Source.PackageVersion != "5.0.0" {
+		t.Fatalf("explicit source override version did not win: %#v", components[1])
+	}
+	if components[0].SourceIdentity != identity || lock.Components[0].SourceIdentity != identity {
+		t.Fatalf("source identity was not preserved in BuildLock: %#v", lock.Components[0])
+	}
+}
+
+func TestResolveBuildDoesNotFallbackGitLabPackageToMinIO(t *testing.T) {
+	product := domain.Product{ID: "lsap", Components: []domain.Component{{
+		ID: "engine", Type: "archive", Required: true,
+		Source: domain.ComponentSource{Kind: "gitlab-package", Project: "42", PackageName: "engine", PackageVersion: "1.0.0", File: "engine.tar.gz"},
+	}}}
+	_, _, _, err := ResolveBuild(product, domain.BuildRequest{ProductID: "lsap", Target: "linux", Version: "1.0.0"}, "build-no-provider", nil)
+	if err == nil || !strings.Contains(err.Error(), "GitLab package could not be resolved") {
+		t.Fatalf("expected missing GitLab provider error, got %v", err)
+	}
 }
 
 func TestResolveBuildMergesConfigAndLocksComponents(t *testing.T) {

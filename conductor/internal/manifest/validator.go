@@ -10,6 +10,7 @@ import (
 
 var sourceKinds = map[string]bool{
 	"artifact-repository": true,
+	"gitlab-package":      true,
 	"manual-upload":       true,
 	"fixed-url":           true,
 	"previous-build":      true,
@@ -109,6 +110,19 @@ func validateSource(errors *[]string, path string, source domain.ComponentSource
 	case "artifact-repository":
 		if strings.TrimSpace(source.Path) == "" {
 			*errors = append(*errors, path+" artifact-repository 需要 path")
+		}
+	case "gitlab-package":
+		if strings.TrimSpace(source.Project) == "" {
+			*errors = append(*errors, path+" gitlab-package 需要 project")
+		}
+		if strings.TrimSpace(source.PackageName) == "" {
+			*errors = append(*errors, path+" gitlab-package 需要 packageName")
+		}
+		if strings.TrimSpace(source.File) == "" {
+			*errors = append(*errors, path+" gitlab-package 需要 file")
+		}
+		if strings.ContainsAny(source.File, "*?[") {
+			*errors = append(*errors, path+" gitlab-package file 必须是精确路径")
 		}
 	case "fixed-url":
 		if strings.TrimSpace(source.URL) == "" {

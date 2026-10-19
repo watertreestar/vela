@@ -679,6 +679,33 @@ func TestReleaseCheckReportsPreviewAndReleaseBlockingChecks(t *testing.T) {
 	}
 }
 
+func TestReleaseCheckRequiresGitLabPackageSourceIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	build := domain.Build{
+		ID: "build-gitlab-lock", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0",
+		ReleaseChannel: "preview", Status: domain.BuildPreviewValidated,
+		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now,
+		BuildLock: domain.BuildLock{
+			BuildID: "build-gitlab-lock", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
+			Components: []domain.ResolvedComponent{{
+				ID: "engine", Version: "1.0.0", Required: true, URI: "https://gitlab.test/engine/1.0.0/engine.tar.gz", SHA256: "sha",
+				Source: domain.ComponentSource{Kind: "gitlab-package"},
+			}},
+		},
+	}
+	check := buildReleaseCheck(build)
+	if !hasReleaseCheck(check.Checks, "release.gitlab-source-identity", "blocked") {
+		t.Fatalf("expected missing GitLab identity to block release: %#v", check.Checks)
+	}
+	build.BuildLock.Components[0].SourceIdentity = &domain.ComponentSourceIdentity{
+		ProviderID: "corp-gitlab", ProjectID: "42", PackageName: "engine", PackageVersion: "1.0.0", File: "engine.tar.gz",
+	}
+	check = buildReleaseCheck(build)
+	if !hasReleaseCheck(check.Checks, "release.gitlab-source-identity", "pass") {
+		t.Fatalf("expected complete GitLab identity to pass release check: %#v", check.Checks)
+	}
+}
+
 func TestMetricsEndpointExposesOperationalCounters(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	server := NewServer(store, nil, nil).Routes()
