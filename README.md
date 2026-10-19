@@ -20,6 +20,7 @@ Key docs:
 - [Core Feature Plan](docs/core-feature-plan.md)
 - [API](docs/api.md)
 - [Nomad Runner Lifecycle](docs/nomad-runner-lifecycle.md)
+- [GitLab Component Integration](docs/gitlab-component-integration.md) — GitLab component sources, immutable provenance, and phased delivery plan.
 - [Auth-enabled Runner E2E](docs/runner-auth-e2e.md) — fixture contract versus real Nomad live gate and redaction boundary.
 - [lsapctl Runtime Contract](docs/lsapctl-runtime.md)
 - [Development Summary](docs/development-summary.md)

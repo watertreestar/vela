@@ -1,0 +1,490 @@
+# GitLab 组件源集成设计
+
+> 本文定义 Vela 与 GitLab 的组件供应链集成边界、目标模型和分阶段实施计划。
+> 当前实现仍以 `ComponentSource`、`BuildLock` 和 Release Gate 为权威；本文中的目标能力在对应 Phase 验收前不得描述为已实现。
+
+## 1. 背景与目标
+
+Vela 产品中的 Workload 由产品 Manifest 声明，Workload 通过 `component` 字段引用实际交付内容。团队的组件源码、CI 流水线、构建产物和容器镜像主要托管在 GitLab，因此 Vela 不应要求操作者为每次构建重复上传文件或复制下载 URL。
+
+集成目标是让操作者能够在 Vela 中按 GitLab 项目和不可变版本选择组件，由 Vela 解析、校验并锁定实际制品，再继续现有的审批、Nomad 调度、Dagger 打包、Preview 验证和 Release 发布流程。
+
+目标职责划分：
+
+```mermaid
+flowchart LR
+  Source[GitLab 组件源码仓库] --> CI[GitLab CI<br/>编译 / 测试 / 构建]
+  CI --> Packages[Generic Package Registry]
+  CI --> Images[Container Registry]
+  CI --> Jobs[Job Artifacts]
+
+  Operator[操作者] --> Vela[Vela Conductor / Studio]
+  Packages --> Vela
+  Images --> Vela
+  Jobs --> Vela
+  Vela --> Lock[不可变 BuildLock]
+  Lock --> Nomad[Nomad Runner]
+  Nomad --> Dagger[Dagger / Windows Packager]
+  Dagger --> Output[安装包、校验和与发布证据]
+```
+
+核心原则：
+
+- GitLab 负责单个组件的源码构建、测试和组件级制品发布。
+- Vela 负责多组件版本选择、解析锁定、产品组装、审批和发布治理。
+- Vela 默认消费已经通过 GitLab CI 产出的制品，不在 Runner 中隐式克隆任意源码并重新解释组件项目的构建逻辑。
+- Preview 可以使用可变选择器；Release 必须锁定到精确文件 SHA-256、容器 digest 或等价的不可变身份。
+- GitLab 凭据只保存在服务端 Secret Backend 中，不进入 Manifest、构建请求、BuildLock、浏览器或普通日志。
+
+## 2. 当前能力与限制
+
+### 2.1 已实现
+
+当前 `ComponentSource` 支持：
+
+| `kind` | 用途 |
+|---|---|
+| `artifact-repository` | 从本地、RustFS/MinIO 或 GitLab Generic Package Registry 解析组件 |
+| `manual-upload` | 为一次构建上传组件 |
+| `fixed-url` | 使用显式下载地址 |
+| `previous-build` | 复用历史构建制品 |
+
+GitLab Generic Package Registry 已支持精确文件解析：
+
+```json
+{
+  "kind": "artifact-repository",
+  "repository": "gitlab:42",
+  "path": "location-guard/{{version}}/location-guard.tar.gz"
+}
+```
+
+它会解析为：
+
+```text
+GET /api/v4/projects/42/packages/generic/location-guard/<version>/location-guard.tar.gz
+```
+
+Conductor 下载文件并计算 SHA-256，Runner 下载同一锁定 URL。生产检查能够验证 HTTPS、精确文件路径、凭据存在性和期望摘要。
+
+### 2.2 当前限制
+
+- GitLab 只作为 Generic Package 精确文件下载源，没有一等的 GitLab Provider 模型。
+- Studio 只能手工填写 `repository` 和 `path`，不能浏览项目、Package、版本、Pipeline 或 Job。
+- 不支持直接解析 GitLab CI Job Artifact。
+- 不支持将 GitLab Container Registry 镜像按 digest 锁定并导出到离线安装包。
+- 不支持由 Vela 触发 GitLab Pipeline、等待结果并自动回填组件。
+- 所有组件继承构建请求的顶层 `version`；尚无独立的组件版本选择。
+- GitLab Generic Package 不支持通配符，必须提供精确文件名。
+- 当前运行时认证只发送 `PRIVATE-TOKEN`，还没有 Deploy Token、Job Token 和 Secret Backend 文件注入的统一抽象。
+- 当前产品 Manifest 默认组件仍主要指向 `minio`，尚未迁移为 GitLab 来源。
+
+因此，“组件已托管在 GitLab”只有在 GitLab CI 已将其发布为 Generic Package，并在 Manifest/构建覆盖中填写精确路径时，才能被当前 Vela 直接消费。源码仓库本身和普通 Pipeline 页面不是可解析的组件来源。
+
+## 3. 目标用户流程
+
+### 3.1 消费已经发布的组件
+
+1. 操作者选择产品、目标和产品版本。
+2. Studio 展示 Manifest 中的组件及其默认 GitLab 项目。
+3. 操作者为每个组件选择 Package 版本、Job Artifact 或容器镜像版本。
+4. Conductor 使用服务端凭据向 GitLab 解析选择器。
+5. Conductor 生成包含不可变来源身份的 BuildLock。
+6. 审批后 Runner 只下载 BuildLock 中已经锁定的内容。
+
+### 3.2 使用组件独立版本
+
+产品版本和组件版本必须解耦。例如产品 `2026.10.0` 可以由以下组件组成：
+
+```text
+location-engine  2.3.1
+location-guard   1.8.0
+location-push    2.2.7
+ui               4.2.5
+```
+
+产品版本用于标识最终交付物；组件版本用于 GitLab 制品解析。Vela 应将最终组合完整记录在 BuildLock 中。
+
+### 3.3 从组件流水线联动组装
+
+后续 Phase 中，GitLab 组件流水线成功后可以调用 Vela API，提交以下来源身份：
+
+- GitLab provider；
+- project ID/path；
+- commit SHA；
+- pipeline ID 和 job ID；
+- package/version/file 或 image digest；
+- GitLab 已知的 checksum（如有）。
+
+Vela 必须再次解析和验证来源，不能直接信任回调中的 URL 或摘要。
+
+## 4. 目标领域模型
+
+### 4.1 GitLab Provider
+
+引入服务端 `GitLabProvider`，避免把 base URL 和 token 分散到每个组件：
+
+```json
+{
+  "id": "corp-gitlab",
+  "name": "公司 GitLab",
+  "baseUrl": "https://gitlab.example.com",
+  "authMode": "deploy-token",
+  "secretRef": "secret:gitlab/corp-package-reader",
+  "allowedProjectPrefixes": ["platform/", "products/"],
+  "enabled": true
+}
+```
+
+约束：
+
+- `secretRef` 只允许服务端读取；API 返回值不得包含解析后的 secret。
+- Provider 必须配置项目 allowlist，避免凭据被用于访问非预期项目。
+- 生产 Provider 必须使用 HTTPS，并支持自定义 CA 配置但不得跳过 TLS 校验。
+- GitLab API 调用必须设置超时、响应大小上限和结构化审计事件。
+
+### 4.2 组件来源
+
+保留现有四种 source kind 兼容性，新增明确的 GitLab source kind：
+
+#### Generic Package
+
+```json
+{
+  "kind": "gitlab-package",
+  "providerId": "corp-gitlab",
+  "project": "platform/location-guard",
+  "packageName": "location-guard",
+  "packageVersion": "1.8.0",
+  "file": "location-guard.tar.gz"
+}
+```
+
+#### Job Artifact
+
+```json
+{
+  "kind": "gitlab-job-artifact",
+  "providerId": "corp-gitlab",
+  "project": "platform/location-guard",
+  "pipelineId": 1842,
+  "jobId": 9917,
+  "artifactPath": "dist/location-guard.tar.gz"
+}
+```
+
+#### Container Image
+
+```json
+{
+  "kind": "gitlab-container-image",
+  "providerId": "corp-gitlab",
+  "project": "platform/location-guard",
+  "repository": "registry.gitlab.example.com/platform/location-guard",
+  "tag": "1.8.0",
+  "digest": "sha256:..."
+}
+```
+
+请求可以只提供可变选择器，例如 tag；解析后的 BuildLock 必须保存 digest。Release 阶段不得仅依赖 tag。
+
+### 4.3 独立组件版本
+
+`BuildRequest` 增加组件版本映射，并保持顶层版本作为兼容默认值：
+
+```json
+{
+  "version": "2026.10.0",
+  "componentVersions": {
+    "location-engine": "2.3.1",
+    "location-guard": "1.8.0",
+    "ui": "4.2.5"
+  }
+}
+```
+
+解析优先级：
+
+```text
+component override 显式版本
+> componentVersions[componentId]
+> Manifest 组件默认版本
+> BuildRequest.version（兼容默认）
+```
+
+### 4.4 BuildLock 来源身份
+
+BuildLock 中的每个 GitLab 组件至少记录：
+
+```json
+{
+  "id": "location-guard",
+  "version": "1.8.0",
+  "uri": "https://gitlab.example.com/api/v4/projects/42/packages/generic/location-guard/1.8.0/location-guard.tar.gz",
+  "sha256": "...",
+  "sourceIdentity": {
+    "providerId": "corp-gitlab",
+    "projectId": 42,
+    "projectPath": "platform/location-guard",
+    "commitSha": "a31f98c...",
+    "pipelineId": 1842,
+    "jobId": 9917,
+    "packageName": "location-guard",
+    "packageVersion": "1.8.0",
+    "file": "location-guard.tar.gz"
+  }
+}
+```
+
+不同来源允许部分字段为空，但不可变定位信息、内容摘要和解析时间必须存在。凭据、带 secret 的查询参数和临时 token 不得写入 URI 或来源身份。
+
+## 5. 后端边界
+
+建议将 GitLab API 客户端从通用 artifact store 中拆出：
+
+```text
+internal/source
+  resolver.go                统一 ComponentSourceResolver
+  gitlab/
+    client.go                GitLab API、认证、分页、错误映射
+    package_resolver.go      Generic Package
+    job_artifact_resolver.go Job Artifact
+    image_resolver.go        Container Registry manifest/digest
+```
+
+解析流程：
+
+1. 校验 source schema 和 Provider allowlist。
+2. 将 project path 解析为稳定 project ID。
+3. 将版本、tag、pipeline/ref 等选择器解析为精确对象。
+4. 下载或读取 manifest 并计算 SHA-256/digest。
+5. 返回规范化 URI、摘要和 `sourceIdentity`。
+6. Conductor 将结果写入 BuildLock，Runner 不再执行二次“最新版本”选择。
+
+建议 API：
+
+| API | 用途 |
+|---|---|
+| `GET /api/source-providers` | 返回用户有权使用的 Provider，不返回 secret |
+| `GET /api/source-providers/{id}/gitlab/projects?search=` | 搜索 allowlist 内项目 |
+| `GET /api/source-providers/{id}/gitlab/projects/{project}/packages` | 列出 Generic Packages |
+| `GET /api/source-providers/{id}/gitlab/projects/{project}/package-versions` | 列出可选版本和文件 |
+| `GET /api/source-providers/{id}/gitlab/projects/{project}/pipelines` | 列出成功流水线 |
+| `GET /api/source-providers/{id}/gitlab/projects/{project}/jobs` | 列出可用 Job Artifacts |
+| `POST /api/component-sources/resolve` | 预解析并返回不可变身份，不创建构建 |
+| `POST /api/integrations/gitlab/events/{providerId}` | 接收经过签名校验的 GitLab webhook |
+
+列表 API 必须有分页、搜索、短时缓存和速率限制；错误应映射为 Vela 结构化错误，不能把 GitLab 原始响应或 token 回显到客户端。
+
+## 6. Studio 交互
+
+组件来源页应将当前自由文本“仓库路径”升级为渐进式选择器：
+
+1. 来源类型：产品默认 / GitLab Package / GitLab Job Artifact / GitLab Container Image / 上传 / URL / 历史构建。
+2. GitLab Provider。
+3. Project。
+4. Package、Pipeline/Job 或镜像仓库。
+5. 组件版本、精确文件或 digest。
+6. 解析预览：commit、pipeline、文件大小、SHA-256/digest 和发布时间。
+
+为支持大规模产品，界面还应提供：
+
+- 全部使用 Manifest 默认来源；
+- 按产品版本推荐兼容组件集合；
+- 只显示本次覆盖的组件；
+- 批量导入组件版本矩阵；
+- 清楚区分可变选择器和已经锁定的不可变来源。
+
+Studio 不得直接请求 GitLab；所有请求必须经 Conductor，以统一执行授权、allowlist、审计和凭据保护。
+
+## 7. GitLab CI 发布约定
+
+Generic Package 是近期推荐的默认交付接口。各组件仓库应统一为：
+
+```text
+package name:    <component-id>
+package version: <SemVer 或受控发布版本>
+file:            <component-id>-<target>.<ext>
+```
+
+例如：
+
+```text
+location-guard/1.8.0/location-guard-linux-amd64.tar.gz
+location-guard/1.8.0/location-guard-windows-amd64.zip
+```
+
+流水线发布时应同时产生：
+
+- 组件文件；
+- SHA-256；
+- 可选 SBOM；
+- commit SHA、pipeline ID、构建时间和工具链版本等 provenance 元数据。
+
+CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有制品时，应使用只读 Deploy Token 或最小权限 Project Access Token，不能使用个人 PAT。
+
+## 8. 分阶段实施计划
+
+### Phase 1 - Generic Package 产品化与迁移
+
+目标：在不改变现有构建主流程的前提下，让所有现有 Workload 组件无需手工上传或填写 URL 即可从 GitLab 构建产物解析。
+
+交付：
+
+- 定义组件仓库的 Generic Package 命名、版本、文件名和 checksum 规范。
+- 为生产 GitLab 配置只读凭据和项目 allowlist。
+- 将现有 `artifact-repository + repository=gitlab:<project>` 能力纳入正式配置和运行手册。
+- 将 `products/lsap/product.json` 中适用的 MinIO 默认源迁移为 GitLab 精确 Package 路径。
+- CI 为各组件发布 Generic Package 和 SHA-256。
+- GitLab live gate 纳入发布前强制检查。
+- 增加迁移回退说明；迁移期间允许 GitLab 与 MinIO 来源并存。
+
+验收：
+
+- 一个包含多个 Workload 的 Preview 构建能够完全从私有 GitLab Generic Packages 获取必需组件。
+- 操作者只选择产品版本，不上传组件、不复制下载 URL。
+- BuildLock 中每个必需组件都有精确 URI 和 SHA-256。
+- 无效 token、缺失文件、通配符和 checksum 不一致会产生稳定的结构化错误。
+- 现有 MinIO、上传、固定 URL 和历史构建来源保持兼容。
+
+### Phase 2 - 一等 GitLab Provider 与独立组件版本
+
+目标：消除自由文本路径和“所有组件共用一个版本”的限制。
+
+交付：
+
+- `GitLabProvider` 配置、Secret Backend 引用和项目 allowlist。
+- `gitlab-package` source schema 与旧 `artifact-repository` 兼容转换。
+- `componentVersions` 请求字段、Manifest 默认组件版本和解析优先级。
+- BuildLock `sourceIdentity`、数据库迁移、OpenAPI 和 JSON Schema 更新。
+- GitLab 项目、Package、版本和文件查询 API。
+- Studio 的 Provider → Project → Package → Version → File 选择器。
+- Provider、项目和制品解析审计事件。
+
+验收：
+
+- 同一次产品构建可以选择至少两个不同的组件版本。
+- Studio 不要求用户输入 GitLab API URL 或编码后的 project path。
+- token 不出现在 API 响应、BuildLock、Nomad task environment 或日志中。
+- Release Gate 拒绝未固定组件版本或未计算摘要的 GitLab Package。
+- 旧 Manifest 无需立即修改即可继续构建。
+
+### Phase 3 - GitLab CI Job Artifact
+
+目标：消费尚未发布为正式 Package、但已经由成功 CI Job 产出的 Preview 制品。
+
+交付：
+
+- `gitlab-job-artifact` source schema。
+- 按 branch/tag/commit 查询成功 Pipeline 和 Job Artifact 的 API。
+- Job Artifact 内精确文件解析、大小限制、流式下载和 SHA-256。
+- Studio 的 Pipeline、Job 和 artifact path 选择器。
+- BuildLock 记录 project、commit、pipeline、job 和 artifact path。
+- Job Artifact 过期检测和清晰的构建前错误。
+
+验收：
+
+- 操作者可以从指定 commit 的成功 Pipeline 选择单个文件进行 Preview 构建。
+- Vela 不接受运行中、失败或被取消 Job 的制品。
+- 相同 BuildLock 重试时仍指向相同 pipeline/job/file；制品已过期时明确失败，不静默选择新流水线。
+- 默认禁止将有过期策略的 Job Artifact 直接发布为 Release，除非已晋升到 Generic Package 或受控对象存储。
+
+### Phase 4 - GitLab Container Registry 与离线镜像
+
+目标：对 Docker Workload 使用镜像 digest，而不是要求 GitLab CI 额外导出未关联的 tar.gz。
+
+交付：
+
+- `gitlab-container-image` source schema。
+- tag → OCI manifest digest 解析、多架构 manifest 选择和 registry 认证。
+- BuildLock 记录仓库、平台、digest 和可选 SBOM/provenance。
+- 在线交付模式生成 digest-pinned Compose image。
+- 离线交付模式由受控 Runner 拉取镜像并导出 OCI archive/docker archive。
+- 镜像体积、平台、签名和漏洞策略门禁。
+
+验收：
+
+- 同一个 tag 后续被移动不会改变已生成 BuildLock 的实际镜像。
+- Linux 安装包能在在线模式使用 digest 拉取，或在离线模式包含可导入镜像。
+- amd64/arm64 选择明确，平台不匹配在调度前失败。
+- Release Gate 能拒绝未锁定 digest 或不满足安全策略的镜像。
+
+### Phase 5 - GitLab Pipeline 联动与自动组装
+
+目标：减少人工选择，在组件流水线和 Vela 产品构建之间建立受控联动。
+
+交付：
+
+- GitLab webhook endpoint、签名/secret 校验、幂等键和重放保护。
+- 组件流水线成功后登记候选制品或触发产品 Preview。
+- 可选的 Vela → GitLab pipeline trigger；异步等待而非长 HTTP 请求阻塞。
+- 产品兼容矩阵或 release manifest，声明一组已验证组件版本。
+- Pipeline 状态、失败原因和来源身份在 Studio 中可追踪。
+- GitLab deployment/status 回写，但 Vela 仍是产品发布状态的权威来源。
+
+验收：
+
+- 重复 webhook 不会创建重复构建。
+- 不在 allowlist 的项目、分支或 pipeline 不能触发产品构建。
+- 从组件 commit 到最终 Vela Release Evidence 可以双向追踪。
+- GitLab pipeline 成功不等于 Vela Release；仍必须通过审批、Preview 验证和 Release Gate。
+
+### Phase 6 - 生产安全与供应链治理
+
+目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
+
+交付：
+
+- Deploy Token、Project Access Token、CI Job Token 的分场景认证适配。
+- GitLab 凭据通过 Vault/Nomad Variables 等 Secret Backend 注入并支持轮换。
+- API 限流、分页缓存、熔断、超时、下载大小和并发限制。
+- SBOM、签名、provenance 和漏洞策略接入 Release Gate。
+- GitLab 不可用、token 过期、Package 被删除和 Job Artifact 过期的告警与恢复流程。
+- Provider live readiness、指标、仪表盘和通知路由。
+- 旧 `GITLAB_PACKAGE_TOKEN` 环境变量迁移与弃用周期。
+
+验收：
+
+- 凭据轮换不需要修改 Product Manifest。
+- 生产 Release 可证明组件来自允许的项目、不可变 commit/pipeline 和已验证摘要或 digest。
+- GitLab 故障不会造成错误来源回退或错误发布；失败状态可观测且可安全重试。
+- 安全审计能够从 Release Evidence 还原每个组件的来源和验证结果，但无法获得任何 secret。
+
+## 9. Phase 依赖与建议顺序
+
+```mermaid
+flowchart LR
+  P1[Phase 1<br/>Generic Package 产品化] --> P2[Phase 2<br/>Provider + 独立版本]
+  P2 --> P3[Phase 3<br/>Job Artifact]
+  P2 --> P4[Phase 4<br/>Container Registry]
+  P3 --> P5[Phase 5<br/>Pipeline 联动]
+  P4 --> P5
+  P2 --> P6[Phase 6<br/>生产治理]
+  P5 --> P6
+```
+
+建议先完成 Phase 1 和 Phase 2。它们解决当前最直接的问题：取消重复上传/URL 输入，并支持不同 Workload 组件独立版本。Job Artifact 和主动触发 Pipeline 应在一等 Provider、独立版本和不可变来源身份稳定后再实现。
+
+Phase 3 与 Phase 4 可以独立排期：大量非容器组件优先 Phase 3；以 Docker Workload 和离线交付为主时优先 Phase 4。Phase 6 的基础安全要求应随各 Phase 同步实现，最终再做统一生产验收。
+
+## 10. 非目标与决策记录
+
+- 不把 GitLab 当作 Vela 的审批和 Release 状态机替代品。
+- 不允许 Studio 直接持有 GitLab token 或绕过 Conductor 访问 GitLab。
+- 不默认在 Vela Runner 中执行任意 GitLab 仓库的 `.gitlab-ci.yml` 或未经审查的构建脚本。
+- 不用短期 Job Artifact 替代需要长期保留或 WORM 的 Release 制品与审计证据。
+- 不把可移动 tag、branch、`latest` 或“最近一次成功流水线”直接写成 Release 的最终来源。
+- 不为 GitLab 通配符检索牺牲可复现性；可变选择只用于解析阶段，BuildLock 始终保存精确结果。
+
+## 11. 文档与契约同步清单
+
+每个实现 Phase 完成时同步更新：
+
+- `docs/openapi.yaml`；
+- `docs/product-manifest.schema.json`；
+- `docs/api.md`；
+- `docs/operation-guide.md`；
+- `docs/production-readiness.md`；
+- `docs/backend-architecture.md`；
+- `.env.example`；
+- 对应的数据库迁移、单元测试、集成测试和 live gate。

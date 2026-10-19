@@ -70,6 +70,24 @@ Deliverables:
 - Runner capacity and queue monitoring.
 - Retry, cancel, and timeout policies.
 
+## Phase 6 - GitLab Component Supply Chain
+
+Goal:
+
+- Consume workload components from GitLab without repeated manual uploads or copied download URLs.
+- Keep GitLab responsible for component CI and Vela responsible for immutable component selection, product assembly, approval, and release governance.
+
+High-level delivery order:
+
+1. Productize the existing GitLab Generic Package exact-file resolver and migrate eligible product defaults.
+2. Add first-class GitLab providers, server-side credentials, project allowlists, and independent component versions.
+3. Add GitLab CI Job Artifact resolution for Preview builds.
+4. Add Container Registry digest resolution and online/offline image delivery.
+5. Add webhook/pipeline orchestration and end-to-end provenance.
+6. Complete production security, observability, credential rotation, and supply-chain gates.
+
+The detailed data model, API/Studio boundaries, compatibility rules, acceptance criteria, and per-phase dependencies are defined in [GitLab Component Integration](gitlab-component-integration.md).
+
 ## MVP Local Flow
 
 1. Start the Go API.
