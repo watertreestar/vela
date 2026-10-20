@@ -109,6 +109,10 @@ type Config struct {
 	GitLabRegistryScheme           string
 	GitLabRegistryMaxBytes         int64
 	GitLabRegistryAllowedPlatforms []string
+	GitLabWebhookSecret            string
+	GitLabWebhookSecretRef         string
+	GitLabAutomationRulesJSON      string
+	GitLabStatusWriteback          bool
 }
 
 func Load() Config {
@@ -214,6 +218,10 @@ func Load() Config {
 		GitLabRegistryScheme:           strings.ToLower(strings.TrimSpace(os.Getenv("GITLAB_REGISTRY_SCHEME"))),
 		GitLabRegistryMaxBytes:         envInt64("GITLAB_REGISTRY_MAX_BYTES", 8<<30),
 		GitLabRegistryAllowedPlatforms: envListDefault("GITLAB_REGISTRY_ALLOWED_PLATFORMS", []string{"linux/amd64", "linux/arm64"}),
+		GitLabWebhookSecret:            os.Getenv("GITLAB_WEBHOOK_SECRET"),
+		GitLabWebhookSecretRef:         os.Getenv("GITLAB_WEBHOOK_SECRET_REF"),
+		GitLabAutomationRulesJSON:      os.Getenv("GITLAB_AUTOMATION_RULES_JSON"),
+		GitLabStatusWriteback:          env("GITLAB_STATUS_WRITEBACK", "false") == "true",
 	}
 }
 

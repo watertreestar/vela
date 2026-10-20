@@ -153,6 +153,58 @@ Conductor verifies that the registry repository belongs to the allowlisted proje
 
 Release checks `release.gitlab-image-digest` and `release.gitlab-image-policy` reject mutable/incomplete identities or failed platform, size, signature, and vulnerability policy state. Current built-in policy enforces the provider platform allowlist, maximum image size, exact digests, and fail-closed policy state; signature and vulnerability status are recorded as `not-required` until a deployment enables a trusted verifier/scanner integration.
 
+## GitLab pipeline integration
+
+```http
+POST /api/integrations/gitlab/events/{providerId}
+GET /api/integrations/gitlab/events?limit=100
+POST /api/source-providers/{providerId}/pipeline-triggers
+```
+
+The webhook endpoint does not use the platform bearer. It requires `X-Gitlab-Event-UUID` plus either `X-Gitlab-Token: <GITLAB_WEBHOOK_SECRET>` or `X-Vela-Signature: sha256=<HMAC-SHA256(body)>`. The payload is limited to 1 MiB. Missing server secret returns `503`; invalid authentication returns `401`. The delivery UUID is combined with the provider ID to derive stable audit/build IDs, so replayed deliveries do not create another build.
+
+A native successful Pipeline Hook registers a candidate. An optional CI callback can add this top-level object:
+
+```json
+{
+  "releaseManifest": {
+    "compatibilityId": "suite-2026.10",
+    "productId": "lsap",
+    "target": "linux",
+    "profile": "qa",
+    "version": "2026.10.20",
+    "autoPreview": true,
+    "componentVersions": {"engine": "1.8.0"},
+    "componentOverrides": {}
+  }
+}
+```
+
+`GITLAB_AUTOMATION_RULES_JSON` is fail-closed. A rule must match provider, the GitLab-resolved project ID/path, and ref glob. Preview creation additionally requires matching product/target/profile and `autoPreview=true` on both rule and manifest. Only `gitlab-package`, `gitlab-job-artifact`, and `gitlab-container-image` overrides are accepted; Job Artifact commit and pipeline identity must match the callback. The resulting Build remains `pending_approval`, with the GitLab provider/project/ref/commit/pipeline/delivery/compatibility identity in its BuildLock.
+
+```json
+[
+  {
+    "providerId": "corp-gitlab",
+    "project": "42",
+    "refs": ["main", "release/*"],
+    "productId": "lsap",
+    "target": "linux",
+    "profile": "qa",
+    "autoPreview": true,
+    "allowTrigger": true
+  }
+]
+```
+
+Viewer/operator/admin may list sanitized integration events. Operator/admin may trigger an allowed pipeline:
+
+```json
+{"project":"42","ref":"main","variables":{"VELA_PRODUCT":"lsap"}}
+```
+
+The trigger returns `202` with the GitLab pipeline record and never waits for completion. Audit metadata contains variable keys but never values. With `GITLAB_STATUS_WRITEBACK=true`, Vela writes Preview and Release commit statuses back to GitLab on lifecycle changes. This is best-effort only: GitLab success is not a Vela Release, and approval, Preview validation, and Release Gate remain authoritative.
+
 ## Products
 
 ```http

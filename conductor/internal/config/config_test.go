@@ -17,6 +17,10 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_REGISTRY_SCHEME", "https")
 	t.Setenv("GITLAB_REGISTRY_MAX_BYTES", "8192")
 	t.Setenv("GITLAB_REGISTRY_ALLOWED_PLATFORMS", "linux/amd64, linux/arm64")
+	t.Setenv("GITLAB_WEBHOOK_SECRET", "webhook-secret")
+	t.Setenv("GITLAB_WEBHOOK_SECRET_REF", "secret:gitlab/webhook")
+	t.Setenv("GITLAB_AUTOMATION_RULES_JSON", `[{"providerId":"corp-gitlab","project":"42","refs":["main"]}]`)
+	t.Setenv("GITLAB_STATUS_WRITEBACK", "true")
 
 	cfg := Load()
 	if !reflect.DeepEqual(cfg.GitLabPackageAllowedProjects, []string{"42", "platform/*"}) {
@@ -40,5 +44,9 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	if cfg.GitLabRegistryUsername != "deploy-reader" || cfg.GitLabRegistryScheme != "https" || cfg.GitLabRegistryMaxBytes != 8192 ||
 		!reflect.DeepEqual(cfg.GitLabRegistryAllowedPlatforms, []string{"linux/amd64", "linux/arm64"}) {
 		t.Fatalf("unexpected GitLab registry config: %#v", cfg)
+	}
+	if cfg.GitLabWebhookSecret != "webhook-secret" || cfg.GitLabWebhookSecretRef != "secret:gitlab/webhook" ||
+		cfg.GitLabAutomationRulesJSON == "" || !cfg.GitLabStatusWriteback {
+		t.Fatalf("unexpected GitLab automation config: %#v", cfg)
 	}
 }

@@ -429,6 +429,8 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：减少人工选择，在组件流水线和 Vela 产品构建之间建立受控联动。
 
+实施状态：后端联动能力已实现。Conductor 提供独立鉴权的 Pipeline webhook、基于 delivery UUID 的确定性幂等、Provider 项目二次校验、项目/ref 自动化规则、候选登记、受控 release manifest 自动组装、异步 Pipeline trigger、BuildLock Pipeline 身份和 GitLab commit status 回写。自动组装只创建 `pending_approval` Preview，不会把 GitLab success 直接提升为 Release。Studio 的 Pipeline 事件追踪与 trigger 操作面板是本阶段剩余交付；真实私有 GitLab live 验收仍需部署方提供 webhook secret、规则、项目/ref 和 pipeline API 权限。
+
 交付：
 
 - GitLab webhook endpoint、签名/secret 校验、幂等键和重放保护。
@@ -437,6 +439,16 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 - 产品兼容矩阵或 release manifest，声明一组已验证组件版本。
 - Pipeline 状态、失败原因和来源身份在 Studio 中可追踪。
 - GitLab deployment/status 回写，但 Vela 仍是产品发布状态的权威来源。
+
+当前回调契约：
+
+- `POST /api/integrations/gitlab/events/{providerId}` 接受 GitLab Pipeline Hook；请求必须携带 `X-Gitlab-Event-UUID`，并使用 `X-Gitlab-Token`，或 `X-Vela-Signature: sha256=<HMAC>`。
+- 原生 Pipeline Hook 无 `releaseManifest` 时，成功流水线只登记为候选。CI 可在同一 envelope 顶层附加 `releaseManifest`，声明 `productId`、target/profile、版本、兼容矩阵 ID、组件版本和来源覆盖。
+- `GITLAB_AUTOMATION_RULES_JSON` 为空或无匹配项时默认拒绝。只有 rule 与 release manifest 都显式开启 `autoPreview`，才创建 Preview。
+- release manifest 只接受 GitLab Package、Job Artifact 或 Container Image；Job Artifact 的 commit/pipeline 必须与 webhook 完全一致。
+- delivery audit ID 与 Build ID 由 provider + delivery UUID 确定性派生；JSON/PostgreSQL store 都按 ID 去重。
+- `POST /api/source-providers/{id}/pipeline-triggers` 只创建 GitLab Pipeline 并返回 `202`，不在请求内等待完成；最终状态由后续 webhook 关联。
+- 状态回写为 best-effort。审批、Runner、Preview 验证和 Release Gate 始终由 Vela 判定，回写失败只产生 warning 审计。
 
 验收：
 

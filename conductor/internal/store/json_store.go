@@ -419,6 +419,11 @@ func (s *JSONStore) SaveAuditEvent(event domain.AuditEvent) error {
 	if err != nil {
 		return err
 	}
+	for _, existing := range events {
+		if existing.ID == event.ID {
+			return nil
+		}
+	}
 	events = append(events, event)
 	return s.writeAuditEventsLocked(events)
 }

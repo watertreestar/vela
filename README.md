@@ -269,6 +269,10 @@ Conductor variables:
 - `GITLAB_REGISTRY_SCHEME` - optional `https`/`http` override for the registry endpoint; production should use `https`, while `http` is intended only for controlled local registries.
 - `GITLAB_REGISTRY_MAX_BYTES` - maximum selected image size and offline OCI archive payload, default `8589934592` (8 GiB).
 - `GITLAB_REGISTRY_ALLOWED_PLATFORMS` - comma-separated platform allowlist, default `linux/amd64,linux/arm64`.
+- `GITLAB_WEBHOOK_SECRET` - shared secret accepted from GitLab `X-Gitlab-Token` or used to verify `X-Vela-Signature`; keep it Conductor-only.
+- `GITLAB_WEBHOOK_SECRET_REF` - optional Secret Backend reference for the webhook secret; takes precedence over `GITLAB_WEBHOOK_SECRET`.
+- `GITLAB_AUTOMATION_RULES_JSON` - fail-closed JSON rule array defining allowed provider/project/ref combinations and optional Preview/trigger policy.
+- `GITLAB_STATUS_WRITEBACK` - best-effort Vela Preview/Release commit-status updates to GitLab, default `false`.
 
 Authenticated Studio clients browse allowlisted GitLab projects, Generic Packages, Job Artifacts, and Container Registry repositories through `GET /api/source-providers/...`; `POST /api/component-sources/resolve` previews the exact URI, SHA-256/digest, and immutable source identity without creating a build. GitLab credentials remain server-side. Runner downloads provider components and offline OCI archives through a build-scoped Conductor endpoint, so neither the token nor a `PRIVATE-TOKEN`/Registry Authorization header exists in the Nomad task.
 

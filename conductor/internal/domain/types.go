@@ -250,22 +250,75 @@ type GitLabRegistryTag struct {
 	PublishedAt string `json:"publishedAt,omitempty"`
 }
 
+type GitLabReleaseManifest struct {
+	CompatibilityID    string                     `json:"compatibilityId,omitempty"`
+	ProductID          string                     `json:"productId"`
+	Target             string                     `json:"target,omitempty"`
+	Profile            string                     `json:"profile,omitempty"`
+	Customer           string                     `json:"customer,omitempty"`
+	Version            string                     `json:"version,omitempty"`
+	AutoPreview        bool                       `json:"autoPreview,omitempty"`
+	ComponentVersions  map[string]string          `json:"componentVersions,omitempty"`
+	ComponentOverrides map[string]ComponentSource `json:"componentOverrides,omitempty"`
+}
+
+type GitLabPipelineIdentity struct {
+	ProviderID      string `json:"providerId"`
+	DeliveryID      string `json:"deliveryId"`
+	ProjectID       int64  `json:"projectId"`
+	ProjectPath     string `json:"projectPath,omitempty"`
+	Ref             string `json:"ref"`
+	CommitSHA       string `json:"commitSha"`
+	PipelineID      int64  `json:"pipelineId"`
+	PipelineURL     string `json:"pipelineUrl,omitempty"`
+	CompatibilityID string `json:"compatibilityId,omitempty"`
+}
+
+type GitLabIntegrationEvent struct {
+	ID              string                 `json:"id"`
+	DeliveryID      string                 `json:"deliveryId"`
+	ProviderID      string                 `json:"providerId"`
+	EventType       string                 `json:"eventType"`
+	ProjectID       int64                  `json:"projectId"`
+	ProjectPath     string                 `json:"projectPath,omitempty"`
+	Ref             string                 `json:"ref,omitempty"`
+	CommitSHA       string                 `json:"commitSha,omitempty"`
+	PipelineID      int64                  `json:"pipelineId,omitempty"`
+	PipelineStatus  string                 `json:"pipelineStatus,omitempty"`
+	PipelineURL     string                 `json:"pipelineUrl,omitempty"`
+	State           string                 `json:"state"`
+	BuildID         string                 `json:"buildId,omitempty"`
+	ProductID       string                 `json:"productId,omitempty"`
+	CompatibilityID string                 `json:"compatibilityId,omitempty"`
+	FailureReason   string                 `json:"failureReason,omitempty"`
+	Duplicate       bool                   `json:"duplicate,omitempty"`
+	ReceivedAt      time.Time              `json:"receivedAt"`
+	ReleaseManifest *GitLabReleaseManifest `json:"releaseManifest,omitempty"`
+}
+
+type GitLabPipelineTriggerRequest struct {
+	Project   string            `json:"project"`
+	Ref       string            `json:"ref"`
+	Variables map[string]string `json:"variables,omitempty"`
+}
+
 type ComponentSourceResolveRequest struct {
 	Source  ComponentSource `json:"source"`
 	Version string          `json:"version,omitempty"`
 }
 
 type BuildLock struct {
-	BuildID        string              `json:"buildId"`
-	ProductID      string              `json:"productId"`
-	Target         string              `json:"target"`
-	Profile        string              `json:"profile"`
-	Customer       string              `json:"customer"`
-	Version        string              `json:"version"`
-	ReleaseChannel string              `json:"releaseChannel"`
-	Config         map[string]any      `json:"config"`
-	Components     []ResolvedComponent `json:"components"`
-	Workloads      []ResolvedWorkload  `json:"workloads"`
+	BuildID        string                  `json:"buildId"`
+	ProductID      string                  `json:"productId"`
+	Target         string                  `json:"target"`
+	Profile        string                  `json:"profile"`
+	Customer       string                  `json:"customer"`
+	Version        string                  `json:"version"`
+	ReleaseChannel string                  `json:"releaseChannel"`
+	Config         map[string]any          `json:"config"`
+	Components     []ResolvedComponent     `json:"components"`
+	Workloads      []ResolvedWorkload      `json:"workloads"`
+	GitLabPipeline *GitLabPipelineIdentity `json:"gitlabPipeline,omitempty"`
 }
 
 type BuildRequest struct {

@@ -34,6 +34,9 @@ type Server struct {
 	auditKeyID             string
 	executionHMACKey       string
 	executionCapabilityTTL time.Duration
+	gitLabWebhookSecret    string
+	gitLabAutomationRules  []GitLabAutomationRule
+	gitLabStatusWriteback  bool
 }
 
 type resolveDependencies struct {
@@ -63,6 +66,9 @@ type ServerOptions struct {
 	AuditArchiveHMACKeyID  string
 	RunnerExecutionHMACKey string
 	RunnerCapabilityTTL    time.Duration
+	GitLabWebhookSecret    string
+	GitLabAutomationRules  []GitLabAutomationRule
+	GitLabStatusWriteback  bool
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
@@ -87,6 +93,9 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		auditKeyID:             options.AuditArchiveHMACKeyID,
 		executionHMACKey:       options.RunnerExecutionHMACKey,
 		executionCapabilityTTL: options.RunnerCapabilityTTL,
+		gitLabWebhookSecret:    options.GitLabWebhookSecret,
+		gitLabAutomationRules:  append([]GitLabAutomationRule(nil), options.GitLabAutomationRules...),
+		gitLabStatusWriteback:  options.GitLabStatusWriteback,
 	}
 }
 
@@ -124,7 +133,10 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/source-providers/{id}/job-artifact-files", s.withAuth(s.listSourceProviderJobArtifactFiles, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/registry-repositories", s.withAuth(s.listSourceProviderRegistryRepositories, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/registry-tags", s.withAuth(s.listSourceProviderRegistryTags, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/source-providers/{id}/pipeline-triggers", s.withAuth(s.triggerGitLabPipeline, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/component-sources/resolve", s.withAuth(s.resolveComponentSource, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/integrations/gitlab/events/{providerId}", s.receiveGitLabEvent)
+	mux.HandleFunc("GET /api/integrations/gitlab/events", s.withAuth(s.listGitLabIntegrationEvents, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/products", s.listProducts)
 	mux.HandleFunc("GET /api/products/{id}", s.getProduct)
 	mux.HandleFunc("GET /api/products/{id}/manifest", s.getProductManifest)
@@ -693,6 +705,7 @@ func (s Server) approveBuild(w http.ResponseWriter, r *http.Request) {
 		s.recordSecretResolutionAudit(r, current, secretRefs, "approve", "failed")
 		failedBuild, _ := s.failDispatch(id, prepared, schedulerLog, err, "approval failed")
 		if failedBuild.ID != "" {
+			s.writeGitLabBuildStatus(r, failedBuild, "failed", "vela/preview", "Vela could not schedule the preview build")
 			s.recordBuildNotification("build.scheduler_failed", "critical", "构建调度失败",
 				buildNotificationMessage(failedBuild, "审批通过后提交 Runner 调度失败，需要检查调度器或 Runner 配置。"),
 				failedBuild, map[string]string{"error": err.Error()})
@@ -734,6 +747,7 @@ func (s Server) approveBuild(w http.ResponseWriter, r *http.Request) {
 			"target":     updated.Target,
 		},
 	})
+	s.writeGitLabBuildStatus(r, updated, "pending", "vela/preview", "Vela preview is queued")
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -760,6 +774,7 @@ func (s Server) rejectBuild(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Summary:      "build rejected",
 	})
+	s.writeGitLabBuildStatus(r, updated, "failed", "vela/preview", "Vela preview was rejected")
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -796,6 +811,7 @@ func (s Server) validatePreviewBuild(w http.ResponseWriter, r *http.Request) {
 	s.recordBuildNotification("build.preview_validated", "info", "Preview 已验证",
 		buildNotificationMessage(updated, "该构建已通过 Preview 验证，可以进入 Release 门禁检查。"),
 		updated, nil)
+	s.writeGitLabBuildStatus(r, updated, "success", "vela/preview", "Vela preview was validated")
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -851,6 +867,7 @@ func (s Server) publishBuild(w http.ResponseWriter, r *http.Request) {
 	s.recordBuildNotification("build.published", "success", "Release 已发布",
 		buildNotificationMessage(updated, "验证通过的 Preview 已提升为 Release。"),
 		updated, map[string]string{"artifactUri": updated.ArtifactURI, "downloadUrl": updated.DownloadURL})
+	s.writeGitLabBuildStatus(r, updated, "success", "vela/release", "Vela release was published")
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -911,6 +928,7 @@ func (s Server) retryBuild(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Summary:      "build queued for retry",
 	})
+	s.writeGitLabBuildStatus(r, updated, "pending", "vela/preview", "Vela preview retry is queued")
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -957,6 +975,7 @@ func (s Server) cancelBuild(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Summary:      "build canceled",
 	})
+	s.writeGitLabBuildStatus(r, updated, "canceled", "vela/preview", "Vela preview was canceled")
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -1440,6 +1459,11 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 		s.recordBuildNotification("build.failed", "critical", "构建失败",
 			buildNotificationMessage(updated, firstNonEmpty(updated.Error, "Runner 报告构建失败。")),
 			updated, map[string]string{"error": updated.Error})
+	}
+	if updated.Status == domain.BuildSucceeded {
+		s.writeGitLabBuildStatus(r, updated, "success", "vela/preview", "Vela preview artifact is ready for validation")
+	} else {
+		s.writeGitLabBuildStatus(r, updated, "failed", "vela/preview", "Vela preview build failed")
 	}
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }

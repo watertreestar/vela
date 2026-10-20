@@ -10,6 +10,7 @@ import (
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/lifecycle"
 	"vela/conductor/internal/nomad"
+	"vela/conductor/internal/secret"
 	"vela/conductor/internal/store"
 )
 
@@ -17,6 +18,21 @@ func main() {
 	cfg := config.Load()
 	if cfg.AuthEnabled && cfg.RunnerExecutionHMACKey == "" {
 		log.Fatal("RUNNER_EXECUTION_HMAC_KEY is required when AUTH_ENABLED=true")
+	}
+	gitLabRules, err := api.ParseGitLabAutomationRules(cfg.GitLabAutomationRulesJSON)
+	if err != nil {
+		log.Fatal(err)
+	}
+	gitLabWebhookSecret := cfg.GitLabWebhookSecret
+	if cfg.GitLabWebhookSecretRef != "" {
+		secretResolver, err := secret.NewResolver(cfg)
+		if err != nil {
+			log.Fatalf("init GitLab webhook secret resolver: %v", err)
+		}
+		gitLabWebhookSecret, err = secretResolver.ResolveRef(cfg.GitLabWebhookSecretRef)
+		if err != nil {
+			log.Fatalf("resolve GitLab webhook secret: %v", err)
+		}
 	}
 
 	st, err := store.New(cfg)
@@ -63,6 +79,9 @@ func main() {
 		AuditArchiveHMACKeyID:  cfg.AuditArchiveHMACKeyID,
 		RunnerExecutionHMACKey: cfg.RunnerExecutionHMACKey,
 		RunnerCapabilityTTL:    cfg.RunnerCapabilityTTL,
+		GitLabWebhookSecret:    gitLabWebhookSecret,
+		GitLabAutomationRules:  gitLabRules,
+		GitLabStatusWriteback:  cfg.GitLabStatusWriteback,
 	})
 	addr := ":" + cfg.Port
 	log.Printf("packaging api listening on %s", addr)

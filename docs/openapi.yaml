@@ -32,6 +32,8 @@ tags:
     description: Declarative product manifests, overlays, and revisions.
   - name: Source Providers
     description: Server-side component source catalogs and immutable resolution previews.
+  - name: Integrations
+    description: Authenticated GitLab pipeline deliveries, traceability, and asynchronous triggers.
   - name: Builds
     description: Build lifecycle, release gates, artifacts, logs, and evidence.
   - name: Uploads
@@ -309,6 +311,73 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Repository does not belong to the selected allowlisted project, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/pipeline-triggers:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    post:
+      tags: [Integrations]
+      operationId: triggerGitLabPipeline
+      summary: Create an allowed GitLab pipeline without waiting for completion
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GitLabPipelineTriggerRequest'}
+      responses:
+        '202':
+          description: GitLab accepted the pipeline. Completion is delivered asynchronously by webhook.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabPipeline'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/integrations/gitlab/events/{providerId}:
+    parameters:
+      - {name: providerId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Integrations]
+      operationId: receiveGitLabPipelineEvent
+      summary: Receive an authenticated and replay-protected GitLab Pipeline Hook
+      description: Uses X-Gitlab-Token or X-Vela-Signature authentication, not a platform bearer token. X-Gitlab-Event-UUID is required for deterministic idempotency.
+      parameters:
+        - {name: X-Gitlab-Event-UUID, in: header, required: true, schema: {type: string}}
+        - {name: X-Gitlab-Token, in: header, required: false, schema: {type: string, writeOnly: true}}
+        - {name: X-Vela-Signature, in: header, required: false, schema: {type: string, writeOnly: true}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GitLabPipelineEventEnvelope'}
+      responses:
+        '200':
+          description: Duplicate delivery recognized without repeating side effects.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GitLabIntegrationEvent'}}}
+        '202':
+          description: Delivery recorded as ignored, candidate, or Preview pending approval.
+          content: {application/json: {schema: {$ref: '#/components/schemas/GitLabIntegrationEvent'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {description: Pipeline identity or release manifest is invalid, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: Webhook authentication or GitLab automation provider is not configured, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  /api/integrations/gitlab/events:
+    get:
+      tags: [Integrations]
+      operationId: listGitLabIntegrationEvents
+      summary: List sanitized GitLab pipeline deliveries and linked Vela builds
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+      responses:
+        '200':
+          description: Newest deliveries first. Secrets and pipeline variable values are excluded.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/GitLabIntegrationEvent'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/component-sources/resolve:
     post:
       tags: [Source Providers]
@@ -1362,7 +1431,7 @@ components:
         projectId: {type: integer, format: int64}
         sha: {type: string}
         ref: {type: string}
-        status: {type: string, const: success}
+        status: {type: string, description: Catalog entries are successful; newly triggered pipelines may initially be created or pending.}
         source: {type: string}
         webUrl: {type: string, format: uri}
         createdAt: {$ref: '#/components/schemas/DateTime'}
@@ -1411,6 +1480,76 @@ components:
         totalSize: {type: integer, format: int64, minimum: 0}
         createdAt: {$ref: '#/components/schemas/DateTime'}
         publishedAt: {$ref: '#/components/schemas/DateTime'}
+    GitLabPipelineTriggerRequest:
+      type: object
+      required: [project, ref]
+      properties:
+        project: {type: string, description: Allowlisted GitLab project ID or full path.}
+        ref: {type: string, description: Branch or tag allowed by a server automation rule.}
+        variables:
+          type: object
+          maxProperties: 50
+          additionalProperties: {type: string, maxLength: 10000}
+          description: Values are forwarded to GitLab but never stored in audit metadata.
+    GitLabReleaseManifest:
+      type: object
+      required: [productId]
+      properties:
+        compatibilityId: {type: string}
+        productId: {type: string}
+        target: {type: string}
+        profile: {type: string}
+        customer: {type: string}
+        version: {type: string}
+        autoPreview: {type: boolean, default: false}
+        componentVersions: {type: object, additionalProperties: {type: string}}
+        componentOverrides: {type: object, additionalProperties: {$ref: '#/components/schemas/ComponentSource'}}
+    GitLabPipelineEventEnvelope:
+      type: object
+      required: [object_kind, project, object_attributes]
+      properties:
+        object_kind: {type: string, const: pipeline}
+        project:
+          type: object
+          required: [id]
+          properties:
+            id: {type: integer, format: int64, minimum: 1}
+            path_with_namespace: {type: string}
+          additionalProperties: true
+        object_attributes:
+          type: object
+          required: [id, status, ref, sha]
+          properties:
+            id: {type: integer, format: int64, minimum: 1}
+            status: {type: string}
+            ref: {type: string}
+            sha: {type: string}
+            url: {type: string, format: uri}
+          additionalProperties: true
+        releaseManifest: {$ref: '#/components/schemas/GitLabReleaseManifest'}
+      additionalProperties: true
+    GitLabIntegrationEvent:
+      type: object
+      required: [id, deliveryId, providerId, eventType, projectId, state, receivedAt]
+      properties:
+        id: {type: string}
+        deliveryId: {type: string}
+        providerId: {type: string}
+        eventType: {type: string}
+        projectId: {type: integer, format: int64}
+        projectPath: {type: string}
+        ref: {type: string}
+        commitSha: {type: string}
+        pipelineId: {type: integer, format: int64}
+        pipelineStatus: {type: string}
+        pipelineUrl: {type: string, format: uri}
+        state: {type: string, enum: [rejected, ignored, candidate_registered, preview_pending_approval, failed]}
+        buildId: {type: string}
+        productId: {type: string}
+        compatibilityId: {type: string}
+        failureReason: {type: string}
+        duplicate: {type: boolean}
+        receivedAt: {$ref: '#/components/schemas/DateTime'}
     GitLabProjectPage:
       allOf:
         - {$ref: '#/components/schemas/SourceCatalogPage'}
@@ -1675,6 +1814,20 @@ components:
         workloads:
           type: array
           items: {$ref: '#/components/schemas/ResolvedWorkload'}
+        gitlabPipeline: {$ref: '#/components/schemas/GitLabPipelineIdentity'}
+    GitLabPipelineIdentity:
+      type: object
+      required: [providerId, deliveryId, projectId, ref, commitSha, pipelineId]
+      properties:
+        providerId: {type: string}
+        deliveryId: {type: string}
+        projectId: {type: integer, format: int64}
+        projectPath: {type: string}
+        ref: {type: string}
+        commitSha: {type: string}
+        pipelineId: {type: integer, format: int64}
+        pipelineUrl: {type: string, format: uri}
+        compatibilityId: {type: string}
     ResolvedComponent:
       type: object
       required: [id, type, version, source, uri, sha256, required]
