@@ -1,0 +1,192 @@
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Empty, Form, Input, Select, Space, Table, Tag, Typography, message } from "antd";
+import {
+  listGitLabIntegrationEvents,
+  listSourceProviderProjects,
+  listSourceProviders,
+  triggerGitLabPipeline,
+} from "../lib/api";
+import "./gitlab-integration-page.css";
+
+const { Title, Text } = Typography;
+
+const eventState = {
+  candidate_registered: ["候选已登记", "blue"],
+  preview_pending_approval: ["Preview 待审批", "gold"],
+  ignored: ["已忽略", "default"],
+  rejected: ["规则拒绝", "error"],
+  failed: ["处理失败", "error"],
+};
+
+function stateTag(value) {
+  const [label, color] = eventState[value] || [value || "未知", "default"];
+  return <Tag color={color}>{label}</Tag>;
+}
+function shortSHA(value) {
+  return value ? String(value).slice(0, 10) : "—";
+}
+
+function when(value) {
+  return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+}
+
+function parseVariables(value) {
+  const parsed = JSON.parse(value || "{}");
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("Pipeline 变量必须是 JSON 对象");
+  const entries = Object.entries(parsed);
+  if (entries.length > 50 || entries.some(([key, item]) => !key.trim() || typeof item !== "string")) {
+    throw new Error("Pipeline 变量最多 50 项，且键和值都必须是字符串");
+  }
+  return parsed;
+}
+
+function errorMessage(error) {
+  if (error?.code === "GITLAB_API_FAILED") return "无法读取 GitLab 项目。检查 Provider 地址、凭据和网络后重试。";
+  if (error?.code === "GITLAB_PIPELINE_TRIGGER_FORBIDDEN") return "当前项目或 ref 未命中允许触发的 automation rule。";
+  return error?.message || String(error);
+}
+
+export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = true }) {
+  const [notice, holder] = message.useMessage();
+  const [events, setEvents] = useState([]);
+  const [providers, setProviders] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [providerId, setProviderId] = useState("");
+  const [project, setProject] = useState("");
+  const [ref, setRef] = useState("main");
+  const [variables, setVariables] = useState("{}");
+  const [loading, setLoading] = useState(true);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [triggering, setTriggering] = useState(false);
+  const [error, setError] = useState("");
+
+  const buildById = useMemo(() => new Map(builds.map((item) => [item.id, item])), [builds]);
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const [nextEvents, nextProviders] = await Promise.all([
+        listGitLabIntegrationEvents({ limit: 100 }),
+        listSourceProviders(),
+      ]);
+      setEvents(Array.isArray(nextEvents) ? nextEvents : []);
+      setProviders((nextProviders || []).filter((item) => item.kind === "gitlab" && item.enabled !== false));
+      setProviderId((current) => current || nextProviders?.find((item) => item.kind === "gitlab" && item.enabled !== false)?.id || "");
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (!providerId) { setProjects([]); return; }
+    let active = true;
+    setProjectsLoading(true);
+    listSourceProviderProjects(providerId, { page: 1, perPage: 100 })
+      .then((result) => { if (active) setProjects(result?.items || []); })
+      .catch((cause) => { if (active) setError(cause); })
+      .finally(() => { if (active) setProjectsLoading(false); });
+    return () => { active = false; };
+  }, [providerId]);
+
+  async function trigger() {
+    if (!providerId || !project.trim() || !ref.trim()) {
+      setError("请选择 Provider 和项目，并填写 ref");
+      return;
+    }
+    setTriggering(true);
+    setError("");
+    try {
+      const pipeline = await triggerGitLabPipeline(providerId, {
+        project: project.trim(),
+        ref: ref.trim(),
+        variables: parseVariables(variables),
+      });
+      notice.success(`Pipeline ${pipeline.id || ""} 已创建，等待 GitLab 回调`.trim());
+      await load();
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setTriggering(false);
+    }
+  }
+
+  const columns = [
+    {
+      title: "项目 / ref",
+      key: "source",
+      render: (_, item) => <Space direction="vertical" size={0}><Text strong>{item.projectPath || item.projectId}</Text><Text type="secondary">{item.ref || "—"}</Text></Space>,
+    },
+    {
+      title: "Pipeline",
+      key: "pipeline",
+      responsive: ["sm"],
+      render: (_, item) => <Space direction="vertical" size={0}>{item.pipelineUrl ? <a href={item.pipelineUrl} target="_blank" rel="noreferrer">#{item.pipelineId}</a> : <Text>#{item.pipelineId || "—"}</Text>}<Text type="secondary">{shortSHA(item.commitSha)}</Text></Space>,
+    },
+    { title: "Vela 状态", dataIndex: "state", render: stateTag },
+    {
+      title: "关联构建",
+      dataIndex: "buildId",
+      render: (buildId) => buildId
+        ? <Button type="link" className="vela-gitlab-build-link" onClick={() => onOpenBuild?.(buildById.get(buildId), buildId)}>{buildId}</Button>
+        : <Text type="secondary">尚未创建</Text>,
+    },
+    { title: "接收时间", dataIndex: "receivedAt", responsive: ["lg"], render: when },
+  ];
+
+  return <div className="vela-gitlab-page">
+    {holder}
+    <Alert
+      type="info"
+      showIcon
+      message="GitLab success 不等于 Vela Release"
+      description="流水线成功只登记候选，或按服务端规则创建待审批 Preview。审批、Preview 验证和 Release Gate 仍由 Vela 决定。"
+    />
+    {error && <Alert closable type="error" showIcon message="GitLab 联动请求失败" description={errorMessage(error)} onClose={() => setError("")} />}
+    <section className="vela-gitlab-trigger" aria-labelledby="gitlab-trigger-title">
+      <div className="vela-gitlab-trigger-copy">
+        <Title id="gitlab-trigger-title" level={2}>发起组件流水线</Title>
+        <Text type="secondary">请求只负责创建 Pipeline，页面不会阻塞等待。项目和 ref 必须命中服务端 automation rule。</Text>
+      </div>
+      <Form layout="vertical" className="vela-gitlab-trigger-form" onFinish={trigger}>
+        <Form.Item label="Provider" required>
+          <Select aria-label="GitLab Provider" value={providerId || undefined} placeholder="选择 GitLab Provider" onChange={(value) => { setProviderId(value); setProject(""); }} options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))} />
+        </Form.Item>
+        <Form.Item label="项目" required>
+          <Select showSearch aria-label="GitLab 项目" loading={projectsLoading} value={project || undefined} placeholder={providerId ? "选择 allowlist 内项目" : "先选择 Provider"} onChange={setProject} options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))} notFoundContent={providerId ? "没有可用项目；检查 Provider allowlist" : "先选择 Provider"} />
+        </Form.Item>
+        <Form.Item label="分支或 tag" required>
+          <Input aria-label="Pipeline ref" value={ref} onChange={(event) => setRef(event.target.value)} placeholder="例如 main 或 release/2026.10" />
+        </Form.Item>
+        <Form.Item label="变量 JSON" className="is-wide" extra="变量值只发送给 GitLab，不进入 Vela 审计记录。">
+          <Input.TextArea aria-label="Pipeline 变量 JSON" rows={3} value={variables} onChange={(event) => setVariables(event.target.value)} spellCheck={false} />
+        </Form.Item>
+        <div className="vela-gitlab-trigger-action">
+          <Button type="primary" htmlType="submit" loading={triggering} disabled={!canTrigger || !providerId || !project || !ref.trim()}>{canTrigger ? "创建 Pipeline" : "当前角色不可创建 Pipeline"}</Button>
+        </div>
+      </Form>
+    </section>
+    <section aria-labelledby="gitlab-events-title">
+      <div className="vela-gitlab-events-heading">
+        <div><Title id="gitlab-events-title" level={2}>最近 Pipeline 回调</Title><Text type="secondary">来源身份、失败原因和关联 Preview 均来自服务端审计记录。</Text></div>
+        <Button onClick={load} loading={loading}>刷新</Button>
+      </div>
+      <div className="vela-table-surface">
+        <Table
+          size="small"
+          rowKey="id"
+          loading={loading}
+          dataSource={events}
+          columns={columns}
+          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 次回调` }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有 Pipeline 回调；在 GitLab 配置 webhook，或先创建一条允许的 Pipeline" /> }}
+          expandable={{ expandedRowRender: (item) => <div className="vela-gitlab-event-detail"><div><Text type="secondary">Pipeline 状态</Text><strong>{item.pipelineStatus || "—"}</strong></div><div><Text type="secondary">产品 / 兼容矩阵</Text><strong>{item.productId || "—"} / {item.compatibilityId || "—"}</strong></div><div><Text type="secondary">Delivery ID</Text><code>{item.deliveryId}</code></div>{item.failureReason && <Alert type="warning" showIcon message="处理说明" description={item.failureReason} />}</div> }}
+        />
+      </div>
+    </section>
+  </div>;
+}

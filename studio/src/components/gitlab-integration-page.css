@@ -1,0 +1,109 @@
+.vela-gitlab-page {
+  display: grid;
+  gap: 24px;
+}
+
+.vela-gitlab-trigger {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.7fr) minmax(480px, 1.3fr);
+  gap: 32px;
+  padding: 24px;
+  border: 1px solid var(--vela-border, #dfe3e8);
+  background: var(--vela-surface, #fff);
+}
+
+.vela-gitlab-trigger-copy {
+  max-width: 42ch;
+}
+
+.vela-gitlab-trigger-copy .ant-typography {
+  margin-top: 0;
+}
+
+.vela-gitlab-trigger-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.vela-gitlab-trigger-form .is-wide,
+.vela-gitlab-trigger-action {
+  grid-column: 1 / -1;
+}
+
+.vela-gitlab-trigger-action {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.vela-gitlab-events-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.vela-gitlab-events-heading .ant-typography {
+  margin: 0;
+}
+
+.vela-gitlab-build-link {
+  max-width: 180px;
+  padding-inline: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vela-gitlab-event-detail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 24px;
+  padding: 8px 32px 12px;
+}
+
+.vela-gitlab-event-detail > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vela-gitlab-event-detail code {
+  overflow-wrap: anywhere;
+}
+
+.vela-gitlab-event-detail .ant-alert {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 900px) {
+  .vela-gitlab-trigger {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+}
+
+@media (max-width: 575px) {
+  .vela-gitlab-page {
+    gap: 16px;
+  }
+
+  .vela-gitlab-trigger {
+    padding: 16px;
+  }
+
+  .vela-gitlab-trigger-form,
+  .vela-gitlab-event-detail {
+    grid-template-columns: 1fr;
+  }
+
+  .vela-gitlab-trigger-form .is-wide,
+  .vela-gitlab-trigger-action,
+  .vela-gitlab-event-detail .ant-alert {
+    grid-column: 1;
+  }
+
+  .vela-gitlab-events-heading {
+    align-items: flex-start;
+  }
+}

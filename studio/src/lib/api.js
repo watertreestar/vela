@@ -461,6 +461,20 @@ export function resolveComponentSource(source, version = "") {
   });
 }
 
+export function listGitLabIntegrationEvents(options = {}) {
+  const params = new URLSearchParams();
+  if (options.limit) params.set("limit", String(options.limit));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return request(`/api/integrations/gitlab/events${suffix}`);
+}
+
+export function triggerGitLabPipeline(providerId, input) {
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/pipeline-triggers`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export function listBuilds() {
   return request("/api/builds");
 }

@@ -6,6 +6,7 @@ import {
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   listAuditEvents,
+  listGitLabIntegrationEvents,
   listProducts,
   listSourceProviderRegistryRepositories,
   listSourceProviderRegistryTags,
@@ -13,6 +14,7 @@ import {
   oidcCallbackParams,
   roleFromJWT,
   setAuthState,
+  triggerGitLabPipeline,
   uploadArtifact,
 } from "./api";
 
@@ -124,6 +126,25 @@ describe("api error contract", () => {
         headers: expect.objectContaining({
           Authorization: "Bearer operator-token",
         }),
+      }),
+    );
+  });
+
+  it("lists GitLab deliveries and triggers pipelines asynchronously", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 202, json: async () => [] });
+
+    await listGitLabIntegrationEvents({ limit: 25 });
+    await triggerGitLabPipeline("corp gitlab", { project: "42", ref: "main", variables: { VELA_PRODUCT: "lsap" } });
+
+    expect(global.fetch).toHaveBeenNthCalledWith(1,
+      "http://localhost:8080/api/integrations/gitlab/events?limit=25",
+      expect.any(Object),
+    );
+    expect(global.fetch).toHaveBeenNthCalledWith(2,
+      "http://localhost:8080/api/source-providers/corp%20gitlab/pipeline-triggers",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ project: "42", ref: "main", variables: { VELA_PRODUCT: "lsap" } }),
       }),
     );
   });

@@ -29,6 +29,7 @@ import { AgentCopilotPanel } from "./features/agent/AgentCopilot";
 import { GitLabPackageSourceEditor } from "./components/GitLabPackageSourceEditor";
 import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSourceEditor";
 import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
+import { GitLabIntegrationPage } from "./components/GitLabIntegrationPage";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -42,12 +43,13 @@ const pages = [
   ["builds", "构建记录", <HistoryOutlined />], ["runners", "Runner", <BuildOutlined />],
   ["uploads", "制品上传", <CloudUploadOutlined />], ["products", "产品配置", <FileTextOutlined />],
   ["overlays", "覆盖配置", <SettingOutlined />], ["audit", "审计", <AuditOutlined />],
+  ["integrations", "GitLab 联动", <LinkOutlined />],
   ["logs", "日志与锁定", <CodeOutlined />],
 ];
 const pageGroups = [
   ["构建交付", ["overview", "create", "builds", "logs"]],
   ["配置", ["products", "overlays", "uploads"]],
-  ["平台", ["runners", "audit"]],
+  ["平台", ["runners", "integrations", "audit"]],
 ];
 const pageKeys = new Set(pages.map(([key]) => key));
 const buildFilterKeys = new Set(["all", "attention", "active", "preview", "validated", "releaseReady", "blocked"]);
@@ -86,6 +88,7 @@ const agentPrompts = {
   products: ["检查 Manifest 的结构风险", "解释当前产品定义", "给出发布前配置检查项"],
   overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
   audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
+  integrations: ["检查 GitLab Pipeline 联动失败", "解释候选与 Preview 的区别", "追踪 commit 到 Vela 构建"],
   logs: ["定位当前日志中的失败线索", "解释 BuildLock 与最终配置差异", "总结发布证据"],
 };
 const statusMeta = {
@@ -106,7 +109,7 @@ const statusDescriptions = {
 };
 const permissions = {
   admin: ["*"],
-  operator: ["build.create", "build.approve", "build.reject", "build.validate", "build.cancel", "build.retry", "manifest.write", "overlay.write", "upload.write", "download.platform", "download.restricted", "audit.read"],
+  operator: ["build.create", "build.approve", "build.reject", "build.validate", "build.cancel", "build.retry", "manifest.write", "overlay.write", "upload.write", "download.platform", "download.restricted", "audit.read", "pipeline.trigger"],
   viewer: ["download.platform", "audit.read"],
 };
 
@@ -636,6 +639,7 @@ function Page(props) {
   if (page === "products") return <Manifest {...props} />;
   if (page === "overlays") return <Overlays {...props} />;
   if (page === "audit") return <Audit {...props.audit} />;
+  if (page === "integrations") return <GitLabIntegrationPage builds={props.allBuilds || props.builds} canTrigger={can(props.auth, "pipeline.trigger")} onOpenBuild={(build, buildId) => { props.changePage("builds", { build: buildId }); if (build) props.inspect(build, { syncRoute: false, resetTab: true }); }} />;
   return <LogsWorkspace builds={props.allBuilds || props.builds} selectedBuildId={props.logBuildId} onSelectBuild={props.setLogBuildId} />;
 }
 function Overview({ products, builds, runners, uploads, inspect, setBuildFilter, allBuilds, changePage }) {
