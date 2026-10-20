@@ -408,6 +408,30 @@ export function listSourceProviders() {
   return request("/api/source-providers");
 }
 
+export function listSecretReferences() {
+  return request("/api/secret-references");
+}
+
+export function getSecretReferenceReadiness() {
+  return request("/api/secret-references/readiness");
+}
+
+export function createSecretReference(input) {
+  return request("/api/secret-references", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateSecretReference(id, input) {
+  return request(`/api/secret-references/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
+}
+
+export function deleteSecretReference(id) {
+  return request(`/api/secret-references/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function verifySecretReference(id) {
+  return request(`/api/secret-references/${encodeURIComponent(id)}/verify`, { method: "POST" });
+}
+
 export function listSourceProviderProjects(providerId, options = {}) {
   const params = new URLSearchParams();
   if (options.search) params.set("search", options.search);

@@ -247,6 +247,8 @@ Make the admin console usable for configuring product manifests, creating previe
 | Missing secret failure | Done | Missing secret config fails job creation or runner startup before packaging. |
 | Production backend | Done MVP | Vault KV v2, Nomad Variables, and SOPS encrypted file backends exist; native cloud KMS backend remains optional production hardening if required by the target environment. |
 | Secret access audit | Done MVP | Approve/retry records `secret.resolve` events with actor, build/product, stage, target, secret count, and referenced secret names; values and runner env values are not recorded. |
+| Secret reference control plane | Done | JSON/PostgreSQL persistence, CRUD, enable/disable, RBAC, online resolution checks, last-success/failure, version/rotation/expiry metadata, safe audit events, aggregate readiness and low-cardinality Prometheus metrics are implemented. Vela never stores or returns resolved values. |
+| Secret reference Studio | Done | The admin console provides a responsive reference directory and detail/editor workflow; admins manage metadata, operators verify, and viewers inspect safe health state. |
 
 ### P2 - Runner and Operations
 

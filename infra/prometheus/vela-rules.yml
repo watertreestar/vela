@@ -84,3 +84,35 @@ groups:
         annotations:
           summary: Expired artifacts are still present
           description: Artifact retention cleanup has expired artifacts pending removal or review.
+
+  - name: vela.secret-references
+    rules:
+      - alert: VelaSecretReferenceResolutionFailing
+        expr: vela_secret_references{state="failing"} > 0
+        for: 5m
+        labels:
+          severity: critical
+          category: secret
+        annotations:
+          summary: A Vela secret reference cannot be resolved
+          description: At least one enabled reference failed its latest safe online validation. Inspect the secret-reference audit and external backend health.
+
+      - alert: VelaSecretReferenceExpired
+        expr: vela_secret_references{state="expired"} > 0
+        for: 5m
+        labels:
+          severity: critical
+          category: secret
+        annotations:
+          summary: A Vela secret reference is expired
+          description: Rotate or disable expired credentials before dependent production operations continue.
+
+      - alert: VelaSecretReferenceNeedsValidation
+        expr: vela_secret_references{state=~"unchecked|expiring"} > 0
+        for: 30m
+        labels:
+          severity: warning
+          category: secret
+        annotations:
+          summary: A Vela secret reference needs validation or rotation
+          description: An enabled reference is unchecked or reaches its governance expiry within 30 days.

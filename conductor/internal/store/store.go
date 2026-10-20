@@ -39,6 +39,10 @@ type Store interface {
 	MarkNotificationRead(id string) (domain.Notification, error)
 	MarkAllNotificationsRead() ([]domain.Notification, error)
 	PruneReadNotificationsBefore(before time.Time) (int, error)
+	ListSecretReferences() ([]domain.SecretReference, error)
+	ReadSecretReference(id string) (domain.SecretReference, error)
+	SaveSecretReference(reference domain.SecretReference) error
+	DeleteSecretReference(id string) error
 }
 
 type OverlayRecord struct {

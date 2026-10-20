@@ -67,6 +67,16 @@ func main() {
 	go lifecycle.NewMonitor(st, scheduler, cfg.ReconcileInterval, cfg.RunnerTimeout).
 		WithNotificationRetention(cfg.NotificationRetention).
 		Run(context.Background())
+	var secretReferenceResolver func(string) (string, error)
+	if backend := strings.ToLower(strings.TrimSpace(cfg.SecretBackend)); backend != "disabled" && backend != "none" {
+		secretReferenceResolver = func(ref string) (string, error) {
+			resolver, err := secret.NewResolver(cfg)
+			if err != nil {
+				return "", err
+			}
+			return resolver.ResolveRef(ref)
+		}
+	}
 
 	server := api.NewServerWithOptions(st, scheduler, artifacts, api.ServerOptions{
 		Auth: api.AuthConfig{
@@ -98,6 +108,7 @@ func main() {
 		GitLabWebhookResolver:  gitLabWebhookResolver,
 		GitLabAutomationRules:  gitLabRules,
 		GitLabStatusWriteback:  cfg.GitLabStatusWriteback,
+		SecretResolver:         secretReferenceResolver,
 	})
 	addr := ":" + cfg.Port
 	log.Printf("packaging api listening on %s", addr)

@@ -38,3 +38,15 @@ create table if not exists uploads (
   payload jsonb not null,
   created_at timestamptz not null default now()
 );
+
+create table if not exists secret_references (
+  id text primary key,
+  name text not null,
+  secret_ref text not null unique,
+  status text not null,
+  payload jsonb not null,
+  created_at timestamptz not null,
+  updated_at timestamptz not null
+);
+
+create index if not exists secret_references_status_idx on secret_references(status, name);

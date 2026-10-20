@@ -461,7 +461,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
 
-实施状态：第一批治理已完成。Product Manifest 支持厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 负责映射具体 MinIO 或 GitLab 来源，BuildLock 仍保存解析后的具体来源和不可变身份。LSAP Manifest 已迁移到逻辑来源，默认绑定文件保留原 MinIO 行为。Provider token 与 webhook secret ref 会在每次请求时重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止生产环境使用兼容的原始 token/secret 变量。可信签名/漏洞验证器、GitLab 专用限流熔断、告警恢复和 live readiness 仍待后续批次。
+实施状态：第二批密钥引用治理已完成。Product Manifest 支持厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 负责映射具体 MinIO 或 GitLab 来源，BuildLock 仍保存解析后的具体来源和不可变身份。LSAP Manifest 已迁移到逻辑来源，默认绑定文件保留原 MinIO 行为。Provider token 与 webhook secret ref 会在每次请求时重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止生产环境使用兼容的原始 token/secret 变量。Vela 现提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、聚合 readiness、低基数指标、审计和 Studio 管理页，但仍由 Vault/Nomad Variables/SOPS 等外部系统保存密钥值。可信签名/漏洞验证器、GitLab 专用限流熔断和 live GitLab 验收仍待后续批次。
 
 交付：
 

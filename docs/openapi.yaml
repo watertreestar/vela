@@ -32,6 +32,8 @@ tags:
     description: Declarative product manifests, overlays, and revisions.
   - name: Source Providers
     description: Server-side component source catalogs and immutable resolution previews.
+  - name: Secret References
+    description: Governed metadata and live health checks for references resolved by external secret backends.
   - name: Integrations
     description: Authenticated GitLab pipeline deliveries, traceability, and asynchronous triggers.
   - name: Builds
@@ -122,6 +124,97 @@ paths:
                 items: {$ref: '#/components/schemas/SourceProvider'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/secret-references:
+    get:
+      tags: [Secret References]
+      operationId: listSecretReferences
+      summary: List governed secret references without resolving values
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Secret-reference metadata and safe health state. Secret values are never returned.
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/SecretReference'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [Secret References]
+      operationId: createSecretReference
+      summary: Register governance metadata for an external secret reference
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SecretReferenceInput'}
+      responses:
+        '201':
+          description: Registered reference metadata.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/secret-references/readiness:
+    get:
+      tags: [Secret References]
+      operationId: getSecretReferenceReadiness
+      summary: Summarize enabled, healthy, failing, unchecked, and expiring references
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Safe aggregate readiness.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SecretReferenceReadiness'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/secret-references/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [Secret References]
+      operationId: getSecretReference
+      summary: Read one secret-reference governance record
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Reference metadata., content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [Secret References]
+      operationId: updateSecretReference
+      summary: Update governance, rotation, expiry, or enabled state
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/SecretReferenceInput'}}}
+      responses:
+        '200': {description: Updated reference metadata., content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [Secret References]
+      operationId: deleteSecretReference
+      summary: Delete Vela governance metadata without deleting the external secret
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Metadata deleted.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/secret-references/{id}/verify:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [Secret References]
+      operationId: verifySecretReference
+      summary: Resolve the reference once and retain only success/failure metadata
+      description: The resolved value and the backend's raw error are never returned or persisted.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Reference resolved to a non-empty value., content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: The reference is disabled., content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/source-providers/{id}/projects:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -1271,6 +1364,44 @@ components:
       required: [status]
       properties:
         status: {type: string, const: ok}
+    SecretReferenceInput:
+      type: object
+      required: [name, secretRef]
+      properties:
+        id: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'}
+        name: {type: string}
+        secretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        purpose: {type: string}
+        owner: {type: string}
+        status: {type: string, enum: [enabled, disabled], default: enabled}
+        version: {type: string}
+        rotatedAt: {type: [string, 'null'], format: date-time}
+        expiresAt: {type: [string, 'null'], format: date-time}
+    SecretReference:
+      allOf:
+        - {$ref: '#/components/schemas/SecretReferenceInput'}
+        - type: object
+          required: [id, status, createdAt, updatedAt]
+          properties:
+            lastCheckAt: {type: string, format: date-time}
+            lastSuccessAt: {type: string, format: date-time}
+            lastFailureAt: {type: string, format: date-time}
+            lastError: {type: string, description: Safe categorical failure text; never a backend response or secret value.}
+            createdAt: {type: string, format: date-time}
+            updatedAt: {type: string, format: date-time}
+    SecretReferenceReadiness:
+      type: object
+      required: [status, total, enabled, healthy, failing, unchecked, expiring, expired, backendEnabled]
+      properties:
+        status: {type: string, enum: [ready, degraded, not_ready]}
+        total: {type: integer, minimum: 0}
+        enabled: {type: integer, minimum: 0}
+        healthy: {type: integer, minimum: 0}
+        failing: {type: integer, minimum: 0}
+        unchecked: {type: integer, minimum: 0}
+        expiring: {type: integer, minimum: 0}
+        expired: {type: integer, minimum: 0}
+        backendEnabled: {type: boolean}
     OidcTokenBrokerRequest:
       type: object
       required: [code, codeVerifier, redirectUri]

@@ -586,6 +586,50 @@ type APIErrorResponse struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
+// SecretReference is governance metadata for a reference resolved by an
+// external secret backend. It deliberately never contains the secret value.
+type SecretReference struct {
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	SecretRef     string     `json:"secretRef"`
+	Purpose       string     `json:"purpose,omitempty"`
+	Owner         string     `json:"owner,omitempty"`
+	Status        string     `json:"status"`
+	Version       string     `json:"version,omitempty"`
+	RotatedAt     *time.Time `json:"rotatedAt,omitempty"`
+	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+	LastCheckAt   *time.Time `json:"lastCheckAt,omitempty"`
+	LastSuccessAt *time.Time `json:"lastSuccessAt,omitempty"`
+	LastFailureAt *time.Time `json:"lastFailureAt,omitempty"`
+	LastError     string     `json:"lastError,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+}
+
+type SecretReferenceInput struct {
+	ID        string     `json:"id,omitempty"`
+	Name      string     `json:"name"`
+	SecretRef string     `json:"secretRef"`
+	Purpose   string     `json:"purpose,omitempty"`
+	Owner     string     `json:"owner,omitempty"`
+	Status    string     `json:"status,omitempty"`
+	Version   string     `json:"version,omitempty"`
+	RotatedAt *time.Time `json:"rotatedAt,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+}
+
+type SecretReferenceReadiness struct {
+	Status         string `json:"status"`
+	Total          int    `json:"total"`
+	Enabled        int    `json:"enabled"`
+	Healthy        int    `json:"healthy"`
+	Failing        int    `json:"failing"`
+	Unchecked      int    `json:"unchecked"`
+	Expiring       int    `json:"expiring"`
+	Expired        int    `json:"expired"`
+	BackendEnabled bool   `json:"backendEnabled"`
+}
+
 type Build struct {
 	ID                         string               `json:"id"`
 	ProductID                  string               `json:"productId"`

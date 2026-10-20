@@ -17,15 +17,16 @@ import (
 )
 
 type JSONStore struct {
-	dataDir           string
-	productsDir       string
-	buildsFile        string
-	uploadsFile       string
-	revisionsFile     string
-	auditFile         string
-	authSessionsFile  string
-	notificationsFile string
-	mu                sync.Mutex
+	dataDir              string
+	productsDir          string
+	buildsFile           string
+	uploadsFile          string
+	revisionsFile        string
+	auditFile            string
+	authSessionsFile     string
+	notificationsFile    string
+	secretReferencesFile string
+	mu                   sync.Mutex
 }
 
 func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
@@ -33,15 +34,76 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		return nil, err
 	}
 	return &JSONStore{
-		dataDir:           dataDir,
-		productsDir:       productsDir,
-		buildsFile:        filepath.Join(dataDir, "builds.json"),
-		uploadsFile:       filepath.Join(dataDir, "uploads.json"),
-		revisionsFile:     filepath.Join(dataDir, "manifest_revisions.json"),
-		auditFile:         filepath.Join(dataDir, "audit_events.json"),
-		authSessionsFile:  filepath.Join(dataDir, "auth_sessions.json"),
-		notificationsFile: filepath.Join(dataDir, "notifications.json"),
+		dataDir:              dataDir,
+		productsDir:          productsDir,
+		buildsFile:           filepath.Join(dataDir, "builds.json"),
+		uploadsFile:          filepath.Join(dataDir, "uploads.json"),
+		revisionsFile:        filepath.Join(dataDir, "manifest_revisions.json"),
+		auditFile:            filepath.Join(dataDir, "audit_events.json"),
+		authSessionsFile:     filepath.Join(dataDir, "auth_sessions.json"),
+		notificationsFile:    filepath.Join(dataDir, "notifications.json"),
+		secretReferencesFile: filepath.Join(dataDir, "secret_references.json"),
 	}, nil
+}
+
+func (s *JSONStore) ListSecretReferences() ([]domain.SecretReference, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	references, err := s.readSecretReferencesLocked()
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(references, func(i, j int) bool { return references[i].Name < references[j].Name })
+	return references, nil
+}
+
+func (s *JSONStore) ReadSecretReference(id string) (domain.SecretReference, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	references, err := s.readSecretReferencesLocked()
+	if err != nil {
+		return domain.SecretReference{}, err
+	}
+	for _, reference := range references {
+		if reference.ID == id {
+			return reference, nil
+		}
+	}
+	return domain.SecretReference{}, apperr.NotFound("secret_reference", id)
+}
+
+func (s *JSONStore) SaveSecretReference(reference domain.SecretReference) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	references, err := s.readSecretReferencesLocked()
+	if err != nil {
+		return err
+	}
+	for index := range references {
+		if references[index].ID == reference.ID {
+			references[index] = reference
+			return s.writeSecretReferencesLocked(references)
+		}
+	}
+	references = append(references, reference)
+	return s.writeSecretReferencesLocked(references)
+}
+
+func (s *JSONStore) DeleteSecretReference(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	references, err := s.readSecretReferencesLocked()
+	if err != nil {
+		return err
+	}
+	for index := range references {
+		if references[index].ID != id {
+			continue
+		}
+		references = append(references[:index], references[index+1:]...)
+		return s.writeSecretReferencesLocked(references)
+	}
+	return apperr.NotFound("secret_reference", id)
 }
 
 func (s *JSONStore) ListProducts() ([]domain.Product, error) {
@@ -767,6 +829,29 @@ func (s *JSONStore) writeNotificationsLocked(notifications []domain.Notification
 		return err
 	}
 	return os.WriteFile(s.notificationsFile, content, 0o644)
+}
+
+func (s *JSONStore) readSecretReferencesLocked() ([]domain.SecretReference, error) {
+	content, err := os.ReadFile(s.secretReferencesFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return []domain.SecretReference{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var references []domain.SecretReference
+	if err := json.Unmarshal(content, &references); err != nil {
+		return nil, err
+	}
+	return references, nil
+}
+
+func (s *JSONStore) writeSecretReferencesLocked(references []domain.SecretReference) error {
+	content, err := json.MarshalIndent(references, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(s.secretReferencesFile, content, 0o600)
 }
 
 func auditEventMatches(event domain.AuditEvent, filter domain.AuditEventFilter) bool {

@@ -10,7 +10,7 @@ import {
   DashboardOutlined, DownloadOutlined, FileTextOutlined, HistoryOutlined,
   InboxOutlined, LinkOutlined, CopyOutlined, QuestionCircleOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, PlusOutlined, ReloadOutlined, RobotOutlined,
-  SettingOutlined, UploadOutlined, WarningOutlined,
+  SafetyCertificateOutlined, SettingOutlined, UploadOutlined, WarningOutlined,
 } from "@ant-design/icons";
 import {
   API_URL, approveBuild, buildDownloadUrl, buildLogStreamUrl, cancelBuild,
@@ -30,6 +30,7 @@ import { GitLabPackageSourceEditor } from "./components/GitLabPackageSourceEdito
 import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSourceEditor";
 import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
 import { GitLabIntegrationPage } from "./components/GitLabIntegrationPage";
+import { SecretReferencePage } from "./components/SecretReferencePage";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -44,12 +45,13 @@ const pages = [
   ["uploads", "制品上传", <CloudUploadOutlined />], ["products", "产品配置", <FileTextOutlined />],
   ["overlays", "覆盖配置", <SettingOutlined />], ["audit", "审计", <AuditOutlined />],
   ["integrations", "GitLab 联动", <LinkOutlined />],
+  ["secrets", "密钥引用", <SafetyCertificateOutlined />],
   ["logs", "日志与锁定", <CodeOutlined />],
 ];
 const pageGroups = [
   ["构建交付", ["overview", "create", "builds", "logs"]],
   ["配置", ["products", "overlays", "uploads"]],
-  ["平台", ["runners", "integrations", "audit"]],
+  ["平台", ["runners", "integrations", "secrets", "audit"]],
 ];
 const pageKeys = new Set(pages.map(([key]) => key));
 const buildFilterKeys = new Set(["all", "attention", "active", "preview", "validated", "releaseReady", "blocked"]);
@@ -89,6 +91,7 @@ const agentPrompts = {
   overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
   audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
   integrations: ["检查 GitLab Pipeline 联动失败", "解释候选与 Preview 的区别", "追踪 commit 到 Vela 构建"],
+  secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
   logs: ["定位当前日志中的失败线索", "解释 BuildLock 与最终配置差异", "总结发布证据"],
 };
 const statusMeta = {
@@ -109,7 +112,7 @@ const statusDescriptions = {
 };
 const permissions = {
   admin: ["*"],
-  operator: ["build.create", "build.approve", "build.reject", "build.validate", "build.cancel", "build.retry", "manifest.write", "overlay.write", "upload.write", "download.platform", "download.restricted", "audit.read", "pipeline.trigger"],
+  operator: ["build.create", "build.approve", "build.reject", "build.validate", "build.cancel", "build.retry", "manifest.write", "overlay.write", "upload.write", "download.platform", "download.restricted", "audit.read", "pipeline.trigger", "secret.verify"],
   viewer: ["download.platform", "audit.read"],
 };
 
@@ -640,6 +643,7 @@ function Page(props) {
   if (page === "overlays") return <Overlays {...props} />;
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") return <GitLabIntegrationPage builds={props.allBuilds || props.builds} canTrigger={can(props.auth, "pipeline.trigger")} onOpenBuild={(build, buildId) => { props.changePage("builds", { build: buildId }); if (build) props.inspect(build, { syncRoute: false, resetTab: true }); }} />;
+  if (page === "secrets") return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
   return <LogsWorkspace builds={props.allBuilds || props.builds} selectedBuildId={props.logBuildId} onSelectBuild={props.setLogBuildId} />;
 }
 function Overview({ products, builds, runners, uploads, inspect, setBuildFilter, allBuilds, changePage }) {

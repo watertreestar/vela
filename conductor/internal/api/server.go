@@ -38,6 +38,7 @@ type Server struct {
 	gitLabWebhookResolver  func() (string, error)
 	gitLabAutomationRules  []GitLabAutomationRule
 	gitLabStatusWriteback  bool
+	secretResolver         func(string) (string, error)
 }
 
 type resolveDependencies struct {
@@ -71,6 +72,7 @@ type ServerOptions struct {
 	GitLabWebhookResolver  func() (string, error)
 	GitLabAutomationRules  []GitLabAutomationRule
 	GitLabStatusWriteback  bool
+	SecretResolver         func(string) (string, error)
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
@@ -99,6 +101,7 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		gitLabWebhookResolver:  options.GitLabWebhookResolver,
 		gitLabAutomationRules:  append([]GitLabAutomationRule(nil), options.GitLabAutomationRules...),
 		gitLabStatusWriteback:  options.GitLabStatusWriteback,
+		secretResolver:         options.SecretResolver,
 	}
 }
 
@@ -127,6 +130,13 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/oidc/token", s.oidcTokenBroker)
 	mux.HandleFunc("POST /api/auth/logout", s.withAuth(s.logout, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /metrics", s.withAuth(s.metrics, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/secret-references", s.withAuth(s.listSecretReferences, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/secret-references", s.withAuth(s.createSecretReference, roleAdmin))
+	mux.HandleFunc("GET /api/secret-references/readiness", s.withAuth(s.secretReferenceReadiness, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/secret-references/{id}", s.withAuth(s.getSecretReference, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("PUT /api/secret-references/{id}", s.withAuth(s.updateSecretReference, roleAdmin))
+	mux.HandleFunc("DELETE /api/secret-references/{id}", s.withAuth(s.deleteSecretReference, roleAdmin))
+	mux.HandleFunc("POST /api/secret-references/{id}/verify", s.withAuth(s.verifySecretReference, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers", s.withAuth(s.listSourceProviders, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/projects", s.withAuth(s.listSourceProviderProjects, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/packages", s.withAuth(s.listSourceProviderPackages, roleViewer, roleOperator, roleAdmin))
@@ -206,6 +216,12 @@ func (s Server) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := buildMetrics(builds, uploads, time.Now().UTC())
+	references, err := s.store.ListSecretReferences()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	body += buildSecretReferenceMetrics(references, time.Now().UTC())
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))

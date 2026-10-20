@@ -177,6 +177,18 @@ create index if not exists notifications_unread_idx on notifications(created_at 
 create index if not exists notifications_resource_idx on notifications(resource_type, resource_id, created_at desc);
 create index if not exists notifications_build_idx on notifications(build_id, created_at desc);
 create index if not exists notifications_product_idx on notifications(product_id, created_at desc);
+
+create table if not exists secret_references (
+  id text primary key,
+  name text not null,
+  secret_ref text not null unique,
+  status text not null,
+  payload jsonb not null,
+  created_at timestamptz not null,
+  updated_at timestamptz not null
+);
+
+create index if not exists secret_references_status_idx on secret_references(status, name);
 `)
 	return err
 }
@@ -872,6 +884,71 @@ func (s *PostgresStore) PruneReadNotificationsBefore(before time.Time) (int, err
 		return 0, err
 	}
 	return int(count), nil
+}
+
+func (s *PostgresStore) ListSecretReferences() ([]domain.SecretReference, error) {
+	rows, err := s.db.Query(`select payload from secret_references order by name, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	references := []domain.SecretReference{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var reference domain.SecretReference
+		if err := json.Unmarshal(raw, &reference); err != nil {
+			return nil, err
+		}
+		references = append(references, reference)
+	}
+	return references, rows.Err()
+}
+
+func (s *PostgresStore) ReadSecretReference(id string) (domain.SecretReference, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from secret_references where id = $1`, id).Scan(&raw); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.SecretReference{}, apperr.NotFound("secret_reference", id)
+		}
+		return domain.SecretReference{}, err
+	}
+	var reference domain.SecretReference
+	if err := json.Unmarshal(raw, &reference); err != nil {
+		return domain.SecretReference{}, err
+	}
+	return reference, nil
+}
+
+func (s *PostgresStore) SaveSecretReference(reference domain.SecretReference) error {
+	payload, err := json.Marshal(reference)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
+insert into secret_references (id, name, secret_ref, status, payload, created_at, updated_at)
+values ($1, $2, $3, $4, $5::jsonb, $6, $7)
+on conflict (id) do update set name = excluded.name, secret_ref = excluded.secret_ref,
+  status = excluded.status, payload = excluded.payload, updated_at = excluded.updated_at
+`, reference.ID, reference.Name, reference.SecretRef, reference.Status, string(payload), reference.CreatedAt, reference.UpdatedAt)
+	return err
+}
+
+func (s *PostgresStore) DeleteSecretReference(id string) error {
+	result, err := s.db.Exec(`delete from secret_references where id = $1`, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return apperr.NotFound("secret_reference", id)
+	}
+	return nil
 }
 
 func (s *PostgresStore) readBuildForUpdate(ctx context.Context, tx *sql.Tx, id string) (domain.Build, error) {
