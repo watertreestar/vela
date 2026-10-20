@@ -76,7 +76,7 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 - Studio 已能通过 Conductor 浏览 allowlist 内项目、Generic Package、成功 Pipeline、可用 Job Artifact、Container Registry repository/tag 和精确文件。
 - GitLab CI Job Artifact 已支持 Preview 解析；Release Gate 默认阻止直接发布，要求先晋升为 Generic Package 或受控长期制品。
 - GitLab Container Registry 镜像已支持平台 manifest digest 锁定、在线 digest-pinned Compose 和离线 OCI archive；可信签名验证器与漏洞扫描器集成仍属于 Phase 6。
-- 不支持由 Vela 触发 GitLab Pipeline、等待结果并自动回填组件。
+- Vela 已支持异步触发 GitLab Pipeline，并通过后续 webhook 关联最终状态；当前不在触发请求中同步等待流水线完成。
 - 构建请求已支持 `componentVersions`，同一次产品构建可以为不同组件选择独立版本。
 - GitLab Generic Package 不支持通配符，必须提供精确文件名。
 - 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
@@ -429,7 +429,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：减少人工选择，在组件流水线和 Vela 产品构建之间建立受控联动。
 
-实施状态：后端联动能力已实现。Conductor 提供独立鉴权的 Pipeline webhook、基于 delivery UUID 的确定性幂等、Provider 项目二次校验、项目/ref 自动化规则、候选登记、受控 release manifest 自动组装、异步 Pipeline trigger、BuildLock Pipeline 身份和 GitLab commit status 回写。自动组装只创建 `pending_approval` Preview，不会把 GitLab success 直接提升为 Release。Studio 的 Pipeline 事件追踪与 trigger 操作面板是本阶段剩余交付；真实私有 GitLab live 验收仍需部署方提供 webhook secret、规则、项目/ref 和 pipeline API 权限。
+实施状态：后端与 Studio 联动能力均已实现。Conductor 提供独立鉴权的 Pipeline webhook、基于 delivery UUID 的确定性幂等、Provider 项目二次校验、项目/ref 自动化规则、候选登记、受控 release manifest 自动组装、异步 Pipeline trigger、BuildLock Pipeline 身份和 GitLab commit status 回写。自动组装只创建 `pending_approval` Preview，不会把 GitLab success 直接提升为 Release。Studio 已提供 Provider/project/ref/variables trigger 表单和 Pipeline 回调列表，可追踪 pipeline/commit、Vela 状态、关联 Build、失败原因与 compatibility ID；viewer 无法触发 Pipeline，变量值不会在事件表中回显。Studio 单元测试、生产构建、桌面与窄屏浏览器验收均已通过。真实私有 GitLab live 验收仍需部署方提供 webhook secret、规则、项目/ref 和 pipeline API 权限。
 
 交付：
 
