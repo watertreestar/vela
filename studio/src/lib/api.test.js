@@ -7,6 +7,8 @@ import {
   exportBuildReleaseEvidenceArchive,
   listAuditEvents,
   listProducts,
+  listSourceProviderRegistryRepositories,
+  listSourceProviderRegistryTags,
   logoutAuth,
   oidcCallbackParams,
   roleFromJWT,
@@ -124,6 +126,16 @@ describe("api error contract", () => {
         }),
       }),
     );
+  });
+
+  it("builds GitLab Registry catalog requests with project ownership parameters", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ items: [] }) });
+
+    await listSourceProviderRegistryRepositories("corp/gitlab", "platform/api", { page: 2, perPage: 25 });
+    await listSourceProviderRegistryTags("corp/gitlab", "platform/api", 17, { perPage: 50 });
+
+    expect(global.fetch.mock.calls[0][0]).toBe("http://localhost:8080/api/source-providers/corp%2Fgitlab/registry-repositories?project=platform%2Fapi&page=2&perPage=25");
+    expect(global.fetch.mock.calls[1][0]).toBe("http://localhost:8080/api/source-providers/corp%2Fgitlab/registry-tags?project=platform%2Fapi&registryRepositoryId=17&page=1&perPage=50");
   });
 
   it("posts logout with the current bearer token", async () => {

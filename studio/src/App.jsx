@@ -28,6 +28,7 @@ import { translateError, translateErrorDetail, translateUserAction } from "./lib
 import { AgentCopilotPanel } from "./features/agent/AgentCopilot";
 import { GitLabPackageSourceEditor } from "./components/GitLabPackageSourceEditor";
 import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSourceEditor";
+import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -704,7 +705,7 @@ function resolveWorkloadText(value, form) {
     .replaceAll("{{ports.web}}", form.webPort || "{port}");
 }
 function componentSourceLabel(source) {
-  return ({ "artifact-repository": "制品仓库", "gitlab-package": "GitLab Package", "gitlab-job-artifact": "GitLab Job Artifact", "manual-upload": "上传文件", "fixed-url": "固定链接", "previous-build": "历史构建" }[source?.kind] || "产品默认");
+  return ({ "artifact-repository": "制品仓库", "gitlab-package": "GitLab Package", "gitlab-job-artifact": "GitLab Job Artifact", "gitlab-container-image": "GitLab Container Image", "manual-upload": "上传文件", "fixed-url": "固定链接", "previous-build": "历史构建" }[source?.kind] || "产品默认");
 }
 function CreateForm({ form, setForm, products, product, selectProduct, upload, create, auth, busy }) {
   const [step, setStep] = useState(0);
@@ -731,6 +732,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     if (source.kind === "artifact-repository") return Boolean(source.path || source.uri);
     if (source.kind === "gitlab-package") return Boolean(source.providerId && source.project && source.packageName && source.packageVersion && source.file);
     if (source.kind === "gitlab-job-artifact") return Boolean(source.providerId && source.project && source.commitSha && source.pipelineId && source.jobId && source.artifactPath);
+    if (source.kind === "gitlab-container-image") return Boolean(source.providerId && source.project && source.registryRepositoryId && source.imageRepository && (source.tag || source.digest) && source.platform && source.deliveryMode);
     return false;
   };
   const componentsReady = components.every(sourceReady);
@@ -744,6 +746,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     { label: "固定链接", value: "fixed-url" },
     { label: "GitLab Package", value: "gitlab-package" },
     { label: "GitLab Job Artifact", value: "gitlab-job-artifact" },
+    { label: "GitLab Image", value: "gitlab-container-image" },
     { label: "仓库路径", value: "artifact-repository" },
     { label: "历史构建", value: "previous-build" },
   ];
@@ -787,6 +790,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     if (mode === "artifact-repository") editor = <div className="vela-source-grid"><Form.Item label="仓库"><Input prefix={<DatabaseOutlined />} placeholder="gitlab 或 minio" value={source.repository || ""} onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })} /></Form.Item><Form.Item label="精确包路径"><Input placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz" value={source.path || ""} onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })} /></Form.Item></div>;
     if (mode === "gitlab-package") editor = <GitLabPackageSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
     if (mode === "gitlab-job-artifact") editor = <GitLabJobArtifactSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
+    if (mode === "gitlab-container-image") editor = <GitLabContainerImageSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
     if (mode === "previous-build") editor = <Form.Item label={<FieldLabel tip="填写已批准的历史构建制品 URI；服务端仍会重新解析和校验。">历史制品 URI</FieldLabel>}><Input prefix={<HistoryOutlined />} placeholder="artifact://builds/build-123/output" value={source.uri || ""} onChange={(event) => setSource({ kind: "previous-build", uri: event.target.value })} /></Form.Item>;
     return <><Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按 Manifest 默认和产品版本回退。">组件版本</FieldLabel>}><Input aria-label={`${component.id} 组件版本`} placeholder={component.version || form.version || "例如 1.8.0"} value={componentVersions[component.id] || ""} onChange={(event) => updateComponentVersion(component.id, event.target.value)} /></Form.Item>{editor}</>;
   };

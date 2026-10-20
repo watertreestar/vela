@@ -47,6 +47,7 @@ flowchart LR
 | `artifact-repository` | 从本地、RustFS/MinIO 或 GitLab Generic Package Registry 解析组件 |
 | `gitlab-package` | 通过一等 GitLab Provider 选择 Generic Package 的精确版本与文件 |
 | `gitlab-job-artifact` | 从成功 Pipeline/Job 的 ZIP 制品中选择精确文件，用于 Preview |
+| `gitlab-container-image` | 从 GitLab Container Registry 选择镜像 tag/digest、平台和在线/离线交付模式 |
 | `manual-upload` | 为一次构建上传组件 |
 | `fixed-url` | 使用显式下载地址 |
 | `previous-build` | 复用历史构建制品 |
@@ -72,16 +73,16 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 ### 2.2 当前限制
 
 - GitLab Generic Package 已有一等的 Provider 与 `gitlab-package` 来源模型；旧 `artifact-repository + repository=gitlab:<project>` 路径继续兼容。
-- Studio 已能通过 Conductor 浏览 allowlist 内项目、Generic Package、成功 Pipeline、可用 Job Artifact 和精确文件；容器镜像浏览仍待后续 Phase。
+- Studio 已能通过 Conductor 浏览 allowlist 内项目、Generic Package、成功 Pipeline、可用 Job Artifact、Container Registry repository/tag 和精确文件。
 - GitLab CI Job Artifact 已支持 Preview 解析；Release Gate 默认阻止直接发布，要求先晋升为 Generic Package 或受控长期制品。
-- 不支持将 GitLab Container Registry 镜像按 digest 锁定并导出到离线安装包。
+- GitLab Container Registry 镜像已支持平台 manifest digest 锁定、在线 digest-pinned Compose 和离线 OCI archive；可信签名验证器与漏洞扫描器集成仍属于 Phase 6。
 - 不支持由 Vela 触发 GitLab Pipeline、等待结果并自动回填组件。
 - 构建请求已支持 `componentVersions`，同一次产品构建可以为不同组件选择独立版本。
 - GitLab Generic Package 不支持通配符，必须提供精确文件名。
 - 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
 - 当前产品 Manifest 默认组件仍主要指向 `minio`，尚未迁移为 GitLab 来源。
 
-因此，“组件已托管在 GitLab”不再要求操作者上传组件或复制下载 URL。Provider 配置完成后，操作者可在 Studio 选择项目、Generic Package，或从指定成功 Pipeline 的 Job Artifact 中选择精确文件。Generic Package 仍是 Release 的推荐交付接口；Job Artifact 只适合作为会过期的 Preview 候选来源。源码仓库本身不会由 Vela Runner 隐式克隆并重新构建。
+因此，“组件已托管在 GitLab”不再要求操作者上传组件或复制下载 URL。Provider 配置完成后，操作者可在 Studio 选择项目、Generic Package、指定成功 Pipeline 的 Job Artifact 精确文件，或 Container Registry 的 repository、tag、平台与交付模式。Generic Package 仍是非镜像组件的推荐 Release 接口；Job Artifact 只适合作为会过期的 Preview 候选来源。容器镜像则锁定到平台 manifest digest，可在线拉取或进入离线安装包。源码仓库本身不会由 Vela Runner 隐式克隆并重新构建。
 
 ## 3. 目标用户流程
 
@@ -89,7 +90,7 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 
 1. 操作者选择产品、目标和产品版本。
 2. Studio 展示 Manifest 中的组件及其默认 GitLab 项目。
-3. 操作者为每个组件选择 Package 版本、Job Artifact 或容器镜像版本。
+3. 操作者为每个组件选择 Package 版本、Job Artifact，或 Container Registry repository、tag/digest、目标平台和在线/离线交付模式。
 4. Conductor 使用服务端凭据向 GitLab 解析选择器。
 5. Conductor 生成包含不可变来源身份的 BuildLock。
 6. 审批后 Runner 只下载 BuildLock 中已经锁定的内容。
@@ -184,9 +185,11 @@ Vela 必须再次解析和验证来源，不能直接信任回调中的 URL 或�
   "kind": "gitlab-container-image",
   "providerId": "corp-gitlab",
   "project": "platform/location-guard",
-  "repository": "registry.gitlab.example.com/platform/location-guard",
+  "registryRepositoryId": 73,
+  "imageRepository": "registry.gitlab.example.com/platform/location-guard",
   "tag": "1.8.0",
-  "digest": "sha256:..."
+  "platform": "linux/amd64",
+  "deliveryMode": "offline"
 }
 ```
 
@@ -404,14 +407,16 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：对 Docker Workload 使用镜像 digest，而不是要求 GitLab CI 额外导出未关联的 tar.gz。
 
+实施状态：后端、Runner 与 Studio 已实现。Conductor 使用服务端 Provider 凭据浏览 allowlist 内项目的 Registry repository/tag，将 tag 或输入 digest 解析为指定 `linux/amd64` 或 `linux/arm64` 平台的 OCI/Docker manifest digest，并校验 repository 归属、digest、平台、manifest/config/layer 摘要与镜像总大小。BuildLock 已记录 repository、tag、digest、平台、media type、大小、交付模式、策略状态及可选 SBOM/provenance URI。在线模式将 Workload image 改写为 `repository@sha256:...`；离线模式由 Conductor 流式构造 OCI archive，Runner 通过 build-scoped proxy 下载并再次校验 `index.json` 与锁定 manifest blob。Release Gate 已加入 `release.gitlab-image-digest` 与 `release.gitlab-image-policy`；签名和漏洞状态当前默认为 `not-required`，可信 verifier/scanner 接入仍属于 Phase 6，Manifest 自报状态不会被信任。Studio 已实现 Provider → Project → Repository → Tag → Platform → Delivery Mode 级联选择、解析预览，并通过单元测试、桌面和窄屏浏览器验收。真实私有 GitLab live 验收仍需部署方提供 Provider、Registry、项目、镜像/tag、目标平台与保留/安全策略。
+
 交付：
 
 - `gitlab-container-image` source schema。
 - tag → OCI manifest digest 解析、多架构 manifest 选择和 registry 认证。
 - BuildLock 记录仓库、平台、digest 和可选 SBOM/provenance。
 - 在线交付模式生成 digest-pinned Compose image。
-- 离线交付模式由受控 Runner 拉取镜像并导出 OCI archive/docker archive。
-- 镜像体积、平台、签名和漏洞策略门禁。
+- 离线交付模式由 Conductor 流式构造 OCI archive，Runner 经 build-scoped proxy 下载并复核锁定摘要。
+- 镜像体积、平台、digest 与供应链策略门禁；可信签名和漏洞状态由 Phase 6 verifier/scanner 提供。
 
 验收：
 

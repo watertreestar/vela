@@ -70,6 +70,8 @@ const detailMessages = {
   "release.fixed-component-versions": "组件版本不能使用 latest",
   "release.gitlab-source-identity": "GitLab 组件必须锁定完整来源身份和 SHA-256",
   "release.gitlab-job-artifact-policy": "Job Artifact 必须先晋升为 Generic Package 或受控长期制品",
+  "release.gitlab-image-digest": "GitLab 容器镜像必须锁定精确 repository、digest 和平台",
+  "release.gitlab-image-policy": "GitLab 容器镜像未通过体积、平台、签名或漏洞策略",
   "release.artifact": "Release 制品不可下载",
   "release.no-build-error": "构建存在错误记录",
 };
@@ -87,6 +89,8 @@ const detailTitleMessages = {
   "release.fixed-component-versions": "组件版本固定",
   "release.gitlab-source-identity": "GitLab 组件来源不可变",
   "release.gitlab-job-artifact-policy": "Release 来源使用长期制品",
+  "release.gitlab-image-digest": "容器镜像已锁定 digest 与平台",
+  "release.gitlab-image-policy": "容器镜像满足安全策略",
   "release.artifact": "Release 制品可下载",
   "release.no-build-error": "构建无错误记录",
 };
@@ -104,6 +108,8 @@ const legacyReasonMessages = {
   "release requires fixed component versions": "组件版本不能使用 latest",
   "release requires complete GitLab source identity and sha256": "GitLab 组件必须锁定完整来源身份和 SHA-256",
   "release requires GitLab job artifacts to be promoted to a Generic Package or controlled long-term storage": "Job Artifact 必须先晋升为 Generic Package 或受控长期制品",
+  "release requires GitLab container images to lock an exact digest, repository, and platform": "GitLab 容器镜像必须锁定精确 repository、digest 和平台",
+  "release requires GitLab container images to pass size, platform, signature, and vulnerability policy": "GitLab 容器镜像未通过体积、平台、签名或漏洞策略",
   "release artifact is not available": "Release 制品不可下载",
   "release requires a build without errors": "构建存在错误记录",
 };

@@ -444,6 +444,16 @@ export function listSourceProviderJobArtifactFiles(providerId, project, jobId, o
   return request(`/api/source-providers/${encodeURIComponent(providerId)}/job-artifact-files?${params}`);
 }
 
+export function listSourceProviderRegistryRepositories(providerId, project, options = {}) {
+  const params = new URLSearchParams({ project: String(project), page: String(options.page || 1), perPage: String(options.perPage || 100) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/registry-repositories?${params}`);
+}
+
+export function listSourceProviderRegistryTags(providerId, project, registryRepositoryId, options = {}) {
+  const params = new URLSearchParams({ project: String(project), registryRepositoryId: String(registryRepositoryId), page: String(options.page || 1), perPage: String(options.perPage || 100) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/registry-tags?${params}`);
+}
+
 export function resolveComponentSource(source, version = "") {
   return request("/api/component-sources/resolve", {
     method: "POST",
