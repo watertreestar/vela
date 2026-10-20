@@ -122,3 +122,22 @@ func TestValidateProductRejectsMutableOrIncompleteGitLabContainerImageSource(t *
 		}
 	}
 }
+
+func TestValidateProductAcceptsManagedSourceReference(t *testing.T) {
+	raw := json.RawMessage(`{
+  "id":"portable-product","name":"Portable Product","targets":["linux"],
+  "targetConfig":{"linux":{"installDir":"/opt/portable","packageName":"portable"}},
+  "profiles":["qa"],"versions":["1.0.0"],"config":{},
+  "components":[{"id":"engine","type":"archive","required":true,"source":{"kind":"managed","sourceRef":"portable.engine"}}]
+}`)
+	product, errors := ValidateProduct(raw)
+	if len(errors) != 0 || product.Components[0].Source.SourceRef != "portable.engine" {
+		t.Fatalf("unexpected managed source validation result: %#v %#v", product, errors)
+	}
+
+	raw = json.RawMessage(strings.Replace(string(raw), `"sourceRef":"portable.engine"`, `"sourceRef":""`, 1))
+	_, errors = ValidateProduct(raw)
+	if len(errors) != 1 || !strings.Contains(errors[0], "sourceRef") {
+		t.Fatalf("expected missing sourceRef validation error, got %#v", errors)
+	}
+}

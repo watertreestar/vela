@@ -21,6 +21,8 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_WEBHOOK_SECRET_REF", "secret:gitlab/webhook")
 	t.Setenv("GITLAB_AUTOMATION_RULES_JSON", `[{"providerId":"corp-gitlab","project":"42","refs":["main"]}]`)
 	t.Setenv("GITLAB_STATUS_WRITEBACK", "true")
+	t.Setenv("GITLAB_REQUIRE_SECRET_REFS", "true")
+	t.Setenv("COMPONENT_SOURCE_BINDINGS_FILE", "/etc/vela/source-bindings.json")
 
 	cfg := Load()
 	if !reflect.DeepEqual(cfg.GitLabPackageAllowedProjects, []string{"42", "platform/*"}) {
@@ -46,7 +48,8 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 		t.Fatalf("unexpected GitLab registry config: %#v", cfg)
 	}
 	if cfg.GitLabWebhookSecret != "webhook-secret" || cfg.GitLabWebhookSecretRef != "secret:gitlab/webhook" ||
-		cfg.GitLabAutomationRulesJSON == "" || !cfg.GitLabStatusWriteback {
+		cfg.GitLabAutomationRulesJSON == "" || !cfg.GitLabStatusWriteback || !cfg.GitLabRequireSecretRefs ||
+		cfg.ComponentSourceBindingsFile != "/etc/vela/source-bindings.json" {
 		t.Fatalf("unexpected GitLab automation config: %#v", cfg)
 	}
 }

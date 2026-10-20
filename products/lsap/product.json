@@ -38,25 +38,14 @@
     "0.0.1",
     "1.0.0"
   ],
-  "artifacts": {
-    "location-engine": "artifact/Publish/engine/main/latest/location-engine-*.tar.gz",
-    "location-guard": "artifact/Publish/location-guard/main/latest/location-guard-*.tar.gz",
-    "location-push": "artifact/Publish/location-push/guard-2.2/latest/location-push-*.tar.gz",
-    "ui": "artifact/Publish/location-guard-ui/main/latest/dist.zip"
-  },
   "components": [
     {
       "id": "location-engine",
       "type": "docker-image",
       "required": true,
       "source": {
-        "kind": "artifact-repository",
-        "repository": "minio",
-        "path": "artifact/Publish/engine/main/{{version}}/location-engine-*.tar.gz",
-        "url": "",
-        "uploadId": "",
-        "uri": "",
-        "accept": null
+        "kind": "managed",
+        "sourceRef": "lsap.location-engine"
       }
     },
     {
@@ -64,13 +53,8 @@
       "type": "docker-image",
       "required": true,
       "source": {
-        "kind": "artifact-repository",
-        "repository": "minio",
-        "path": "artifact/Publish/location-guard/main/{{version}}/location-guard-*.tar.gz",
-        "url": "",
-        "uploadId": "",
-        "uri": "",
-        "accept": null
+        "kind": "managed",
+        "sourceRef": "lsap.location-guard"
       }
     },
     {
@@ -78,13 +62,8 @@
       "type": "docker-image",
       "required": true,
       "source": {
-        "kind": "artifact-repository",
-        "repository": "minio",
-        "path": "artifact/Publish/location-push/guard-2.2/{{version}}/location-push-*.tar.gz",
-        "url": "",
-        "uploadId": "",
-        "uri": "",
-        "accept": null
+        "kind": "managed",
+        "sourceRef": "lsap.location-push"
       }
     },
     {
@@ -92,13 +71,8 @@
       "type": "archive",
       "required": true,
       "source": {
-        "kind": "artifact-repository",
-        "repository": "minio",
-        "path": "artifact/Publish/location-guard-ui/main/{{version}}/dist.zip",
-        "url": "",
-        "uploadId": "",
-        "uri": "",
-        "accept": null
+        "kind": "managed",
+        "sourceRef": "lsap.ui"
       }
     },
     {
@@ -106,13 +80,8 @@
       "type": "binary",
       "required": false,
       "source": {
-        "kind": "artifact-repository",
-        "repository": "minio",
-        "path": "artifact/Publish/location-worker/main/{{version}}/location-worker-linux-amd64",
-        "url": "",
-        "uploadId": "",
-        "uri": "",
-        "accept": null
+        "kind": "managed",
+        "sourceRef": "lsap.location-worker"
       }
     },
     {

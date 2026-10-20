@@ -89,7 +89,7 @@ func (s *Store) SourceProviders() []domain.SourceProvider {
 		Kind:            "gitlab",
 		BaseURL:         s.gitlabPackageBaseURL,
 		Enabled:         s.gitlabPackageBaseURL != "",
-		AuthConfigured:  strings.TrimSpace(s.gitlabPackageToken) != "",
+		AuthConfigured:  s.gitlabAuthConfigured,
 		AllowedProjects: append([]string(nil), s.gitlabAllowedProjects...),
 	}}
 }

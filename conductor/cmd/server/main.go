@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
 
 	"vela/conductor/internal/api"
 	"vela/conductor/internal/artifact"
@@ -24,15 +26,28 @@ func main() {
 		log.Fatal(err)
 	}
 	gitLabWebhookSecret := cfg.GitLabWebhookSecret
+	var gitLabWebhookResolver func() (string, error)
 	if cfg.GitLabWebhookSecretRef != "" {
-		secretResolver, err := secret.NewResolver(cfg)
-		if err != nil {
-			log.Fatalf("init GitLab webhook secret resolver: %v", err)
+		gitLabWebhookResolver = func() (string, error) {
+			secretResolver, err := secret.NewResolver(cfg)
+			if err != nil {
+				return "", err
+			}
+			value, err := secretResolver.ResolveRef(cfg.GitLabWebhookSecretRef)
+			if err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(value) == "" {
+				return "", fmt.Errorf("GitLab webhook secret is empty")
+			}
+			return value, nil
 		}
-		gitLabWebhookSecret, err = secretResolver.ResolveRef(cfg.GitLabWebhookSecretRef)
-		if err != nil {
+		if _, err := gitLabWebhookResolver(); err != nil {
 			log.Fatalf("resolve GitLab webhook secret: %v", err)
 		}
+		gitLabWebhookSecret = ""
+	} else if cfg.GitLabRequireSecretRefs && len(gitLabRules) > 0 {
+		log.Fatal("GITLAB_REQUIRE_SECRET_REFS=true requires GITLAB_WEBHOOK_SECRET_REF when automation rules are configured")
 	}
 
 	st, err := store.New(cfg)
@@ -80,6 +95,7 @@ func main() {
 		RunnerExecutionHMACKey: cfg.RunnerExecutionHMACKey,
 		RunnerCapabilityTTL:    cfg.RunnerCapabilityTTL,
 		GitLabWebhookSecret:    gitLabWebhookSecret,
+		GitLabWebhookResolver:  gitLabWebhookResolver,
 		GitLabAutomationRules:  gitLabRules,
 		GitLabStatusWriteback:  cfg.GitLabStatusWriteback,
 	})

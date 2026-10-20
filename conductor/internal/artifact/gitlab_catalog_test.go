@@ -145,9 +145,11 @@ func TestGitLabCatalogRejectsProviderMismatchAndDisallowedProject(t *testing.T) 
 
 func TestGitLabProviderTokenResolvesFromSecretBackend(t *testing.T) {
 	t.Setenv("PACKAGING_SECRET_GITLAB_CORP_READER", "secret-backend-token")
+	var expected atomic.Value
+	expected.Store("secret-backend-token")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("PRIVATE-TOKEN") != "secret-backend-token" {
-			t.Fatalf("provider did not use Secret Backend token")
+		if r.Header.Get("PRIVATE-TOKEN") != expected.Load().(string) {
+			t.Fatalf("provider did not use the current Secret Backend token")
 		}
 		_, _ = w.Write([]byte(`[]`))
 	}))
@@ -162,6 +164,11 @@ func TestGitLabProviderTokenResolvesFromSecretBackend(t *testing.T) {
 	}
 	if _, err := store.ListGitLabProjects("corp-gitlab", "", 1, 20); err != nil {
 		t.Fatal(err)
+	}
+	expected.Store("rotated-secret-backend-token")
+	t.Setenv("PACKAGING_SECRET_GITLAB_CORP_READER", "rotated-secret-backend-token")
+	if _, err := store.ListGitLabProjects("corp-gitlab", "", 1, 20); err != nil {
+		t.Fatalf("provider credential rotation was not picked up without restart: %v", err)
 	}
 }
 

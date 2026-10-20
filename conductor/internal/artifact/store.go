@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -36,7 +38,8 @@ type Store struct {
 	publicURL                      string
 	artifactRoot                   string
 	gitlabPackageBaseURL           string
-	gitlabPackageToken             string
+	gitlabCredential               func() (string, error)
+	gitlabAuthConfigured           bool
 	gitlabAllowedProjects          []string
 	gitlabRequireSHA256            bool
 	gitlabMaxBytes                 int64
@@ -45,6 +48,7 @@ type Store struct {
 	gitlabRegistryScheme           string
 	gitlabRegistryMaxBytes         int64
 	gitlabRegistryAllowedPlatforms []string
+	componentSourceBindings        map[string]domain.ComponentSource
 	auditArchiveRetentionMode      string
 	auditArchiveRetentionDays      int
 	auditArchiveLegalHold          bool
@@ -58,16 +62,29 @@ func NewStore(cfg config.Config) (*Store, error) {
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		return nil, err
 	}
-	gitlabPackageToken := cfg.GitLabPackageToken
-	if strings.TrimSpace(cfg.GitLabProviderSecretRef) != "" {
-		resolver, err := secret.NewResolver(cfg)
-		if err != nil {
-			return nil, fmt.Errorf("configure GitLab provider secret: %w", err)
+	gitlabCredential := func() (string, error) { return cfg.GitLabPackageToken, nil }
+	gitlabAuthConfigured := strings.TrimSpace(cfg.GitLabPackageToken) != ""
+	if secretRef := strings.TrimSpace(cfg.GitLabProviderSecretRef); secretRef != "" {
+		gitlabAuthConfigured = true
+		gitlabCredential = func() (string, error) {
+			resolver, err := secret.NewResolver(cfg)
+			if err != nil {
+				return "", fmt.Errorf("configure GitLab provider secret: %w", err)
+			}
+			value, err := resolver.ResolveRef(secretRef)
+			if err != nil {
+				return "", fmt.Errorf("resolve GitLab provider secret: %w", err)
+			}
+			if strings.TrimSpace(value) == "" {
+				return "", fmt.Errorf("resolve GitLab provider secret: secret is empty")
+			}
+			return value, nil
 		}
-		gitlabPackageToken, err = resolver.ResolveRef(cfg.GitLabProviderSecretRef)
-		if err != nil {
-			return nil, fmt.Errorf("resolve GitLab provider secret: %w", err)
+		if _, err := gitlabCredential(); err != nil {
+			return nil, err
 		}
+	} else if cfg.GitLabRequireSecretRefs && strings.TrimSpace(cfg.GitLabPackageBaseURL) != "" {
+		return nil, fmt.Errorf("GITLAB_REQUIRE_SECRET_REFS=true requires GITLAB_PROVIDER_SECRET_REF")
 	}
 	store := &Store{
 		dataDir:                        cfg.DataDir,
@@ -77,7 +94,8 @@ func NewStore(cfg config.Config) (*Store, error) {
 		publicURL:                      cfg.MinIOPublicURL,
 		artifactRoot:                   cfg.ArtifactRoot,
 		gitlabPackageBaseURL:           strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
-		gitlabPackageToken:             gitlabPackageToken,
+		gitlabCredential:               gitlabCredential,
+		gitlabAuthConfigured:           gitlabAuthConfigured,
 		gitlabAllowedProjects:          append([]string(nil), cfg.GitLabPackageAllowedProjects...),
 		gitlabRequireSHA256:            cfg.GitLabPackageRequireSHA256,
 		gitlabMaxBytes:                 cfg.GitLabPackageMaxBytes,
@@ -128,6 +146,11 @@ func NewStore(cfg config.Config) (*Store, error) {
 	if store.httpClient.Timeout <= 0 {
 		store.httpClient.Timeout = 30 * time.Second
 	}
+	bindings, err := loadComponentSourceBindings(cfg.ComponentSourceBindingsFile)
+	if err != nil {
+		return nil, err
+	}
+	store.componentSourceBindings = bindings
 	if store.backend == "minio" {
 		if cfg.MinIOEndpoint == "" || cfg.MinIOAccessKey == "" || cfg.MinIOSecretKey == "" {
 			return nil, fmt.Errorf("ARTIFACT_STORE=minio requires MINIO_ENDPOINT, MINIO_ACCESS_KEY, and MINIO_SECRET_KEY")
@@ -148,6 +171,26 @@ func NewStore(cfg config.Config) (*Store, error) {
 }
 
 func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
+	if source.Kind == "managed" {
+		sourceRef := strings.TrimSpace(source.SourceRef)
+		if sourceRef == "" {
+			return domain.ArtifactResolution{}, true, apperr.Validation("VALIDATION_REQUIRED_FIELD", "managed component source requires sourceRef").WithField("sourceRef")
+		}
+		bound, ok := s.componentSourceBindings[sourceRef]
+		if !ok {
+			return domain.ArtifactResolution{}, true, apperr.Business("COMPONENT_SOURCE_BINDING_NOT_FOUND", fmt.Sprintf("component source binding %q is not configured", sourceRef))
+		}
+		bound = resolveComponentSourceTemplates(bound, version)
+		resolution, handled, err := s.ResolveArtifactSource(bound, version)
+		if err != nil {
+			return domain.ArtifactResolution{}, true, err
+		}
+		if !handled {
+			return domain.ArtifactResolution{}, true, apperr.Validation("COMPONENT_SOURCE_BINDING_UNSUPPORTED", fmt.Sprintf("component source binding %q uses unsupported kind %q", sourceRef, bound.Kind)).WithField("sourceRef")
+		}
+		resolution.Source = &bound
+		return resolution, true, nil
+	}
 	if source.Kind == "gitlab-package" {
 		return s.resolveFirstClassGitLabPackage(source, version)
 	}
@@ -181,6 +224,79 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 		return s.resolveMinIOArtifact(repository, objectPath)
 	}
 	return domain.ArtifactResolution{}, false, nil
+}
+
+func loadComponentSourceBindings(file string) (map[string]domain.ComponentSource, error) {
+	bindings := map[string]domain.ComponentSource{}
+	file = strings.TrimSpace(file)
+	if file == "" {
+		return bindings, nil
+	}
+	payload, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("component source bindings file does not exist: %s", file)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read component source bindings: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&bindings); err != nil {
+		return nil, fmt.Errorf("parse component source bindings: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("parse component source bindings: trailing JSON data")
+	}
+	for sourceRef, source := range bindings {
+		if strings.TrimSpace(sourceRef) == "" {
+			return nil, fmt.Errorf("component source binding has an empty sourceRef")
+		}
+		if source.Kind != "artifact-repository" && source.Kind != "gitlab-package" && source.Kind != "gitlab-job-artifact" && source.Kind != "gitlab-container-image" {
+			return nil, fmt.Errorf("component source binding %q must use a supported concrete source kind", sourceRef)
+		}
+		if err := validateComponentSourceBinding(source); err != nil {
+			return nil, fmt.Errorf("component source binding %q is invalid: %w", sourceRef, err)
+		}
+	}
+	return bindings, nil
+}
+
+func validateComponentSourceBinding(source domain.ComponentSource) error {
+	switch source.Kind {
+	case "artifact-repository":
+		if strings.TrimSpace(source.Path) == "" {
+			return fmt.Errorf("artifact-repository requires path")
+		}
+	case "gitlab-package":
+		if strings.TrimSpace(source.ProviderID) == "" || strings.TrimSpace(source.Project) == "" || strings.TrimSpace(source.PackageName) == "" || strings.TrimSpace(source.File) == "" {
+			return fmt.Errorf("gitlab-package requires providerId, project, packageName, and file")
+		}
+		if hasWildcard(source.File) {
+			return fmt.Errorf("gitlab-package requires an exact file")
+		}
+	case "gitlab-job-artifact":
+		if strings.TrimSpace(source.ProviderID) == "" || strings.TrimSpace(source.Project) == "" || strings.TrimSpace(source.CommitSHA) == "" || source.PipelineID <= 0 || source.JobID <= 0 || strings.TrimSpace(source.ArtifactPath) == "" {
+			return fmt.Errorf("gitlab-job-artifact requires providerId, project, commitSha, pipelineId, jobId, and artifactPath")
+		}
+		if hasWildcard(source.ArtifactPath) {
+			return fmt.Errorf("gitlab-job-artifact requires an exact artifactPath")
+		}
+	case "gitlab-container-image":
+		if strings.TrimSpace(source.ProviderID) == "" || strings.TrimSpace(source.Project) == "" || source.RegistryRepositoryID <= 0 || strings.TrimSpace(source.ImageRepository) == "" || (strings.TrimSpace(source.Tag) == "" && strings.TrimSpace(source.Digest) == "") || strings.TrimSpace(source.Platform) == "" || strings.TrimSpace(source.DeliveryMode) == "" {
+			return fmt.Errorf("gitlab-container-image requires providerId, project, registryRepositoryId, imageRepository, tag or digest, platform, and deliveryMode")
+		}
+	}
+	return nil
+}
+
+func resolveComponentSourceTemplates(source domain.ComponentSource, version string) domain.ComponentSource {
+	replace := func(value string) string { return strings.ReplaceAll(value, "{{version}}", version) }
+	source.Path = replace(source.Path)
+	source.PackageVersion = replace(source.PackageVersion)
+	source.File = replace(source.File)
+	source.ArtifactPath = replace(source.ArtifactPath)
+	source.Tag = replace(source.Tag)
+	return source
 }
 
 func (s *Store) resolveGitLabJobArtifact(source domain.ComponentSource) (domain.ArtifactResolution, bool, error) {
@@ -344,8 +460,12 @@ func (s *Store) newGitLabRequest(downloadURL string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.gitlabPackageToken != "" {
-		request.Header.Set("PRIVATE-TOKEN", s.gitlabPackageToken)
+	token, err := s.gitlabCredential()
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		request.Header.Set("PRIVATE-TOKEN", token)
 	}
 	return request, nil
 }

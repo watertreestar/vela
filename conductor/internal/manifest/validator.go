@@ -9,6 +9,7 @@ import (
 )
 
 var sourceKinds = map[string]bool{
+	"managed":                true,
 	"artifact-repository":    true,
 	"gitlab-package":         true,
 	"gitlab-job-artifact":    true,
@@ -109,6 +110,10 @@ func validateSource(errors *[]string, path string, source domain.ComponentSource
 		return
 	}
 	switch source.Kind {
+	case "managed":
+		if strings.TrimSpace(source.SourceRef) == "" {
+			*errors = append(*errors, path+" managed 需要 sourceRef")
+		}
 	case "artifact-repository":
 		if strings.TrimSpace(source.Path) == "" {
 			*errors = append(*errors, path+" artifact-repository 需要 path")

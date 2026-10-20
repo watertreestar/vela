@@ -80,7 +80,7 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 - 构建请求已支持 `componentVersions`，同一次产品构建可以为不同组件选择独立版本。
 - GitLab Generic Package 不支持通配符，必须提供精确文件名。
 - 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
-- 当前产品 Manifest 默认组件仍主要指向 `minio`，尚未迁移为 GitLab 来源。
+- Product Manifest 已改为厂商无关的 `managed/sourceRef`；默认部署绑定仍指向 MinIO，生产可通过 `COMPONENT_SOURCE_BINDINGS_FILE` 切换为 GitLab，而无需修改 Manifest。
 
 因此，“组件已托管在 GitLab”不再要求操作者上传组件或复制下载 URL。Provider 配置完成后，操作者可在 Studio 选择项目、Generic Package、指定成功 Pipeline 的 Job Artifact 精确文件，或 Container Registry 的 repository、tag、平台与交付模式。Generic Package 仍是非镜像组件的推荐 Release 接口；Job Artifact 只适合作为会过期的 Preview 候选来源。容器镜像则锁定到平台 manifest digest，可在线拉取或进入离线安装包。源码仓库本身不会由 Vela Runner 隐式克隆并重新构建。
 
@@ -337,7 +337,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：在不改变现有构建主流程的前提下，让所有现有 Workload 组件无需手工上传或填写 URL 即可从 GitLab 构建产物解析。
 
-实施状态：解析器的项目 allowlist、可强制 `.sha256` sidecar、下载大小/超时限制、Runner 二次摘要验证以及 live gate sidecar 检查已经实现。真实 `products/lsap/product.json` 来源迁移和私有 GitLab live 验收仍需部署方提供 base URL、项目 ID/path、Package 名称与文件名约定后完成。
+实施状态：解析器的项目 allowlist、可强制 `.sha256` sidecar、下载大小/超时限制、Runner 二次摘要验证以及 live gate sidecar 检查已经实现。`products/lsap/product.json` 已迁移为厂商无关的逻辑来源；默认绑定仍保留 MinIO 兼容行为。切换真实 GitLab 绑定与私有 GitLab live 验收仍需部署方提供 base URL、项目 ID/path、Package 名称与文件名约定。
 
 交付：
 
@@ -460,6 +460,8 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 ### Phase 6 - 生产安全与供应链治理
 
 目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
+
+实施状态：第一批治理已完成。Product Manifest 支持厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 负责映射具体 MinIO 或 GitLab 来源，BuildLock 仍保存解析后的具体来源和不可变身份。LSAP Manifest 已迁移到逻辑来源，默认绑定文件保留原 MinIO 行为。Provider token 与 webhook secret ref 会在每次请求时重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止生产环境使用兼容的原始 token/secret 变量。可信签名/漏洞验证器、GitLab 专用限流熔断、告警恢复和 live readiness 仍待后续批次。
 
 交付：
 

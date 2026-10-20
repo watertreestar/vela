@@ -119,8 +119,12 @@ func (s *Store) gitLabAutomationJSON(method string, endpoint string, body any, t
 		return apperr.Dependency("GITLAB_API_FAILED", "GitLab provider request failed", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	if s.gitlabPackageToken != "" {
-		request.Header.Set("PRIVATE-TOKEN", s.gitlabPackageToken)
+	token, err := s.gitlabCredential()
+	if err != nil {
+		return apperr.Dependency("GITLAB_CREDENTIAL_UNAVAILABLE", "GitLab provider credential could not be resolved", err)
+	}
+	if token != "" {
+		request.Header.Set("PRIVATE-TOKEN", token)
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {

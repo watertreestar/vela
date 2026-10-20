@@ -94,7 +94,12 @@ func ParseGitLabAutomationRules(raw string) ([]GitLabAutomationRule, error) {
 }
 
 func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(s.gitLabWebhookSecret) == "" {
+	webhookSecret, err := s.resolveGitLabWebhookSecret()
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_WEBHOOK_SECRET_UNAVAILABLE", "GitLab webhook credential could not be resolved", nil)
+		return
+	}
+	if strings.TrimSpace(webhookSecret) == "" {
 		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_WEBHOOK_NOT_CONFIGURED", "GitLab webhook authentication is not configured", nil)
 		return
 	}
@@ -103,7 +108,7 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusRequestEntityTooLarge, "GITLAB_WEBHOOK_BODY_INVALID", "GitLab webhook payload exceeds the size limit", nil)
 		return
 	}
-	if !validGitLabWebhookSignature(r, body, s.gitLabWebhookSecret) {
+	if !validGitLabWebhookSignature(r, body, webhookSecret) {
 		writeAPIError(w, http.StatusUnauthorized, "GITLAB_WEBHOOK_UNAUTHORIZED", "GitLab webhook authentication failed", nil)
 		return
 	}
@@ -199,6 +204,13 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 	s.recordGitLabDelivery(r, eventID, deliveryID, providerID, envelope, "preview_pending_approval", failureReason, build.ID)
 	event, _ := s.gitLabIntegrationEvent(eventID)
 	writeJSON(w, http.StatusAccepted, event)
+}
+
+func (s Server) resolveGitLabWebhookSecret() (string, error) {
+	if s.gitLabWebhookResolver != nil {
+		return s.gitLabWebhookResolver()
+	}
+	return s.gitLabWebhookSecret, nil
 }
 
 func (s Server) createGitLabPreview(r *http.Request, buildID string, request domain.BuildRequest, identity domain.GitLabPipelineIdentity) (domain.Build, error) {

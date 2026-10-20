@@ -709,7 +709,7 @@ function resolveWorkloadText(value, form) {
     .replaceAll("{{ports.web}}", form.webPort || "{port}");
 }
 function componentSourceLabel(source) {
-  return ({ "artifact-repository": "制品仓库", "gitlab-package": "GitLab Package", "gitlab-job-artifact": "GitLab Job Artifact", "gitlab-container-image": "GitLab Container Image", "manual-upload": "上传文件", "fixed-url": "固定链接", "previous-build": "历史构建" }[source?.kind] || "产品默认");
+  return ({ managed: "平台托管来源", "artifact-repository": "制品仓库", "gitlab-package": "GitLab Package", "gitlab-job-artifact": "GitLab Job Artifact", "gitlab-container-image": "GitLab Container Image", "manual-upload": "上传文件", "fixed-url": "固定链接", "previous-build": "历史构建" }[source?.kind] || "产品默认");
 }
 function CreateForm({ form, setForm, products, product, selectProduct, upload, create, auth, busy }) {
   const [step, setStep] = useState(0);
@@ -733,6 +733,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     if (source.kind === "manual-upload") return Boolean(source.uploadId || source.uri);
     if (source.kind === "fixed-url") return Boolean(source.url || source.uri);
     if (source.kind === "previous-build") return Boolean(source.uri);
+    if (source.kind === "managed") return Boolean(source.sourceRef);
     if (source.kind === "artifact-repository") return Boolean(source.path || source.uri);
     if (source.kind === "gitlab-package") return Boolean(source.providerId && source.project && source.packageName && source.packageVersion && source.file);
     if (source.kind === "gitlab-job-artifact") return Boolean(source.providerId && source.project && source.commitSha && source.pipelineId && source.jobId && source.artifactPath);
@@ -788,7 +789,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     const source = override || component.source || {};
     const mode = override ? override.kind : "manifest";
     const setSource = (next) => updateOverride(component.id, { ...source, ...next });
-    let editor = <div className="vela-source-default"><CheckCircleOutlined /><div><Text strong>{componentSourceLabel(component.source)}</Text><Text type="secondary">{component.source?.path || component.source?.url || component.source?.uri || "由产品 Manifest 在服务端解析"}</Text></div></div>;
+    let editor = <div className="vela-source-default"><CheckCircleOutlined /><div><Text strong>{componentSourceLabel(component.source)}</Text><Text type="secondary">{component.source?.sourceRef || component.source?.path || component.source?.url || component.source?.uri || "由产品 Manifest 在服务端解析"}</Text></div></div>;
     if (mode === "manual-upload") editor = <Upload.Dragger className="vela-component-upload" accept={(source.accept || component.source?.accept || []).join(",")} showUploadList={false} beforeUpload={async (file) => { updateOverride(component.id, { kind: "manual-upload" }); return upload(file, component.id); }}><InboxOutlined /><p>拖入文件或点击上传</p><Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text></Upload.Dragger>;
     if (mode === "fixed-url") editor = <Form.Item label={<FieldLabel tip="后端会下载该 URL、计算 SHA256 并写入 BuildLock。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}><Input prefix={<LinkOutlined />} placeholder="https://downloads.example.com/component.tar.gz" value={source.url || ""} onChange={(event) => setSource({ kind: "fixed-url", url: event.target.value })} /></Form.Item>;
     if (mode === "artifact-repository") editor = <div className="vela-source-grid"><Form.Item label="仓库"><Input prefix={<DatabaseOutlined />} placeholder="gitlab 或 minio" value={source.repository || ""} onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })} /></Form.Item><Form.Item label="精确包路径"><Input placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz" value={source.path || ""} onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })} /></Form.Item></div>;

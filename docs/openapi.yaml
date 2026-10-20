@@ -1352,7 +1352,8 @@ components:
       properties:
         kind:
           type: string
-          enum: [artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
+          enum: [managed, artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
+        sourceRef: {type: string, description: Logical deployment-managed source binding used when kind is managed.}
         repository: {type: string}
         path: {type: string}
         url: {type: string}
@@ -1602,6 +1603,7 @@ components:
       properties:
         uri: {type: string, format: uri}
         sha256: {type: string}
+        source: {$ref: '#/components/schemas/ComponentSource'}
         sourceIdentity: {$ref: '#/components/schemas/ComponentSourceIdentity'}
     Workload:
       type: object

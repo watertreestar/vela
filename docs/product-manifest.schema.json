@@ -47,8 +47,9 @@
             "required": ["kind"],
             "properties": {
               "kind": {
-                "enum": ["artifact-repository", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image", "manual-upload", "fixed-url", "previous-build"]
+                "enum": ["managed", "artifact-repository", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image", "manual-upload", "fixed-url", "previous-build"]
               },
+              "sourceRef": { "type": "string", "minLength": 1 },
               "repository": { "type": "string" },
               "path": { "type": "string" },
               "url": { "type": "string" },

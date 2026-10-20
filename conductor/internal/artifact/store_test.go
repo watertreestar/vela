@@ -180,6 +180,67 @@ func TestResolveFirstClassGitLabPackageCapturesSourceIdentity(t *testing.T) {
 	}
 }
 
+func TestManagedSourceBindingResolvesToConcreteLockedSource(t *testing.T) {
+	payload := []byte("managed source package")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/projects/42/packages/generic/engine/2.3.1/engine-2.3.1.tar.gz" {
+			t.Fatalf("unexpected managed source request path: %s", r.URL.Path)
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	bindingsFile := filepath.Join(t.TempDir(), "source-bindings.json")
+	bindings := `{"portable.engine":{"kind":"gitlab-package","providerId":"corp-gitlab","project":"42","packageName":"engine","packageVersion":"{{version}}","file":"engine-{{version}}.tar.gz"}}`
+	if err := os.WriteFile(bindingsFile, []byte(bindings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(config.Config{
+		DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local",
+		ComponentSourceBindingsFile: bindingsFile, GitLabPackageBaseURL: server.URL,
+		GitLabProviderID: "corp-gitlab", GitLabPackageAllowedProjects: []string{"42"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution, handled, err := store.ResolveArtifactSource(domain.ComponentSource{Kind: "managed", SourceRef: "portable.engine"}, "2.3.1")
+	if err != nil || !handled {
+		t.Fatalf("expected managed source to resolve, handled=%v err=%v", handled, err)
+	}
+	if resolution.Source == nil || resolution.Source.Kind != "gitlab-package" || resolution.Source.PackageVersion != "2.3.1" || resolution.Source.File != "engine-2.3.1.tar.gz" {
+		t.Fatalf("expected concrete source in resolution, got %#v", resolution.Source)
+	}
+	if resolution.SourceIdentity == nil || resolution.SourceIdentity.ProviderID != "corp-gitlab" || resolution.SHA256 == "" {
+		t.Fatalf("expected immutable provider identity, got %#v", resolution)
+	}
+
+	_, handled, err = store.ResolveArtifactSource(domain.ComponentSource{Kind: "managed", SourceRef: "portable.missing"}, "2.3.1")
+	if err == nil || !handled {
+		t.Fatalf("expected missing source binding to fail closed, handled=%v err=%v", handled, err)
+	}
+}
+
+func TestComponentSourceBindingsRejectNestedManagedSource(t *testing.T) {
+	bindingsFile := filepath.Join(t.TempDir(), "source-bindings.json")
+	if err := os.WriteFile(bindingsFile, []byte(`{"portable.engine":{"kind":"managed","sourceRef":"other"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewStore(config.Config{DataDir: t.TempDir(), ArtifactStore: "local", ComponentSourceBindingsFile: bindingsFile})
+	if err == nil || !strings.Contains(err.Error(), "concrete source kind") {
+		t.Fatalf("expected nested managed source to be rejected, got %v", err)
+	}
+}
+
+func TestGitLabProductionPolicyRequiresProviderSecretReference(t *testing.T) {
+	_, err := NewStore(config.Config{
+		DataDir: t.TempDir(), ArtifactStore: "local", GitLabPackageBaseURL: "https://gitlab.example.test",
+		GitLabPackageToken: "legacy-token", GitLabRequireSecretRefs: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "GITLAB_PROVIDER_SECRET_REF") {
+		t.Fatalf("expected legacy inline token to be rejected by production policy, got %v", err)
+	}
+}
+
 func TestResolveFirstClassGitLabPackageRejectsUnknownProvider(t *testing.T) {
 	store, err := NewStore(config.Config{
 		DataDir:              t.TempDir(),

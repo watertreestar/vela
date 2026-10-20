@@ -260,7 +260,9 @@ Conductor variables:
 - `GITLAB_PACKAGE_BASE_URL` - optional GitLab base URL, for example `https://gitlab.example.com`, used to resolve and download GitLab Generic Package Registry component sources.
 - `GITLAB_PACKAGE_TOKEN` - legacy Conductor-only GitLab token. It is never injected into Runner tasks; prefer `GITLAB_PROVIDER_SECRET_REF` in production.
 - `GITLAB_PROVIDER_ID` - stable identifier used by first-class `gitlab-package` sources, default `default`.
-- `GITLAB_PROVIDER_SECRET_REF` - optional `secret:` / `secret://` reference resolved through the configured env/file/SOPS/Vault/Nomad Variables Secret Backend; takes precedence over `GITLAB_PACKAGE_TOKEN`.
+- `GITLAB_PROVIDER_SECRET_REF` - optional `secret:` / `secret://` reference resolved through the configured env/file/SOPS/Vault/Nomad Variables Secret Backend on each provider request, so credential rotation does not require a Conductor restart; takes precedence over `GITLAB_PACKAGE_TOKEN`.
+- `GITLAB_REQUIRE_SECRET_REFS` - production fail-closed mode. When `true`, a configured GitLab provider must use `GITLAB_PROVIDER_SECRET_REF`, and configured Pipeline automation must use `GITLAB_WEBHOOK_SECRET_REF`.
+- `COMPONENT_SOURCE_BINDINGS_FILE` - deployment-owned mapping from vendor-neutral Manifest `managed/sourceRef` values to concrete MinIO or GitLab sources; defaults to `<PRODUCTS_DIR>/source-bindings.json`.
 - `GITLAB_PACKAGE_ALLOWED_PROJECTS` - optional comma-separated allowlist of GitLab project IDs or paths; `platform/*` permits a namespace. Empty preserves the legacy allow-all behavior.
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
@@ -270,7 +272,7 @@ Conductor variables:
 - `GITLAB_REGISTRY_MAX_BYTES` - maximum selected image size and offline OCI archive payload, default `8589934592` (8 GiB).
 - `GITLAB_REGISTRY_ALLOWED_PLATFORMS` - comma-separated platform allowlist, default `linux/amd64,linux/arm64`.
 - `GITLAB_WEBHOOK_SECRET` - shared secret accepted from GitLab `X-Gitlab-Token` or used to verify `X-Vela-Signature`; keep it Conductor-only.
-- `GITLAB_WEBHOOK_SECRET_REF` - optional Secret Backend reference for the webhook secret; takes precedence over `GITLAB_WEBHOOK_SECRET`.
+- `GITLAB_WEBHOOK_SECRET_REF` - optional Secret Backend reference resolved for every webhook request, allowing rotation without restart; takes precedence over `GITLAB_WEBHOOK_SECRET`.
 - `GITLAB_AUTOMATION_RULES_JSON` - fail-closed JSON rule array defining allowed provider/project/ref combinations and optional Preview/trigger policy.
 - `GITLAB_STATUS_WRITEBACK` - best-effort Vela Preview/Release commit-status updates to GitLab, default `false`.
 

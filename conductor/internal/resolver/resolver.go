@@ -146,7 +146,7 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
 		switch source.Kind {
-		case "artifact-repository", "", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image":
+		case "artifact-repository", "", "managed", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image":
 			if resolver, ok := uploads.(ArtifactSourceResolver); ok {
 				resolution, resolved, err := resolver.ResolveArtifactSource(source, version)
 				if err != nil {
@@ -161,8 +161,15 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					uri = resolution.URI
 					sha256 = resolution.SHA256
 					sourceIdentity = resolution.SourceIdentity
+					if resolution.Source != nil {
+						source = *resolution.Source
+					}
 					break
 				}
+			}
+			if source.Kind == "managed" {
+				return domain.ResolvedComponent{}, apperr.Business("COMPONENT_SOURCE_BINDING_NOT_FOUND", fmt.Sprintf("component %s managed source could not be resolved", component.ID)).
+					WithField("components.source.sourceRef").WithParam("componentId", component.ID)
 			}
 			if source.Kind == "gitlab-package" {
 				return domain.ResolvedComponent{}, apperr.Wrap(

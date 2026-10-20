@@ -35,6 +35,7 @@ type Server struct {
 	executionHMACKey       string
 	executionCapabilityTTL time.Duration
 	gitLabWebhookSecret    string
+	gitLabWebhookResolver  func() (string, error)
 	gitLabAutomationRules  []GitLabAutomationRule
 	gitLabStatusWriteback  bool
 }
@@ -67,6 +68,7 @@ type ServerOptions struct {
 	RunnerExecutionHMACKey string
 	RunnerCapabilityTTL    time.Duration
 	GitLabWebhookSecret    string
+	GitLabWebhookResolver  func() (string, error)
 	GitLabAutomationRules  []GitLabAutomationRule
 	GitLabStatusWriteback  bool
 }
@@ -94,6 +96,7 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		executionHMACKey:       options.RunnerExecutionHMACKey,
 		executionCapabilityTTL: options.RunnerCapabilityTTL,
 		gitLabWebhookSecret:    options.GitLabWebhookSecret,
+		gitLabWebhookResolver:  options.GitLabWebhookResolver,
 		gitLabAutomationRules:  append([]GitLabAutomationRule(nil), options.GitLabAutomationRules...),
 		gitLabStatusWriteback:  options.GitLabStatusWriteback,
 	}

@@ -27,6 +27,9 @@ func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, v
 		return domain.ArtifactResolution{}, false, nil
 	}
 	key := source.Path
+	if source.Kind == "managed" {
+		key = source.SourceRef
+	}
 	if source.Kind == "gitlab-package" {
 		key = source.PackageName
 	}
@@ -38,6 +41,29 @@ func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, v
 	}
 	resolution, ok := s.artifacts[key+"@"+version]
 	return resolution, ok, nil
+}
+
+func TestResolveBuildReplacesManagedSourceWithConcreteBuildLockSource(t *testing.T) {
+	product := domain.Product{ID: "portable", Components: []domain.Component{{
+		ID: "engine", Type: "archive", Required: true,
+		Source: domain.ComponentSource{Kind: "managed", SourceRef: "portable.engine"},
+	}}}
+	concrete := domain.ComponentSource{
+		Kind: "gitlab-package", ProviderID: "corp-gitlab", Project: "42",
+		PackageName: "engine", PackageVersion: "1.2.3", File: "engine.tar.gz",
+	}
+	identity := &domain.ComponentSourceIdentity{ProviderID: "corp-gitlab", ProjectID: "42", PackageName: "engine", PackageVersion: "1.2.3", File: "engine.tar.gz"}
+	store := fakeOverlayStore{artifacts: map[string]domain.ArtifactResolution{
+		"portable.engine@1.2.3": {URI: "https://gitlab.test/engine.tar.gz", SHA256: "sha", Source: &concrete, SourceIdentity: identity},
+	}}
+	_, _, lock, err := ResolveBuild(product, domain.BuildRequest{ProductID: "portable", Target: "linux", Version: "1.2.3"}, "build-managed", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component := lock.Components[0]
+	if component.Source.Kind != "gitlab-package" || component.Source.SourceRef != "" || component.SourceIdentity != identity {
+		t.Fatalf("expected BuildLock to contain the concrete provider source, got %#v", component)
+	}
 }
 
 func TestResolveBuildUsesIndependentComponentVersionsAndSourceIdentity(t *testing.T) {

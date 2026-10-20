@@ -76,6 +76,25 @@ func TestGitLabWebhookAuthenticationAndDeliveryID(t *testing.T) {
 	assertStatus(t, response, http.StatusAccepted)
 }
 
+func TestGitLabWebhookSecretResolverSupportsRotationWithoutRestart(t *testing.T) {
+	dataStore, _ := newTestServerStore(t)
+	automation := &fakeGitLabAutomation{project: testGitLabProject()}
+	secretValue := "secret-v1"
+	server := NewServerWithOptions(dataStore, nil, automation, ServerOptions{
+		GitLabWebhookResolver: func() (string, error) { return secretValue, nil },
+		GitLabAutomationRules: []GitLabAutomationRule{{ProviderID: "corp", Project: "42", Refs: []string{"main"}}},
+	}).Routes()
+	body := testGitLabPipelineEvent("main", "success", false)
+
+	response := doRequestWithHeaders(t, server, http.MethodPost, "/api/integrations/gitlab/events/corp", body, gitLabHeaders("secret-v1", "rotating-1"))
+	assertStatus(t, response, http.StatusAccepted)
+	secretValue = "secret-v2"
+	response = doRequestWithHeaders(t, server, http.MethodPost, "/api/integrations/gitlab/events/corp", body, gitLabHeaders("secret-v1", "rotating-old"))
+	assertStatus(t, response, http.StatusUnauthorized)
+	response = doRequestWithHeaders(t, server, http.MethodPost, "/api/integrations/gitlab/events/corp", body, gitLabHeaders("secret-v2", "rotating-2"))
+	assertStatus(t, response, http.StatusAccepted)
+}
+
 func TestGitLabWebhookRejectsProjectAndRefOutsideRules(t *testing.T) {
 	dataStore, _ := newTestServerStore(t)
 	automation := &fakeGitLabAutomation{project: testGitLabProject(), resolveErr: errors.New("not allowed")}

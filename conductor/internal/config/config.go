@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +114,8 @@ type Config struct {
 	GitLabWebhookSecretRef         string
 	GitLabAutomationRulesJSON      string
 	GitLabStatusWriteback          bool
+	GitLabRequireSecretRefs        bool
+	ComponentSourceBindingsFile    string
 }
 
 func Load() Config {
@@ -222,6 +225,8 @@ func Load() Config {
 		GitLabWebhookSecretRef:         os.Getenv("GITLAB_WEBHOOK_SECRET_REF"),
 		GitLabAutomationRulesJSON:      os.Getenv("GITLAB_AUTOMATION_RULES_JSON"),
 		GitLabStatusWriteback:          env("GITLAB_STATUS_WRITEBACK", "false") == "true",
+		GitLabRequireSecretRefs:        env("GITLAB_REQUIRE_SECRET_REFS", "false") == "true",
+		ComponentSourceBindingsFile:    env("COMPONENT_SOURCE_BINDINGS_FILE", filepath.Join(env("PRODUCTS_DIR", "../products"), "source-bindings.json")),
 	}
 }
 

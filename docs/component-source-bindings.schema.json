@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vela.local/schemas/component-source-bindings.schema.json",
+  "title": "Vela component source bindings",
+  "type": "object",
+  "propertyNames": {
+    "type": "string",
+    "minLength": 1
+  },
+  "additionalProperties": {
+    "oneOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "path"],
+        "properties": {
+          "kind": { "const": "artifact-repository" },
+          "repository": { "type": "string" },
+          "path": { "type": "string", "minLength": 1 }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "providerId", "project", "packageName", "packageVersion", "file"],
+        "properties": {
+          "kind": { "const": "gitlab-package" },
+          "providerId": { "type": "string", "minLength": 1 },
+          "project": { "type": "string", "minLength": 1 },
+          "packageName": { "type": "string", "minLength": 1 },
+          "packageVersion": { "type": "string", "minLength": 1 },
+          "file": { "type": "string", "minLength": 1 }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "providerId", "project", "commitSha", "pipelineId", "jobId", "artifactPath"],
+        "properties": {
+          "kind": { "const": "gitlab-job-artifact" },
+          "providerId": { "type": "string", "minLength": 1 },
+          "project": { "type": "string", "minLength": 1 },
+          "ref": { "type": "string" },
+          "commitSha": { "type": "string", "minLength": 1 },
+          "pipelineId": { "type": "integer", "minimum": 1 },
+          "jobId": { "type": "integer", "minimum": 1 },
+          "artifactPath": { "type": "string", "minLength": 1 }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "providerId", "project", "registryRepositoryId", "imageRepository", "platform", "deliveryMode"],
+        "properties": {
+          "kind": { "const": "gitlab-container-image" },
+          "providerId": { "type": "string", "minLength": 1 },
+          "project": { "type": "string", "minLength": 1 },
+          "registryRepositoryId": { "type": "integer", "minimum": 1 },
+          "imageRepository": { "type": "string", "minLength": 1 },
+          "tag": { "type": "string", "minLength": 1 },
+          "digest": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" },
+          "platform": { "enum": ["linux/amd64", "linux/arm64"] },
+          "deliveryMode": { "enum": ["online", "offline"] },
+          "sbomUri": { "type": "string", "format": "uri" },
+          "provenanceUri": { "type": "string", "format": "uri" }
+        },
+        "anyOf": [
+          { "required": ["tag"] },
+          { "required": ["digest"] }
+        ]
+      }
+    ]
+  }
+}

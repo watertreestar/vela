@@ -94,6 +94,14 @@ POST /api/component-sources/resolve
 
 The provider response contains safe metadata only: provider id, kind, base URL, enabled/auth-configured booleans, and the project allowlist. Catalog responses use `{items, page, perPage, nextPage}`. Project results are filtered against `GITLAB_PACKAGE_ALLOWED_PROJECTS`; Package and file queries first resolve the project through GitLab and enforce the same allowlist against both project ID and full namespace path.
 
+Product Manifests can remain vendor-neutral by using a deployment-managed source reference:
+
+```json
+{"kind":"managed","sourceRef":"lsap.location-engine"}
+```
+
+`COMPONENT_SOURCE_BINDINGS_FILE` maps that logical name to a concrete `artifact-repository`, `gitlab-package`, `gitlab-job-artifact`, or `gitlab-container-image` source. The mapping contains no credentials. Conductor resolves it before building and writes the concrete source plus immutable identity into BuildLock; an absent, nested, or unsupported binding fails closed. Changing MinIO to GitLab therefore changes deployment configuration, not the Product Manifest.
+
 Resolve preview request:
 
 ```json

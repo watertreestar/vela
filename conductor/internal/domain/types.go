@@ -80,6 +80,7 @@ type ResolvedWorkload struct {
 
 type ComponentSource struct {
 	Kind       string   `json:"kind"`
+	SourceRef  string   `json:"sourceRef,omitempty"`
 	Repository string   `json:"repository"`
 	Path       string   `json:"path"`
 	URL        string   `json:"url"`
@@ -150,6 +151,7 @@ type ResolvedComponent struct {
 type ArtifactResolution struct {
 	URI            string                   `json:"uri"`
 	SHA256         string                   `json:"sha256"`
+	Source         *ComponentSource         `json:"source,omitempty"`
 	SourceIdentity *ComponentSourceIdentity `json:"sourceIdentity,omitempty"`
 }
 

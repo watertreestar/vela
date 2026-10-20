@@ -1170,6 +1170,9 @@ MINIO_BUCKET=packaging-artifacts
 GITLAB_PACKAGE_BASE_URL=https://gitlab.example.com
 GITLAB_PROVIDER_ID=corp-gitlab
 GITLAB_PROVIDER_SECRET_REF=secret:gitlab/corp-package-reader
+GITLAB_WEBHOOK_SECRET_REF=secret:gitlab/corp-webhook
+GITLAB_REQUIRE_SECRET_REFS=true
+COMPONENT_SOURCE_BINDINGS_FILE=/etc/vela/source-bindings.json
 # 仅用于迁移兼容；设置 secret ref 后不再读取：
 # GITLAB_PACKAGE_TOKEN=<token>
 GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
@@ -1183,7 +1186,9 @@ GITLAB_REGISTRY_ALLOWED_PLATFORMS=linux/amd64,linux/arm64
 # GITLAB_REGISTRY_SCHEME=http
 ```
 
-GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 通过当前 `SECRET_BACKEND` 解析，并优先于兼容的 `GITLAB_PACKAGE_TOKEN`；当前认证以 `PRIVATE-TOKEN` 发送给 GitLab。生产环境应使用只读 Deploy Token 或最小权限 Project Access Token，不得使用个人 PAT。
+Product Manifest 推荐只写 `{"kind":"managed","sourceRef":"<product>.<component>"}`。`COMPONENT_SOURCE_BINDINGS_FILE` 是部署配置，将逻辑引用映射到 `artifact-repository`、`gitlab-package`、`gitlab-job-artifact` 或 `gitlab-container-image`；该文件不得包含 token。默认示例 `products/source-bindings.json` 保留现有 MinIO 映射，生产部署可以换成 GitLab 坐标而无需修改产品 Manifest。缺失、嵌套或不支持的绑定会直接阻止构建。文件结构由 [`component-source-bindings.schema.json`](component-source-bindings.schema.json) 约束。
+
+GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 和 `GITLAB_WEBHOOK_SECRET_REF` 通过当前 `SECRET_BACKEND` 在每次请求时重新解析，并在启动时 fail-fast 校验，因此 Vault、Nomad Variables、env/file/SOPS 中的轮换无需重启 Conductor。`GITLAB_REQUIRE_SECRET_REFS=true` 会拒绝仅配置原始 `GITLAB_PACKAGE_TOKEN` 或 `GITLAB_WEBHOOK_SECRET` 的生产启动。当前 GitLab API 认证以 `PRIVATE-TOKEN` 发送；生产环境应使用只读 Deploy Token 或最小权限 Project Access Token，不得使用个人 PAT。
 
 Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 
