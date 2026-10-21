@@ -427,7 +427,7 @@ func (s *Store) downloadGitLabJobArtifactArchive(projectID int64, jobID int64) (
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return "", apperr.Dependency("GITLAB_API_FAILED", "GitLab job artifact download failed", err)
+		return "", gitLabDependencyError("GITLAB_API_FAILED", "GitLab job artifact download failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
@@ -499,13 +499,18 @@ func (s *Store) gitLabCatalogJSON(endpoint string, query url.Values, target any)
 	if len(query) > 0 {
 		requestURL += "?" + query.Encode()
 	}
+	if payload, header, ok := s.gitlabCatalogCache.get(requestURL, time.Now()); ok {
+		if err := json.Unmarshal(payload, target); err == nil {
+			return header, nil
+		}
+	}
 	request, err := s.newGitLabRequest(requestURL)
 	if err != nil {
 		return nil, apperr.Dependency("GITLAB_API_FAILED", "GitLab provider request failed", err)
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return nil, apperr.Dependency("GITLAB_API_FAILED", "GitLab provider request failed", err)
+		return nil, gitLabDependencyError("GITLAB_API_FAILED", "GitLab provider request failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
@@ -524,7 +529,9 @@ func (s *Store) gitLabCatalogJSON(endpoint string, query url.Values, target any)
 	if err := json.Unmarshal(payload, target); err != nil {
 		return nil, apperr.Dependency("GITLAB_API_FAILED", "GitLab provider returned invalid JSON", err)
 	}
-	return response.Header.Clone(), nil
+	header := response.Header.Clone()
+	s.gitlabCatalogCache.set(requestURL, payload, header, time.Now())
+	return header, nil
 }
 
 func normalizeCatalogPagination(page int, perPage int) (int, int) {

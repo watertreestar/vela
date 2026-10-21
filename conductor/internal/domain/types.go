@@ -237,19 +237,28 @@ type SourceProvider struct {
 }
 
 type GitLabProviderReadiness struct {
-	ProviderID       string    `json:"providerId"`
-	Status           string    `json:"status"`
-	Configured       bool      `json:"configured"`
-	Reachable        bool      `json:"reachable"`
-	Authenticated    bool      `json:"authenticated"`
-	AuthConfigured   bool      `json:"authConfigured"`
-	AuthMode         string    `json:"authMode"`
-	LegacyCredential bool      `json:"legacyCredential"`
-	ReadinessProject string    `json:"readinessProject,omitempty"`
-	LatencyMillis    int64     `json:"latencyMillis"`
-	CheckedAt        time.Time `json:"checkedAt"`
-	ErrorCode        string    `json:"errorCode,omitempty"`
-	Message          string    `json:"message,omitempty"`
+	ProviderID         string     `json:"providerId"`
+	Status             string     `json:"status"`
+	Configured         bool       `json:"configured"`
+	Reachable          bool       `json:"reachable"`
+	Authenticated      bool       `json:"authenticated"`
+	AuthConfigured     bool       `json:"authConfigured"`
+	AuthMode           string     `json:"authMode"`
+	LegacyCredential   bool       `json:"legacyCredential"`
+	ReadinessProject   string     `json:"readinessProject,omitempty"`
+	LatencyMillis      int64      `json:"latencyMillis"`
+	CheckedAt          time.Time  `json:"checkedAt"`
+	ErrorCode          string     `json:"errorCode,omitempty"`
+	Message            string     `json:"message,omitempty"`
+	CircuitState       string     `json:"circuitState"`
+	CircuitOpenUntil   *time.Time `json:"circuitOpenUntil,omitempty"`
+	InFlightRequests   int64      `json:"inFlightRequests"`
+	RequestsTotal      uint64     `json:"requestsTotal"`
+	FailuresTotal      uint64     `json:"failuresTotal"`
+	RetriesTotal       uint64     `json:"retriesTotal"`
+	RejectedTotal      uint64     `json:"rejectedTotal"`
+	CatalogCacheHits   uint64     `json:"catalogCacheHits"`
+	CatalogCacheMisses uint64     `json:"catalogCacheMisses"`
 }
 
 type SourceCatalogPage[T any] struct {

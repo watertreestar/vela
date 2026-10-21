@@ -1877,7 +1877,7 @@ components:
           items: {type: string}
     GitLabProviderReadiness:
       type: object
-      required: [providerId, status, configured, reachable, authenticated, authConfigured, authMode, legacyCredential, latencyMillis, checkedAt]
+      required: [providerId, status, configured, reachable, authenticated, authConfigured, authMode, legacyCredential, latencyMillis, checkedAt, circuitState, inFlightRequests, requestsTotal, failuresTotal, retriesTotal, rejectedTotal, catalogCacheHits, catalogCacheMisses]
       properties:
         providerId: {type: string}
         status: {type: string, enum: [ready, degraded, not_ready, disabled]}
@@ -1892,6 +1892,15 @@ components:
         checkedAt: {$ref: '#/components/schemas/DateTime'}
         errorCode: {type: string}
         message: {type: string}
+        circuitState: {type: string, enum: [closed, open, half_open]}
+        circuitOpenUntil: {$ref: '#/components/schemas/DateTime'}
+        inFlightRequests: {type: integer, format: int64, minimum: 0}
+        requestsTotal: {type: integer, format: int64, minimum: 0}
+        failuresTotal: {type: integer, format: int64, minimum: 0}
+        retriesTotal: {type: integer, format: int64, minimum: 0}
+        rejectedTotal: {type: integer, format: int64, minimum: 0}
+        catalogCacheHits: {type: integer, format: int64, minimum: 0}
+        catalogCacheMisses: {type: integer, format: int64, minimum: 0}
     GitLabProject:
       type: object
       required: [id, name, path, pathWithNamespace, archived]

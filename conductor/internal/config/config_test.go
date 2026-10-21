@@ -18,6 +18,12 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_LEGACY_TOKEN_POLICY", "deny")
 	t.Setenv("GITLAB_PROVIDER_READINESS_PROJECT", "42")
 	t.Setenv("GITLAB_READINESS_CACHE_SECONDS", "45")
+	t.Setenv("GITLAB_MAX_CONCURRENT_REQUESTS", "6")
+	t.Setenv("GITLAB_REQUESTS_PER_SECOND", "12")
+	t.Setenv("GITLAB_RETRY_MAX_ATTEMPTS", "4")
+	t.Setenv("GITLAB_CIRCUIT_FAILURE_THRESHOLD", "7")
+	t.Setenv("GITLAB_CIRCUIT_OPEN_SECONDS", "25")
+	t.Setenv("GITLAB_CATALOG_CACHE_SECONDS", "20")
 	t.Setenv("GITLAB_REGISTRY_USERNAME", "deploy-reader")
 	t.Setenv("GITLAB_REGISTRY_SCHEME", "https")
 	t.Setenv("GITLAB_REGISTRY_MAX_BYTES", "8192")
@@ -51,6 +57,10 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	if cfg.GitLabProviderAuthMode != "deploy-token" || cfg.GitLabProviderUsername != "gitlab+deploy-token-7" ||
 		cfg.GitLabLegacyTokenPolicy != "deny" || cfg.GitLabReadinessProject != "42" || cfg.GitLabReadinessCacheTTL != 45*time.Second {
 		t.Fatalf("unexpected GitLab provider auth/readiness config: %#v", cfg)
+	}
+	if cfg.GitLabMaxConcurrentRequests != 6 || cfg.GitLabRequestsPerSecond != 12 || cfg.GitLabRetryMaxAttempts != 4 ||
+		cfg.GitLabCircuitFailureThreshold != 7 || cfg.GitLabCircuitOpenDuration != 25*time.Second || cfg.GitLabCatalogCacheTTL != 20*time.Second {
+		t.Fatalf("unexpected GitLab resilience config: %#v", cfg)
 	}
 	if cfg.GitLabRegistryUsername != "deploy-reader" || cfg.GitLabRegistryScheme != "https" || cfg.GitLabRegistryMaxBytes != 8192 ||
 		!reflect.DeepEqual(cfg.GitLabRegistryAllowedPlatforms, []string{"linux/amd64", "linux/arm64"}) {

@@ -461,13 +461,13 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
 
-实施状态：密钥引用治理、分场景认证、Provider live readiness 和可观测性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。Provider token 与 webhook secret ref 每次请求重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器、GitLab 专用限流熔断和真实私有 GitLab live acceptance 仍待部署环境验收。
+实施状态：密钥引用治理、分场景认证、Provider live readiness、可观测性和 Provider 韧性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。Provider token 与 webhook secret ref 每次请求重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、共享并发/速率限制、GET/HEAD 退避重试、熔断器、短期 Catalog 缓存、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器与真实私有 GitLab live acceptance 仍待完成。
 
 交付：
 
 - Deploy Token、Project Access Token、CI Job Token 的分场景认证适配。（已完成）
 - GitLab 凭据通过 Vault/Nomad Variables 等 Secret Backend 注入并支持轮换。
-- API 限流、分页缓存、熔断、超时、下载大小和并发限制。
+- API 限流、分页缓存、熔断、超时、下载大小和并发限制。（已完成）
 - SBOM、签名、provenance 和漏洞策略接入 Release Gate。
 - GitLab 不可用、token 过期、Package 被删除和 Job Artifact 过期的告警与恢复流程。
 - Provider live readiness、指标、Studio/Grafana 仪表盘和通知路由。（已完成）

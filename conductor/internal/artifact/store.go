@@ -62,6 +62,8 @@ type Store struct {
 	gitlabReadinessMu              sync.Mutex
 	gitlabReadinessCache           domain.GitLabProviderReadiness
 	gitlabReadinessExpiresAt       time.Time
+	gitlabResilience               *gitLabResilience
+	gitlabCatalogCache             *gitLabCatalogCache
 	componentSourceBindings        map[string]domain.ComponentSource
 	auditArchiveRetentionMode      string
 	auditArchiveRetentionDays      int
@@ -152,9 +154,15 @@ func NewStore(cfg config.Config) (*Store, error) {
 		auditArchiveRetentionDays:      cfg.AuditArchiveRetentionDays,
 		auditArchiveLegalHold:          cfg.AuditArchiveLegalHold,
 		disableAutoCreateBucket:        cfg.S3DisableAutoCreateBucket,
-		httpClient:                     &http.Client{Timeout: cfg.GitLabPackageTimeout},
-		registryClient:                 &http.Client{Timeout: cfg.GitLabPackageTimeout},
 	}
+	store.gitlabResilience = newGitLabResilience(http.DefaultTransport, gitLabResilienceConfig{
+		MaxConcurrent: cfg.GitLabMaxConcurrentRequests, RequestsPerSecond: cfg.GitLabRequestsPerSecond,
+		MaxAttempts: cfg.GitLabRetryMaxAttempts, FailureThreshold: cfg.GitLabCircuitFailureThreshold,
+		OpenDuration: cfg.GitLabCircuitOpenDuration,
+	})
+	store.gitlabCatalogCache = newGitLabCatalogCache(cfg.GitLabCatalogCacheTTL)
+	store.httpClient = &http.Client{Timeout: cfg.GitLabPackageTimeout, Transport: store.gitlabResilience}
+	store.registryClient = &http.Client{Timeout: cfg.GitLabPackageTimeout, Transport: store.gitlabResilience}
 	store.httpClient.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if !sameURLOrigin(request.URL.String(), store.gitlabPackageBaseURL) {
 			return fmt.Errorf("gitlab redirect changed origin")
@@ -544,7 +552,7 @@ func (s *Store) hashGitLabPackage(downloadURL string) (string, error) {
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return "", err
+		return "", gitLabDependencyError("GITLAB_API_FAILED", "GitLab package download failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -571,7 +579,7 @@ func (s *Store) hashGitLabJobArtifact(downloadURL string) (string, error) {
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return "", apperr.Dependency("GITLAB_API_FAILED", "GitLab job artifact download failed", err)
+		return "", gitLabDependencyError("GITLAB_API_FAILED", "GitLab job artifact download failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
@@ -617,7 +625,7 @@ func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, c
 	request = request.WithContext(r.Context())
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return err
+		return gitLabDependencyError("GITLAB_API_FAILED", "GitLab component download failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -706,7 +714,7 @@ func (s *Store) readGitLabSHA256(sidecarURL string) (string, error) {
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return "", err
+		return "", gitLabDependencyError("GITLAB_API_FAILED", "GitLab package checksum download failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

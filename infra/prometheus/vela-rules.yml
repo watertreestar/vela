@@ -169,6 +169,16 @@ groups:
           summary: Vela GitLab provider readiness is slow
           description: GitLab package-readiness latency has exceeded five seconds for ten minutes. Inspect network, TLS and GitLab API saturation.
 
+      - alert: VelaGitLabProviderCircuitOpen
+        expr: vela_gitlab_provider_circuit_open == 1
+        for: 1m
+        labels:
+          severity: critical
+          category: gitlab
+        annotations:
+          summary: Vela GitLab provider circuit breaker is open
+          description: Repeated transient GitLab failures opened the provider circuit. Requests are fail-fast until the half-open recovery probe succeeds.
+
       - alert: VelaGitLabLegacyCredentialConfigured
         expr: vela_gitlab_provider_legacy_credential == 1
         for: 30m

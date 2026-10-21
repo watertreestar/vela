@@ -42,6 +42,7 @@ function parseVariables(value) {
 }
 
 function errorMessage(error) {
+  if (error?.code === "GITLAB_CIRCUIT_OPEN") return "GitLab Provider 因连续瞬态失败已熔断，请等待探测恢复后重试。";
   if (error?.code === "GITLAB_API_FAILED") return "无法读取 GitLab 项目。检查 Provider 地址、凭据和网络后重试。";
   if (error?.code === "GITLAB_PIPELINE_TRIGGER_FORBIDDEN") return "当前项目或 ref 未命中允许触发的 automation rule。";
   return error?.message || String(error);
@@ -159,8 +160,10 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
         <Tag color={readiness.reachable ? "success" : "error"}>{readiness.reachable ? "网络可达" : "网络不可达"}</Tag>
         <Tag color={readiness.authenticated ? "success" : "error"}>{readiness.authenticated ? "凭据有效" : "凭据未通过"}</Tag>
         <Tag>{readiness.authMode || "未知认证"}</Tag>
+        {readiness.circuitState && <Tag color={readiness.circuitState === "closed" ? "success" : readiness.circuitState === "half_open" ? "warning" : "error"}>{readiness.circuitState === "closed" ? "熔断器正常" : readiness.circuitState === "half_open" ? "熔断探测中" : "熔断器已打开"}</Tag>}
         {readiness.legacyCredential && <Tag color="warning">旧 GITLAB_PACKAGE_TOKEN 待迁移</Tag>}
         {readiness.latencyMillis >= 0 && <Text type="secondary">{readiness.latencyMillis} ms</Text>}
+        {readiness.requestsTotal >= 0 && <Text type="secondary">请求 {readiness.requestsTotal || 0} · 重试 {readiness.retriesTotal || 0} · 缓存命中 {readiness.catalogCacheHits || 0}</Text>}
         {readiness.message && <Text type="secondary">{readiness.message}</Text>}
       </Space>}
     />}

@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,11 +17,31 @@ func (s *Store) GitLabProviderReadiness(ctx context.Context, refresh bool) domai
 	defer s.gitlabReadinessMu.Unlock()
 	now := time.Now().UTC()
 	if !refresh && !s.gitlabReadinessExpiresAt.IsZero() && now.Before(s.gitlabReadinessExpiresAt) {
-		return s.gitlabReadinessCache
+		return s.decorateGitLabReadiness(s.gitlabReadinessCache, now)
 	}
 	result := s.checkGitLabProviderReadiness(ctx, now)
 	s.gitlabReadinessCache = result
 	s.gitlabReadinessExpiresAt = now.Add(s.gitlabReadinessCacheTTL)
+	return s.decorateGitLabReadiness(result, now)
+}
+
+func (s *Store) decorateGitLabReadiness(result domain.GitLabProviderReadiness, now time.Time) domain.GitLabProviderReadiness {
+	if s.gitlabResilience != nil {
+		snapshot := s.gitlabResilience.snapshot(now)
+		result.CircuitState = snapshot.CircuitState
+		result.CircuitOpenUntil = snapshot.CircuitOpenUntil
+		result.InFlightRequests = snapshot.InFlight
+		result.RequestsTotal = snapshot.RequestsTotal
+		result.FailuresTotal = snapshot.FailuresTotal
+		result.RetriesTotal = snapshot.RetriesTotal
+		result.RejectedTotal = snapshot.RejectedTotal
+		if snapshot.CircuitState == "open" && (result.Status == "ready" || result.Status == "degraded") {
+			result.Status = "not_ready"
+			result.ErrorCode = "GITLAB_CIRCUIT_OPEN"
+			result.Message = "GitLab provider circuit is open after repeated transient failures"
+		}
+	}
+	result.CatalogCacheHits, result.CatalogCacheMisses = s.gitlabCatalogCache.snapshot()
 	return result
 }
 
@@ -71,6 +92,10 @@ func (s *Store) checkGitLabProviderReadiness(ctx context.Context, now time.Time)
 	response, err := s.httpClient.Do(request)
 	result.LatencyMillis = time.Since(started).Milliseconds()
 	if err != nil {
+		if errors.Is(err, errGitLabCircuitOpen) {
+			result.ErrorCode, result.Message = "GITLAB_CIRCUIT_OPEN", "GitLab provider circuit is open after repeated transient failures"
+			return result
+		}
 		result.ErrorCode, result.Message = "GITLAB_PROVIDER_UNREACHABLE", "GitLab provider could not be reached"
 		return result
 	}

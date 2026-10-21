@@ -36,7 +36,7 @@ func TestGitLabProviderReadinessUsesPackageEndpointAndCache(t *testing.T) {
 	}
 	first := store.GitLabProviderReadiness(context.Background(), false)
 	second := store.GitLabProviderReadiness(context.Background(), false)
-	if first.Status != "degraded" || !first.Reachable || !first.Authenticated || first.ProviderID != "corp" {
+	if first.Status != "degraded" || !first.Reachable || !first.Authenticated || first.ProviderID != "corp" || first.CircuitState != "closed" || first.RequestsTotal == 0 {
 		t.Fatalf("unexpected readiness: %#v", first)
 	}
 	if second.CheckedAt != first.CheckedAt || calls.Load() != 1 {

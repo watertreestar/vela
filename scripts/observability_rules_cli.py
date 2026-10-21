@@ -23,6 +23,7 @@ REQUIRED_ALERTS = {
     "VelaGitLabProviderUnavailable",
     "VelaGitLabProviderAuthenticationFailed",
     "VelaGitLabProviderReadinessSlow",
+    "VelaGitLabProviderCircuitOpen",
     "VelaGitLabLegacyCredentialConfigured",
 }
 KNOWN_METRICS = {
@@ -42,6 +43,7 @@ KNOWN_METRICS = {
     "vela_gitlab_provider_authenticated",
     "vela_gitlab_provider_legacy_credential",
     "vela_gitlab_provider_readiness_latency_seconds",
+    "vela_gitlab_provider_circuit_open",
 }
 
 

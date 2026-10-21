@@ -127,6 +127,12 @@ type Config struct {
 	GitLabLegacyTokenPolicy        string
 	GitLabReadinessProject         string
 	GitLabReadinessCacheTTL        time.Duration
+	GitLabMaxConcurrentRequests    int
+	GitLabRequestsPerSecond        int
+	GitLabRetryMaxAttempts         int
+	GitLabCircuitFailureThreshold  int
+	GitLabCircuitOpenDuration      time.Duration
+	GitLabCatalogCacheTTL          time.Duration
 	GitLabRegistryUsername         string
 	GitLabRegistryScheme           string
 	GitLabRegistryMaxBytes         int64
@@ -265,6 +271,12 @@ func Load() Config {
 		GitLabLegacyTokenPolicy:        strings.ToLower(strings.TrimSpace(env("GITLAB_LEGACY_TOKEN_POLICY", "warn"))),
 		GitLabReadinessProject:         strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_READINESS_PROJECT")),
 		GitLabReadinessCacheTTL:        envDuration("GITLAB_READINESS_CACHE_SECONDS", 30),
+		GitLabMaxConcurrentRequests:    envInt("GITLAB_MAX_CONCURRENT_REQUESTS", 8),
+		GitLabRequestsPerSecond:        envInt("GITLAB_REQUESTS_PER_SECOND", 10),
+		GitLabRetryMaxAttempts:         envInt("GITLAB_RETRY_MAX_ATTEMPTS", 3),
+		GitLabCircuitFailureThreshold:  envInt("GITLAB_CIRCUIT_FAILURE_THRESHOLD", 5),
+		GitLabCircuitOpenDuration:      envDuration("GITLAB_CIRCUIT_OPEN_SECONDS", 30),
+		GitLabCatalogCacheTTL:          envDuration("GITLAB_CATALOG_CACHE_SECONDS", 15),
 		GitLabRegistryUsername:         env("GITLAB_REGISTRY_USERNAME", "oauth2"),
 		GitLabRegistryScheme:           strings.ToLower(strings.TrimSpace(os.Getenv("GITLAB_REGISTRY_SCHEME"))),
 		GitLabRegistryMaxBytes:         envInt64("GITLAB_REGISTRY_MAX_BYTES", 8<<30),

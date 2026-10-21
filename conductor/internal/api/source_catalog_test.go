@@ -147,6 +147,9 @@ func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 		`vela_gitlab_provider_configured{provider_id="corp-gitlab",auth_mode="private-token"} 1`,
 		`vela_gitlab_provider_up{provider_id="corp-gitlab",auth_mode="private-token"} 1`,
 		`vela_gitlab_provider_legacy_credential{provider_id="corp-gitlab",auth_mode="private-token"} 1`,
+		`vela_gitlab_provider_circuit_open{provider_id="corp-gitlab",auth_mode="private-token"} 0`,
+		`vela_gitlab_provider_requests_total{provider_id="corp-gitlab",auth_mode="private-token"}`,
+		`vela_gitlab_catalog_cache_hits_total{provider_id="corp-gitlab",auth_mode="private-token"}`,
 	} {
 		if !strings.Contains(response.Body.String(), metric) {
 			t.Fatalf("metrics missing %q:\n%s", metric, response.Body.String())

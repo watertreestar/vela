@@ -276,6 +276,10 @@ Conductor variables:
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
 - `GITLAB_PACKAGE_TIMEOUT_SECONDS` - timeout for each GitLab package or checksum request, default `30`.
+- `GITLAB_MAX_CONCURRENT_REQUESTS`, `GITLAB_REQUESTS_PER_SECOND` - shared outbound concurrency and rate limits for GitLab API, Package and Registry traffic; defaults `8` and `10`.
+- `GITLAB_RETRY_MAX_ATTEMPTS` - maximum attempts for idempotent GET/HEAD requests after transport, `429`, or `5xx` failures; POST requests are never automatically replayed, default `3`.
+- `GITLAB_CIRCUIT_FAILURE_THRESHOLD`, `GITLAB_CIRCUIT_OPEN_SECONDS` - consecutive transient-failure threshold and open interval for the Provider circuit breaker; defaults `5` and `30`.
+- `GITLAB_CATALOG_CACHE_SECONDS` - short in-memory cache for successful catalog JSON pages; mutations invalidate it, default `15`.
 - `GITLAB_REGISTRY_USERNAME` - username used with the server-side Provider token for the GitLab Registry Bearer challenge, default `oauth2`; set the Deploy Token username when applicable.
 - `GITLAB_REGISTRY_SCHEME` - optional `https`/`http` override for the registry endpoint; production should use `https`, while `http` is intended only for controlled local registries.
 - `GITLAB_REGISTRY_MAX_BYTES` - maximum selected image size and offline OCI archive payload, default `8589934592` (8 GiB).

@@ -1201,6 +1201,12 @@ COMPONENT_SOURCE_BINDINGS_FILE=/etc/vela/source-bindings.json
 GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
 GITLAB_PROVIDER_READINESS_PROJECT=42
 GITLAB_READINESS_CACHE_SECONDS=30
+GITLAB_MAX_CONCURRENT_REQUESTS=8
+GITLAB_REQUESTS_PER_SECOND=10
+GITLAB_RETRY_MAX_ATTEMPTS=3
+GITLAB_CIRCUIT_FAILURE_THRESHOLD=5
+GITLAB_CIRCUIT_OPEN_SECONDS=30
+GITLAB_CATALOG_CACHE_SECONDS=15
 GITLAB_LEGACY_TOKEN_POLICY=deny
 GITLAB_PACKAGE_REQUIRE_SHA256=true
 GITLAB_PACKAGE_MAX_BYTES=1073741824
@@ -1220,9 +1226,11 @@ GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>
 
 旧 `GITLAB_PACKAGE_TOKEN` 的弃用分三步执行：`GITLAB_LEGACY_TOKEN_POLICY=allow` 仅用于短期回退；默认 `warn` 继续兼容，但 readiness 为 `degraded`、启动写入不含值的告警日志并暴露 `vela_gitlab_provider_legacy_credential=1`；完成 Secret Backend 迁移后生产设置 `deny`，旧变量存在即拒绝启动。`GITLAB_REQUIRE_SECRET_REFS=true` 保留为同时约束 Provider 与 webhook 原始 secret 的生产强门禁。
 
-`GET /api/source-providers/{id}/readiness` 会使用配置凭据访问一个精确 allowlist 项目的 Generic Package 列表。显式设置 `GITLAB_PROVIDER_READINESS_PROJECT`，或确保 allowlist 至少包含一个非通配符项目。结果按 `GITLAB_READINESS_CACHE_SECONDS` 短时缓存；指标 `vela_gitlab_provider_up`、`vela_gitlab_provider_authenticated`、`vela_gitlab_provider_readiness_latency_seconds` 和旧凭据指标不会包含 token、URL 或项目列表。
+`GET /api/source-providers/{id}/readiness` 会使用配置凭据访问一个精确 allowlist 项目的 Generic Package 列表。显式设置 `GITLAB_PROVIDER_READINESS_PROJECT`，或确保 allowlist 至少包含一个非通配符项目。结果按 `GITLAB_READINESS_CACHE_SECONDS` 短时缓存。所有 GitLab API、Package 和 Registry 出站请求共享并发/速率限制；只有 GET/HEAD 会针对网络错误、`429` 和 `5xx` 退避重试，Pipeline trigger 与状态回写等 POST 不会自动重放。连续瞬态失败达到阈值后请求 fail-fast，等待半开探测恢复。Catalog JSON 页面按 `GITLAB_CATALOG_CACHE_SECONDS` 缓存，最多保留 256 个查询键，成功写操作会清空缓存。
 
-Grafana 可导入 `infra/grafana/vela-gitlab-provider-dashboard.json` 查看 Provider 在线状态、凭据接受状态、旧凭据迁移状态和 readiness 延迟历史。`infra/prometheus/vela-rules.yml` 的 GitLab 告警带 `category="gitlab"`，由 `infra/prometheus/alertmanager-vela.yml` 路由到 `packaging-gitlab-ops`；部署时必须把示例 webhook URL 替换为真实通知入口并保留恢复通知。
+指标除 readiness、认证和旧凭据状态外，还包含 `vela_gitlab_provider_circuit_open`、in-flight 请求数、请求/失败/重试/熔断拒绝计数以及 catalog cache hit/miss。所有标签保持低基数，不包含 token、URL、项目或 ref。
+
+Grafana 可导入 `infra/grafana/vela-gitlab-provider-dashboard.json` 查看 Provider 在线状态、凭据接受状态、熔断器、重试/缓存速率、旧凭据迁移状态和 readiness 延迟历史。`infra/prometheus/vela-rules.yml` 的 GitLab 告警带 `category="gitlab"`，由 `infra/prometheus/alertmanager-vela.yml` 路由到 `packaging-gitlab-ops`；部署时必须把示例 webhook URL 替换为真实通知入口并保留恢复通知。
 
 Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 

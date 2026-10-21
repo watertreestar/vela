@@ -124,7 +124,7 @@ func (s *Store) gitLabAutomationJSON(method string, endpoint string, body any, t
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
-		return apperr.Dependency("GITLAB_API_FAILED", "GitLab provider request failed", err)
+		return gitLabDependencyError("GITLAB_API_FAILED", "GitLab provider request failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -132,6 +132,7 @@ func (s *Store) gitLabAutomationJSON(method string, endpoint string, body any, t
 	}
 	if target == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, gitLabCatalogResponseMaxBytes))
+		s.gitlabCatalogCache.clear()
 		return nil
 	}
 	responseBody, err := io.ReadAll(io.LimitReader(response.Body, gitLabCatalogResponseMaxBytes+1))
@@ -144,6 +145,7 @@ func (s *Store) gitLabAutomationJSON(method string, endpoint string, body any, t
 	if err := json.Unmarshal(responseBody, target); err != nil {
 		return apperr.Dependency("GITLAB_API_FAILED", "GitLab provider returned invalid JSON", err)
 	}
+	s.gitlabCatalogCache.clear()
 	return nil
 }
 

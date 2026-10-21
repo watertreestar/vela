@@ -411,7 +411,7 @@ func (s *Store) doRegistryRequest(method string, requestURL string, headers http
 	request.Header = cloneHeader(headers)
 	response, err := s.registryClient.Do(request)
 	if err != nil {
-		return nil, apperr.Dependency("GITLAB_REGISTRY_FAILED", "GitLab registry request failed", err)
+		return nil, gitLabDependencyError("GITLAB_REGISTRY_FAILED", "GitLab registry request failed", err)
 	}
 	if response.StatusCode != http.StatusUnauthorized {
 		return response, nil
@@ -430,7 +430,7 @@ func (s *Store) doRegistryRequest(method string, requestURL string, headers http
 	retry.Header.Set("Authorization", "Bearer "+token)
 	response, err = s.registryClient.Do(retry)
 	if err != nil {
-		return nil, apperr.Dependency("GITLAB_REGISTRY_FAILED", "GitLab registry authenticated request failed", err)
+		return nil, gitLabDependencyError("GITLAB_REGISTRY_FAILED", "GitLab registry authenticated request failed", err)
 	}
 	return response, nil
 }
@@ -471,7 +471,7 @@ func (s *Store) registryBearerToken(challenge string, registryURL *url.URL) (str
 	}
 	response, err := s.registryClient.Do(request)
 	if err != nil {
-		return "", apperr.Dependency("GITLAB_REGISTRY_AUTH_FAILED", "GitLab registry token request failed", err)
+		return "", gitLabDependencyError("GITLAB_REGISTRY_AUTH_FAILED", "GitLab registry token request failed", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

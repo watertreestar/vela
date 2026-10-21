@@ -23,7 +23,7 @@ describe("GitLabIntegrationPage", () => {
     vi.clearAllMocks();
     window.matchMedia = vi.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
     listSourceProviders.mockResolvedValue([{ id: "corp", name: "公司 GitLab", kind: "gitlab", enabled: true }]);
-    getSourceProviderReadiness.mockResolvedValue({ providerId: "corp", status: "ready", reachable: true, authenticated: true, authMode: "deploy-token", legacyCredential: false, latencyMillis: 12 });
+    getSourceProviderReadiness.mockResolvedValue({ providerId: "corp", status: "ready", reachable: true, authenticated: true, authMode: "deploy-token", legacyCredential: false, latencyMillis: 12, circuitState: "closed", requestsTotal: 18, retriesTotal: 2, catalogCacheHits: 7 });
     listSourceProviderProjects.mockResolvedValue({ items: [{ id: 42, pathWithNamespace: "platform/workloads" }] });
     listGitLabIntegrationEvents.mockResolvedValue([{
       id: "gld_1", deliveryId: "delivery-1", providerId: "corp", projectId: 42,
@@ -42,6 +42,8 @@ describe("GitLabIntegrationPage", () => {
     expect(await screen.findByText("platform/workloads")).toBeInTheDocument();
     expect(await screen.findByText("GitLab Provider 在线")).toBeInTheDocument();
     expect(screen.getByText("deploy-token")).toBeInTheDocument();
+    expect(screen.getByText("熔断器正常")).toBeInTheDocument();
+    expect(screen.getByText("请求 18 · 重试 2 · 缓存命中 7")).toBeInTheDocument();
     expect(screen.getByText("Preview 待审批")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "gitlab-build-1" }));
     expect(onOpenBuild).toHaveBeenCalledWith({ id: "gitlab-build-1" }, "gitlab-build-1");
