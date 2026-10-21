@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitLabIntegrationPage } from "./GitLabIntegrationPage";
 import {
+  getSourceProviderReadiness,
   listGitLabIntegrationEvents,
   listSourceProviderProjects,
   listSourceProviders,
@@ -10,6 +11,7 @@ import {
 } from "../lib/api";
 
 vi.mock("../lib/api", () => ({
+  getSourceProviderReadiness: vi.fn(),
   listGitLabIntegrationEvents: vi.fn(),
   listSourceProviderProjects: vi.fn(),
   listSourceProviders: vi.fn(),
@@ -21,6 +23,7 @@ describe("GitLabIntegrationPage", () => {
     vi.clearAllMocks();
     window.matchMedia = vi.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
     listSourceProviders.mockResolvedValue([{ id: "corp", name: "公司 GitLab", kind: "gitlab", enabled: true }]);
+    getSourceProviderReadiness.mockResolvedValue({ providerId: "corp", status: "ready", reachable: true, authenticated: true, authMode: "deploy-token", legacyCredential: false, latencyMillis: 12 });
     listSourceProviderProjects.mockResolvedValue({ items: [{ id: 42, pathWithNamespace: "platform/workloads" }] });
     listGitLabIntegrationEvents.mockResolvedValue([{
       id: "gld_1", deliveryId: "delivery-1", providerId: "corp", projectId: 42,
@@ -37,6 +40,8 @@ describe("GitLabIntegrationPage", () => {
     render(<GitLabIntegrationPage builds={[{ id: "gitlab-build-1" }]} onOpenBuild={onOpenBuild} />);
 
     expect(await screen.findByText("platform/workloads")).toBeInTheDocument();
+    expect(await screen.findByText("GitLab Provider 在线")).toBeInTheDocument();
+    expect(screen.getByText("deploy-token")).toBeInTheDocument();
     expect(screen.getByText("Preview 待审批")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "gitlab-build-1" }));
     expect(onOpenBuild).toHaveBeenCalledWith({ id: "gitlab-build-1" }, "gitlab-build-1");

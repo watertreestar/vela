@@ -279,7 +279,8 @@ def notification_routing_command(args: argparse.Namespace, root: Path) -> list[s
 def gitlab_command(args: argparse.Namespace, root: Path) -> list[str]:
     command = [sys.executable, str(root / "scripts" / "gitlab_package_check_cli.py"), "check", "--production"]
     append_arg(command, "--base-url", env_or(args.gitlab_base_url, "GITLAB_PACKAGE_BASE_URL"))
-    append_arg(command, "--token", env_or(args.gitlab_token, "GITLAB_PACKAGE_TOKEN"))
+    append_arg(command, "--auth-mode", env_or(args.gitlab_auth_mode, "GITLAB_PROVIDER_AUTH_MODE", "private-token"))
+    append_arg(command, "--username", env_or(args.gitlab_username, "GITLAB_PROVIDER_USERNAME"))
     append_arg(command, "--repository", args.gitlab_repository)
     append_arg(command, "--path", args.gitlab_path)
     append_arg(command, "--project", args.gitlab_project)
@@ -292,6 +293,15 @@ def gitlab_command(args: argparse.Namespace, root: Path) -> list[str]:
     if args.gitlab_require_sidecar:
         command.append("--require-sidecar")
     return command
+
+
+def gitlab_env(args: argparse.Namespace) -> dict[str, str]:
+    env = dict(os.environ)
+    token = env_or(args.gitlab_token, "GITLAB_PROVIDER_TOKEN") or env.get("GITLAB_PACKAGE_TOKEN", "")
+    env.pop("GITLAB_PACKAGE_TOKEN", None)
+    if token:
+        env["GITLAB_PROVIDER_TOKEN"] = token
+    return env
 
 
 def skipped_gate(name: str, required: bool, flag: str) -> CheckResult:
@@ -366,7 +376,7 @@ def run_checks(args: argparse.Namespace) -> list[CheckResult]:
         results.append(skipped_gate("Object-lock bucket live acceptance", args.require_object_lock_live, "--object-lock-live"))
 
     if args.gitlab_live:
-        results.append(run_gate("GitLab package live acceptance", gitlab_command(args, root), root, args.timeout))
+        results.append(run_gate("GitLab package live acceptance", gitlab_command(args, root), root, args.timeout, gitlab_env(args)))
     else:
         results.append(skipped_gate("GitLab package live acceptance", args.require_gitlab_live, "--gitlab-live"))
 
@@ -519,6 +529,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--require-gitlab-live", action="store_true", help="fail if --gitlab-live is not supplied")
     check.add_argument("--gitlab-base-url")
     check.add_argument("--gitlab-token")
+    check.add_argument("--gitlab-auth-mode", choices=["private-token", "deploy-token", "job-token", "ci-job-token"])
+    check.add_argument("--gitlab-username")
     check.add_argument("--gitlab-repository", default="gitlab")
     check.add_argument("--gitlab-path", default="")
     check.add_argument("--gitlab-project", default="")

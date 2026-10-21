@@ -246,10 +246,14 @@ PostgreSQL 保存：
 | 后端 | 用途 | 注意事项 |
 |---|---|---|
 | local | 本地开发保存 uploads 与 archives | 无 WORM 语义；不能替代生产持久化存储 |
-| S3-compatible（配置仍名为 `minio`） | RustFS/MinIO 兼容对象存储 | 需要 endpoint、non-default access key、secret key、bucket、TLS；Object Lock 需 bucket 创建阶段启用 |
+| S3-compatible | AWS S3、RustFS、MinIO、Ceph RGW、R2 等对象存储 | Studio 管理 endpoint、bucket、region、TLS、path-style、自动建桶及 Secret Reference/IAM 模式；Object Lock 需 bucket 创建阶段启用 |
 | GitLab Generic Packages | component source 解析与 Studio 目录代理 | 仅返回 allowlist 内项目；Package/文件查询和 exact package 下载全部由 Conductor 使用服务端凭据完成，下载后计算 SHA-256 |
 
-浏览器不应直接拥有 S3/RustFS 凭据。所有上传走 `POST /api/uploads`，下载走受控下载 endpoint 或后端返回的已批准 URL。
+浏览器和 Runner 都不应直接拥有 S3 凭据。所有上传走 `POST /api/uploads`；锁定的私有 S3 组件通过 build-scoped Conductor endpoint 下载并再次校验 SHA-256，公开对象也可选择 `S3_PUBLIC_URL`。
+
+Artifact Store 使用运行时 manager 间接访问实际后端。`GET/POST/PUT /api/settings/artifact-storage` 读取、测试和更新安全配置；更新路径先解析受治理的 Secret Reference、只读测试 bucket，再原子切换运行时 Store 并写入 `system_settings`（JSON store 使用 `artifact_storage.json`）。失败时保留或回滚到上一运行配置。`ARTIFACT_STORE` 与 `S3_*` 只承担 bootstrap/灾备 fallback；存在托管配置时，启动阶段加载托管配置并覆盖环境变量。连接测试不会创建 bucket，凭据值不会进入数据库、API 响应、浏览器或 Runner。
+
+Secret Backend 与认证配置也采用同一运行时 manager 模式。`/api/settings/secret-backend` 只持久化后端类型、地址、namespace、mount、路径和字段映射，切换前验证全部 enabled Secret Reference；Vault/Nomad token 保持为不可导出的启动信任根。`/api/settings/auth` 只持久化 OIDC/JWKS、角色映射、会话策略和 Secret Reference，拒绝原始 client secret/HMAC 字段，并在应用前检查 JWKS 与防锁死条件。静态角色 token 和 runner token 不进入托管配置。两类设置均先测试、再热切换、最后持久化；持久化失败时回滚运行配置。
 
 GitLab Provider 凭据同样只存在于 Conductor。Runner 通过 `/api/runner/tasks/{buildId}/components/{componentId}/download` 和当前 build execution capability 获取已经锁定的组件；Conductor 校验 BuildLock ownership、GitLab origin 和 SHA-256 后才返回内容。Nomad task environment 不包含 GitLab base URL 或 token。
 
@@ -284,6 +288,8 @@ build config 中 `secret:` / `secret://` 仅作为引用存在。解析器支持
 
 身份可来自 static bearer、RS256 OIDC JWT，或可选 OIDC code+PKCE broker 签发的短期平台 session token。角色判断与具体路径的实现细节见 [OpenAPI 契约](openapi.yaml)。
 
+Studio 通过无需登录的 `GET /api/auth/config` 获取浏览器安全的动态登录参数，因此 IdP 切换不再要求重新构建前端。该响应不包含 issuer 校验细节之外的服务端秘密，也不包含 Secret Reference；`VITE_OIDC_*` 仅在 API 不可达或尚未配置时作为灾备 fallback。
+
 ### 请求关联与错误
 
 - 服务接受或生成 `X-Request-Id` 和 `X-Correlation-Id`，并在 response header、错误、Build log 与 audit event 中带回；
@@ -298,7 +304,7 @@ build config 中 `secret:` / `secret://` 仅作为引用存在。解析器支持
 1. `AUTH_ENABLED=false` 时所有请求视为 admin；该模式仅限本地开发。
 2. 多个 GET endpoint 目前没有 `withAuth` 包装，即使启用认证仍可匿名读取。新前端不应假设它们已被 viewer 权限保护；生产应先决定并实施 read-side auth policy。
 3. CORS 当前为 `*`，且 allow headers 不含 `Authorization`。跨域 bearer 前端需要 same-origin proxy 或后端 CORS 修复后才可用。
-4. `/api/health` 只证明 HTTP handler 存活，不检查 PostgreSQL、Nomad、RustFS/MinIO 或 IdP。
+4. `/api/health` 只证明 HTTP handler 存活，不检查 PostgreSQL、Nomad、S3 Provider 或 IdP。
 5. Runner API 是内部协议。当前共享 Runner bearer 的 ownership fencing/一次性 capability 必须由已批准的生产安全配置和验收 gate 保障；浏览器不得调用该组 endpoint。
 6. HTTP server 当前没有 graceful shutdown / lifecycle cancellation；生产运行环境应通过进程管理、drain 和部署策略补足。
 

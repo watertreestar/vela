@@ -176,7 +176,7 @@ python scripts/oidc_check_cli.py check \
 
 该检查会调用 `/api/auth/oidc/token` 换取平台 session token，再用这个 token 调后端受保护接口；`--broker-logout --require-session-store` 会要求 broker 返回 `sessionId`、logout 返回 `revoked=true`，并在 logout 后再次使用同一 token 调受保护接口，必须得到 401/403，用于确认持久化 session store 和撤销链路生效。完整验收说明见 [生产级身份与对象锁验收](production-readiness.md)。
 
-管理后台可以显示 OIDC 登录入口。前端构建时配置：
+管理后台通过 `GET /api/auth/config` 动态显示 OIDC 登录入口。生产配置应在“平台 → 安全设置”中维护并先执行 JWKS 测试；以下前端构建变量只作为 API 不可达时的灾备 fallback：
 
 ```bash
 VITE_OIDC_AUTHORIZATION_URL=https://idp.example.com/realms/packaging/protocol/openid-connect/auth
@@ -194,6 +194,8 @@ VITE_OIDC_VIEWER_ROLE=viewer
 ```
 
 配置后，“访问令牌”弹窗会出现“使用 OIDC 登录”。推荐生产配置使用 `VITE_OIDC_RESPONSE_TYPE=code`，前端会生成 PKCE `code_verifier` / `code_challenge`。如果配置 `VITE_OIDC_BROKER_URL=/api/auth/oidc/token`，回调拿到 `code` 后会交给后端 broker 换取平台 session token；如果配置 `VITE_OIDC_TOKEN_URL`，则由浏览器直接向 IdP token endpoint 换取 `access_token` 或 `id_token`。如果企业 IdP 或本地测试仍使用旧模式，可以设置 `VITE_OIDC_RESPONSE_TYPE=token`，登录回调直接携带 `access_token`。
+
+“安全设置”保存认证配置时会先解析 OIDC Client Secret / Session HMAC 的 Secret Reference、请求 JWKS 并确认至少存在一个 key，然后热应用并写入 `system_settings`。启用认证但既没有完整 OIDC，也没有启动 `AUTH_ADMIN_TOKEN` 时会被拒绝，避免锁死管理面。静态 admin/operator/viewer/runner token 不可在 UI 中编辑、不会写入数据库；它们只保留为部署和灾难恢复信任根。
 
 前端把最终 token 存入当前浏览器 `localStorage`，后续 API 请求自动带 `Authorization: Bearer ...`。前端会从 JWT role claim 或 broker 返回角色推导按钮权限显示；最终权限仍以后端 OIDC/JWKS 校验、session token 验签、session store 撤销状态和角色映射为准。
 
@@ -322,7 +324,7 @@ Windows 示例：
 
 | kind | 用途 |
 |---|---|
-| `artifact-repository` | 从制品仓库读取，例如 MinIO 路径 |
+| `artifact-repository` | 从制品仓库读取，例如 S3 bucket/object |
 | `manual-upload` | 使用后台上传的文件 |
 | `fixed-url` | 使用固定 URL 或对象地址 |
 | `previous-build` | 使用历史构建输出 |
@@ -336,7 +338,7 @@ Windows 示例：
   "required": true,
   "source": {
     "kind": "artifact-repository",
-    "repository": "minio",
+    "repository": "s3",
     "path": "artifact/Publish/location-guard/main/{{version}}/location-guard-*.tar.gz"
   }
 }
@@ -344,8 +346,9 @@ Windows 示例：
 
 仓库路径约定：
 
-- `repository=minio` 或空值：`path` 可以写 `bucket/object`，也可以在配置了默认 `MINIO_BUCKET` 时只写 `object`；MinIO/RustFS 和本地 `ARTIFACT_ROOT` 支持 `*` 通配符，Preview 会解析为最新匹配文件并计算 sha256。
-- `repository=<bucket>`：MinIO/RustFS 会把 `repository` 当作 bucket，`path` 当作 object key。
+- `repository=s3` 或空值：`path` 可以写 `bucket/object`，也可以在配置了默认 `S3_BUCKET` 时只写 `object`；S3-compatible 后端和本地 `ARTIFACT_ROOT` 支持 `*` 通配符，Preview 会解析为最新匹配文件并计算 sha256。
+- `repository=<bucket>`：S3-compatible 后端会把 `repository` 当作 bucket，`path` 当作 object key。
+- `repository=minio` 仅是历史绑定兼容别名，新配置不要使用。
 - `repository=gitlab`：需要配置 `GITLAB_PACKAGE_BASE_URL`，`path` 写 `project/package/{{version}}/file`，例如 `42/location-guard/{{version}}/location-guard.tar.gz`。
 - `repository=gitlab:<project>`：project 写在 repository 中，`path` 写 `package/{{version}}/file`，例如 `location-guard/{{version}}/location-guard.tar.gz`。
 - GitLab project 可以使用数字 ID，也可以使用 URL 编码后的项目路径，例如 `platform%2Fbackend`。GitLab source 目前只支持精确文件，不支持通配符；API 会下载 package 文件计算 sha256，Runner 随后通过 build-scoped Conductor proxy 获取并复核同一锁定内容，不持有 GitLab 凭据。
@@ -619,7 +622,7 @@ Runner 完成任务请求：
 ```json
 {
   "status": "succeeded",
-  "artifactUri": "minio://packaging-artifacts/products/lsap/qa/1.0.0/linux/build-id",
+  "artifactUri": "s3://packaging-artifacts/products/lsap/qa/1.0.0/linux/build-id",
   "downloadUrl": "https://artifact.example.com/lsap/1.0.0/linux.tar.gz"
 }
 ```
@@ -788,7 +791,7 @@ file
 cd runner
 PACKAGING_API_URL=http://localhost:8080 \
 TARGET=linux \
-MINIO_PUBLIC_URL=http://localhost:9000 \
+S3_PUBLIC_URL=http://localhost:9000 \
 bun package-runner.js
 ```
 
@@ -798,7 +801,7 @@ Windows PowerShell 示例：
 cd runner
 $env:PACKAGING_API_URL="http://localhost:8080"
 $env:TARGET="windows"
-$env:MINIO_PUBLIC_URL="http://localhost:9000"
+$env:S3_PUBLIC_URL="http://localhost:9000"
 bun package-runner.js
 ```
 
@@ -1006,6 +1009,8 @@ Manifest、覆盖配置和构建变量中可以使用 secret 引用：
 - `secret:<name>`
 - `secret://<name>`
 
+推荐先用环境变量完成首次启动，再进入 Studio“平台 → 安全设置”迁移 Secret Backend 元数据。页面支持 `env`、JSON file、SOPS、Vault KV v2、Nomad Variables 和 disabled，提供不回显值的引用测试；保存时还会验证全部 enabled Secret Reference，成功后立即热切换。PostgreSQL 使用 `system_settings`，JSON store 使用 `secret_backend.json` 持久化安全元数据。`VAULT_TOKEN`、`NOMAD_TOKEN` 和任何实际密钥值始终由部署环境托管，不能通过该 API/UI 写入。
+
 本地或简单生产环境可以使用环境变量 backend：
 
 ```bash
@@ -1142,7 +1147,16 @@ Nomad Variable 返回体中会读取 `Items.<NOMAD_VARIABLE_ITEM_KEY>`，默认�
 
 ## 15. 制品存储
 
-系统支持本地存储和 MinIO。
+系统支持本地存储和厂商无关的 S3-compatible 对象存储。MinIO、RustFS、AWS S3、Ceph RGW、Cloudflare R2 等只是该协议的不同实现。日常配置入口是 Studio 的 **平台 → 制品存储**，不是修改部署环境变量。
+
+推荐操作流程：
+
+1. 在 **密钥引用** 页面登记并在线验证只读/最小权限的 Access Key 与 Secret Key 引用；使用 IAM、实例角色或 workload identity 时可跳过此步。
+2. 在 **制品存储** 页面选择 `S3-compatible`，填写 endpoint、bucket、region、TLS、path-style、公开地址和自动建桶策略。
+3. 选择已登记的密钥引用或 IAM 身份，点击 **测试连接**。测试不会创建 bucket 或写入对象；当 Provider 可达但 bucket 不存在且允许自动创建时，页面显示可恢复警告。
+4. 点击 **保存并应用**。Conductor 会再次验证；只有启用“自动创建 Bucket”且确认错误仅为 bucket 缺失时才创建 bucket，随后持久化安全元数据并热切换，无需重启。
+
+Vela 数据库只保存连接元数据和 `secret:` 引用，不保存 Access Key、Secret Key 或 Session Token 的值。管理员之外的角色只能查看当前配置，不能测试或变更。
 
 本地存储适合开发测试：
 
@@ -1151,24 +1165,33 @@ ARTIFACT_STORE=local
 ARTIFACT_ROOT=./data/artifacts
 ```
 
-MinIO 适合联调或生产：
+以下 S3-compatible 环境变量只用于首次启动、旧部署迁移或灾备恢复；管理后台保存配置后，以数据库中的托管配置为准：
 
 ```bash
-ARTIFACT_STORE=minio
-MINIO_ENDPOINT=<minio-host>:9000
-MINIO_PUBLIC_URL=http://<minio-host>:9000
-MINIO_ACCESS_KEY=<access-key>
-MINIO_SECRET_KEY=<secret-key>
-MINIO_BUCKET=packaging-artifacts
+ARTIFACT_STORE=s3
+S3_ENDPOINT=https://objects.example.com
+S3_ACCESS_KEY=<access-key>
+S3_SECRET_KEY=<secret-key>
+S3_SESSION_TOKEN=
+S3_BUCKET=packaging-artifacts
+S3_REGION=<provider-region>
+S3_USE_SSL=true
+S3_FORCE_PATH_STYLE=false
+S3_AUTO_CREATE_BUCKET=false
+S3_USE_IAM=false
+# 可选公开/CDN 地址；私有锁定组件不依赖它：
+S3_PUBLIC_URL=https://objects.example.com
 ```
 
-`MINIO_PUBLIC_URL` 很重要，Runner 需要通过它下载 `minio://...` 组件。
+Conductor 持有 S3 凭据并完成上传、解析和私有组件代理下载；Runner 不接收 access key、secret key 或 session token。`S3_PUBLIC_URL` 只用于公开对象或历史未锁定输入。正式 URI 为 `s3://bucket/key`；`ARTIFACT_STORE=minio`、`MINIO_*` 和 `minio://` 仅在迁移期兼容读取。`S3_AUTO_CREATE_BUCKET` 控制应用配置时能否创建缺失 bucket；无论其值如何，Studio 的连接测试始终只读。
 
 如果组件来源使用 GitLab Generic Package Registry，额外配置：
 
 ```bash
 GITLAB_PACKAGE_BASE_URL=https://gitlab.example.com
 GITLAB_PROVIDER_ID=corp-gitlab
+GITLAB_PROVIDER_AUTH_MODE=deploy-token
+GITLAB_PROVIDER_USERNAME=gitlab+deploy-token-7
 GITLAB_PROVIDER_SECRET_REF=secret:gitlab/corp-package-reader
 GITLAB_WEBHOOK_SECRET_REF=secret:gitlab/corp-webhook
 GITLAB_REQUIRE_SECRET_REFS=true
@@ -1176,6 +1199,9 @@ COMPONENT_SOURCE_BINDINGS_FILE=/etc/vela/source-bindings.json
 # 仅用于迁移兼容；设置 secret ref 后不再读取：
 # GITLAB_PACKAGE_TOKEN=<token>
 GITLAB_PACKAGE_ALLOWED_PROJECTS=42,platform/*
+GITLAB_PROVIDER_READINESS_PROJECT=42
+GITLAB_READINESS_CACHE_SECONDS=30
+GITLAB_LEGACY_TOKEN_POLICY=deny
 GITLAB_PACKAGE_REQUIRE_SHA256=true
 GITLAB_PACKAGE_MAX_BYTES=1073741824
 GITLAB_PACKAGE_TIMEOUT_SECONDS=30
@@ -1186,9 +1212,17 @@ GITLAB_REGISTRY_ALLOWED_PLATFORMS=linux/amd64,linux/arm64
 # GITLAB_REGISTRY_SCHEME=http
 ```
 
-Product Manifest 推荐只写 `{"kind":"managed","sourceRef":"<product>.<component>"}`。`COMPONENT_SOURCE_BINDINGS_FILE` 是部署配置，将逻辑引用映射到 `artifact-repository`、`gitlab-package`、`gitlab-job-artifact` 或 `gitlab-container-image`；该文件不得包含 token。默认示例 `products/source-bindings.json` 保留现有 MinIO 映射，生产部署可以换成 GitLab 坐标而无需修改产品 Manifest。缺失、嵌套或不支持的绑定会直接阻止构建。文件结构由 [`component-source-bindings.schema.json`](component-source-bindings.schema.json) 约束。
+Product Manifest 推荐只写 `{"kind":"managed","sourceRef":"<product>.<component>"}`。`COMPONENT_SOURCE_BINDINGS_FILE` 是部署配置，将逻辑引用映射到 `artifact-repository`、`gitlab-package`、`gitlab-job-artifact` 或 `gitlab-container-image`；该文件不得包含 token。默认示例 `products/source-bindings.json` 使用 S3 回退，生产部署可以换成 GitLab 坐标而无需修改产品 Manifest。缺失、嵌套或不支持的绑定会直接阻止构建。文件结构由 [`component-source-bindings.schema.json`](component-source-bindings.schema.json) 约束。
 
-GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 和 `GITLAB_WEBHOOK_SECRET_REF` 通过当前 `SECRET_BACKEND` 在每次请求时重新解析，并在启动时 fail-fast 校验，因此 Vault、Nomad Variables、env/file/SOPS 中的轮换无需重启 Conductor。`GITLAB_REQUIRE_SECRET_REFS=true` 会拒绝仅配置原始 `GITLAB_PACKAGE_TOKEN` 或 `GITLAB_WEBHOOK_SECRET` 的生产启动。当前 GitLab API 认证以 `PRIVATE-TOKEN` 发送；生产环境应使用只读 Deploy Token 或最小权限 Project Access Token，不得使用个人 PAT。
+GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 和 `GITLAB_WEBHOOK_SECRET_REF` 通过当前 `SECRET_BACKEND` 在每次请求时重新解析，并在启动时 fail-fast 校验，因此 Vault、Nomad Variables、env/file/SOPS 中的轮换无需重启 Conductor。`GITLAB_REQUIRE_SECRET_REFS=true` 会拒绝仅配置原始 `GITLAB_PACKAGE_TOKEN` 或 `GITLAB_WEBHOOK_SECRET` 的生产启动。
+
+`GITLAB_PROVIDER_AUTH_MODE` 支持三种明确场景：`private-token` 使用 `PRIVATE-TOKEN`，适用于最小权限 Project Access Token；`deploy-token` 使用 `GITLAB_PROVIDER_USERNAME` 与 Secret Backend 中的密码执行 Basic Auth，Registry 同样使用该用户名；`job-token` 对 API 使用 `JOB-TOKEN`，Registry 使用固定用户名 `gitlab-ci-token`。CI Job Token 只应在受控 CI 生命周期和 GitLab job-token allowlist 范围内使用，常驻生产 Conductor 推荐只读 Deploy Token 或 Project Access Token。
+
+旧 `GITLAB_PACKAGE_TOKEN` 的弃用分三步执行：`GITLAB_LEGACY_TOKEN_POLICY=allow` 仅用于短期回退；默认 `warn` 继续兼容，但 readiness 为 `degraded`、启动写入不含值的告警日志并暴露 `vela_gitlab_provider_legacy_credential=1`；完成 Secret Backend 迁移后生产设置 `deny`，旧变量存在即拒绝启动。`GITLAB_REQUIRE_SECRET_REFS=true` 保留为同时约束 Provider 与 webhook 原始 secret 的生产强门禁。
+
+`GET /api/source-providers/{id}/readiness` 会使用配置凭据访问一个精确 allowlist 项目的 Generic Package 列表。显式设置 `GITLAB_PROVIDER_READINESS_PROJECT`，或确保 allowlist 至少包含一个非通配符项目。结果按 `GITLAB_READINESS_CACHE_SECONDS` 短时缓存；指标 `vela_gitlab_provider_up`、`vela_gitlab_provider_authenticated`、`vela_gitlab_provider_readiness_latency_seconds` 和旧凭据指标不会包含 token、URL 或项目列表。
+
+Grafana 可导入 `infra/grafana/vela-gitlab-provider-dashboard.json` 查看 Provider 在线状态、凭据接受状态、旧凭据迁移状态和 readiness 延迟历史。`infra/prometheus/vela-rules.yml` 的 GitLab 告警带 `category="gitlab"`，由 `infra/prometheus/alertmanager-vela.yml` 路由到 `packaging-gitlab-ops`；部署时必须把示例 webhook URL 替换为真实通知入口并保留恢复通知。
 
 Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 
@@ -1208,7 +1242,8 @@ GitLab live 验收可以在发布前单独执行：
 python scripts/gitlab_package_check_cli.py check \
   --production \
   --base-url "$GITLAB_PACKAGE_BASE_URL" \
-  --token "$GITLAB_PACKAGE_TOKEN" \
+  --auth-mode "$GITLAB_PROVIDER_AUTH_MODE" \
+  --username "$GITLAB_PROVIDER_USERNAME" \
   --path "42/engine/1.2.3/engine.tar.gz" \
   --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" \
   --require-token \
@@ -1224,7 +1259,7 @@ python scripts/gitlab_package_check_cli.py check \
 ```bash
 HTTP_PROXY=http://proxy.internal:8080
 HTTPS_PROXY=http://proxy.internal:8080
-NO_PROXY=localhost,127.0.0.1,<api-host>,<minio-host>,<nomad-host>
+NO_PROXY=localhost,127.0.0.1,<api-host>,<s3-endpoint-host>,<nomad-host>
 ```
 
 这些变量会被传给 Nomad Runner task。
@@ -1232,9 +1267,9 @@ NO_PROXY=localhost,127.0.0.1,<api-host>,<minio-host>,<nomad-host>
 排查网络问题时优先确认：
 
 - Runner 主机能访问 `PACKAGING_API_URL`。
-- Runner 主机能访问 `MINIO_PUBLIC_URL`。
+- 使用公开对象直连时，Runner 主机能访问 `S3_PUBLIC_URL`；私有锁定组件只需访问 Conductor。
 - Runner 主机能解析组件固定 URL。
-- `NO_PROXY` 包含 API、MinIO、Nomad 内网地址。
+- `NO_PROXY` 包含 API、S3 endpoint、Nomad 内网地址。
 
 ## 17. 自动化测试
 
@@ -1465,7 +1500,7 @@ curl "http://127.0.0.1:8080/api/audit-events/archive?buildId=<build-id>"
 - `GET /api/audit-events/archive` 使用与审计查询相同的 filter。
 - 返回 `schemaVersion=packaging.audit.archive/v1`、`generatedAt`、`archiveUri`、`archiveStoredAt`、`eventCount`、`filter`、`events`、`digestAlgorithm=sha256` 和 `digest`。
 - 如果配置 `AUDIT_ARCHIVE_HMAC_KEY`，响应会包含 `signatureAlgorithm=hmac-sha256` 和 `signature`；如果同时配置 `AUDIT_ARCHIVE_HMAC_KEY_ID`，响应会包含非敏感的 `signatureKeyId`，用于说明当前使用哪一代 HMAC key。
-- API 会把归档 payload 按 digest 写入当前 artifact store：本地为 `DATA_DIR/audit-archives/sha256/<digest>.json`，MinIO/RustFS 为 `minio://<bucket>/audit-archives/sha256/<digest>.json`。同 digest 已存在时复用，不覆盖。
+- API 会把归档 payload 按 digest 写入当前 artifact store：本地为 `DATA_DIR/audit-archives/sha256/<digest>.json`，S3 为 `s3://<bucket>/audit-archives/sha256/<digest>.json`。同 digest 已存在时复用，不覆盖。
 - 生产 WORM/对象锁可以配置：
 
 ```bash
@@ -1474,8 +1509,8 @@ AUDIT_ARCHIVE_RETENTION_DAYS=3650
 AUDIT_ARCHIVE_LEGAL_HOLD=true
 ```
 
-- 这些对象锁字段只在 `ARTIFACT_STORE=minio` 时生效；返回体会包含 `archiveRetentionMode`、`archiveRetainUntil` 和 `archiveLegalHold` 作为存储证据。本地文件系统只保证 digest-addressed 和首次写入不覆盖，不声称具备合规 WORM。
-- RustFS/MinIO bucket 必须在创建时启用 Object Lock；如果对未启用对象锁的 bucket 写入 retention/legal hold headers，对象存储会拒绝写入。新 bucket 由平台创建时会按上述配置请求 `ObjectLocking=true`；已有 bucket 需要提前由运维创建并验证。
+- 这些对象锁字段只在 `ARTIFACT_STORE=s3` 时生效；返回体会包含 `archiveRetentionMode`、`archiveRetainUntil` 和 `archiveLegalHold` 作为存储证据。本地文件系统只保证 digest-addressed 和首次写入不覆盖，不声称具备合规 WORM。
+- S3 bucket 必须在创建时启用 Object Lock；如果对未启用对象锁的 bucket 写入 retention/legal hold headers，对象存储会拒绝写入。新 bucket 由平台创建时会按上述配置请求 `ObjectLocking=true`；已有 bucket 需要提前由运维创建并验证。
 - 导出归档会额外写入一条 `audit.archive.export` 审计事件，但该事件不会包含在当前归档内容里。
 - 归档可用于离线留存和验真；生产环境应把 HMAC key 放入 secret backend 或平台密钥管理系统，不要写入仓库。
 
@@ -1497,8 +1532,8 @@ python scripts/rustfs_check.py \
   --production \
   --skip-container-check \
   --endpoint rustfs.example.com:9000 \
-  --access-key "$MINIO_ACCESS_KEY" \
-  --secret-key "$MINIO_SECRET_KEY" \
+  --access-key "$S3_ACCESS_KEY" \
+  --secret-key "$S3_SECRET_KEY" \
   --use-ssl \
   --object-lock \
   --object-lock-bucket packaging-audit-lock \
@@ -1719,7 +1754,7 @@ git diff --check
 
 - Runner 日志是否能看到心跳。
 - Runner 是否能下载组件。
-- `MINIO_PUBLIC_URL` 是否可访问。
+- 仅启用公开对象直连时检查 `S3_PUBLIC_URL` 是否可访问；私有锁定组件检查 Conductor 代理端点。
 - `ARTIFACT_ROOT` 是否正确。
 - Linux Dagger 是否能访问 Docker socket。
 - Windows `WINDOWS_PACKAGER_CMD` 是否存在且能在宿主机运行。
@@ -1823,14 +1858,15 @@ python scripts/acceptance_cli.py run \
   --api-container packaging-api-docker \
   --runner-api-url http://packaging-api-docker:8080
 
-# 使用 RustFS/MinIO-compatible 存储跑完整验收
+# 使用 RustFS 作为 S3-compatible 测试实现跑完整验收
 python scripts/acceptance_cli.py run \
-  --artifact-store minio \
-  --minio-container packaging-rustfs \
-  --minio-endpoint 127.0.0.1:9000 \
-  --minio-access-key rustfsadmin \
-  --minio-secret-key rustfsadmin \
-  --minio-bucket packaging-artifacts
+  --artifact-store s3 \
+  --s3-container packaging-rustfs \
+  --s3-endpoint 127.0.0.1:9000 \
+  --s3-access-key rustfsadmin \
+  --s3-secret-key rustfsadmin \
+  --s3-bucket packaging-artifacts \
+  --s3-force-path-style
 
 # Windows Preview fixture 验收
 python scripts/acceptance_cli.py run --target windows --rebuild-runner
@@ -1843,7 +1879,7 @@ python scripts/acceptance_cli.py run --target windows --rebuild-runner
 - `downloadUrl` 可下载。
 - `/api/builds/{id}/release-check` 返回 `releaseReady=true`。
 
-使用 `--artifact-store minio` 时，成功结果中的 `artifactUri` 应指向 `minio://...`，用于验证最终制品已经写入 RustFS/MinIO-compatible 存储。
+使用 `--artifact-store s3` 时，成功结果中的 `artifactUri` 应指向 `s3://...`，用于验证最终制品已经写入配置的 S3-compatible 存储。
 
 Windows fixture 验收会默认把 runner 的 `WINDOWS_PACKAGER_CMD` 设置为 `python3 /app/fixtures/windows_setup_packager.py`，把 `WINDOWS_SIGNING_CMD` 设置为 `python3 /app/fixtures/windows_signing_fixture.py`。验收脚本会下载最终制品并校验 `PACKAGING_PLATFORM_WINDOWS_SETUP_FIXTURE_V1`、`PACKAGING_PLATFORM_WINDOWS_SIGNING_FIXTURE_V1` marker 和 build id，确保 Windows 目标没有退回到占位包，也没有跳过签名 hook。使用真实 Inno/WiX/SignTool 命令时可以传入 `--windows-packager-command` 和 `--windows-signing-command`；如果不用内置 fixture，可以配合 `--no-verify-windows-fixture` / `--no-verify-windows-signing-fixture` 关闭 fixture marker 校验。
 

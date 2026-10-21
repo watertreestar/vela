@@ -57,7 +57,7 @@ func TestResolveArtifactSourceFromLocalRootLocksWildcardAndSHA(t *testing.T) {
 
 	resolution, resolved, err := store.ResolveArtifactSource(domain.ComponentSource{
 		Kind:       "artifact-repository",
-		Repository: "minio",
+		Repository: "s3",
 		Path:       "artifact/engine/{{version}}/engine-*.tar.gz",
 	}, "1.2.3")
 	if err != nil {
@@ -66,7 +66,7 @@ func TestResolveArtifactSourceFromLocalRootLocksWildcardAndSHA(t *testing.T) {
 	if !resolved {
 		t.Fatal("expected artifact source to be resolved")
 	}
-	if resolution.URI != "minio://artifact/engine/1.2.3/engine-1.2.3.tar.gz" {
+	if resolution.URI != "s3://artifact/engine/1.2.3/engine-1.2.3.tar.gz" {
 		t.Fatalf("unexpected resolved uri: %s", resolution.URI)
 	}
 	hash := sha256.Sum256([]byte("new"))
@@ -92,7 +92,7 @@ func TestResolveArtifactSourceWithoutResolverBackendKeepsFallbackAvailable(t *te
 		t.Fatalf("ResolveArtifactSource returned error: %v", err)
 	}
 	if resolved {
-		t.Fatal("expected unresolved source when ARTIFACT_ROOT and MinIO are not configured")
+		t.Fatal("expected unresolved source when ARTIFACT_ROOT and S3 are not configured")
 	}
 }
 
@@ -531,19 +531,59 @@ func TestGitLabRequestsDoNotForwardTokenAcrossRedirectOrigins(t *testing.T) {
 	}
 }
 
-func TestMinIOBucketObjectUsesRepositoryOrPathBucket(t *testing.T) {
+func TestS3BucketObjectUsesRepositoryOrPathBucket(t *testing.T) {
 	store := Store{bucket: "packaging-artifacts"}
 	bucket, objectName := store.minioBucketObject("service-artifacts", "Publish/engine/app.tar.gz")
 	if bucket != "service-artifacts" || objectName != "Publish/engine/app.tar.gz" {
 		t.Fatalf("unexpected repository bucket split: bucket=%s object=%s", bucket, objectName)
 	}
-	bucket, objectName = store.minioBucketObject("minio", "artifact/Publish/engine/app.tar.gz")
+	bucket, objectName = store.minioBucketObject("s3", "artifact/Publish/engine/app.tar.gz")
 	if bucket != "artifact" || objectName != "Publish/engine/app.tar.gz" {
 		t.Fatalf("unexpected path bucket split: bucket=%s object=%s", bucket, objectName)
 	}
-	bucket, objectName = store.minioBucketObject("minio", "app.tar.gz")
+	bucket, objectName = store.minioBucketObject("s3", "app.tar.gz")
 	if bucket != "packaging-artifacts" || objectName != "app.tar.gz" {
 		t.Fatalf("unexpected fallback bucket split: bucket=%s object=%s", bucket, objectName)
+	}
+}
+
+func TestArtifactBackendAndEndpointCompatibility(t *testing.T) {
+	for _, value := range []string{"s3", "minio"} {
+		backend, err := normalizeArtifactBackend(value)
+		if err != nil || backend != "s3" {
+			t.Fatalf("normalizeArtifactBackend(%q) = %q, %v", value, backend, err)
+		}
+	}
+	endpoint, secure, err := normalizeS3Endpoint("https://objects.example.test/", false)
+	if err != nil || endpoint != "objects.example.test" || !secure {
+		t.Fatalf("unexpected HTTPS S3 endpoint: endpoint=%q secure=%v err=%v", endpoint, secure, err)
+	}
+	endpoint, secure, err = normalizeS3Endpoint("127.0.0.1:9000", false)
+	if err != nil || endpoint != "127.0.0.1:9000" || secure {
+		t.Fatalf("unexpected HTTP S3 endpoint: endpoint=%q secure=%v err=%v", endpoint, secure, err)
+	}
+	if _, _, err := normalizeS3Endpoint("https://user:secret@objects.example.test/path", true); err == nil {
+		t.Fatal("expected endpoint credentials and path to be rejected")
+	}
+}
+
+func TestParseS3URIAcceptsCanonicalAndLegacySchemes(t *testing.T) {
+	for _, uri := range []string{
+		"s3://artifact/releases/engine.tar.gz",
+		"minio://artifact/releases/engine.tar.gz",
+	} {
+		bucket, objectName, err := parseS3URI(uri)
+		if err != nil {
+			t.Fatalf("parse %s: %v", uri, err)
+		}
+		if bucket != "artifact" || objectName != "releases/engine.tar.gz" {
+			t.Fatalf("unexpected parsed S3 URI %s: bucket=%q object=%q", uri, bucket, objectName)
+		}
+	}
+	for _, uri := range []string{"https://example.test/file", "s3://artifact", "s3://artifact/*.tar.gz"} {
+		if _, _, err := parseS3URI(uri); err == nil {
+			t.Fatalf("expected invalid S3 URI rejection: %s", uri)
+		}
 	}
 }
 
@@ -557,9 +597,9 @@ func TestParseSHA256Sidecar(t *testing.T) {
 	}
 }
 
-func TestAuditArchiveStoragePolicyMapsMinIORetentionAndLegalHold(t *testing.T) {
+func TestAuditArchiveStoragePolicyMapsS3RetentionAndLegalHold(t *testing.T) {
 	store := Store{
-		backend:                   "minio",
+		backend:                   "s3",
 		auditArchiveRetentionMode: "COMPLIANCE",
 		auditArchiveRetentionDays: 365,
 		auditArchiveLegalHold:     true,
@@ -620,7 +660,7 @@ func TestSaveReleaseEvidenceArchiveUsesSeparateLocalPath(t *testing.T) {
 
 func TestResolveArtifactSourceWithRustFSIntegration(t *testing.T) {
 	if os.Getenv("PACKAGING_RUSTFS_INTEGRATION") != "1" {
-		t.Skip("set PACKAGING_RUSTFS_INTEGRATION=1 to run against local RustFS/MinIO")
+		t.Skip("set PACKAGING_RUSTFS_INTEGRATION=1 to run against an S3-compatible RustFS endpoint")
 	}
 	endpoint := envOr("RUSTFS_ENDPOINT", "127.0.0.1:9000")
 	accessKey := envOr("RUSTFS_ACCESS_KEY", "rustfsadmin")
@@ -628,14 +668,14 @@ func TestResolveArtifactSourceWithRustFSIntegration(t *testing.T) {
 	bucket := envOr("RUSTFS_BUCKET", fmt.Sprintf("packaging-it-%d", time.Now().UnixNano()))
 
 	store, err := NewStore(config.Config{
-		DataDir:        t.TempDir(),
-		APIBaseURL:     "http://api.test",
-		ArtifactStore:  "minio",
-		MinIOEndpoint:  endpoint,
-		MinIOAccessKey: accessKey,
-		MinIOSecretKey: secretKey,
-		MinIOBucket:    bucket,
-		MinIOUseSSL:    envBool("RUSTFS_USE_SSL", false),
+		DataDir:       t.TempDir(),
+		APIBaseURL:    "http://api.test",
+		ArtifactStore: "s3",
+		S3Endpoint:    endpoint,
+		S3AccessKey:   accessKey,
+		S3SecretKey:   secretKey,
+		S3Bucket:      bucket,
+		S3UseSSL:      envBool("RUSTFS_USE_SSL", false),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -674,7 +714,7 @@ func TestResolveArtifactSourceWithRustFSIntegration(t *testing.T) {
 	if !resolved {
 		t.Fatal("expected RustFS artifact source to resolve")
 	}
-	if resolution.URI != "minio://"+bucket+"/"+newKey {
+	if resolution.URI != "s3://"+bucket+"/"+newKey {
 		t.Fatalf("unexpected RustFS resolved uri: %s", resolution.URI)
 	}
 	if resolution.SHA256 != hex.EncodeToString(hash[:]) {
@@ -684,7 +724,7 @@ func TestResolveArtifactSourceWithRustFSIntegration(t *testing.T) {
 
 func TestAuditArchiveObjectLockWithRustFSIntegration(t *testing.T) {
 	if os.Getenv("PACKAGING_RUSTFS_OBJECT_LOCK_INTEGRATION") != "1" {
-		t.Skip("set PACKAGING_RUSTFS_OBJECT_LOCK_INTEGRATION=1 to run against local RustFS/MinIO object-lock bucket")
+		t.Skip("set PACKAGING_RUSTFS_OBJECT_LOCK_INTEGRATION=1 to run against an S3-compatible object-lock bucket")
 	}
 	endpoint := envOr("RUSTFS_ENDPOINT", "127.0.0.1:9000")
 	accessKey := envOr("RUSTFS_ACCESS_KEY", "rustfsadmin")
@@ -694,12 +734,12 @@ func TestAuditArchiveObjectLockWithRustFSIntegration(t *testing.T) {
 	store, err := NewStore(config.Config{
 		DataDir:                   t.TempDir(),
 		APIBaseURL:                "http://api.test",
-		ArtifactStore:             "minio",
-		MinIOEndpoint:             endpoint,
-		MinIOAccessKey:            accessKey,
-		MinIOSecretKey:            secretKey,
-		MinIOBucket:               bucket,
-		MinIOUseSSL:               envBool("RUSTFS_USE_SSL", false),
+		ArtifactStore:             "s3",
+		S3Endpoint:                endpoint,
+		S3AccessKey:               accessKey,
+		S3SecretKey:               secretKey,
+		S3Bucket:                  bucket,
+		S3UseSSL:                  envBool("RUSTFS_USE_SSL", false),
 		AuditArchiveRetentionMode: envOr("RUSTFS_OBJECT_LOCK_RETENTION_MODE", "GOVERNANCE"),
 		AuditArchiveRetentionDays: envInt("RUSTFS_OBJECT_LOCK_RETENTION_DAYS", 1),
 		AuditArchiveLegalHold:     envBool("RUSTFS_OBJECT_LOCK_LEGAL_HOLD", true),
@@ -714,7 +754,7 @@ func TestAuditArchiveObjectLockWithRustFSIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uri != "minio://"+bucket+"/audit-archives/sha256/"+digest+".json" {
+	if uri != "s3://"+bucket+"/audit-archives/sha256/"+digest+".json" {
 		t.Fatalf("unexpected archive uri: %s", uri)
 	}
 	mode, retainUntil, err := store.minioClient.GetObjectRetention(context.Background(), bucket, auditArchiveObjectName(digest), "")

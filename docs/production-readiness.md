@@ -39,7 +39,8 @@ python scripts/production_readiness_cli.py check \
   --require-gitlab-live \
   --gitlab-live \
   --gitlab-base-url "$GITLAB_PACKAGE_BASE_URL" \
-  --gitlab-token "$GITLAB_PACKAGE_TOKEN" \
+  --gitlab-auth-mode "$GITLAB_PROVIDER_AUTH_MODE" \
+  --gitlab-username "$GITLAB_PROVIDER_USERNAME" \
   --gitlab-path "42/engine/1.2.3/engine.tar.gz" \
   --gitlab-expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" \
   --gitlab-require-token \
@@ -64,7 +65,7 @@ python scripts/production_readiness_cli.py check \
   --report-file artifacts/production-readiness.json
 ```
 
-该命令会先执行本地治理检查：Prometheus 规则、Alertmanager 路由示例、生命周期回收测试和 runner fixture golden artifact 检查；再按参数调用专项 live gate。`--require-idp-live`、`--require-object-lock-live`、`--require-gitlab-live`、`--require-runner-e2e-live`、`--require-windows-live`、`--require-nomad-live`、`--require-artifact-retention-live`、`--require-notification-routing-live` 用于发布前自动化：如果没有同时传入对应的 live 参数，聚合门禁会失败，避免把跳过 live 验收误判为通过。Windows live gate 必须在真实 `raw_exec` allocation 内运行，并要求 current allocation ID 与 Nomad allocation/Job metadata（build、attempt、Runner）一致、非空 bearer/capability 文件、基于声明 task SID 的受限有效 ACL、runner.env 脱敏检查以及受保护的 operator/admin evidence 读取；Linux/fixture 不会被标为 Windows 通过。
+该命令会先执行本地治理检查：Prometheus 规则、Alertmanager 路由示例、生命周期回收测试和 runner fixture golden artifact 检查；再按参数调用专项 live gate。GitLab 凭据应通过 `GITLAB_PROVIDER_TOKEN` 环境变量注入；聚合器即使接收兼容的 `--gitlab-token`，也只会通过子进程环境传递，不会把密码放进子进程 argv。`--require-idp-live`、`--require-object-lock-live`、`--require-gitlab-live`、`--require-runner-e2e-live`、`--require-windows-live`、`--require-nomad-live`、`--require-artifact-retention-live`、`--require-notification-routing-live` 用于发布前自动化：如果没有同时传入对应的 live 参数，聚合门禁会失败，避免把跳过 live 验收误判为通过。Windows live gate 必须在真实 `raw_exec` allocation 内运行，并要求 current allocation ID 与 Nomad allocation/Job metadata（build、attempt、Runner）一致、非空 bearer/capability 文件、基于声明 task SID 的受限有效 ACL、runner.env 脱敏检查以及受保护的 operator/admin evidence 读取；Linux/fixture 不会被标为 Windows 通过。
 
 发布流水线需要留存机器可读证据时，使用 `--json` 直接输出 JSON，或使用 `--report-file <path>` 在保留确认灯输出的同时写入 JSON 文件。报表 schema 为 `packaging.production_readiness.report/v1`，包含 `generatedAt`、`status`、`exitCode`、`summary` 和 `gates`；`token`、`secret`、`password`、`api_key` 等 key/value 形式的敏感细节会在报表中脱敏。
 
@@ -184,16 +185,17 @@ python scripts/oidc_check_cli.py check \
 
 ## 3. 对象锁 Bucket Live 验收
 
-对象锁用于审计归档 WORM 留存。当前 `ARTIFACT_STORE=minio` 是既有 S3 适配器名称；本项目测试环境实际使用 RustFS bucket 写入 retention/legal hold 证据。
+对象锁用于审计归档 WORM 留存。正式配置使用 `ARTIFACT_STORE=s3`；本项目测试环境以 RustFS 作为 S3-compatible 实现写入 retention/legal hold 证据，生产可使用任意满足 Object Lock 契约的 S3 Provider。
 
 生产后端配置示例：
 
 ```bash
-ARTIFACT_STORE=minio
-MINIO_ENDPOINT=rustfs.example.com:9000
-MINIO_ACCESS_KEY=<access-key>
-MINIO_SECRET_KEY=<secret-key>
-MINIO_BUCKET=packaging-artifacts
+ARTIFACT_STORE=s3
+S3_ENDPOINT=https://rustfs.example.com:9000
+S3_ACCESS_KEY=<access-key>
+S3_SECRET_KEY=<secret-key>
+S3_BUCKET=packaging-artifacts
+S3_FORCE_PATH_STYLE=true
 MINIO_USE_SSL=true
 AUDIT_ARCHIVE_RETENTION_MODE=COMPLIANCE
 AUDIT_ARCHIVE_RETENTION_DAYS=3650
@@ -207,8 +209,8 @@ python scripts/rustfs_check.py \
   --production \
   --skip-container-check \
   --endpoint rustfs.example.com:9000 \
-  --access-key "$MINIO_ACCESS_KEY" \
-  --secret-key "$MINIO_SECRET_KEY" \
+  --access-key "$S3_ACCESS_KEY" \
+  --secret-key "$S3_SECRET_KEY" \
   --use-ssl \
   --object-lock \
   --object-lock-bucket packaging-audit-lock \
@@ -272,7 +274,8 @@ python scripts/rustfs_check.py \
 python scripts/gitlab_package_check_cli.py check \
   --production \
   --base-url "$GITLAB_PACKAGE_BASE_URL" \
-  --token "$GITLAB_PACKAGE_TOKEN" \
+  --auth-mode "$GITLAB_PROVIDER_AUTH_MODE" \
+  --username "$GITLAB_PROVIDER_USERNAME" \
   --path "42/engine/1.2.3/engine.tar.gz" \
   --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256" \
   --require-token \
@@ -285,7 +288,8 @@ python scripts/gitlab_package_check_cli.py check \
 python scripts/gitlab_package_check_cli.py check \
   --production \
   --base-url "$GITLAB_PACKAGE_BASE_URL" \
-  --token "$GITLAB_PACKAGE_TOKEN" \
+  --auth-mode "$GITLAB_PROVIDER_AUTH_MODE" \
+  --username "$GITLAB_PROVIDER_USERNAME" \
   --repository "gitlab:42" \
   --path "engine/1.2.3/engine.tar.gz" \
   --expected-sha256 "$GITLAB_PACKAGE_EXPECTED_SHA256"
@@ -294,6 +298,7 @@ python scripts/gitlab_package_check_cli.py check \
 通过标准：
 
 - production 模式下 GitLab base URL 使用 HTTPS。
+- `private-token` 使用 `PRIVATE-TOKEN`；`deploy-token` 要求 `GITLAB_PROVIDER_USERNAME` 并使用 Basic Auth；`job-token`/`ci-job-token` 使用 `JOB-TOKEN`，且在未设置 `GITLAB_PROVIDER_TOKEN` 时可读取当前 CI 的 `CI_JOB_TOKEN`。验收凭据只通过环境变量注入，不写入报告。
 - path 必须是精确文件，不能包含 `*`、`?` 或 `[` 通配符。
 - 脚本能从 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>` 下载文件。
 - 下载内容的 sha256 与 `--expected-sha256` 匹配；如果不提供 expected sha，脚本会输出计算值并给出 warning，不能作为强发布门禁。

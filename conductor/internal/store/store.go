@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
 )
 
@@ -41,8 +42,32 @@ type Store interface {
 	PruneReadNotificationsBefore(before time.Time) (int, error)
 	ListSecretReferences() ([]domain.SecretReference, error)
 	ReadSecretReference(id string) (domain.SecretReference, error)
-	SaveSecretReference(reference domain.SecretReference) error
-	DeleteSecretReference(id string) error
+	CreateSecretReference(reference domain.SecretReference) error
+	UpdateSecretReference(reference domain.SecretReference, expectedUpdatedAt time.Time) error
+	UpdateSecretReferenceVerification(id string, expectedUpdatedAt time.Time, result SecretReferenceVerification) (domain.SecretReference, error)
+	DeleteSecretReference(id string, expectedUpdatedAt time.Time) error
+	ReadArtifactStorageSettings() (domain.ArtifactStorageSettings, bool, error)
+	WriteArtifactStorageSettings(settings domain.ArtifactStorageSettings) error
+	ReadSecretBackendSettings() (domain.SecretBackendSettings, bool, error)
+	WriteSecretBackendSettings(settings domain.SecretBackendSettings) error
+	ReadAuthSettings() (domain.AuthSettings, bool, error)
+	WriteAuthSettings(settings domain.AuthSettings) error
+}
+
+// SecretReferenceVerification contains only the state a backend resolution is
+// allowed to change. Keeping this separate from SecretReference prevents a
+// slow verification from overwriting concurrent governance edits.
+type SecretReferenceVerification struct {
+	CheckedAt time.Time
+	Succeeded bool
+	LastError string
+}
+
+func ensureSecretReferenceUnchanged(current time.Time, expected time.Time, message string) error {
+	if current.Equal(expected) {
+		return nil
+	}
+	return apperr.Conflict("SECRET_REFERENCE_CHANGED", message)
 }
 
 type OverlayRecord struct {

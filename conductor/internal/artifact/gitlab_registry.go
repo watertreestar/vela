@@ -467,7 +467,7 @@ func (s *Store) registryBearerToken(challenge string, registryURL *url.URL) (str
 		return "", apperr.Dependency("GITLAB_CREDENTIAL_UNAVAILABLE", "GitLab provider credential could not be resolved", err)
 	}
 	if providerCredential != "" {
-		request.SetBasicAuth(s.gitlabRegistryUsername, providerCredential)
+		request.SetBasicAuth(s.gitLabRegistryUsername(), providerCredential)
 	}
 	response, err := s.registryClient.Do(request)
 	if err != nil {

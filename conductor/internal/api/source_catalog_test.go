@@ -82,6 +82,14 @@ func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 	if len(providers) != 1 || providers[0].ID != "corp-gitlab" || !providers[0].AuthConfigured {
 		t.Fatalf("unexpected providers: %#v", providers)
 	}
+	if providers[0].AuthMode != "private-token" || !providers[0].LegacyCredential {
+		t.Fatalf("provider did not expose safe auth migration metadata: %#v", providers[0])
+	}
+
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/readiness", "", bearer("viewer-token"))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"degraded"`) || strings.Contains(response.Body.String(), "server-only-token") {
+		t.Fatalf("unexpected provider readiness response: %d %s", response.Code, response.Body.String())
+	}
 
 	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/source-providers/corp-gitlab/projects?search=engine", "", bearer("viewer-token"))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"pathWithNamespace":"platform/engine"`) {
@@ -128,6 +136,20 @@ func TestSourceCatalogRoutesProxyGitLabAndResolvePreview(t *testing.T) {
 	for _, expected := range []string{"source.provider.projects.list", "source.provider.packages.list", "source.provider.package_files.list", "source.provider.registry_repositories.list", "source.provider.registry_tags.list", "component_source.resolve"} {
 		if !actions[expected] {
 			t.Fatalf("missing source catalog audit action %s in %#v", expected, actions)
+		}
+	}
+
+	response = doRequestWithHeaders(t, handler, http.MethodGet, "/metrics", "", bearer("viewer-token"))
+	if response.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d: %s", response.Code, response.Body.String())
+	}
+	for _, metric := range []string{
+		`vela_gitlab_provider_configured{provider_id="corp-gitlab",auth_mode="private-token"} 1`,
+		`vela_gitlab_provider_up{provider_id="corp-gitlab",auth_mode="private-token"} 1`,
+		`vela_gitlab_provider_legacy_credential{provider_id="corp-gitlab",auth_mode="private-token"} 1`,
+	} {
+		if !strings.Contains(response.Body.String(), metric) {
+			t.Fatalf("metrics missing %q:\n%s", metric, response.Body.String())
 		}
 	}
 }

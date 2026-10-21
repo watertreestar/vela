@@ -1,27 +1,27 @@
 {
   "lsap.location-engine": {
     "kind": "artifact-repository",
-    "repository": "minio",
+    "repository": "s3",
     "path": "artifact/Publish/engine/main/{{version}}/location-engine-*.tar.gz"
   },
   "lsap.location-guard": {
     "kind": "artifact-repository",
-    "repository": "minio",
+    "repository": "s3",
     "path": "artifact/Publish/location-guard/main/{{version}}/location-guard-*.tar.gz"
   },
   "lsap.location-push": {
     "kind": "artifact-repository",
-    "repository": "minio",
+    "repository": "s3",
     "path": "artifact/Publish/location-push/guard-2.2/{{version}}/location-push-*.tar.gz"
   },
   "lsap.ui": {
     "kind": "artifact-repository",
-    "repository": "minio",
+    "repository": "s3",
     "path": "artifact/Publish/location-guard-ui/main/{{version}}/dist.zip"
   },
   "lsap.location-worker": {
     "kind": "artifact-repository",
-    "repository": "minio",
+    "repository": "s3",
     "path": "artifact/Publish/location-worker/main/{{version}}/location-worker-linux-amd64"
   }
 }

@@ -18,6 +18,8 @@ import {
 
 const originalFetch = globalThis.fetch;
 const originalAPIURL = process.env.PACKAGING_API_URL;
+const originalS3PublicURL = process.env.S3_PUBLIC_URL;
+const originalMinIOPublicURL = process.env.MINIO_PUBLIC_URL;
 
 function tarEntry(name, payload) {
   const body = Buffer.from(payload);
@@ -53,6 +55,10 @@ function ociArchive() {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   process.env.PACKAGING_API_URL = originalAPIURL;
+  if (originalS3PublicURL === undefined) delete process.env.S3_PUBLIC_URL;
+  else process.env.S3_PUBLIC_URL = originalS3PublicURL;
+  if (originalMinIOPublicURL === undefined) delete process.env.MINIO_PUBLIC_URL;
+  else process.env.MINIO_PUBLIC_URL = originalMinIOPublicURL;
   setRunnerBearerForTest(null);
   setExecutionCapabilityForTest(null);
 });
@@ -115,6 +121,58 @@ describe("component integrity", () => {
       expect(componentCall.headers.get("Authorization")).toBe("Bearer runner-test-token");
       expect(componentCall.headers.get("X-Runner-Execution")).toBe("execution-test-token");
       expect(componentCall.headers.get("PRIVATE-TOKEN")).toBeNull();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("downloads locked S3 components through Conductor without storage credentials", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-s3-component-"));
+    const payload = "private s3 component";
+    const digest = new Bun.CryptoHasher("sha256").update(payload).digest("hex");
+    const calls = [];
+    process.env.S3_PUBLIC_URL = "https://public-objects.example.test";
+    setRunnerBearerForTest("runner-test-token");
+    setExecutionCapabilityForTest("execution-test-token");
+    globalThis.fetch = async (url, options = {}) => {
+      calls.push({ url: String(url), headers: new Headers(options.headers) });
+      return new Response(payload, { status: 200 });
+    };
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      const component = { id: "engine", uri: "s3://private-bucket/releases/engine.tar.gz" };
+      await downloadComponents({
+        id: "build-s3",
+        components: [component],
+        buildLock: { components: [{ ...component, sha256: digest }] },
+      }, directory);
+      const componentCall = calls.find((call) => call.url.includes("/components/engine/download"));
+      expect(componentCall.url).toBe("http://localhost:8080/api/runner/tasks/build-s3/components/engine/download");
+      expect(componentCall.headers.get("Authorization")).toBe("Bearer runner-test-token");
+      expect(calls.some((call) => call.url.startsWith("https://public-objects.example.test"))).toBe(false);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps legacy minio URI and public URL compatibility for unlocked inputs", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-minio-compat-"));
+    const calls = [];
+    process.env.MINIO_PUBLIC_URL = "http://legacy-objects.example.test";
+    globalThis.fetch = async (url) => {
+      calls.push(String(url));
+      return new Response("legacy component", { status: 200 });
+    };
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      await downloadComponents({
+        id: "build-legacy",
+        components: [{ id: "engine", uri: "minio://legacy-bucket/engine.tar.gz" }],
+        buildLock: { components: [] },
+      }, directory);
+      expect(calls).toContain("http://legacy-objects.example.test/legacy-bucket/engine.tar.gz");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

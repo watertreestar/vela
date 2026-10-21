@@ -18,22 +18,33 @@ import (
 
 func main() {
 	cfg := config.Load()
-	if cfg.AuthEnabled && cfg.RunnerExecutionHMACKey == "" {
-		log.Fatal("RUNNER_EXECUTION_HMAC_KEY is required when AUTH_ENABLED=true")
+	if strings.TrimSpace(cfg.GitLabPackageToken) != "" && cfg.GitLabLegacyTokenPolicy == "warn" {
+		log.Printf("WARNING: GITLAB_PACKAGE_TOKEN is deprecated; migrate to GITLAB_PROVIDER_SECRET_REF before setting GITLAB_LEGACY_TOKEN_POLICY=deny")
 	}
 	gitLabRules, err := api.ParseGitLabAutomationRules(cfg.GitLabAutomationRulesJSON)
 	if err != nil {
 		log.Fatal(err)
 	}
+	st, err := store.New(cfg)
+	if err != nil {
+		log.Fatalf("init store: %v", err)
+	}
+	secretManager, err := secret.NewManager(cfg)
+	if err != nil {
+		log.Fatalf("init secret backend: %v", err)
+	}
+	if managedSecrets, found, err := st.ReadSecretBackendSettings(); err != nil {
+		log.Fatalf("read managed secret backend settings: %v", err)
+	} else if found {
+		if err := secretManager.ApplySettings(managedSecrets); err != nil {
+			log.Fatalf("apply managed secret backend settings: %v", err)
+		}
+	}
 	gitLabWebhookSecret := cfg.GitLabWebhookSecret
 	var gitLabWebhookResolver func() (string, error)
 	if cfg.GitLabWebhookSecretRef != "" {
 		gitLabWebhookResolver = func() (string, error) {
-			secretResolver, err := secret.NewResolver(cfg)
-			if err != nil {
-				return "", err
-			}
-			value, err := secretResolver.ResolveRef(cfg.GitLabWebhookSecretRef)
+			value, err := secretManager.ResolveRef(cfg.GitLabWebhookSecretRef)
 			if err != nil {
 				return "", err
 			}
@@ -50,56 +61,68 @@ func main() {
 		log.Fatal("GITLAB_REQUIRE_SECRET_REFS=true requires GITLAB_WEBHOOK_SECRET_REF when automation rules are configured")
 	}
 
-	st, err := store.New(cfg)
-	if err != nil {
-		log.Fatalf("init store: %v", err)
-	}
-
 	scheduler, err := nomad.NewScheduler(cfg)
 	if err != nil {
 		log.Fatalf("init scheduler: %v", err)
 	}
-	artifacts, err := artifact.NewStore(cfg)
+	secretReferenceResolver := secretManager.ResolveRef
+	artifacts, err := artifact.NewManager(cfg, secretReferenceResolver)
 	if err != nil {
 		log.Fatalf("init artifact store: %v", err)
 	}
-
-	go lifecycle.NewMonitor(st, scheduler, cfg.ReconcileInterval, cfg.RunnerTimeout).
-		WithNotificationRetention(cfg.NotificationRetention).
-		Run(context.Background())
-	var secretReferenceResolver func(string) (string, error)
-	if backend := strings.ToLower(strings.TrimSpace(cfg.SecretBackend)); backend != "disabled" && backend != "none" {
-		secretReferenceResolver = func(ref string) (string, error) {
-			resolver, err := secret.NewResolver(cfg)
-			if err != nil {
-				return "", err
-			}
-			return resolver.ResolveRef(ref)
+	if managedStorage, found, err := st.ReadArtifactStorageSettings(); err != nil {
+		log.Fatalf("read managed artifact storage settings: %v", err)
+	} else if found {
+		if err := artifacts.ApplyStorageSettings(managedStorage); err != nil {
+			log.Fatalf("apply managed artifact storage settings: %v", err)
 		}
 	}
 
+	authBootstrap := api.AuthConfig{
+		Enabled:              cfg.AuthEnabled,
+		AdminToken:           cfg.AuthAdminToken,
+		OperatorToken:        cfg.AuthOperatorToken,
+		ViewerToken:          cfg.AuthViewerToken,
+		RunnerToken:          cfg.AuthRunnerToken,
+		OIDCIssuer:           cfg.OIDCIssuer,
+		OIDCAuthorizationURL: cfg.OIDCAuthorizationURL,
+		OIDCAudience:         cfg.OIDCAudience,
+		OIDCJWKSURL:          cfg.OIDCJWKSURL,
+		OIDCTokenURL:         cfg.OIDCTokenURL,
+		OIDCClientID:         cfg.OIDCClientID,
+		OIDCClientSecret:     cfg.OIDCClientSecret,
+		OIDCScope:            cfg.OIDCScope,
+		OIDCResponseType:     cfg.OIDCResponseType,
+		OIDCRoleClaim:        cfg.OIDCRoleClaim,
+		OIDCSubClaim:         cfg.OIDCSubjectClaim,
+		OIDCAdminRole:        cfg.OIDCAdminRole,
+		OIDCOperatorRole:     cfg.OIDCOperatorRole,
+		OIDCViewerRole:       cfg.OIDCViewerRole,
+		SessionHMACKey:       cfg.AuthSessionHMACKey,
+		SessionTTL:           cfg.AuthSessionTTL,
+		SessionStore:         cfg.AuthSessionStoreEnabled,
+	}
+	authManager, err := api.NewAuthManager(authBootstrap, secretManager.ResolveRef)
+	if err != nil {
+		log.Fatalf("init authentication settings: %v", err)
+	}
+	if managedAuth, found, err := st.ReadAuthSettings(); err != nil {
+		log.Fatalf("read managed authentication settings: %v", err)
+	} else if found {
+		if err := authManager.ApplySettings(managedAuth); err != nil {
+			log.Fatalf("apply managed authentication settings: %v", err)
+		}
+	}
+	if authManager.Snapshot().Enabled && cfg.RunnerExecutionHMACKey == "" {
+		log.Fatal("RUNNER_EXECUTION_HMAC_KEY is required when authentication is enabled")
+	}
+	go lifecycle.NewMonitor(st, scheduler, cfg.ReconcileInterval, cfg.RunnerTimeout).
+		WithNotificationRetention(cfg.NotificationRetention).
+		Run(context.Background())
+
 	server := api.NewServerWithOptions(st, scheduler, artifacts, api.ServerOptions{
-		Auth: api.AuthConfig{
-			Enabled:          cfg.AuthEnabled,
-			AdminToken:       cfg.AuthAdminToken,
-			OperatorToken:    cfg.AuthOperatorToken,
-			ViewerToken:      cfg.AuthViewerToken,
-			RunnerToken:      cfg.AuthRunnerToken,
-			OIDCIssuer:       cfg.OIDCIssuer,
-			OIDCAudience:     cfg.OIDCAudience,
-			OIDCJWKSURL:      cfg.OIDCJWKSURL,
-			OIDCTokenURL:     cfg.OIDCTokenURL,
-			OIDCClientID:     cfg.OIDCClientID,
-			OIDCClientSecret: cfg.OIDCClientSecret,
-			OIDCRoleClaim:    cfg.OIDCRoleClaim,
-			OIDCSubClaim:     cfg.OIDCSubjectClaim,
-			OIDCAdminRole:    cfg.OIDCAdminRole,
-			OIDCOperatorRole: cfg.OIDCOperatorRole,
-			OIDCViewerRole:   cfg.OIDCViewerRole,
-			SessionHMACKey:   cfg.AuthSessionHMACKey,
-			SessionTTL:       cfg.AuthSessionTTL,
-			SessionStore:     cfg.AuthSessionStoreEnabled,
-		},
+		Auth:                   authBootstrap,
+		AuthManager:            authManager,
 		AuditArchiveHMACKey:    cfg.AuditArchiveHMACKey,
 		AuditArchiveHMACKeyID:  cfg.AuditArchiveHMACKeyID,
 		RunnerExecutionHMACKey: cfg.RunnerExecutionHMACKey,
@@ -109,6 +132,13 @@ func main() {
 		GitLabAutomationRules:  gitLabRules,
 		GitLabStatusWriteback:  cfg.GitLabStatusWriteback,
 		SecretResolver:         secretReferenceResolver,
+		SecretBackend:          secretManager,
+		ConfiguredSecretRefs: []string{
+			cfg.GitLabProviderSecretRef,
+			cfg.GitLabWebhookSecretRef,
+		},
+		GitLabProviderSecretRef: cfg.GitLabProviderSecretRef,
+		GitLabWebhookSecretRef:  cfg.GitLabWebhookSecretRef,
 	})
 	addr := ":" + cfg.Port
 	log.Printf("packaging api listening on %s", addr)

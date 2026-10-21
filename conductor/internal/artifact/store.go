@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -30,6 +31,10 @@ import (
 	"vela/conductor/internal/secret"
 )
 
+// ErrS3BucketMissing distinguishes a reachable S3 provider with a missing
+// bucket from authentication, transport, and other readiness failures.
+var ErrS3BucketMissing = errors.New("S3 bucket does not exist")
+
 type Store struct {
 	dataDir                        string
 	baseURL                        string
@@ -40,6 +45,10 @@ type Store struct {
 	gitlabPackageBaseURL           string
 	gitlabCredential               func() (string, error)
 	gitlabAuthConfigured           bool
+	gitlabAuthMode                 string
+	gitlabAuthUsername             string
+	gitlabLegacyTokenConfigured    bool
+	gitlabLegacyTokenPolicy        string
 	gitlabAllowedProjects          []string
 	gitlabRequireSHA256            bool
 	gitlabMaxBytes                 int64
@@ -48,10 +57,16 @@ type Store struct {
 	gitlabRegistryScheme           string
 	gitlabRegistryMaxBytes         int64
 	gitlabRegistryAllowedPlatforms []string
+	gitlabReadinessProject         string
+	gitlabReadinessCacheTTL        time.Duration
+	gitlabReadinessMu              sync.Mutex
+	gitlabReadinessCache           domain.GitLabProviderReadiness
+	gitlabReadinessExpiresAt       time.Time
 	componentSourceBindings        map[string]domain.ComponentSource
 	auditArchiveRetentionMode      string
 	auditArchiveRetentionDays      int
 	auditArchiveLegalHold          bool
+	disableAutoCreateBucket        bool
 	minioClient                    *minio.Client
 	httpClient                     *http.Client
 	registryClient                 *http.Client
@@ -62,8 +77,20 @@ func NewStore(cfg config.Config) (*Store, error) {
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		return nil, err
 	}
+	gitlabAuthMode, err := normalizeGitLabAuthMode(cfg.GitLabProviderAuthMode)
+	if err != nil {
+		return nil, err
+	}
+	legacyTokenPolicy, err := normalizeGitLabLegacyTokenPolicy(cfg.GitLabLegacyTokenPolicy)
+	if err != nil {
+		return nil, err
+	}
+	legacyTokenConfigured := strings.TrimSpace(cfg.GitLabPackageToken) != ""
+	if legacyTokenConfigured && legacyTokenPolicy == "deny" {
+		return nil, fmt.Errorf("GITLAB_LEGACY_TOKEN_POLICY=deny rejects GITLAB_PACKAGE_TOKEN; remove it and configure GITLAB_PROVIDER_SECRET_REF")
+	}
 	gitlabCredential := func() (string, error) { return cfg.GitLabPackageToken, nil }
-	gitlabAuthConfigured := strings.TrimSpace(cfg.GitLabPackageToken) != ""
+	gitlabAuthConfigured := legacyTokenConfigured
 	if secretRef := strings.TrimSpace(cfg.GitLabProviderSecretRef); secretRef != "" {
 		gitlabAuthConfigured = true
 		gitlabCredential = func() (string, error) {
@@ -86,16 +113,31 @@ func NewStore(cfg config.Config) (*Store, error) {
 	} else if cfg.GitLabRequireSecretRefs && strings.TrimSpace(cfg.GitLabPackageBaseURL) != "" {
 		return nil, fmt.Errorf("GITLAB_REQUIRE_SECRET_REFS=true requires GITLAB_PROVIDER_SECRET_REF")
 	}
+	gitlabAuthUsername := strings.TrimSpace(cfg.GitLabProviderUsername)
+	if gitlabAuthMode == "deploy-token" && strings.TrimSpace(cfg.GitLabPackageBaseURL) != "" && gitlabAuthUsername == "" {
+		return nil, fmt.Errorf("GITLAB_PROVIDER_AUTH_MODE=deploy-token requires GITLAB_PROVIDER_USERNAME")
+	}
+	if gitlabAuthMode == "job-token" && gitlabAuthUsername == "" {
+		gitlabAuthUsername = "gitlab-ci-token"
+	}
+	artifactBackend, err := normalizeArtifactBackend(cfg.ArtifactStore)
+	if err != nil {
+		return nil, err
+	}
 	store := &Store{
 		dataDir:                        cfg.DataDir,
 		baseURL:                        cfg.APIBaseURL,
-		backend:                        cfg.ArtifactStore,
-		bucket:                         cfg.MinIOBucket,
-		publicURL:                      cfg.MinIOPublicURL,
+		backend:                        artifactBackend,
+		bucket:                         cfg.EffectiveS3Bucket(),
+		publicURL:                      cfg.EffectiveS3PublicURL(),
 		artifactRoot:                   cfg.ArtifactRoot,
 		gitlabPackageBaseURL:           strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
 		gitlabCredential:               gitlabCredential,
 		gitlabAuthConfigured:           gitlabAuthConfigured,
+		gitlabAuthMode:                 gitlabAuthMode,
+		gitlabAuthUsername:             gitlabAuthUsername,
+		gitlabLegacyTokenConfigured:    legacyTokenConfigured,
+		gitlabLegacyTokenPolicy:        legacyTokenPolicy,
 		gitlabAllowedProjects:          append([]string(nil), cfg.GitLabPackageAllowedProjects...),
 		gitlabRequireSHA256:            cfg.GitLabPackageRequireSHA256,
 		gitlabMaxBytes:                 cfg.GitLabPackageMaxBytes,
@@ -104,9 +146,12 @@ func NewStore(cfg config.Config) (*Store, error) {
 		gitlabRegistryScheme:           strings.TrimSpace(cfg.GitLabRegistryScheme),
 		gitlabRegistryMaxBytes:         cfg.GitLabRegistryMaxBytes,
 		gitlabRegistryAllowedPlatforms: append([]string(nil), cfg.GitLabRegistryAllowedPlatforms...),
+		gitlabReadinessProject:         strings.TrimSpace(cfg.GitLabReadinessProject),
+		gitlabReadinessCacheTTL:        cfg.GitLabReadinessCacheTTL,
 		auditArchiveRetentionMode:      strings.ToUpper(strings.TrimSpace(cfg.AuditArchiveRetentionMode)),
 		auditArchiveRetentionDays:      cfg.AuditArchiveRetentionDays,
 		auditArchiveLegalHold:          cfg.AuditArchiveLegalHold,
+		disableAutoCreateBucket:        cfg.S3DisableAutoCreateBucket,
 		httpClient:                     &http.Client{Timeout: cfg.GitLabPackageTimeout},
 		registryClient:                 &http.Client{Timeout: cfg.GitLabPackageTimeout},
 	}
@@ -134,8 +179,14 @@ func NewStore(cfg config.Config) (*Store, error) {
 	if store.gitlabRegistryMaxBytes <= 0 {
 		store.gitlabRegistryMaxBytes = 8 << 30
 	}
+	if store.gitlabReadinessCacheTTL <= 0 {
+		store.gitlabReadinessCacheTTL = 30 * time.Second
+	}
 	if store.gitlabRegistryUsername == "" {
-		store.gitlabRegistryUsername = "oauth2"
+		store.gitlabRegistryUsername = store.gitlabAuthUsername
+		if store.gitlabRegistryUsername == "" {
+			store.gitlabRegistryUsername = "oauth2"
+		}
 	}
 	if len(store.gitlabRegistryAllowedPlatforms) == 0 {
 		store.gitlabRegistryAllowedPlatforms = []string{"linux/amd64", "linux/arm64"}
@@ -151,13 +202,33 @@ func NewStore(cfg config.Config) (*Store, error) {
 		return nil, err
 	}
 	store.componentSourceBindings = bindings
-	if store.backend == "minio" {
-		if cfg.MinIOEndpoint == "" || cfg.MinIOAccessKey == "" || cfg.MinIOSecretKey == "" {
-			return nil, fmt.Errorf("ARTIFACT_STORE=minio requires MINIO_ENDPOINT, MINIO_ACCESS_KEY, and MINIO_SECRET_KEY")
+	if store.backend == "s3" {
+		endpoint, secure, err := normalizeS3Endpoint(cfg.EffectiveS3Endpoint(), cfg.EffectiveS3UseSSL())
+		if err != nil {
+			return nil, err
 		}
-		client, err := minio.New(cfg.MinIOEndpoint, &minio.Options{
-			Creds:  credentials.NewStaticV4(cfg.MinIOAccessKey, cfg.MinIOSecretKey, ""),
-			Secure: cfg.MinIOUseSSL,
+		accessKey, secretKey := cfg.EffectiveS3AccessKey(), cfg.EffectiveS3SecretKey()
+		var providerCredentials *credentials.Credentials
+		switch {
+		case accessKey != "" || secretKey != "":
+			if accessKey == "" || secretKey == "" {
+				return nil, fmt.Errorf("ARTIFACT_STORE=s3 requires both S3_ACCESS_KEY and S3_SECRET_KEY when static credentials are used")
+			}
+			providerCredentials = credentials.NewStaticV4(accessKey, secretKey, cfg.S3SessionToken)
+		case cfg.S3UseIAM:
+			providerCredentials = credentials.NewIAM("")
+		default:
+			return nil, fmt.Errorf("ARTIFACT_STORE=s3 requires S3_ACCESS_KEY/S3_SECRET_KEY or S3_USE_IAM=true")
+		}
+		lookup := minio.BucketLookupAuto
+		if cfg.S3ForcePathStyle {
+			lookup = minio.BucketLookupPath
+		}
+		client, err := minio.New(endpoint, &minio.Options{
+			Creds:        providerCredentials,
+			Secure:       secure,
+			Region:       strings.TrimSpace(cfg.S3Region),
+			BucketLookup: lookup,
 		})
 		if err != nil {
 			return nil, err
@@ -209,7 +280,7 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 	}
 	repository := source.Repository
 	if repository == "" {
-		repository = "minio"
+		repository = "s3"
 	}
 	if isGitLabRepository(repository) {
 		if s.gitlabPackageBaseURL == "" {
@@ -460,12 +531,8 @@ func (s *Store) newGitLabRequest(downloadURL string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	token, err := s.gitlabCredential()
-	if err != nil {
+	if err := s.applyGitLabAPIAuth(request); err != nil {
 		return nil, err
-	}
-	if token != "" {
-		request.Header.Set("PRIVATE-TOKEN", token)
 	}
 	return request, nil
 }
@@ -528,6 +595,9 @@ func (s *Store) hashGitLabJobArtifact(downloadURL string) (string, error) {
 }
 
 func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error {
+	if isS3URI(component.URI) {
+		return s.serveS3Component(w, r, component)
+	}
 	if component.SourceIdentity == nil || component.SourceIdentity.ProviderID != s.gitlabProviderID {
 		return fmt.Errorf("component is not owned by the configured GitLab provider")
 	}
@@ -579,6 +649,48 @@ func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, c
 		return err
 	}
 	fileName := pathpkg.Base(strings.TrimSpace(component.SourceIdentity.File))
+	if fileName == "." || fileName == "/" || fileName == "" {
+		fileName = component.ID + ".artifact"
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", strings.ReplaceAll(fileName, `"`, "")))
+	http.ServeContent(w, r, fileName, time.Time{}, temporary)
+	return nil
+}
+
+func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error {
+	if s.backend != "s3" || s.minioClient == nil {
+		return fmt.Errorf("S3 component store is not configured")
+	}
+	if strings.TrimSpace(component.SHA256) == "" {
+		return fmt.Errorf("S3 component does not have a locked sha256")
+	}
+	bucket, objectName, err := parseS3URI(component.URI)
+	if err != nil {
+		return err
+	}
+	object, err := s.minioClient.GetObject(r.Context(), bucket, objectName, minio.GetObjectOptions{})
+	if err != nil {
+		return err
+	}
+	defer object.Close()
+	temporary, err := os.CreateTemp(s.dataDir, "s3-component-*")
+	if err != nil {
+		return err
+	}
+	temporaryName := temporary.Name()
+	defer os.Remove(temporaryName)
+	defer temporary.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(temporary, hash), object); err != nil {
+		return err
+	}
+	if digest := hex.EncodeToString(hash.Sum(nil)); !strings.EqualFold(digest, component.SHA256) {
+		return fmt.Errorf("S3 component sha256 mismatch")
+	}
+	if _, err := temporary.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	fileName := pathpkg.Base(objectName)
 	if fileName == "." || fileName == "/" || fileName == "" {
 		fileName = component.ID + ".artifact"
 	}
@@ -687,7 +799,7 @@ func gitLabProjectAllowed(project string, allowedProjects []string) bool {
 }
 
 func (s *Store) SaveUpload(file multipart.File, header *multipart.FileHeader) (domain.UploadRecord, error) {
-	if s.backend == "minio" {
+	if s.backend == "s3" {
 		return s.saveMinIOUpload(file, header)
 	}
 	return s.saveLocalUpload(file, header)
@@ -716,7 +828,7 @@ func (s *Store) saveArchive(
 		return "", err
 	}
 	digest = strings.TrimSpace(strings.ToLower(digest))
-	if s.backend == "minio" {
+	if s.backend == "s3" {
 		objectName := objectNameFor(digest)
 		if _, err := s.minioClient.StatObject(context.Background(), s.bucket, objectName, minio.StatObjectOptions{}); err == nil {
 			return uri, nil
@@ -757,7 +869,7 @@ func (s *Store) saveArchive(
 }
 
 func (s *Store) AuditArchiveStoragePolicy(now time.Time) domain.AuditArchiveStoragePolicy {
-	if s.backend != "minio" {
+	if s.backend != "s3" {
 		return domain.AuditArchiveStoragePolicy{}
 	}
 	policy := domain.AuditArchiveStoragePolicy{}
@@ -810,8 +922,8 @@ func (s *Store) AuditArchiveURI(digest string) (string, error) {
 	if _, err := hex.DecodeString(digest); err != nil {
 		return "", fmt.Errorf("invalid audit archive digest: %s", digest)
 	}
-	if s.backend == "minio" {
-		return fmt.Sprintf("minio://%s/%s", s.bucket, auditArchiveObjectName(digest)), nil
+	if s.backend == "s3" {
+		return fmt.Sprintf("s3://%s/%s", s.bucket, auditArchiveObjectName(digest)), nil
 	}
 	return "local-audit-archive://sha256/" + digest + ".json", nil
 }
@@ -824,14 +936,14 @@ func (s *Store) ReleaseEvidenceArchiveURI(digest string) (string, error) {
 	if _, err := hex.DecodeString(digest); err != nil {
 		return "", fmt.Errorf("invalid release evidence archive digest: %s", digest)
 	}
-	if s.backend == "minio" {
-		return fmt.Sprintf("minio://%s/%s", s.bucket, releaseEvidenceArchiveObjectName(digest)), nil
+	if s.backend == "s3" {
+		return fmt.Sprintf("s3://%s/%s", s.bucket, releaseEvidenceArchiveObjectName(digest)), nil
 	}
 	return "local-release-evidence://sha256/" + digest + ".json", nil
 }
 
 func (s *Store) DeleteUpload(id string) error {
-	if s.backend == "minio" {
+	if s.backend == "s3" {
 		prefix := "uploads/" + id + "/"
 		objects := s.minioClient.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{Prefix: prefix})
 		for item := range objects {
@@ -848,7 +960,7 @@ func (s *Store) DeleteUpload(id string) error {
 }
 
 func (s *Store) ReadUpload(id string) ([]byte, error) {
-	if s.backend == "minio" {
+	if s.backend == "s3" {
 		prefix := "uploads/" + id + "/"
 		for item := range s.minioClient.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{Prefix: prefix}) {
 			if item.Err != nil {
@@ -871,7 +983,7 @@ func (s *Store) ReadUpload(id string) ([]byte, error) {
 }
 
 func (s *Store) ServeUpload(w http.ResponseWriter, r *http.Request, id string) error {
-	if s.backend == "minio" {
+	if s.backend == "s3" {
 		return s.serveMinIOUpload(w, r, id)
 	}
 	file, name, err := s.UploadPath(id)
@@ -955,7 +1067,7 @@ func (s *Store) saveMinIOUpload(file multipart.File, header *multipart.FileHeade
 	return domain.UploadRecord{
 		ID:             id,
 		FileName:       filename,
-		URI:            fmt.Sprintf("minio://%s/%s", s.bucket, objectName),
+		URI:            fmt.Sprintf("s3://%s/%s", s.bucket, objectName),
 		DownloadURL:    fmt.Sprintf("%s/api/uploads/%s/download", s.baseURL, id),
 		SHA256:         digest,
 		Size:           size,
@@ -1066,7 +1178,7 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 			return domain.ArtifactResolution{}, true, err
 		}
 		return domain.ArtifactResolution{
-			URI:    fmt.Sprintf("minio://%s/%s", bucket, objectName),
+			URI:    fmt.Sprintf("s3://%s/%s", bucket, objectName),
 			SHA256: sha,
 		}, true, nil
 	}
@@ -1107,7 +1219,7 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 		return domain.ArtifactResolution{}, true, err
 	}
 	return domain.ArtifactResolution{
-		URI:    fmt.Sprintf("minio://%s/%s", bucket, best.Key),
+		URI:    fmt.Sprintf("s3://%s/%s", bucket, best.Key),
 		SHA256: sha,
 	}, true, nil
 }
@@ -1129,7 +1241,7 @@ func (s *Store) minioObjectSHA256(bucket string, objectName string, metadata map
 }
 
 func (s *Store) minioBucketObject(repository string, objectPath string) (string, string) {
-	if repository != "" && repository != "minio" {
+	if repository != "" && repository != "s3" && repository != "minio" {
 		return repository, objectPath
 	}
 	if bucket, objectName, ok := strings.Cut(objectPath, "/"); ok && bucket != "" && objectName != "" {
@@ -1148,9 +1260,57 @@ func cleanArtifactPath(value string) (string, error) {
 
 func repositoryURI(repository string, objectPath string) string {
 	if repository == "" {
-		repository = "minio"
+		repository = "s3"
 	}
 	return fmt.Sprintf("%s://%s", repository, objectPath)
+}
+
+func normalizeArtifactBackend(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "local":
+		return "local", nil
+	case "s3", "minio":
+		return "s3", nil
+	default:
+		return "", fmt.Errorf("ARTIFACT_STORE must be local or s3")
+	}
+}
+
+func normalizeS3Endpoint(value string, secure bool) (string, bool, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", false, fmt.Errorf("ARTIFACT_STORE=s3 requires S3_ENDPOINT")
+	}
+	if !strings.Contains(value, "://") {
+		return strings.TrimRight(value, "/"), secure, nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", false, fmt.Errorf("S3_ENDPOINT must be a valid HTTP(S) endpoint")
+	}
+	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
+		return "", false, fmt.Errorf("S3_ENDPOINT must not contain credentials, a path, query, or fragment")
+	}
+	return parsed.Host, parsed.Scheme == "https", nil
+}
+
+func isS3URI(value string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	return strings.HasPrefix(normalized, "s3://") || strings.HasPrefix(normalized, "minio://")
+}
+
+func parseS3URI(value string) (string, string, error) {
+	value = strings.TrimSpace(value)
+	if !isS3URI(value) {
+		return "", "", fmt.Errorf("component URI is not an S3 URI")
+	}
+	parts := strings.SplitN(value, "://", 2)
+	remainder := strings.TrimLeft(parts[1], "/")
+	bucket, objectName, ok := strings.Cut(remainder, "/")
+	if !ok || strings.TrimSpace(bucket) == "" || strings.TrimSpace(objectName) == "" || hasWildcard(objectName) {
+		return "", "", fmt.Errorf("S3 component URI must contain an exact bucket and object key")
+	}
+	return bucket, objectName, nil
 }
 
 func isGitLabRepository(repository string) bool {
@@ -1253,6 +1413,9 @@ func (s *Store) ensureBucket(ctx context.Context) error {
 	}
 	if exists {
 		return nil
+	}
+	if s.disableAutoCreateBucket {
+		return fmt.Errorf("%w: %q and automatic creation is disabled", ErrS3BucketMissing, s.bucket)
 	}
 	return s.minioClient.MakeBucket(ctx, s.bucket, minio.MakeBucketOptions{ObjectLocking: s.auditArchiveRetentionModeValue() != "" || s.auditArchiveLegalHold})
 }

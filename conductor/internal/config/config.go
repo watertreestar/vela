@@ -20,6 +20,19 @@ type Config struct {
 	NomadNamespace            string
 	NomadToken                string
 	APIBaseURL                string
+	S3Endpoint                string
+	S3AccessKey               string
+	S3SecretKey               string
+	S3SessionToken            string
+	S3Bucket                  string
+	S3PublicURL               string
+	S3Region                  string
+	S3UseSSL                  bool
+	S3ForcePathStyle          bool
+	S3UseIAM                  bool
+	S3DisableAutoCreateBucket bool
+	// MinIO fields are retained for source compatibility with older callers.
+	// New deployments should use the provider-neutral S3 fields and S3_* envs.
 	MinIOEndpoint             string
 	MinIOAccessKey            string
 	MinIOSecretKey            string
@@ -68,11 +81,14 @@ type Config struct {
 	RunnerCapabilityTTL       time.Duration
 	RunnerExecutionHMACKey    string
 	OIDCIssuer                string
+	OIDCAuthorizationURL      string
 	OIDCAudience              string
 	OIDCJWKSURL               string
 	OIDCTokenURL              string
 	OIDCClientID              string
 	OIDCClientSecret          string
+	OIDCScope                 string
+	OIDCResponseType          string
 	OIDCRoleClaim             string
 	OIDCSubjectClaim          string
 	OIDCAdminRole             string
@@ -105,7 +121,12 @@ type Config struct {
 	GitLabPackageMaxBytes          int64
 	GitLabPackageTimeout           time.Duration
 	GitLabProviderID               string
+	GitLabProviderAuthMode         string
+	GitLabProviderUsername         string
 	GitLabProviderSecretRef        string
+	GitLabLegacyTokenPolicy        string
+	GitLabReadinessProject         string
+	GitLabReadinessCacheTTL        time.Duration
 	GitLabRegistryUsername         string
 	GitLabRegistryScheme           string
 	GitLabRegistryMaxBytes         int64
@@ -119,6 +140,14 @@ type Config struct {
 }
 
 func Load() Config {
+	s3Endpoint := envFirst("S3_ENDPOINT", "MINIO_ENDPOINT")
+	s3AccessKey := envFirst("S3_ACCESS_KEY", "MINIO_ACCESS_KEY", "AWS_ACCESS_KEY_ID")
+	s3SecretKey := envFirst("S3_SECRET_KEY", "MINIO_SECRET_KEY", "AWS_SECRET_ACCESS_KEY")
+	s3SessionToken := envFirst("S3_SESSION_TOKEN", "AWS_SESSION_TOKEN")
+	s3Bucket := envFirstDefault("packaging-artifacts", "S3_BUCKET", "MINIO_BUCKET")
+	s3PublicURL := envFirst("S3_PUBLIC_URL", "MINIO_PUBLIC_URL")
+	s3Region := envFirst("S3_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
+	s3UseSSL := envBoolFirst(strings.HasPrefix(strings.ToLower(s3Endpoint), "https://"), "S3_USE_SSL", "MINIO_USE_SSL")
 	return Config{
 		Port:                      env("PORT", "8080"),
 		DataDir:                   env("DATA_DIR", "./data"),
@@ -131,12 +160,23 @@ func Load() Config {
 		NomadNamespace:            env("NOMAD_NAMESPACE", "default"),
 		NomadToken:                os.Getenv("NOMAD_TOKEN"),
 		APIBaseURL:                env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
-		MinIOEndpoint:             os.Getenv("MINIO_ENDPOINT"),
-		MinIOAccessKey:            os.Getenv("MINIO_ACCESS_KEY"),
-		MinIOSecretKey:            os.Getenv("MINIO_SECRET_KEY"),
-		MinIOBucket:               env("MINIO_BUCKET", "packaging-artifacts"),
-		MinIOPublicURL:            os.Getenv("MINIO_PUBLIC_URL"),
-		MinIOUseSSL:               env("MINIO_USE_SSL", "false") == "true",
+		S3Endpoint:                s3Endpoint,
+		S3AccessKey:               s3AccessKey,
+		S3SecretKey:               s3SecretKey,
+		S3SessionToken:            s3SessionToken,
+		S3Bucket:                  s3Bucket,
+		S3PublicURL:               s3PublicURL,
+		S3Region:                  s3Region,
+		S3UseSSL:                  s3UseSSL,
+		S3ForcePathStyle:          env("S3_FORCE_PATH_STYLE", "false") == "true",
+		S3UseIAM:                  env("S3_USE_IAM", "false") == "true",
+		S3DisableAutoCreateBucket: env("S3_AUTO_CREATE_BUCKET", "true") == "false",
+		MinIOEndpoint:             s3Endpoint,
+		MinIOAccessKey:            s3AccessKey,
+		MinIOSecretKey:            s3SecretKey,
+		MinIOBucket:               s3Bucket,
+		MinIOPublicURL:            s3PublicURL,
+		MinIOUseSSL:               s3UseSSL,
 		ArtifactStore:             env("ARTIFACT_STORE", artifactStoreDefault()),
 		RunnerImage:               env("PACKAGING_RUNNER_IMAGE", "packaging-runner:local"),
 		RunnerCommand:             env("PACKAGING_RUNNER_COMMAND", "bun /app/package-runner.js"),
@@ -179,11 +219,14 @@ func Load() Config {
 		RunnerCapabilityTTL:       envDuration("RUNNER_CAPABILITY_TTL_SECONDS", 900),
 		RunnerExecutionHMACKey:    os.Getenv("RUNNER_EXECUTION_HMAC_KEY"),
 		OIDCIssuer:                os.Getenv("OIDC_ISSUER"),
+		OIDCAuthorizationURL:      os.Getenv("OIDC_AUTHORIZATION_URL"),
 		OIDCAudience:              os.Getenv("OIDC_AUDIENCE"),
 		OIDCJWKSURL:               os.Getenv("OIDC_JWKS_URL"),
 		OIDCTokenURL:              os.Getenv("OIDC_TOKEN_URL"),
 		OIDCClientID:              os.Getenv("OIDC_CLIENT_ID"),
 		OIDCClientSecret:          os.Getenv("OIDC_CLIENT_SECRET"),
+		OIDCScope:                 env("OIDC_SCOPE", "openid profile email"),
+		OIDCResponseType:          env("OIDC_RESPONSE_TYPE", "code"),
 		OIDCRoleClaim:             env("OIDC_ROLE_CLAIM", "roles"),
 		OIDCSubjectClaim:          env("OIDC_SUBJECT_CLAIM", "sub"),
 		OIDCAdminRole:             env("OIDC_ADMIN_ROLE", "admin"),
@@ -216,7 +259,12 @@ func Load() Config {
 		GitLabPackageMaxBytes:          envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
 		GitLabPackageTimeout:           envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
 		GitLabProviderID:               env("GITLAB_PROVIDER_ID", "default"),
+		GitLabProviderAuthMode:         strings.ToLower(strings.TrimSpace(env("GITLAB_PROVIDER_AUTH_MODE", "private-token"))),
+		GitLabProviderUsername:         strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_USERNAME")),
 		GitLabProviderSecretRef:        os.Getenv("GITLAB_PROVIDER_SECRET_REF"),
+		GitLabLegacyTokenPolicy:        strings.ToLower(strings.TrimSpace(env("GITLAB_LEGACY_TOKEN_POLICY", "warn"))),
+		GitLabReadinessProject:         strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_READINESS_PROJECT")),
+		GitLabReadinessCacheTTL:        envDuration("GITLAB_READINESS_CACHE_SECONDS", 30),
 		GitLabRegistryUsername:         env("GITLAB_REGISTRY_USERNAME", "oauth2"),
 		GitLabRegistryScheme:           strings.ToLower(strings.TrimSpace(os.Getenv("GITLAB_REGISTRY_SCHEME"))),
 		GitLabRegistryMaxBytes:         envInt64("GITLAB_REGISTRY_MAX_BYTES", 8<<30),
@@ -231,10 +279,37 @@ func Load() Config {
 }
 
 func artifactStoreDefault() string {
-	if os.Getenv("MINIO_ENDPOINT") != "" {
-		return "minio"
+	if envFirst("S3_ENDPOINT", "MINIO_ENDPOINT") != "" {
+		return "s3"
 	}
 	return "local"
+}
+
+func (c Config) EffectiveS3Endpoint() string {
+	return firstNonEmpty(c.S3Endpoint, c.MinIOEndpoint)
+}
+
+func (c Config) EffectiveS3AccessKey() string {
+	return firstNonEmpty(c.S3AccessKey, c.MinIOAccessKey)
+}
+
+func (c Config) EffectiveS3SecretKey() string {
+	return firstNonEmpty(c.S3SecretKey, c.MinIOSecretKey)
+}
+
+func (c Config) EffectiveS3Bucket() string {
+	return firstNonEmpty(c.S3Bucket, c.MinIOBucket, "packaging-artifacts")
+}
+
+func (c Config) EffectiveS3PublicURL() string {
+	return firstNonEmpty(c.S3PublicURL, c.MinIOPublicURL)
+}
+
+func (c Config) EffectiveS3UseSSL() bool {
+	if c.S3Endpoint != "" || c.S3UseSSL {
+		return c.S3UseSSL
+	}
+	return c.MinIOUseSSL
 }
 
 func env(key string, fallback string) string {
@@ -243,6 +318,40 @@ func env(key string, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func envFirst(keys ...string) string {
+	for _, key := range keys {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func envFirstDefault(fallback string, keys ...string) string {
+	if value := envFirst(keys...); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func envBoolFirst(fallback bool, keys ...string) bool {
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			return strings.EqualFold(strings.TrimSpace(value), "true")
+		}
+	}
+	return fallback
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func envDuration(key string, fallbackSeconds int) time.Duration {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -1697,6 +1698,15 @@ func TestBuildLogsPersistRequestContextAcrossBuildAndRunnerFlow(t *testing.T) {
 
 func TestAuditEventsRecordSecretResolutionWithoutValues(t *testing.T) {
 	store, _ := newTestServerStore(t)
+	now := time.Now().UTC()
+	for index, reference := range []string{"secret:db/root-password", "secret:license/main"} {
+		if err := store.CreateSecretReference(domain.SecretReference{
+			ID: fmt.Sprintf("audit-secret-%d", index), Name: "Audit secret", SecretRef: reference,
+			Status: "enabled", CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	server := NewServerWithAuth(store, &fakeScheduler{}, nil, testAuthConfig()).Routes()
 	buildBody := `{
 	  "productId":"lsap",

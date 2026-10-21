@@ -20,6 +20,10 @@ REQUIRED_ALERTS = {
     "VelaFailedBuildVolume",
     "VelaReleaseGateBlocked",
     "VelaExpiredArtifactsPresent",
+    "VelaGitLabProviderUnavailable",
+    "VelaGitLabProviderAuthenticationFailed",
+    "VelaGitLabProviderReadinessSlow",
+    "VelaGitLabLegacyCredentialConfigured",
 }
 KNOWN_METRICS = {
     "up",
@@ -33,6 +37,11 @@ KNOWN_METRICS = {
     "packaging_runner_cache_bytes",
     "packaging_runner_cache_files",
     "packaging_runner_cache_scan_truncated",
+    "vela_gitlab_provider_configured",
+    "vela_gitlab_provider_up",
+    "vela_gitlab_provider_authenticated",
+    "vela_gitlab_provider_legacy_credential",
+    "vela_gitlab_provider_readiness_latency_seconds",
 }
 
 

@@ -1,0 +1,107 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ArtifactStoragePage } from "./ArtifactStoragePage";
+
+const settings = {
+  backend: "s3",
+  endpoint: "https://objects.example.test",
+  bucket: "packaging-artifacts",
+  publicUrl: "",
+  region: "cn-test-1",
+  useSSL: true,
+  forcePathStyle: false,
+  autoCreateBucket: false,
+  credentialMode: "secret-refs",
+  accessKeySecretRef: "secret:s3/access-key",
+  secretKeySecretRef: "secret:s3/secret-key",
+  sessionTokenSecretRef: "",
+  origin: "managed",
+};
+
+const references = [
+  { id: "s3-access", name: "S3 Access Key", secretRef: "secret:s3/access-key", status: "enabled" },
+  { id: "s3-secret", name: "S3 Secret Key", secretRef: "secret:s3/secret-key", status: "enabled" },
+];
+
+function response(body, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+function setup(initialSettings = settings, testResult = { status: "ready", checkedAt: "2026-10-21T06:00:00Z" }) {
+  const calls = [];
+  global.fetch = vi.fn((url, options = {}) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    const method = options.method || "GET";
+    calls.push({ path, method, body: options.body });
+    if (method === "GET" && path === "/api/settings/artifact-storage") return response(initialSettings);
+    if (method === "GET" && path === "/api/secret-references") return response(references);
+    if (method === "POST" && path === "/api/settings/artifact-storage/test") return response(testResult);
+    if (method === "PUT" && path === "/api/settings/artifact-storage") return response({ ...initialSettings, ...JSON.parse(options.body), origin: "managed" });
+    return response({ error: { message: `Unhandled ${method} ${path}` } }, 500);
+  });
+  return calls;
+}
+
+beforeEach(() => {
+  window.matchMedia = vi.fn().mockReturnValue({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("loads managed S3 settings and secret references without rendering raw credential inputs", async () => {
+  setup();
+  render(<ArtifactStoragePage canManage />);
+
+  expect(await screen.findByDisplayValue("https://objects.example.test")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("packaging-artifacts")).toBeInTheDocument();
+  expect(screen.getByText("S3 Access Key · secret:s3/access-key")).toBeInTheDocument();
+  expect(screen.queryByLabelText(/password|secret key value|access key value/i)).not.toBeInTheDocument();
+  expect(screen.queryByDisplayValue(/top-secret|plaintext-credential/i)).not.toBeInTheDocument();
+});
+
+it("tests the current connection and saves it through the managed settings endpoints", async () => {
+  const calls = setup();
+  const user = userEvent.setup();
+  render(<ArtifactStoragePage canManage />);
+  await screen.findByDisplayValue("https://objects.example.test");
+
+  await user.click(screen.getByRole("button", { name: "测试连接" }));
+  await waitFor(() => expect(calls.some((call) => call.path.endsWith("/test") && call.method === "POST")).toBe(true));
+  expect(await screen.findByText("连接可用")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "保存并应用" }));
+  await waitFor(() => expect(calls.some((call) => call.path === "/api/settings/artifact-storage" && call.method === "PUT")).toBe(true));
+  const saved = JSON.parse(calls.find((call) => call.method === "PUT").body);
+  expect(saved).toMatchObject({ backend: "s3", credentialMode: "secret-refs", accessKeySecretRef: "secret:s3/access-key" });
+  expect(saved).not.toHaveProperty("origin");
+});
+
+it("keeps the form and mutation actions read-only without storage management permission", async () => {
+  setup();
+  render(<ArtifactStoragePage canManage={false} />);
+
+  expect(await screen.findByText("当前为只读视图")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
+  expect(screen.getByDisplayValue("https://objects.example.test")).toBeDisabled();
+});
+
+it("shows a recoverable warning when the provider is reachable and apply may create the bucket", async () => {
+  setup({ ...settings, autoCreateBucket: true }, { status: "bucket_missing", bucketExists: false, canCreateOnApply: true, checkedAt: "2026-10-21T06:00:00Z" });
+  const user = userEvent.setup();
+  render(<ArtifactStoragePage canManage />);
+  await screen.findByDisplayValue("https://objects.example.test");
+
+  await user.click(screen.getByRole("button", { name: "测试连接" }));
+  expect(await screen.findByText("连接可用，Bucket 尚不存在")).toBeInTheDocument();
+  expect(screen.getByText(/保存配置时将按当前“自动创建 Bucket”策略创建它/)).toBeInTheDocument();
+});
+
+it("hides S3-only fields when the local development backend is selected", async () => {
+  setup({ ...settings, backend: "local", endpoint: "", bucket: "", credentialMode: "bootstrap" });
+  render(<ArtifactStoragePage canManage />);
+
+  expect(await screen.findByText("本地文件")).toBeInTheDocument();
+  expect(screen.queryByPlaceholderText("https://objects.example.com")).not.toBeInTheDocument();
+  expect(screen.queryByPlaceholderText("packaging-artifacts")).not.toBeInTheDocument();
+});

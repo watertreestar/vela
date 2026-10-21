@@ -6,17 +6,17 @@ import {
 } from "antd";
 import {
   AuditOutlined, BellOutlined, BuildOutlined, CheckCircleOutlined,
-  CloudServerOutlined, CloudUploadOutlined, CodeOutlined, DatabaseOutlined,
+  CloudUploadOutlined, CodeOutlined, DatabaseOutlined,
   DashboardOutlined, DownloadOutlined, FileTextOutlined, HistoryOutlined,
   InboxOutlined, LinkOutlined, CopyOutlined, QuestionCircleOutlined,
-  MenuFoldOutlined, MenuUnfoldOutlined, PlusOutlined, ReloadOutlined, RobotOutlined,
+  MenuFoldOutlined, MenuUnfoldOutlined, PlusOutlined, ReloadOutlined,
   SafetyCertificateOutlined, SettingOutlined, UploadOutlined, WarningOutlined,
 } from "@ant-design/icons";
 import {
   API_URL, approveBuild, buildDownloadUrl, buildLogStreamUrl, cancelBuild,
   completeOIDCRedirect, createBuild, downloadFile, dryRunProductManifest,
-  exportAuditArchive, exportBuildReleaseEvidenceArchive, getAuthState, getBuildLock, getHealth,
-  oidcLoginConfigured, startOIDCLogin, logoutAuth, clearAuthState, setAuthState,
+  exportAuditArchive, exportBuildReleaseEvidenceArchive, getAuthState, getBuildLock, getHealth, getPublicAuthConfig, OIDC_CONFIG,
+  oidcLoginConfigured, mergeRuntimeOIDCConfig, startOIDCLogin, logoutAuth, clearAuthState, setAuthState,
   getBuildLogs, getBuildReleaseCheck, getBuildReproducibilityReport,
   getProductManifest, getProductOverlay, listAuditEvents, listBuilds,
   listNotifications, listProductManifestRevisions, listProductOverlays, listProducts,
@@ -31,6 +31,9 @@ import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSou
 import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
 import { GitLabIntegrationPage } from "./components/GitLabIntegrationPage";
 import { SecretReferencePage } from "./components/SecretReferencePage";
+import { ArtifactStoragePage } from "./components/ArtifactStoragePage";
+import { SecuritySettingsPage } from "./components/SecuritySettingsPage";
+import { ScrollArea } from "./components/ScrollArea";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -45,13 +48,15 @@ const pages = [
   ["uploads", "制品上传", <CloudUploadOutlined />], ["products", "产品配置", <FileTextOutlined />],
   ["overlays", "覆盖配置", <SettingOutlined />], ["audit", "审计", <AuditOutlined />],
   ["integrations", "GitLab 联动", <LinkOutlined />],
+  ["storage", "制品存储", <DatabaseOutlined />],
   ["secrets", "密钥引用", <SafetyCertificateOutlined />],
+  ["security", "安全设置", <SettingOutlined />],
   ["logs", "日志与锁定", <CodeOutlined />],
 ];
 const pageGroups = [
   ["构建交付", ["overview", "create", "builds", "logs"]],
   ["配置", ["products", "overlays", "uploads"]],
-  ["平台", ["runners", "integrations", "secrets", "audit"]],
+  ["平台", ["runners", "integrations", "storage", "secrets", "security", "audit"]],
 ];
 const pageKeys = new Set(pages.map(([key]) => key));
 const buildFilterKeys = new Set(["all", "attention", "active", "preview", "validated", "releaseReady", "blocked"]);
@@ -91,7 +96,9 @@ const agentPrompts = {
   overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
   audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
   integrations: ["检查 GitLab Pipeline 联动失败", "解释候选与 Preview 的区别", "追踪 commit 到 Vela 构建"],
+  storage: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
   secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
+  security: ["检查 Secret Backend 配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
   logs: ["定位当前日志中的失败线索", "解释 BuildLock 与最终配置差异", "总结发布证据"],
 };
 const statusMeta = {
@@ -218,7 +225,7 @@ function JsonCodeBlock({ value, label }) {
     setCopied(true);
     window.setTimeout(() => setCopied(false), 5000);
   };
-  return <div className="vela-code-block"><div className="vela-code-toolbar"><span><i aria-hidden="true" />只读 JSON</span><Button type="text" size="small" icon={<CopyOutlined />} className={copied ? "is-copied" : ""} onClick={copy}>{copied ? "已复制" : "复制"}</Button></div><pre className="vela-code vela-json-code" aria-label={label}><code>{highlightJson(text)}</code></pre></div>;
+  return <div className="vela-code-block"><div className="vela-code-toolbar"><span>只读 JSON</span><Button type="text" size="small" icon={<CopyOutlined />} className={copied ? "is-copied" : ""} onClick={copy}>{copied ? "已复制" : "复制"}</Button></div><pre className="vela-code vela-json-code" aria-label={label}><code>{highlightJson(text)}</code></pre></div>;
 }
 function parseObject(text, label) {
   let value;
@@ -321,6 +328,7 @@ export default function App() {
   const [products, setProducts] = useState([]), [builds, setBuilds] = useState([]), [uploads, setUploads] = useState([]), [runners, setRunners] = useState([]), [notifications, setNotifications] = useState([]);
   const [audit, setAudit] = useState([]), [auditFilter, setAuditFilterState] = useState(initialRoute.auditFilter);
   const [auth, setAuth] = useState(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
+  const [oidcConfig, setOIDCConfig] = useState(OIDC_CONFIG);
   const [authOpen, setAuthOpen] = useState(false);
   const [loading, setLoading] = useState(true), [error, setError] = useState("");
   const [health, setHealth] = useState({ state: "checking", checkedAt: "" });
@@ -420,7 +428,16 @@ export default function App() {
   }, []);
   useEffect(() => {
     refresh();
-    completeOIDCRedirect()
+    Promise.resolve()
+      .then(async () => {
+        let effective = OIDC_CONFIG;
+        try {
+          const dynamic = await getPublicAuthConfig();
+          effective = mergeRuntimeOIDCConfig(dynamic, OIDC_CONFIG);
+          setOIDCConfig(effective);
+        } catch { /* build-time configuration remains the disaster-recovery fallback */ }
+        return completeOIDCRedirect(effective);
+      })
       .then((result) => {
         if (!result) return;
         if (!result.ok) throw new Error(result.error || "OIDC 登录失败");
@@ -609,19 +626,19 @@ export default function App() {
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
   const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(page))?.[0];
   return <Layout className={`vela-shell admin-shell ${collapsed ? "is-sidebar-collapsed" : ""}`}>{holder}
-    {screens.lg && <Sider width={236} collapsedWidth={64} collapsed={collapsed} className="vela-sider"><div className="vela-brand"><BuildOutlined /><div className="vela-brand-copy"><span>Vela</span><small>Packaging workspace</small></div></div>{menu}<Tooltip title={healthTip} placement="right"><div className="vela-sider-footer"><Badge status={healthStatus} /><Text type="secondary">{collapsed ? "" : `${apiEnvironmentLabel(API_URL)} · ${healthLabel}`}</Text>{!collapsed && <div className="vela-footer-caption">打包与发布控制平面</div>}</div></Tooltip></Sider>}
+    {screens.lg && <Sider width={236} collapsedWidth={64} collapsed={collapsed} className="vela-sider"><div className="vela-brand"><span className="vela-brand-mark" aria-hidden="true">V</span><div className="vela-brand-copy"><span>Vela</span><small>打包控制台</small></div></div>{menu}<Tooltip title={healthTip} placement="right"><div className="vela-sider-footer"><Badge status={healthStatus} /><Text type="secondary">{collapsed ? "" : `${apiEnvironmentLabel(API_URL)} · ${healthLabel}`}</Text>{!collapsed && <div className="vela-footer-caption">打包与发布控制平面</div>}</div></Tooltip></Sider>}
     <Drawer className="vela-nav-drawer" title="Vela Studio" placement="left" width={screens.xs ? "88vw" : 280} open={mobileNav} onClose={() => setMobileNav(false)}>{!screens.lg && menu}</Drawer>
-    <Layout className="vela-main"><Header className="vela-header"><Space className="vela-header-search"><Button aria-label={!screens.lg ? "展开导航" : collapsed ? "展开导航" : "折叠导航"} aria-expanded={screens.lg ? !collapsed : mobileNav} type="text" icon={screens.lg && !collapsed ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />} onClick={() => { if (!screens.lg) return setMobileNav(true); const next = !collapsed; setCollapsed(next); localStorage.setItem("packaging.sidebarCollapsed", String(next)); }} /><Input id="global-build-search" aria-label="搜索构建 ID、产品、状态" placeholder="搜索构建 ID、产品、状态" value={search} onChange={(e) => changeSearch(e.target.value)} onPressEnter={() => changePage("builds")} suffix={<span className="vela-search-suffix">{search ? <Button type="link" size="small" aria-label="清空全局搜索" onClick={() => changeSearch("")}>清空</Button> : !screens.xs && <kbd>Ctrl K</kbd>}</span>} /></Space><Space className="vela-header-tools"><Tooltip title="界面角色用于提前禁用操作，服务端仍会再次鉴权。"><Button aria-label="认证与角色" icon={<SettingOutlined />} onClick={() => setAuthOpen(true)}>{!screens.xs && (auth.token ? `${auth.role || "viewer"} 角色` : "本地开发访问")}</Button></Tooltip><Tooltip title="助手会携带当前页面与构建状态；生产操作仍需明确确认和服务端授权。"><Button className="vela-agent-trigger" icon={<RobotOutlined />} aria-label="打开构建助手" onClick={() => openAgent()}>{!screens.xs && "Ask Vela"}</Button></Tooltip><Dropdown trigger={["click"]} popupRender={() => <Card className="vela-notification-card" title="通知中心" size="small" style={{ width: "min(380px, calc(100vw - 24px))" }} extra={<Button type="link" onClick={async () => { try { await markAllNotificationsRead(); setNotifications((x) => x.map((n) => ({ ...n, readAt: new Date().toISOString() }))); } catch (e) { setError(e); } }}>全部已读</Button>}><Text type="secondary">{notifications.filter((n) => !n.readAt).length ? `${notifications.filter((n) => !n.readAt).length} 条未读` : "没有未读通知"}</Text><List dataSource={notifications} locale={{ emptyText: "暂无平台通知" }} renderItem={(n) => <List.Item className={!n.readAt ? "is-unread" : ""} actions={[!n.readAt && <Button key="read" size="small" onClick={() => readNotification(n)}>已读</Button>, n.buildId && <Button key="view" size="small" onClick={() => { const b = builds.find((x) => x.id === n.buildId); if (b) inspect(b); }}>查看</Button>].filter(Boolean)}><List.Item.Meta avatar={<Badge status={notificationStatus(n.severity)} />} title={n.title || n.type || "平台通知"} description={<div className="vela-notification-copy"><span>{n.message || "没有详细说明"}</span><time>{when(n.createdAt)}</time></div>} /></List.Item>} /></Card>}><Badge count={notifications.filter((n) => !n.readAt).length}><Button aria-label={`通知，${notifications.filter((n) => !n.readAt).length} 条未读`} icon={<BellOutlined />} /></Badge></Dropdown></Space></Header>
-      <Content className="vela-content"><div className="vela-content-inner"><ErrorBanner error={error} onClose={() => setError("")} /><div className="vela-page-heading" role="navigation" aria-label="当前位置"><div className="vela-page-trail"><Text type="secondary">{currentPageGroup}</Text><span aria-hidden="true">/</span><Title level={1}>{currentPageLabel}</Title></div><div className="vela-page-agent"><Button type="text" size="small" onClick={() => openAgent(agentPrompts[page][0])}>检查本页</Button></div></div>{loading ? <div className="vela-loading" role="status" aria-label="正在加载工作台"><Space direction="vertical" align="center"><Spin /><Text type="secondary">加载工作台</Text></Space></div> : <Page page={page} products={products} product={product} builds={shownBuilds} allBuilds={builds} buildFilter={buildFilter} setBuildFilter={changeBuildFilter} runners={runners} uploads={uploads} form={form} setForm={setForm} selectProduct={selectProduct} create={create} inspect={inspect} runAction={runAction} busy={busy} upload={upload} manifest={manifest} setManifest={setManifest} savedManifest={savedManifest} revisions={revisions} saveManifest={saveManifest} manifestDryRun={manifestDryRun} dryRun={dryRun} overlay={{ overlayKind, setOverlayKind, overlayName, setOverlayName, overlayText, setOverlayText, savedOverlay, overlays, loadOverlay, saveOverlay }} audit={{ audit, auditFilter, setAuditFilter: changeAuditFilter, loadAudit }} auth={auth} download={downloadBuild} changePage={changePage} askAgent={openAgent} logBuildId={logBuildId} setLogBuildId={changeLogBuild} />}</div></Content></Layout>
+    <Layout className="vela-main"><Header className="vela-header"><Space className="vela-header-search"><Button aria-label={!screens.lg ? "展开导航" : collapsed ? "展开导航" : "折叠导航"} aria-expanded={screens.lg ? !collapsed : mobileNav} type="text" icon={screens.lg && !collapsed ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />} onClick={() => { if (!screens.lg) return setMobileNav(true); const next = !collapsed; setCollapsed(next); localStorage.setItem("packaging.sidebarCollapsed", String(next)); }} /><Input id="global-build-search" aria-label="搜索构建 ID、产品、状态" placeholder="搜索构建 ID、产品、状态" value={search} onChange={(e) => changeSearch(e.target.value)} onPressEnter={() => changePage("builds")} suffix={<span className="vela-search-suffix">{search ? <Button type="link" size="small" aria-label="清空全局搜索" onClick={() => changeSearch("")}>清空</Button> : !screens.xs && <kbd>Ctrl K</kbd>}</span>} /></Space><Space className="vela-header-tools"><Tooltip title="界面角色用于提前禁用操作，服务端仍会再次鉴权。"><Button aria-label="认证与角色" icon={<SettingOutlined />} onClick={() => setAuthOpen(true)}>{!screens.xs && (auth.token ? `${auth.role || "viewer"} 角色` : "本地开发访问")}</Button></Tooltip><Tooltip title="助手会携带当前页面与构建状态；生产操作仍需明确确认和服务端授权。"><Button className="vela-agent-trigger" type="text" aria-label="打开构建助手" onClick={() => openAgent()}>助手</Button></Tooltip><Dropdown trigger={["click"]} popupRender={() => <Card className="vela-notification-card" title="通知中心" size="small" style={{ width: "min(380px, calc(100vw - 24px))" }} extra={<Button type="link" onClick={async () => { try { await markAllNotificationsRead(); setNotifications((x) => x.map((n) => ({ ...n, readAt: new Date().toISOString() }))); } catch (e) { setError(e); } }}>全部已读</Button>}><Text type="secondary">{notifications.filter((n) => !n.readAt).length ? `${notifications.filter((n) => !n.readAt).length} 条未读` : "没有未读通知"}</Text><List dataSource={notifications} locale={{ emptyText: "暂无平台通知" }} renderItem={(n) => <List.Item className={!n.readAt ? "is-unread" : ""} actions={[!n.readAt && <Button key="read" size="small" onClick={() => readNotification(n)}>已读</Button>, n.buildId && <Button key="view" size="small" onClick={() => { const b = builds.find((x) => x.id === n.buildId); if (b) inspect(b); }}>查看</Button>].filter(Boolean)}><List.Item.Meta avatar={<Badge status={notificationStatus(n.severity)} />} title={n.title || n.type || "平台通知"} description={<div className="vela-notification-copy"><span>{n.message || "没有详细说明"}</span><time>{when(n.createdAt)}</time></div>} /></List.Item>} /></Card>}><Badge count={notifications.filter((n) => !n.readAt).length}><Button aria-label={`通知，${notifications.filter((n) => !n.readAt).length} 条未读`} icon={<BellOutlined />} /></Badge></Dropdown></Space></Header>
+      <Content className="vela-content"><div className="vela-content-inner"><ErrorBanner error={error} onClose={() => setError("")} /><div className="vela-page-heading"><div className="vela-page-trail"><Title level={1}>{currentPageLabel}</Title><Text type="secondary">{currentPageGroup}</Text></div><Space><Button type="text" size="small" onClick={() => openAgent(agentPrompts[page][0])}>检查本页</Button>{["overview", "builds"].includes(page) && <GuardedButton auth={auth} permission="build.create" type="primary" icon={<PlusOutlined />} onClick={() => changePage("create")}>创建构建</GuardedButton>}</Space></div>{loading ? <div className="vela-loading" role="status" aria-label="正在加载工作台"><Space direction="vertical" align="center"><Spin /><Text type="secondary">加载工作台</Text></Space></div> : <Page page={page} products={products} product={product} builds={shownBuilds} allBuilds={builds} buildFilter={buildFilter} setBuildFilter={changeBuildFilter} runners={runners} uploads={uploads} form={form} setForm={setForm} selectProduct={selectProduct} create={create} inspect={inspect} runAction={runAction} busy={busy} upload={upload} manifest={manifest} setManifest={setManifest} savedManifest={savedManifest} revisions={revisions} saveManifest={saveManifest} manifestDryRun={manifestDryRun} dryRun={dryRun} overlay={{ overlayKind, setOverlayKind, overlayName, setOverlayName, overlayText, setOverlayText, savedOverlay, overlays, loadOverlay, saveOverlay }} audit={{ audit, auditFilter, setAuditFilter: changeAuditFilter, loadAudit }} auth={auth} download={downloadBuild} changePage={changePage} askAgent={openAgent} logBuildId={logBuildId} setLogBuildId={changeLogBuild} />}</div></Content></Layout>
     <BuildDrawer build={detail} data={detailData} open={detailOpen} activeTab={detailTab} onTabChange={changeDetailTab} onClose={closeDetail} onDownload={downloadBuild} runAction={runAction} auth={auth} busy={busy} loading={detailLoading} error={detailError} onRetry={() => detail && inspect(detail, { syncRoute: false, resetTab: false })} onDismissError={() => setDetailError("")} />
     <Modal title="访问令牌与认证" open={authOpen} onCancel={() => setAuthOpen(false)} footer={null} destroyOnHidden>
       <Alert type="warning" showIcon message="Bearer Token 属于敏感凭据" description="令牌只保存在当前浏览器本地存储，不会写入产品、BuildLock、日志或审计样例。界面角色只用于预判按钮权限，服务端仍是最终授权方。" style={{ marginBottom: 16 }} />
       <Form layout="vertical" initialValues={{ role: auth.role || "operator" }} onFinish={saveAuth}>
         <Form.Item name="role" label={<FieldLabel tip="管理员可发布 Release；操作员可创建、审批、重试和编辑配置；只读角色可查看审计并下载平台内制品。">界面角色</FieldLabel>} rules={[{ required: true }]}><Select options={[{ value: "admin", label: "管理员" }, { value: "operator", label: "操作员" }, { value: "viewer", label: "只读" }]} /></Form.Item>
         <Form.Item name="token" label="Bearer Token" rules={[{ required: true, message: "请输入访问令牌" }]}><Input.Password autoComplete="off" aria-label="Bearer Token" placeholder="仅用于 API Bearer 认证" /></Form.Item>
-        <Space><Button type="primary" htmlType="submit">保存令牌</Button><Button danger disabled={!auth.token} onClick={clearAuth}>清除认证</Button>{oidcLoginConfigured() && <Button onClick={() => startOIDCLogin().catch((e) => setError(e))}>使用 OIDC 登录</Button>}</Space>
+        <Space><Button type="primary" htmlType="submit">保存令牌</Button><Button danger disabled={!auth.token} onClick={clearAuth}>清除认证</Button>{oidcLoginConfigured(oidcConfig) && <Button onClick={() => startOIDCLogin(oidcConfig).catch((e) => setError(e))}>使用 OIDC 登录</Button>}</Space>
       </Form>
-      {!oidcLoginConfigured() && <Text type="secondary">OIDC 未配置；可使用本地访问令牌。</Text>}
+      {!oidcLoginConfigured(oidcConfig) && <Text type="secondary">OIDC 未配置；可使用本地访问令牌。</Text>}
     </Modal>
     <AgentCopilotPanel open={agentOpen} onClose={() => setAgentOpen(false)} context={agentContext} messages={agentMessages} draftSeed={agentDraftSeed} starterPrompts={agentPrompts[page]} onSend={(text) => {
       const userMessage = { id: Date.now(), role: "user", parts: [{ type: "text", text }] };
@@ -643,7 +660,9 @@ function Page(props) {
   if (page === "overlays") return <Overlays {...props} />;
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") return <GitLabIntegrationPage builds={props.allBuilds || props.builds} canTrigger={can(props.auth, "pipeline.trigger")} onOpenBuild={(build, buildId) => { props.changePage("builds", { build: buildId }); if (build) props.inspect(build, { syncRoute: false, resetTab: true }); }} />;
+  if (page === "storage") return <ArtifactStoragePage canManage={can(props.auth, "storage.manage")} />;
   if (page === "secrets") return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
+  if (page === "security") return <SecuritySettingsPage canManage={can(props.auth, "security.manage")} />;
   return <LogsWorkspace builds={props.allBuilds || props.builds} selectedBuildId={props.logBuildId} onSelectBuild={props.setLogBuildId} />;
 }
 function Overview({ products, builds, runners, uploads, inspect, setBuildFilter, allBuilds, changePage }) {
@@ -656,48 +675,31 @@ function Overview({ products, builds, runners, uploads, inspect, setBuildFilter,
   const releaseReady = records.filter((b) => b.releaseCheckSummary?.releaseReady || b.releaseReady);
   const blocked = records.filter((b) => b.status === "preview_validated" && !(b.releaseCheckSummary?.releaseReady || b.releaseReady));
   const metrics = [["需要处理", attention.length, "attention"], ["执行中", active.length, "active"], ["待验证 Preview", preview.length, "preview"], ["可发布 Release", releaseReady.length, "releaseReady"], ["发布阻塞", blocked.length, "blocked"]];
-  const focus = attention[0] || active[0] || preview[0] || blocked[0] || releaseReady[0] || records[0];
-  const focusName = products.find((item) => item.id === focus?.productId)?.name || focus?.productId;
-  const focusMeta = !focus ? {
-    label: "工作台已就绪", title: "从一次构建开始", description: "选择产品与目标，提交后进入审批与发布流水线。", action: "创建构建",
-  } : focus.status === "pending_approval" ? {
-    label: "下一步：审批", title: `${focusName}等待审批`, description: "检查目标、版本与组件锁定，确认后即可进入构建队列。", action: "查看审批详情",
-  } : ["failed", "canceled"].includes(focus.status) ? {
-    label: "下一步：恢复", title: `${focusName}需要处理`, description: focus.status === "failed" ? "构建未完成。先查看失败日志，再决定是否重试。" : "构建已取消，可查看上下文后重新发起。", action: "查看构建详情",
-  } : ["queued", "running"].includes(focus.status) ? {
-    label: "正在执行", title: `${focusName}正在${focus.status === "queued" ? "等待 Runner" : "构建"}`, description: "构建完成后将进入 Preview 验证；当前无需人工操作。", action: "查看执行详情",
-  } : focus.status === "succeeded" ? {
-    label: "下一步：验证", title: `${focusName}的 Preview 已生成`, description: "验证安装与运行结果，通过后再检查 Release 门禁。", action: "查看 Preview",
-  } : focus.status === "preview_validated" && !(focus.releaseCheckSummary?.releaseReady || focus.releaseReady) ? {
-    label: "下一步：解锁", title: `${focusName}尚不能发布`, description: "Preview 已验证，但 Release 门禁仍有阻塞项需要处理。", action: "查看门禁详情",
-  } : focus.releaseCheckSummary?.releaseReady || focus.releaseReady ? {
-    label: "下一步：发布", title: `${focusName}已准备好发布`, description: "Release 门禁已通过，可在确认版本与证据后发布。", action: "查看发布详情",
-  } : {
-    label: "最近构建", title: `${focusName} / ${focus.version || "—"}`, description: "查看构建结果、锁定配置与发布证据。", action: "查看构建详情",
-  };
+  const recent = [...records].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)).slice(0, 8);
   const queue = (filter) => { setBuildFilter(filter, { sync: false }); changePage("builds", { filter }); };
+  const columns = [
+    { title: "构建 / 产品", render: (_, build) => <div className="vela-build-identity"><Button type="link" onClick={() => inspect(build)} aria-label={`查看构建 ${build.id}`}>{build.id}</Button><Text type="secondary">{products.find((item) => item.id === build.productId)?.name || build.productId}</Text></div> },
+    { title: "状态", render: (_, build) => buildStatus(build) },
+    { title: "版本", dataIndex: "version", render: (value) => value || "—" },
+    { title: "目标 / 环境", render: (_, build) => `${build.target || "—"} / ${build.profile || "—"}` },
+    { title: "发布门禁", render: (_, build) => releaseGateStatus(build) },
+    { title: "更新时间", dataIndex: "updatedAt", render: (value) => <time dateTime={value || undefined}>{when(value)}</time> },
+  ];
   return <div className="vela-overview">
-    <section className="vela-overview-metrics" aria-label="发布流水线概览">
-      {metrics.map(([title, value, filter], index) => <button type="button" key={title} className={`vela-metric-tile ${value ? "has-value" : ""} is-stage-${index + 1}`} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}><span>{title}</span><strong>{value}</strong></button>)}
+    <section className="vela-queue-summary" aria-label="发布流水线概览">
+      {metrics.map(([title, value, filter]) => <button type="button" key={filter} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}><span>{title}</span><strong>{value}</strong></button>)}
     </section>
-    <div className="vela-overview-grid">
-      <section className="vela-workbench-panel vela-recent" aria-labelledby="recent-title">
-        <div className="vela-panel-bar"><div><Title level={2} id="recent-title">最近构建</Title><Text type="secondary">按最近更新时间排列</Text></div><Button type="link" onClick={() => queue("all")}>全部构建</Button></div>
-        {records.length ? <ul className="vela-build-stream">{records.slice(0, 8).map((build) => <li key={build.id}><span className={`vela-build-pulse is-${build.status}`} aria-hidden="true" /><button type="button" className="vela-build-identity" onClick={() => inspect(build)} aria-label={`查看构建 ${build.id}`}><strong>{products.find((item) => item.id === build.productId)?.name || build.productId}</strong><span className="vela-build-meta"><span>{build.id}</span><span>{build.target || "—"} / {build.profile || "—"}</span><span>{build.version || "—"}</span></span></button><span className="vela-build-stream-status">{buildStatus(build)}</span><time dateTime={build.updatedAt || ""}>{when(build.updatedAt)}</time></li>)}</ul> : <Empty description="还没有构建记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-      </section>
-      <aside className="vela-overview-rail" aria-label="工作台侧栏">
-        <section className={`vela-priority-panel ${attention.length ? "has-attention" : "is-clear"}`} aria-labelledby="command-title">
-          <div className="vela-panel-bar"><div><Title level={2}>当前优先事项</Title><Text type="secondary">根据构建状态自动排序</Text></div>{focus && buildStatus(focus)}</div>
-          <div className="vela-priority-copy"><Text className="vela-command-label">{focusMeta.label}</Text><Title level={3} id="command-title">{focusMeta.title}</Title><Text type="secondary">{focusMeta.description}</Text></div>
-          {focus && <dl className="vela-priority-meta"><div><dt>构建</dt><dd>{focus.id}</dd></div><div><dt>目标</dt><dd>{focus.target || "—"} / {focus.profile || "—"}</dd></div><div><dt>版本</dt><dd>{focus.version || "—"}</dd></div></dl>}
-          <div className="vela-priority-actions"><Button type="primary" onClick={() => focus ? inspect(focus) : changePage("create")}>{focusMeta.action}</Button>{focus && attention.length > 1 && <Button type="link" onClick={() => queue("attention")}>其余 {attention.length - 1} 项</Button>}</div>
-        </section>
-        <section className="vela-resource-panel" aria-labelledby="resource-title">
-          <div className="vela-panel-bar"><div><Title level={2} id="resource-title">平台资源</Title><Text type="secondary">当前控制面可见资源</Text></div></div>
-          <div className="vela-resource-list"><button type="button" onClick={() => changePage("products")}><span>产品定义</span><strong>{products.length}</strong></button><button type="button" onClick={() => changePage("runners")}><span>Runner</span><strong>{runners.length}</strong></button><button type="button" onClick={() => changePage("uploads")}><span>上传制品</span><strong>{uploads.length}</strong></button><button type="button" onClick={() => queue("all")}><span>构建记录</span><strong>{records.length}</strong></button></div>
-        </section>
-      </aside>
-    </div>
+    <section className="vela-recent" aria-labelledby="recent-title">
+      <div className="vela-panel-bar"><Title level={2} id="recent-title">最近构建</Title><div><Text type="secondary">最近更新的 {recent.length} 条</Text><Button type="link" onClick={() => queue("all")}>全部构建</Button></div></div>
+      <div className="vela-table-surface"><Table size="small" rowKey="id" scroll={{ x: 850 }} dataSource={recent} columns={columns} pagination={false} locale={{ emptyText: <Empty description="还没有构建记录，选择产品后发起第一次 Preview 构建。" image={Empty.PRESENTED_IMAGE_SIMPLE}><Button onClick={() => changePage("create")}>创建构建</Button></Empty> }} /></div>
+    </section>
+    <nav className="vela-resource-links" aria-label="平台资源">
+      <span>平台资源</span>
+      <button type="button" onClick={() => changePage("products")}>产品定义 <strong>{products.length}</strong></button>
+      <button type="button" onClick={() => changePage("runners")}>Runner <strong>{runners.length}</strong></button>
+      <button type="button" onClick={() => changePage("uploads")}>上传制品 <strong>{uploads.length}</strong></button>
+      <button type="button" onClick={() => queue("all")}>构建记录 <strong>{records.length}</strong></button>
+    </nav>
   </div>;
 }
 function parseDraftObject(text) {
@@ -796,7 +798,7 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     let editor = <div className="vela-source-default"><CheckCircleOutlined /><div><Text strong>{componentSourceLabel(component.source)}</Text><Text type="secondary">{component.source?.sourceRef || component.source?.path || component.source?.url || component.source?.uri || "由产品 Manifest 在服务端解析"}</Text></div></div>;
     if (mode === "manual-upload") editor = <Upload.Dragger className="vela-component-upload" accept={(source.accept || component.source?.accept || []).join(",")} showUploadList={false} beforeUpload={async (file) => { updateOverride(component.id, { kind: "manual-upload" }); return upload(file, component.id); }}><InboxOutlined /><p>拖入文件或点击上传</p><Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text></Upload.Dragger>;
     if (mode === "fixed-url") editor = <Form.Item label={<FieldLabel tip="后端会下载该 URL、计算 SHA256 并写入 BuildLock。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}><Input prefix={<LinkOutlined />} placeholder="https://downloads.example.com/component.tar.gz" value={source.url || ""} onChange={(event) => setSource({ kind: "fixed-url", url: event.target.value })} /></Form.Item>;
-    if (mode === "artifact-repository") editor = <div className="vela-source-grid"><Form.Item label="仓库"><Input prefix={<DatabaseOutlined />} placeholder="gitlab 或 minio" value={source.repository || ""} onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })} /></Form.Item><Form.Item label="精确包路径"><Input placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz" value={source.path || ""} onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })} /></Form.Item></div>;
+    if (mode === "artifact-repository") editor = <div className="vela-source-grid"><Form.Item label="仓库"><Input prefix={<DatabaseOutlined />} placeholder="s3、具体 bucket 或兼容的 gitlab 路径" value={source.repository || ""} onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })} /></Form.Item><Form.Item label="精确包路径"><Input placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz" value={source.path || ""} onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })} /></Form.Item></div>;
     if (mode === "gitlab-package") editor = <GitLabPackageSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
     if (mode === "gitlab-job-artifact") editor = <GitLabJobArtifactSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
     if (mode === "gitlab-container-image") editor = <GitLabContainerImageSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={setSource} />;
@@ -804,8 +806,8 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
     return <><Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按 Manifest 默认和产品版本回退。">组件版本</FieldLabel>}><Input aria-label={`${component.id} 组件版本`} placeholder={component.version || form.version || "例如 1.8.0"} value={componentVersions[component.id] || ""} onChange={(event) => updateComponentVersion(component.id, event.target.value)} /></Form.Item>{editor}</>;
   };
   const targetPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>选择交付目标</Title><Text type="secondary">产品定义决定平台、Profile、组件目录与打包模板。</Text></div><Tag color="blue">Preview</Tag></div><Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载 Manifest 默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}><Select id="vela-product-select" size="large" value={form.productId || undefined} placeholder="选择产品定义" options={products.map((item) => ({ value: item.id, label: item.name || item.id, title: item.description }))} onChange={(id) => selectProduct(products.find((item) => item.id === id))} /></Form.Item>{product && <div className="vela-product-choice"><div><Text strong>{product.name || product.id}</Text><Text type="secondary">{product.description || `${components.length} 个组件，${workloads.length} 个 Workload`}</Text></div><span>{components.length} 组件 / {workloads.length} Workload</span></div>}<div className="vela-form-grid"><Form.Item className="is-wide" label={<FieldLabel tip="目标平台会改变安装目录、模板和 Runner 调度约束。">目标平台</FieldLabel>}><Radio.Group className="vela-target-choice" optionType="button" buttonStyle="solid" value={form.target} onChange={(event) => changeTarget(event.target.value)} options={(product?.targets || []).map((value) => ({ value, label: value === "windows" ? "Windows Installer" : "Linux Package" }))} /></Form.Item><Form.Item htmlFor="vela-profile-select" label={<FieldLabel tip="Profile overlay 在 target 之后合并，本次请求参数仍拥有更高优先级。">Profile</FieldLabel>}><Select id="vela-profile-select" value={form.profile} options={(product?.profiles || []).map((value) => ({ value }))} onChange={(value) => patch("profile", value)} /></Form.Item><Form.Item label={<FieldLabel tip="填写后会合并同名客户 overlay；留空表示不应用客户覆盖。">客户标识</FieldLabel>}><Input placeholder="可选，例如 city-bank" value={form.customer} onChange={(event) => patch("customer", event.target.value)} /></Form.Item><Form.Item className="is-wide" label={<FieldLabel tip="latest 可用于 Preview，但 Release 门禁要求固定版本。">构建版本</FieldLabel>}><Input list="vela-version-options" value={form.version} onChange={(event) => patch("version", event.target.value)} placeholder="例如 1.4.2 或 latest" /><datalist id="vela-version-options">{(product?.versions || []).map((value) => <option key={value} value={value} />)}</datalist></Form.Item></div></section>;
-  const componentsPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>选择组件来源</Title><Text type="secondary">默认来源不产生 override；只为本次构建替换的组件写入 ComponentSource。</Text></div><Tag>{overrideCount} 个覆盖</Tag></div>{components.length ? <div className="vela-component-studio">{components.map((component) => { const source = overrides[component.id] || component.source || {}; const mode = overrides[component.id] ? source.kind : "manifest"; return <article className={`vela-component-editor ${sourceReady(component) ? "is-ready" : "has-error"}`} key={component.id}><div className="vela-component-heading"><div className="vela-component-identity"><span><CloudServerOutlined /></span><div><Space size={6}><Text strong>{component.id}</Text>{component.required ? <Tag color="orange">必需</Tag> : <Tag>可选</Tag>}</Space><Text type="secondary">{component.type || "artifact"} / 当前：{mode === "manifest" ? componentSourceLabel(component.source) : componentSourceLabel(source)}</Text></div></div><Radio.Group size="small" value={mode} onChange={(event) => changeSourceMode(component, event.target.value)} options={sourceModes} optionType="button" /></div><div className="vela-component-source">{sourceEditor(component)}</div></article>; })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该产品没有外部组件；可直接进入 Workload 配置" />}</section>;
-  const workloadsPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>编排 Workload</Title><Text type="secondary">Workload 结构来自 Manifest；模块开关决定哪些服务进入最终 BuildLock。</Text></div><Tag color={workloadsReady ? "success" : "warning"}>{enabledWorkloads.length} / {workloads.length} 启用</Tag></div><ContextNote title="这里配置的是解析结果">创建接口没有 workloadOverrides。页面通过模块、变量和运行配置预览服务端将解析出的 docker/systemd 工作负载。</ContextNote>{workloads.length ? <div className="vela-workload-map">{workloads.map((workload, index) => { const enabled = workload.enabled !== false && form.modules?.[workload.module] !== false; const runtime = workload.runtime === "systemd" ? workload.systemd || {} : workload.docker || {}; const primary = workload.runtime === "systemd" ? resolveWorkloadText(runtime.execStart, form) : resolveWorkloadText(runtime.image, form); const secondary = workload.runtime === "systemd" ? runtime.unitName : (runtime.ports || []).map((value) => resolveWorkloadText(value, form)).join(", "); return <article className={`vela-workload-node ${enabled ? "is-enabled" : "is-disabled"}`} key={workload.id}><span className="vela-workload-index">{index + 1}</span><div className="vela-workload-copy"><div><Space size={7}><Text strong>{workload.id}</Text><Tag color={workload.runtime === "docker" ? "cyan" : "purple"}>{workload.runtime}</Tag></Space><Text type="secondary">组件 {workload.component} / 模块 {workload.module}</Text></div><code>{primary || "运行入口由服务端模板生成"}</code>{secondary && <Text type="secondary">{secondary}</Text>}</div><div className="vela-workload-switch"><Switch checked={enabled} onChange={(checked) => toggleModule(workload.module, checked)} aria-label={`${enabled ? "停用" : "启用"} ${workload.id}`} /><Text type="secondary">{enabled ? "进入 BuildLock" : "本次不部署"}</Text></div></article>; })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Manifest 没有 Workload；构建只生成安装制品" />}</section>;
+  const componentsPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>选择组件来源</Title><Text type="secondary">默认来源不产生 override；只为本次构建替换的组件写入 ComponentSource。</Text></div><Tag>{overrideCount} 个覆盖</Tag></div>{components.length ? <div className="vela-component-studio">{components.map((component) => { const source = overrides[component.id] || component.source || {}; const mode = overrides[component.id] ? source.kind : "manifest"; return <article className={`vela-component-editor ${sourceReady(component) ? "is-ready" : "has-error"} ${mode === "manifest" ? "is-default-source" : "has-override"}`} key={component.id}><div className="vela-component-heading"><div className="vela-component-identity"><div><div className="vela-component-title"><Text strong>{component.id}</Text><span className={component.required ? "is-required" : "is-optional"}>{component.required ? "必需" : "可选"}</span></div><Text type="secondary">{component.type || "artifact"}</Text></div></div><div className="vela-component-mode"><Text type="secondary">来源</Text><Select className="vela-component-mode-select" size="small" aria-label={`${component.id} 来源`} value={mode} onChange={(value) => changeSourceMode(component, value)} options={sourceModes} /></div></div><div className="vela-component-source">{sourceEditor(component)}</div></article>; })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该产品没有外部组件；可直接进入 Workload 配置" />}</section>;
+  const workloadsPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>编排 Workload</Title><Text type="secondary">Workload 结构来自 Manifest；模块开关决定哪些服务进入最终 BuildLock。</Text></div><Tag color={workloadsReady ? "success" : "warning"}>{enabledWorkloads.length} / {workloads.length} 启用</Tag></div><ContextNote title="这里配置的是解析结果">创建接口没有 workloadOverrides。页面通过模块、变量和运行配置预览服务端将解析出的 docker/systemd 工作负载。</ContextNote>{workloads.length ? <div className="vela-workload-map">{workloads.map((workload) => { const enabled = workload.enabled !== false && form.modules?.[workload.module] !== false; const runtime = workload.runtime === "systemd" ? workload.systemd || {} : workload.docker || {}; const primary = workload.runtime === "systemd" ? resolveWorkloadText(runtime.execStart, form) : resolveWorkloadText(runtime.image, form); const secondary = workload.runtime === "systemd" ? runtime.unitName : (runtime.ports || []).map((value) => resolveWorkloadText(value, form)).join(", "); return <article className={`vela-workload-node ${enabled ? "is-enabled" : "is-disabled"}`} key={workload.id}><div className="vela-workload-copy"><div><Space size={7}><Text strong>{workload.id}</Text><Tag>{workload.runtime}</Tag></Space><Text type="secondary">组件 {workload.component} / 模块 {workload.module}</Text></div><code>{primary || "运行入口由服务端模板生成"}</code>{secondary && <Text type="secondary">{secondary}</Text>}</div><div className="vela-workload-switch"><Switch checked={enabled} onChange={(checked) => toggleModule(workload.module, checked)} aria-label={`${enabled ? "停用" : "启用"} ${workload.id}`} /><Text type="secondary">{enabled ? "进入 BuildLock" : "本次不部署"}</Text></div></article>; })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Manifest 没有 Workload；构建只生成安装制品" />}</section>;
   const runtimePanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>运行与安装参数</Title><Text type="secondary">这些值进入 configOverrides，并参与 Workload 模板渲染。</Text></div><Button onClick={() => setAdvancedOpen(true)}>高级变量</Button></div><div className="vela-form-grid"><Form.Item label={<FieldLabel tip="随目标平台自动切换，可在本次构建覆盖。">安装目录</FieldLabel>}><Input value={form.installDir} onChange={(event) => patch("installDir", event.target.value)} /></Form.Item><Form.Item label={<FieldLabel tip="进入 ports.web，并替换 Workload 中的 {{ports.web}}。">Web 端口</FieldLabel>}><Input type="number" min={1} max={65535} value={form.webPort} onChange={(event) => patch("webPort", event.target.value)} /></Form.Item><Form.Item label="服务版本"><Input value={form.serviceVersion} onChange={(event) => patch("serviceVersion", event.target.value)} /></Form.Item><Form.Item label="客户显示名称"><Input value={form.customerName} onChange={(event) => patch("customerName", event.target.value)} /></Form.Item><Form.Item label="许可类型"><Select value={form.license} onChange={(value) => patch("license", value)} options={[{ value: "community" }, { value: "enterprise" }, { value: "trial" }]} /></Form.Item><Form.Item label={<FieldLabel tip="这里只提交策略名称，密码和 secret value 不得进入构建请求。">密码策略</FieldLabel>}><Select value={form.passwordPolicy} onChange={(value) => patch("passwordPolicy", value)} options={[{ value: "strong" }, { value: "generated" }, { value: "external-secret" }]} /></Form.Item></div><div className="vela-runtime-preview"><div><Text type="secondary">安装根目录</Text><code>{form.installDir || "未设置"}</code></div><div><Text type="secondary">启用服务</Text><strong>{enabledWorkloads.length}</strong></div><div><Text type="secondary">对外端口</Text><strong>{form.webPort || "—"}</strong></div></div></section>;
   const confirmPanel = <section className="vela-create-panel"><div className="vela-panel-heading"><div><Title level={2}>检查并发起构建</Title><Text type="secondary">服务端会重新解析全部来源，生成不可变 BuildLock，再保存为待审批构建。</Text></div><Tag color="gold">pending_approval</Tag></div><div className="vela-review-grid"><div><Text type="secondary">交付目标</Text><strong>{product?.name || form.productId}</strong><span>{form.target} / {form.profile} / {form.version}</span></div><div><Text type="secondary">组件来源</Text><strong>{components.length} 个组件</strong><span>{overrideCount ? `${overrideCount} 个使用本次覆盖` : "全部使用 Manifest 默认来源"}</span></div><div><Text type="secondary">Workload</Text><strong>{enabledWorkloads.length} 个启用</strong><span>{enabledWorkloads.map((item) => item.id).join("、") || "无运行服务"}</span></div><div><Text type="secondary">运行参数</Text><strong>{form.installDir}</strong><span>Web {form.webPort} / {form.license}</span></div></div><div className="vela-preflight-list">{[[targetReady, "目标与版本完整"], [componentsReady, "必需组件来源可解析"], [workloadsReady, "Workload 编排有效"], [runtimeReady, "运行参数有效"], [advancedReady, "高级 JSON 语法有效"]].map(([ok, label]) => <div className={ok ? "is-pass" : "is-blocked"} key={label}>{ok ? <CheckCircleOutlined /> : <WarningOutlined />}<span>{label}</span><Tag color={ok ? "success" : "warning"}>{ok ? "通过" : "需处理"}</Tag></div>)}</div><Alert className="vela-inline-alert" type="info" showIcon message="提交不会立即执行" description="构建先进入 pending_approval。审批后才会调度 Runner；成功后仍需验证 Preview，Release 发布由服务端门禁裁决。" /></section>;
   const panels = [targetPanel, componentsPanel, workloadsPanel, runtimePanel, confirmPanel];
@@ -829,6 +831,22 @@ function CreateForm({ form, setForm, products, product, selectProduct, upload, c
   </div>;
 }
 function BuildTable({ builds, inspect, runAction, download, auth, allBuilds, buildFilter, setBuildFilter, busy, compact = false }) {
+  const tableRoot = useRef(null);
+  const [pageSize, setPageSize] = useState(8);
+  useEffect(() => {
+    const resize = () => {
+      const table = tableRoot.current?.querySelector(".ant-table");
+      if (!table) return;
+      const rowHeight = Math.max(56, ...Array.from(table.querySelectorAll("tbody tr.ant-table-row"), (row) => row.getBoundingClientRect().height));
+      const available = window.innerHeight - table.getBoundingClientRect().top - 144;
+      setPageSize(Math.max(1, Math.min(12, Math.floor(available / rowHeight))));
+    };
+    resize();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
+    if (tableRoot.current) observer?.observe(tableRoot.current);
+    window.addEventListener("resize", resize);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", resize); };
+  }, [builds, compact]);
   const filterOptions = [
     ["all", "全部"], ["attention", "待处理"], ["active", "执行中"], ["preview", "待验证"], ["validated", "已验证"], ["releaseReady", "可发布"], ["blocked", "发布阻塞"],
   ];
@@ -837,21 +855,21 @@ function BuildTable({ builds, inspect, runAction, download, auth, allBuilds, bui
     return key === "all" || (key === "attention" && ["pending_approval", "failed", "canceled"].includes(b.status)) || (key === "active" && ["queued", "running"].includes(b.status)) || (key === "preview" && b.status === "succeeded") || (key === "validated" && b.status === "preview_validated") || (key === "releaseReady" && ready) || (key === "blocked" && b.status === "preview_validated" && !ready);
   }).length;
   const columns = [
-    { title: "构建", dataIndex: "id", render: (v, r) => <Button type="link" title={v} onClick={() => inspect(r)}>{v}</Button> },
-    { title: "产品 / 版本", render: (_, r) => <Space direction="vertical" size={0}><Text strong>{r.productId}</Text><Text type="secondary">{r.version}</Text></Space> },
-    { title: "目标", render: (_, r) => `${r.target || "—"} / ${r.profile || "—"}` },
+    { title: "构建", dataIndex: "id", width: "22%", render: (v, r) => <Button className="vela-build-id" type="link" title={v} onClick={() => inspect(r)}>{v}</Button> },
+    { title: "产品 / 版本", responsive: ["sm"], render: (_, r) => <Space direction="vertical" size={0}><Text strong>{r.productId}</Text><Text type="secondary">{r.version}</Text></Space> },
+    { title: "目标", responsive: ["md"], render: (_, r) => `${r.target || "—"} / ${r.profile || "—"}` },
     { title: "状态", render: (_, r) => buildStatus(r) },
-    { title: <FieldLabel tip="列表只展示服务端计算的 releaseCheckSummary；打开详情查看 checks[] 的具体检查项。">发布门禁</FieldLabel>, render: (_, r) => releaseGateStatus(r) },
-    { title: "Runner", dataIndex: "runnerId", render: (v) => v || "—" },
-    { title: "更新时间", dataIndex: "updatedAt", render: when },
-    { title: "操作", fixed: "right", width: 190, render: (_, r) => {
+    { title: <FieldLabel tip="列表只展示服务端计算的 releaseCheckSummary；打开详情查看 checks[] 的具体检查项。">发布门禁</FieldLabel>, responsive: ["md"], render: (_, r) => releaseGateStatus(r) },
+    { title: "Runner", dataIndex: "runnerId", ellipsis: true, responsive: ["xl"], render: (v) => v || "—" },
+    { title: "更新时间", dataIndex: "updatedAt", responsive: ["lg"], render: when },
+    { title: "操作", width: 160, render: (_, r) => {
       const items = buildActionItems(r, runAction, Boolean(busy), Boolean(r.releaseCheckSummary?.releaseReady || r.releaseReady))
         .map((item) => ({ ...item, disabled: item.disabled || !can(auth, item.permission) }));
-      return <Space><Button size="small" onClick={() => inspect(r)}>详情</Button>{items.length > 0 && <Dropdown menu={{ items }}><Button size="small">操作</Button></Dropdown>}{(r.downloadUrl || r.artifactUri) && <Button size="small" onClick={() => download(r)}>下载</Button>}</Space>;
+      return <Space size={4} wrap><Button size="small" onClick={() => inspect(r)}>详情</Button>{items.length > 0 && <Dropdown menu={{ items }}><Button size="small">操作</Button></Dropdown>}{(r.downloadUrl || r.artifactUri) && <Button size="small" onClick={() => download(r)}>下载</Button>}</Space>;
     } },
   ];
   const activeLabel = filterOptions.find(([key]) => key === buildFilter)?.[1] || "全部";
-  return <div className="vela-build-table">{setBuildFilter && <div className="vela-data-toolbar"><div><Text strong>构建队列</Text><Text type="secondary">当前显示 {builds.length} 个构建，筛选：{activeLabel}</Text></div><Space wrap className="vela-build-filters" role="group" aria-label="构建状态筛选">{filterOptions.map(([key, label]) => <Button key={key} aria-pressed={buildFilter === key} type={buildFilter === key ? "primary" : "text"} size="small" onClick={() => setBuildFilter(key)}>{label} <span>{count(key)}</span></Button>)}</Space></div>}<div className="vela-table-surface"><Table size="small" rowKey="id" scroll={{ x: 900 }} dataSource={builds} columns={columns} locale={{ emptyText: <Empty description="当前筛选下没有构建；可切换状态或清除搜索条件" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }} pagination={compact ? false : { pageSize: 12, showSizeChanger: false, showTotal: (total) => `共 ${total} 个构建` }} /></div></div>;
+  return <div ref={tableRoot} className="vela-build-table">{setBuildFilter && <div className="vela-data-toolbar"><div><Text strong>构建队列</Text><Text type="secondary">当前显示 {builds.length} 个构建，筛选：{activeLabel}</Text></div><Space wrap className="vela-build-filters" role="group" aria-label="构建状态筛选">{filterOptions.map(([key, label]) => <Button key={key} aria-pressed={buildFilter === key} type={buildFilter === key ? "primary" : "text"} size="small" onClick={() => setBuildFilter(key)}>{label} <span>{count(key)}</span></Button>)}</Space></div>}<div className="vela-table-surface"><Table size="small" rowKey="id" tableLayout="fixed" dataSource={builds} columns={columns} locale={{ emptyText: <Empty description="当前筛选下没有构建；可切换状态或清除搜索条件" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }} pagination={compact ? false : { pageSize, showSizeChanger: false, showTotal: (total) => `共 ${total} 个构建` }} /></div></div>;
 }
 function RunnerTable({ runners, builds, inspect }) {
   const runnerMeta = {
@@ -889,7 +907,7 @@ function Uploads({ uploads, upload, form, auth }) {
     return <Tooltip title={expires ? `预计到期：${when(expires)}` : "服务端会根据 retentionDays 计算保留状态。"}><span>{record.retentionDays ? `${record.retentionDays} 天` : expires ? when(expires) : "活动"}</span></Tooltip>;
   };
   const columns = [{ title: "制品", render: (_, record) => <Space direction="vertical" size={0}><Text strong>{record.fileName || record.name || record.id}</Text><Text type="secondary">{record.contentType || record.id} / {formatBytes(record.size)}</Text></Space> }, { title: <FieldLabel tip="上传完成后由服务端计算；可用于核对来源制品和证据归档。">SHA256</FieldLabel>, dataIndex: "sha256", render: (value) => <Tooltip title={value || "没有摘要"}><code className="vela-digest">{value || "—"}</code></Tooltip> }, { title: "保留状态", render: (_, record) => renderRetention(record) }, { title: <FieldLabel tip="public 可匿名下载；platform 需要 viewer+；restricted 需要 operator+。">下载策略</FieldLabel>, dataIndex: "downloadPolicy", render: (value) => { const [label, tip] = policyMeta[value] || [value || "—", "服务端返回的下载策略。"] ; return <Tooltip title={tip}><span>{label}</span></Tooltip>; } }, { title: "创建时间", dataIndex: "createdAt", render: when }, { title: "操作", render: (_, record) => <Tooltip title={record.retentionStatus === "expired" ? "制品已过期，无法下载。" : "下载权限与保留期会由服务端再次校验。"}><Button disabled={record.retentionStatus === "expired" || !can(auth, record.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")} onClick={() => downloadFile(record.downloadUrl || `${API_URL}/api/uploads/${record.id}/download`, record.fileName || record.name || record.id)}>下载</Button></Tooltip> }];
-  return <div className="vela-resource-page"><ContextNote title="浏览器不直接访问对象存储" tone="secure">上传与下载都经过受控 API；不要在页面配置 S3、RustFS 或 MinIO 凭据。</ContextNote><section className="vela-upload-workbench"><div className="vela-upload-settings"><Title level={2}>上传设置</Title><Text type="secondary">上传前确定访问范围、保留期限和用途。策略会写入制品记录。</Text><Form layout="vertical"><div className="vela-form-grid"><Form.Item label={<FieldLabel tip="策略决定下载端点的最低角色要求。">下载策略</FieldLabel>}><Select value={policy} onChange={setPolicy} options={[{ value: "platform", label: "平台内下载（viewer+）" }, { value: "restricted", label: "受限下载（operator+）" }, { value: "public", label: "公开下载（匿名）" }]} /></Form.Item><Form.Item label={<FieldLabel tip="允许范围为 0–3650 天；最终值可能由服务端默认或限制。">保留天数</FieldLabel>}><Input type="number" min={0} max={3650} aria-label="保留天数" value={retention} onChange={(e) => setRetention(e.target.value)} /></Form.Item><Form.Item className="is-wide" label={<FieldLabel tip="用途会写入 metadata.purpose，便于审计与后续检索。">用途</FieldLabel>}><Input aria-label="用途" value={purpose} onChange={(e) => setPurpose(e.target.value)} /></Form.Item></div></Form></div><Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}><UploadOutlined /><p>拖入安装包或组件制品</p><Text type="secondary">当前关联产品：{form.productId || "未选择"}</Text><div><Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>选择文件上传</Button></div></Upload.Dragger></section><div className="vela-section-heading"><div><Title level={2}>制品记录</Title><Text type="secondary">共 {uploads.length} 个上传记录；保留状态由服务端读取时计算</Text></div></div><div className="vela-table-surface"><Table size="small" rowKey="id" scroll={{ x: 920 }} dataSource={uploads} columns={columns} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }} /></div></div>;
+  return <div className="vela-resource-page"><ContextNote title="浏览器不直接访问对象存储" tone="secure">对象存储连接在“制品存储”中配置；密钥值仍只存在于 Secret Backend，浏览器和 Runner 不接触密钥。</ContextNote><section className="vela-upload-workbench"><div className="vela-upload-settings"><Title level={2}>上传设置</Title><Text type="secondary">上传前确定访问范围、保留期限和用途。策略会写入制品记录。</Text><Form layout="vertical"><div className="vela-form-grid"><Form.Item label={<FieldLabel tip="策略决定下载端点的最低角色要求。">下载策略</FieldLabel>}><Select value={policy} onChange={setPolicy} options={[{ value: "platform", label: "平台内下载（viewer+）" }, { value: "restricted", label: "受限下载（operator+）" }, { value: "public", label: "公开下载（匿名）" }]} /></Form.Item><Form.Item label={<FieldLabel tip="允许范围为 0–3650 天；最终值可能由服务端默认或限制。">保留天数</FieldLabel>}><Input type="number" min={0} max={3650} aria-label="保留天数" value={retention} onChange={(e) => setRetention(e.target.value)} /></Form.Item><Form.Item className="is-wide" label={<FieldLabel tip="用途会写入 metadata.purpose，便于审计与后续检索。">用途</FieldLabel>}><Input aria-label="用途" value={purpose} onChange={(e) => setPurpose(e.target.value)} /></Form.Item></div></Form></div><Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}><UploadOutlined /><p>拖入安装包或组件制品</p><Text type="secondary">当前关联产品：{form.productId || "未选择"}</Text><div><Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>选择文件上传</Button></div></Upload.Dragger></section><div className="vela-section-heading"><div><Title level={2}>制品记录</Title><Text type="secondary">共 {uploads.length} 个上传记录；保留状态由服务端读取时计算</Text></div></div><div className="vela-table-surface"><Table size="small" rowKey="id" scroll={{ x: 920 }} dataSource={uploads} columns={columns} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }} /></div></div>;
 }
 function validateManifest(data) { if (!data.id || !Array.isArray(data.targets) || !data.targetConfig || typeof data.targetConfig !== "object") throw new Error("Manifest 缺少 id、targets 或 targetConfig"); for (const target of data.targets) if (!data.targetConfig[target]) throw new Error(`Manifest 缺少 targetConfig.${target}`); return data; }
 function Manifest({ products, product, selectProduct, manifest, setManifest, savedManifest, revisions, saveManifest, manifestDryRun, dryRun, busy, auth }) {
@@ -957,7 +975,7 @@ function LogsWorkspace({ builds, selectedBuildId, onSelectBuild }) {
   if (!builds.length) return <Empty description="还没有构建，创建构建后可在这里查看日志与锁定配置" />;
   return <div className="vela-logs-workspace"><aside className="vela-log-builds"><div><Text strong>选择构建</Text><Text type="secondary">{builds.length} 个构建记录</Text></div><Select value={build?.id} onChange={chooseBuild} options={builds.map((item) => ({ value: item.id, label: `${item.productId} / ${item.id}` }))} /><List dataSource={builds.slice(0, 10)} renderItem={(item) => <List.Item className={item.id === build?.id ? "is-active" : ""}><button type="button" onClick={() => chooseBuild(item.id)}><span>{buildStatus(item)}</span><strong>{item.id}</strong><small>{item.target || "—"} / {item.profile || "—"}</small></button></List.Item>} /></aside><main className="vela-log-main"><div className="vela-log-heading"><div><Space>{buildStatus(build)}<Title level={2}>{build.id}</Title></Space><Text type="secondary">{build.productId} / {build.target || "—"} / {build.profile || "—"} / {build.version || "—"}</Text><div className="vela-log-freshness" aria-live="polite">{live && <Tag color="processing">运行中每 5 秒刷新</Tag>}<Text type="secondary">{updatedAt ? `上下文更新于 ${when(updatedAt)}` : "正在读取构建上下文"}</Text></div></div><Space wrap><Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => loadContext(build.id, true)}>刷新上下文</Button><Button icon={<DownloadOutlined />} onClick={async () => downloadJson(await exportBuildReleaseEvidenceArchive(build.id), `${build.id}-evidence.json`)}>导出证据</Button></Space></div>{loadError && <ErrorBanner error={loadError} onClose={() => setLoadError("")} />}{loading ? <div className="vela-loading"><Spin /><Text type="secondary">加载构建上下文</Text></div> : <LogPanel build={build} data={data} />}</main></div>;
 }
-function LogPanel({ build, data }) {
+function LogPanel({ build, data, logsOnly = false }) {
   const logs = Array.isArray(data.logs) ? data.logs : data.logs?.items || [];
   const [filter, setFilter] = useState("");
   const uniqueLogs = Array.from(new Map(logs.map((item, index) => [typeof item === "object" && item?.sequence ? `sequence-${item.sequence}` : `index-${index}`, item])).values());
@@ -971,7 +989,7 @@ function LogPanel({ build, data }) {
     { key: "release", label: "发布门禁", children: code(data.release, "发布门禁 JSON") },
     { key: "reproducibility", label: "可复现报告", children: code(data.reproducibility, "可复现报告 JSON") },
   ];
-  return <Tabs className="vela-log-tabs" items={items} />;
+  return logsOnly ? items[0].children : <Tabs className="vela-log-tabs" items={items} />;
 }
 function BuildDrawer({ build, data, open, activeTab, onTabChange, onClose, onDownload, runAction, auth, busy, loading, error, onRetry, onDismissError }) {
   const release = data.release || {};
@@ -984,22 +1002,23 @@ function BuildDrawer({ build, data, open, activeTab, onTabChange, onClose, onDow
     children: <div className="vela-gate-row"><Tag color={item.status === "blocked" ? "error" : "success"}>{item.status === "blocked" ? "阻塞" : "通过"}</Tag><div><Text strong>{item.title}</Text><Text type="secondary">{item.reason || "检查通过"}</Text></div></div>,
   }));
   const tabs = build ? [
-    { key: "logs", label: "日志", children: <LogPanel build={build} data={data} /> },
+    { key: "logs", label: "日志", children: <LogPanel build={build} data={data} logsOnly /> },
     { key: "release", label: releaseReady ? "发布门禁（通过）" : "发布门禁", children: <div><ContextNote title="门禁由服务端裁决">每个 checks[] 项包含稳定 id、stage 与 pass/blocked 状态；前端只解释结果，不自行推导发布权限。</ContextNote>{releaseItems.length ? <div className="vela-gate-list">{releaseItems.map((item) => <div key={item.key}>{item.children}</div>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回门禁检查项" />}</div> },
     { key: "components", label: "组件锁定", children: <Table size="small" rowKey={(item) => item.id} dataSource={data.lock?.components || []} pagination={false} columns={[{ title: "组件", dataIndex: "id" }, { title: "版本", dataIndex: "version" }, { title: "URI", dataIndex: "uri", render: (v) => <code>{v || "—"}</code> }, { title: "SHA256", dataIndex: "sha256", render: (v) => <code>{v || "—"}</code> }]} /> },
-    { key: "workloads", label: `工作负载 ${data.lock?.workloads?.length || 0}`, children: <div className="vela-locked-workloads">{(data.lock?.workloads || []).map((workload) => <div key={workload.id}><Tag color={workload.enabled === false ? "default" : workload.runtime === "docker" ? "cyan" : "purple"}>{workload.runtime}</Tag><div><Text strong>{workload.id}</Text><Text type="secondary">{workload.component} / {workload.module} / {workload.enabled === false ? "未启用" : "已锁定"}</Text></div></div>)}</div> },
+    { key: "workloads", label: `工作负载 ${data.lock?.workloads?.length || 0}`, children: <div className="vela-locked-workloads">{(data.lock?.workloads || []).map((workload) => <div key={workload.id}><Tag>{workload.runtime}</Tag><div><Text strong>{workload.id}</Text><Text type="secondary">{workload.component} / {workload.module} / {workload.enabled === false ? "未启用" : "已锁定"}</Text></div></div>)}</div> },
     { key: "config", label: "最终配置", children: <JsonCodeBlock value={build.finalConfig || data.lock?.config || {}} label="最终配置 JSON" /> },
     { key: "lock", label: "构建锁", children: <div><ContextNote title="不可变构建输入" tone="secure">下载、复现和 Release 证据都应关联这个 BuildLock，而不是读取当前产品配置。</ContextNote><JsonCodeBlock value={data.lock} label="构建锁 JSON" /></div> },
     { key: "repro", label: "可复现报告", children: <JsonCodeBlock value={data.reproducibility} label="可复现报告 JSON" /> },
     { key: "evidence", label: "证据", children: <div className="vela-evidence-action"><Text>导出包含门禁、锁定配置和可复现报告的 Release 证据。</Text><Button type="primary" onClick={() => exportBuildReleaseEvidenceArchive(build.id).then((value) => downloadJson(value, `${build.id}-evidence.json`))}>导出 Release 证据</Button></div> },
   ] : [];
   return <Drawer className="vela-build-drawer" title="构建详情" width="min(920px, 100vw)" open={open} onClose={onClose} extra={build && <Button icon={<DownloadOutlined />} disabled={!build.downloadUrl && !build.artifactUri} onClick={() => onDownload(build)}>下载制品</Button>}>
+    <ScrollArea resetKey={build?.id} label="构建详情内容">
     {build && <>
       <section className="vela-drawer-summary">
         <div><Space>{buildStatus(build)}<Title level={2}>{build.id}</Title></Space><Text type="secondary">{build.productId} / {build.version || "—"}</Text></div>
         <section className={`vela-drawer-command is-${context.tone}`} aria-label="构建下一步">
           <div className="vela-drawer-command-copy"><Text className="vela-drawer-command-label">{context.label}</Text><Title level={3}>{context.title}</Title><Text type="secondary">{context.description}</Text>{context.blocker && <div className="vela-drawer-blocker"><WarningOutlined /><span><strong>阻塞原因</strong>{context.blocker}</span></div>}</div>
-          {actions.length > 0 && <div className="vela-drawer-actions" aria-label="构建操作">{actions.map((item) => { const allowed = can(auth, item.permission); const blockedPublish = item.key === "publish" && !releaseReady; const title = !allowed ? "当前角色没有执行此操作的权限" : blockedPublish ? context.blocker : undefined; return <Tooltip key={item.key} title={title}><span><Button type={primaryKeys.has(item.key) ? "primary" : "default"} danger={item.danger} disabled={item.disabled || !allowed} loading={busy === `${item.label}-${build.id}`} onClick={item.onClick}>{item.label}</Button></span></Tooltip>; })}</div>}
+          {actions.length > 0 && <div className="vela-drawer-actions" aria-label="构建操作">{actions.map((item) => { const allowed = can(auth, item.permission); const blockedPublish = item.key === "publish" && !releaseReady; const title = !allowed ? "当前角色没有执行此操作的权限" : blockedPublish ? context.blocker : undefined; return <Tooltip key={item.key} title={title}><span><Button size="small" type={primaryKeys.has(item.key) ? "primary" : "default"} danger={item.danger} disabled={item.disabled || !allowed} loading={busy === `${item.label}-${build.id}`} onClick={item.onClick}>{item.label}</Button></span></Tooltip>; })}</div>}
         </section>
         <Descriptions column={2} size="small"><Descriptions.Item label="构建 ID">{build.id}</Descriptions.Item><Descriptions.Item label="目标">{build.target} / {build.profile}</Descriptions.Item><Descriptions.Item label="Runner">{build.runnerId || "尚未分配"}</Descriptions.Item><Descriptions.Item label="更新时间">{when(build.updatedAt)}</Descriptions.Item><Descriptions.Item label="执行尝试">第 {Number(build.attempt || 0) + 1} 次</Descriptions.Item><Descriptions.Item label="Nomad Job">{build.nomadJobId || "尚未调度"}</Descriptions.Item></Descriptions>
         <BuildLifecycle build={build} />
@@ -1007,5 +1026,6 @@ function BuildDrawer({ build, data, open, activeTab, onTabChange, onClose, onDow
       </section>
       {error ? <div className="vela-drawer-load-state"><ErrorBanner error={error} onClose={onDismissError} /><Button icon={<ReloadOutlined />} onClick={onRetry}>重试加载详情</Button></div> : loading ? <div className="vela-drawer-load-state" role="status" aria-label="加载构建上下文"><Spin /><Text type="secondary">加载构建上下文</Text></div> : <Tabs className="vela-detail-tabs" activeKey={activeTab} onChange={onTabChange} items={tabs} />}
     </>}
+    </ScrollArea>
   </Drawer>;
 }

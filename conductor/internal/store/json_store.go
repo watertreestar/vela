@@ -26,6 +26,9 @@ type JSONStore struct {
 	authSessionsFile     string
 	notificationsFile    string
 	secretReferencesFile string
+	artifactStorageFile  string
+	secretBackendFile    string
+	authSettingsFile     string
 	mu                   sync.Mutex
 }
 
@@ -43,7 +46,108 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		authSessionsFile:     filepath.Join(dataDir, "auth_sessions.json"),
 		notificationsFile:    filepath.Join(dataDir, "notifications.json"),
 		secretReferencesFile: filepath.Join(dataDir, "secret_references.json"),
+		artifactStorageFile:  filepath.Join(dataDir, "artifact_storage.json"),
+		secretBackendFile:    filepath.Join(dataDir, "secret_backend.json"),
+		authSettingsFile:     filepath.Join(dataDir, "auth_settings.json"),
 	}, nil
+}
+
+func (s *JSONStore) ReadAuthSettings() (domain.AuthSettings, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload, err := os.ReadFile(s.authSettingsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.AuthSettings{}, false, nil
+	}
+	if err != nil {
+		return domain.AuthSettings{}, false, err
+	}
+	var settings domain.AuthSettings
+	if err := json.Unmarshal(payload, &settings); err != nil {
+		return domain.AuthSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *JSONStore) WriteAuthSettings(settings domain.AuthSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomic(s.authSettingsFile, settings)
+}
+
+func (s *JSONStore) ReadSecretBackendSettings() (domain.SecretBackendSettings, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload, err := os.ReadFile(s.secretBackendFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.SecretBackendSettings{}, false, nil
+	}
+	if err != nil {
+		return domain.SecretBackendSettings{}, false, err
+	}
+	var settings domain.SecretBackendSettings
+	if err := json.Unmarshal(payload, &settings); err != nil {
+		return domain.SecretBackendSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *JSONStore) WriteSecretBackendSettings(settings domain.SecretBackendSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomic(s.secretBackendFile, settings)
+}
+
+func (s *JSONStore) ReadArtifactStorageSettings() (domain.ArtifactStorageSettings, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload, err := os.ReadFile(s.artifactStorageFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.ArtifactStorageSettings{}, false, nil
+	}
+	if err != nil {
+		return domain.ArtifactStorageSettings{}, false, err
+	}
+	var settings domain.ArtifactStorageSettings
+	if err := json.Unmarshal(payload, &settings); err != nil {
+		return domain.ArtifactStorageSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *JSONStore) WriteArtifactStorageSettings(settings domain.ArtifactStorageSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomic(s.artifactStorageFile, settings)
+}
+
+func writeJSONAtomic(file string, value any) error {
+	content, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(file), ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	temporaryName := temporary.Name()
+	defer func() { _ = os.Remove(temporaryName) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(content); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporaryName, file)
 }
 
 func (s *JSONStore) ListSecretReferences() ([]domain.SecretReference, error) {
@@ -72,24 +176,84 @@ func (s *JSONStore) ReadSecretReference(id string) (domain.SecretReference, erro
 	return domain.SecretReference{}, apperr.NotFound("secret_reference", id)
 }
 
-func (s *JSONStore) SaveSecretReference(reference domain.SecretReference) error {
+func (s *JSONStore) CreateSecretReference(reference domain.SecretReference) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	references, err := s.readSecretReferencesLocked()
 	if err != nil {
 		return err
 	}
-	for index := range references {
-		if references[index].ID == reference.ID {
-			references[index] = reference
-			return s.writeSecretReferencesLocked(references)
+	for _, existing := range references {
+		if existing.ID == reference.ID || existing.SecretRef == reference.SecretRef {
+			return apperr.Conflict("SECRET_REFERENCE_CONFLICT", "secret reference is already registered")
 		}
 	}
 	references = append(references, reference)
 	return s.writeSecretReferencesLocked(references)
 }
 
-func (s *JSONStore) DeleteSecretReference(id string) error {
+func (s *JSONStore) UpdateSecretReference(reference domain.SecretReference, expectedUpdatedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	references, err := s.readSecretReferencesLocked()
+	if err != nil {
+		return err
+	}
+	index := -1
+	for candidate := range references {
+		if references[candidate].ID == reference.ID {
+			index = candidate
+			continue
+		}
+		if references[candidate].SecretRef == reference.SecretRef {
+			return apperr.Conflict("SECRET_REFERENCE_CONFLICT", "secret reference is already registered")
+		}
+	}
+	if index < 0 {
+		return apperr.NotFound("secret_reference", reference.ID)
+	}
+	if err := ensureSecretReferenceUnchanged(references[index].UpdatedAt, expectedUpdatedAt, "secret reference changed concurrently"); err != nil {
+		return err
+	}
+	references[index] = reference
+	return s.writeSecretReferencesLocked(references)
+}
+
+func (s *JSONStore) UpdateSecretReferenceVerification(id string, expectedUpdatedAt time.Time, result SecretReferenceVerification) (domain.SecretReference, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	references, err := s.readSecretReferencesLocked()
+	if err != nil {
+		return domain.SecretReference{}, err
+	}
+	for index := range references {
+		if references[index].ID != id {
+			continue
+		}
+		if err := ensureSecretReferenceUnchanged(references[index].UpdatedAt, expectedUpdatedAt, "secret reference changed during verification"); err != nil {
+			return domain.SecretReference{}, err
+		}
+		if references[index].Status != "enabled" {
+			return domain.SecretReference{}, apperr.Conflict("SECRET_REFERENCE_DISABLED", "disabled secret references cannot be verified")
+		}
+		references[index].LastCheckAt = &result.CheckedAt
+		references[index].UpdatedAt = result.CheckedAt
+		if result.Succeeded {
+			references[index].LastSuccessAt = &result.CheckedAt
+			references[index].LastError = ""
+		} else {
+			references[index].LastFailureAt = &result.CheckedAt
+			references[index].LastError = result.LastError
+		}
+		if err := s.writeSecretReferencesLocked(references); err != nil {
+			return domain.SecretReference{}, err
+		}
+		return references[index], nil
+	}
+	return domain.SecretReference{}, apperr.NotFound("secret_reference", id)
+}
+
+func (s *JSONStore) DeleteSecretReference(id string, expectedUpdatedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	references, err := s.readSecretReferencesLocked()
@@ -99,6 +263,9 @@ func (s *JSONStore) DeleteSecretReference(id string) error {
 	for index := range references {
 		if references[index].ID != id {
 			continue
+		}
+		if err := ensureSecretReferenceUnchanged(references[index].UpdatedAt, expectedUpdatedAt, "secret reference changed concurrently"); err != nil {
+			return err
 		}
 		references = append(references[:index], references[index+1:]...)
 		return s.writeSecretReferencesLocked(references)
@@ -851,7 +1018,28 @@ func (s *JSONStore) writeSecretReferencesLocked(references []domain.SecretRefere
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.secretReferencesFile, content, 0o600)
+	temporary, err := os.CreateTemp(filepath.Dir(s.secretReferencesFile), ".secret-references-*.tmp")
+	if err != nil {
+		return err
+	}
+	temporaryName := temporary.Name()
+	defer func() { _ = os.Remove(temporaryName) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(content); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporaryName, s.secretReferencesFile)
 }
 
 func auditEventMatches(event domain.AuditEvent, filter domain.AuditEventFilter) bool {

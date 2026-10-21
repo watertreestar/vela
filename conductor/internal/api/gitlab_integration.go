@@ -94,6 +94,14 @@ func ParseGitLabAutomationRules(raw string) ([]GitLabAutomationRule, error) {
 }
 
 func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
+	providerID := strings.TrimSpace(r.PathValue("providerId"))
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabWebhookSecretRef, time.Now().UTC()); err != nil {
+		// The webhook caller is not authenticated until after the secret is
+		// resolved and the signature is checked. Do not let an untrusted caller
+		// create durable audit records while governance is unavailable.
+		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_WEBHOOK_SECRET_UNAVAILABLE", "GitLab webhook credential is unavailable", nil)
+		return
+	}
 	webhookSecret, err := s.resolveGitLabWebhookSecret()
 	if err != nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_WEBHOOK_SECRET_UNAVAILABLE", "GitLab webhook credential could not be resolved", nil)
@@ -117,7 +125,6 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "GITLAB_DELIVERY_ID_REQUIRED", "X-Gitlab-Event-UUID is required", nil)
 		return
 	}
-	providerID := strings.TrimSpace(r.PathValue("providerId"))
 	eventID, buildID := gitLabDeterministicIDs(providerID, deliveryID)
 	if existing, ok := s.gitLabIntegrationEvent(eventID); ok {
 		existing.Duplicate = true
@@ -139,6 +146,11 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 	automation, ok := s.artifacts.(gitLabAutomationProvider)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_AUTOMATION_UNAVAILABLE", "GitLab automation provider is unavailable", nil)
+		return
+	}
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		s.recordRuntimeSecretGovernanceFailure(r, providerID, "gitlab_provider", err)
+		writeError(w, http.StatusConflict, err)
 		return
 	}
 	projectKey := strconv.FormatInt(envelope.Project.ID, 10)
@@ -397,6 +409,11 @@ func (s Server) triggerGitLabPipeline(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "Pipeline trigger request is invalid", nil)
 		return
 	}
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		s.recordRuntimeSecretGovernanceFailure(r, providerID, "gitlab_pipeline_trigger", err)
+		writeError(w, http.StatusConflict, err)
+		return
+	}
 	automation, ok := s.artifacts.(gitLabAutomationProvider)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_AUTOMATION_UNAVAILABLE", "GitLab automation provider is unavailable", nil)
@@ -432,6 +449,10 @@ func (s Server) triggerGitLabPipeline(w http.ResponseWriter, r *http.Request) {
 func (s Server) writeGitLabBuildStatus(r *http.Request, build domain.Build, state string, name string, description string) {
 	identity := build.BuildLock.GitLabPipeline
 	if !s.gitLabStatusWriteback || identity == nil || strings.TrimSpace(identity.CommitSHA) == "" {
+		return
+	}
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		s.recordRuntimeSecretGovernanceFailure(r, identity.ProviderID, "gitlab_status_writeback", err)
 		return
 	}
 	automation, ok := s.artifacts.(gitLabAutomationProvider)

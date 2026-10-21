@@ -12,7 +12,12 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_PACKAGE_MAX_BYTES", "4096")
 	t.Setenv("GITLAB_PACKAGE_TIMEOUT_SECONDS", "12")
 	t.Setenv("GITLAB_PROVIDER_ID", "corp-gitlab")
+	t.Setenv("GITLAB_PROVIDER_AUTH_MODE", "deploy-token")
+	t.Setenv("GITLAB_PROVIDER_USERNAME", "gitlab+deploy-token-7")
 	t.Setenv("GITLAB_PROVIDER_SECRET_REF", "secret:gitlab/corp-reader")
+	t.Setenv("GITLAB_LEGACY_TOKEN_POLICY", "deny")
+	t.Setenv("GITLAB_PROVIDER_READINESS_PROJECT", "42")
+	t.Setenv("GITLAB_READINESS_CACHE_SECONDS", "45")
 	t.Setenv("GITLAB_REGISTRY_USERNAME", "deploy-reader")
 	t.Setenv("GITLAB_REGISTRY_SCHEME", "https")
 	t.Setenv("GITLAB_REGISTRY_MAX_BYTES", "8192")
@@ -43,6 +48,10 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	if cfg.GitLabProviderSecretRef != "secret:gitlab/corp-reader" {
 		t.Fatalf("unexpected GitLab provider secret ref: %s", cfg.GitLabProviderSecretRef)
 	}
+	if cfg.GitLabProviderAuthMode != "deploy-token" || cfg.GitLabProviderUsername != "gitlab+deploy-token-7" ||
+		cfg.GitLabLegacyTokenPolicy != "deny" || cfg.GitLabReadinessProject != "42" || cfg.GitLabReadinessCacheTTL != 45*time.Second {
+		t.Fatalf("unexpected GitLab provider auth/readiness config: %#v", cfg)
+	}
 	if cfg.GitLabRegistryUsername != "deploy-reader" || cfg.GitLabRegistryScheme != "https" || cfg.GitLabRegistryMaxBytes != 8192 ||
 		!reflect.DeepEqual(cfg.GitLabRegistryAllowedPlatforms, []string{"linux/amd64", "linux/arm64"}) {
 		t.Fatalf("unexpected GitLab registry config: %#v", cfg)
@@ -51,5 +60,41 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 		cfg.GitLabAutomationRulesJSON == "" || !cfg.GitLabStatusWriteback || !cfg.GitLabRequireSecretRefs ||
 		cfg.ComponentSourceBindingsFile != "/etc/vela/source-bindings.json" {
 		t.Fatalf("unexpected GitLab automation config: %#v", cfg)
+	}
+}
+
+func TestLoadS3ConfigurationPrefersProviderNeutralNames(t *testing.T) {
+	t.Setenv("S3_ENDPOINT", "https://objects.example.test")
+	t.Setenv("S3_ACCESS_KEY", "s3-access")
+	t.Setenv("S3_SECRET_KEY", "s3-secret")
+	t.Setenv("S3_SESSION_TOKEN", "temporary-token")
+	t.Setenv("S3_BUCKET", "vela-artifacts")
+	t.Setenv("S3_PUBLIC_URL", "https://cdn.example.test")
+	t.Setenv("S3_REGION", "cn-north-1")
+	t.Setenv("S3_FORCE_PATH_STYLE", "true")
+	t.Setenv("S3_USE_IAM", "true")
+	t.Setenv("MINIO_ENDPOINT", "legacy.example.test:9000")
+	t.Setenv("MINIO_ACCESS_KEY", "legacy-access")
+	t.Setenv("MINIO_SECRET_KEY", "legacy-secret")
+
+	cfg := Load()
+	if cfg.ArtifactStore != "s3" || cfg.S3Endpoint != "https://objects.example.test" || cfg.S3AccessKey != "s3-access" ||
+		cfg.S3SecretKey != "s3-secret" || cfg.S3SessionToken != "temporary-token" || cfg.S3Bucket != "vela-artifacts" ||
+		cfg.S3PublicURL != "https://cdn.example.test" || cfg.S3Region != "cn-north-1" || !cfg.S3UseSSL || !cfg.S3ForcePathStyle || !cfg.S3UseIAM {
+		t.Fatalf("unexpected S3 configuration: %#v", cfg)
+	}
+}
+
+func TestLoadS3ConfigurationAcceptsLegacyMinIONames(t *testing.T) {
+	t.Setenv("MINIO_ENDPOINT", "127.0.0.1:9000")
+	t.Setenv("MINIO_ACCESS_KEY", "legacy-access")
+	t.Setenv("MINIO_SECRET_KEY", "legacy-secret")
+	t.Setenv("MINIO_BUCKET", "legacy-bucket")
+	t.Setenv("MINIO_USE_SSL", "true")
+
+	cfg := Load()
+	if cfg.ArtifactStore != "s3" || cfg.S3Endpoint != "127.0.0.1:9000" || cfg.S3AccessKey != "legacy-access" ||
+		cfg.S3SecretKey != "legacy-secret" || cfg.S3Bucket != "legacy-bucket" || !cfg.S3UseSSL {
+		t.Fatalf("unexpected legacy S3 compatibility configuration: %#v", cfg)
 	}
 }

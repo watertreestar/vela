@@ -23,26 +23,38 @@ const (
 )
 
 type AuthConfig struct {
-	Enabled          bool
-	AdminToken       string
-	OperatorToken    string
-	ViewerToken      string
-	RunnerToken      string
-	OIDCIssuer       string
-	OIDCAudience     string
-	OIDCJWKSURL      string
-	OIDCTokenURL     string
-	OIDCClientID     string
-	OIDCClientSecret string
-	OIDCRoleClaim    string
-	OIDCSubClaim     string
-	OIDCAdminRole    string
-	OIDCOperatorRole string
-	OIDCViewerRole   string
-	SessionHMACKey   string
-	SessionTTL       time.Duration
-	SessionStore     bool
+	Enabled              bool
+	AdminToken           string
+	OperatorToken        string
+	ViewerToken          string
+	RunnerToken          string
+	OIDCIssuer           string
+	OIDCAuthorizationURL string
+	OIDCAudience         string
+	OIDCJWKSURL          string
+	OIDCTokenURL         string
+	OIDCClientID         string
+	OIDCClientSecret     string
+	OIDCScope            string
+	OIDCResponseType     string
+	OIDCRoleClaim        string
+	OIDCSubClaim         string
+	OIDCAdminRole        string
+	OIDCOperatorRole     string
+	OIDCViewerRole       string
+	SessionHMACKey       string
+	SessionTTL           time.Duration
+	SessionStore         bool
 }
+
+func (s Server) authConfig() AuthConfig {
+	if s.authManager != nil {
+		return s.authManager.Snapshot()
+	}
+	return s.auth
+}
+
+func (s Server) authEnabled() bool { return s.authConfig().Enabled }
 
 type authPrincipal struct {
 	ID   string
@@ -81,7 +93,8 @@ func (s Server) requireAuth(w http.ResponseWriter, r *http.Request, roles ...str
 }
 
 func (s Server) authenticate(r *http.Request) (authPrincipal, bool) {
-	if !s.auth.Enabled {
+	auth := s.authConfig()
+	if !auth.Enabled {
 		return authPrincipal{ID: "system", Role: roleAdmin}, true
 	}
 	token := bearerToken(r.Header.Get("Authorization"))
@@ -89,20 +102,20 @@ func (s Server) authenticate(r *http.Request) (authPrincipal, bool) {
 		return authPrincipal{}, false
 	}
 	switch token {
-	case s.auth.AdminToken:
-		if s.auth.AdminToken != "" {
+	case auth.AdminToken:
+		if auth.AdminToken != "" {
 			return authPrincipal{ID: "admin", Role: roleAdmin}, true
 		}
-	case s.auth.OperatorToken:
-		if s.auth.OperatorToken != "" {
+	case auth.OperatorToken:
+		if auth.OperatorToken != "" {
 			return authPrincipal{ID: "operator", Role: roleOperator}, true
 		}
-	case s.auth.ViewerToken:
-		if s.auth.ViewerToken != "" {
+	case auth.ViewerToken:
+		if auth.ViewerToken != "" {
 			return authPrincipal{ID: "viewer", Role: roleViewer}, true
 		}
-	case s.auth.RunnerToken:
-		if s.auth.RunnerToken != "" {
+	case auth.RunnerToken:
+		if auth.RunnerToken != "" {
 			return authPrincipal{ID: "runner", Role: roleRunner}, true
 		}
 	}
@@ -116,12 +129,13 @@ func (s Server) authenticate(r *http.Request) (authPrincipal, bool) {
 }
 
 func (s Server) logout(w http.ResponseWriter, r *http.Request) {
+	auth := s.authConfig()
 	token := bearerToken(r.Header.Get("Authorization"))
 	sessionID, revoked := "", false
-	if strings.HasPrefix(strings.TrimSpace(token), "pps_") && strings.TrimSpace(s.auth.SessionHMACKey) != "" {
-		if claims, err := verifySessionToken(token, s.auth.SessionHMACKey, time.Now().UTC()); err == nil {
+	if strings.HasPrefix(strings.TrimSpace(token), "pps_") && strings.TrimSpace(auth.SessionHMACKey) != "" {
+		if claims, err := verifySessionToken(token, auth.SessionHMACKey, time.Now().UTC()); err == nil {
 			sessionID = claims.SessionID
-			if s.auth.SessionStore && sessionID != "" && s.store != nil {
+			if auth.SessionStore && sessionID != "" && s.store != nil {
 				if _, err := s.store.RevokeAuthSession(sessionID, time.Now().UTC()); err == nil {
 					revoked = true
 				}
@@ -195,7 +209,8 @@ type sessionTokenClaims struct {
 }
 
 func (s Server) issueSessionToken(principal authPrincipal, now time.Time) (string, string, time.Time, error) {
-	ttl := s.auth.SessionTTL
+	auth := s.authConfig()
+	ttl := auth.SessionTTL
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
@@ -206,7 +221,7 @@ func (s Server) issueSessionToken(principal authPrincipal, now time.Time) (strin
 		IssuedAt:  now.Unix(),
 		ExpiresAt: expiresAt.Unix(),
 	}
-	if s.auth.SessionStore {
+	if auth.SessionStore {
 		if s.store == nil {
 			return "", "", time.Time{}, errors.New("session store is not configured")
 		}
@@ -221,19 +236,20 @@ func (s Server) issueSessionToken(principal authPrincipal, now time.Time) (strin
 			return "", "", time.Time{}, err
 		}
 	}
-	token, err := signSessionToken(claims, s.auth.SessionHMACKey)
+	token, err := signSessionToken(claims, auth.SessionHMACKey)
 	return token, claims.SessionID, expiresAt, err
 }
 
 func (s Server) authenticateSessionToken(token string, now time.Time) (authPrincipal, bool) {
-	if strings.TrimSpace(s.auth.SessionHMACKey) == "" {
+	auth := s.authConfig()
+	if strings.TrimSpace(auth.SessionHMACKey) == "" {
 		return authPrincipal{}, false
 	}
-	claims, err := verifySessionToken(token, s.auth.SessionHMACKey, now)
+	claims, err := verifySessionToken(token, auth.SessionHMACKey, now)
 	if err != nil {
 		return authPrincipal{}, false
 	}
-	if s.auth.SessionStore {
+	if auth.SessionStore {
 		if claims.SessionID == "" || s.store == nil {
 			return authPrincipal{}, false
 		}

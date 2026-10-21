@@ -68,7 +68,7 @@ job "packaging-${PRODUCT_ID}-${BUILD_ID}" {
         PROFILE      = "${PROFILE}"
         CUSTOMER     = "${CUSTOMER}"
         VERSION      = "${VERSION}"
-        MINIO_BUCKET = "${MINIO_BUCKET}"
+        S3_BUCKET     = "${S3_BUCKET}"
         PACKAGING_API_TOKEN_FILE = "vela-runner-auth"
         RUNNER_EXECUTION_FILE = "vela-runner-execution"
         RUNNER_AUTH_REQUIRED = "true"

@@ -1,0 +1,149 @@
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { getAuthSettings, getSecretBackendSettings, listSecretReferences, testAuthSettings, testSecretBackendSettings, updateAuthSettings, updateSecretBackendSettings } from "../lib/api";
+import "./artifact-storage-page.css";
+
+const { Title, Text } = Typography;
+const initial = {
+  backend: "env", secretFile: "", envPrefix: "PACKAGING_SECRET_", sopsFile: "", sopsCommand: "sops", sopsSecretField: "value",
+  vaultAddr: "", vaultNamespace: "", vaultKVMount: "secret", vaultSecretField: "value", vaultAuthMode: "bootstrap-token",
+  nomadAddr: "", nomadNamespace: "", nomadRegion: "", nomadVariablePathPrefix: "packaging/secrets", nomadVariableItemKey: "value", nomadAuthMode: "bootstrap-token",
+};
+
+const backendLabels = { env: "环境变量", file: "受控 JSON 文件", sops: "SOPS 加密文件", vault: "HashiCorp Vault KV v2", nomad: "Nomad Variables", disabled: "禁用" };
+
+export function SecuritySettingsPage({ canManage = false }) {
+  const [notice, holder] = message.useMessage();
+  const [settings, setSettings] = useState(initial);
+  const [applied, setApplied] = useState(initial);
+  const [references, setReferences] = useState([]);
+  const [testSecretRef, setTestSecretRef] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [tested, setTested] = useState(false);
+  const options = useMemo(() => references.filter((item) => item.status === "enabled").map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })), [references]);
+
+  async function load() {
+    setLoading(true); setError("");
+    try {
+      const [current, refs] = await Promise.all([getSecretBackendSettings(), listSecretReferences()]);
+      const effective = { ...initial, ...current };
+      setSettings(effective); setApplied(effective); setReferences(refs || []); setTested(false);
+    } catch (cause) { setError(cause); } finally { setLoading(false); }
+  }
+  useEffect(() => { load(); }, []);
+  function patch(key, value) { setSettings((current) => ({ ...current, [key]: value })); setTested(false); }
+  function payload() { const next = { ...settings, testSecretRef }; delete next.origin; delete next.updatedAt; return next; }
+  function valid() {
+    if (settings.backend === "file") return Boolean(settings.secretFile.trim());
+    if (settings.backend === "sops") return Boolean(settings.sopsFile.trim() && settings.sopsCommand.trim());
+    if (["vault", "vault-kv2"].includes(settings.backend)) return Boolean(settings.vaultAddr.trim() && settings.vaultKVMount.trim());
+    if (["nomad", "nomad-var", "nomad-variables"].includes(settings.backend)) return Boolean(settings.nomadAddr.trim());
+    return true;
+  }
+  async function testConnection() {
+    setTesting(true); setError(""); setTested(false);
+    try { const result = await testSecretBackendSettings(payload()); setTested(true); notice.success(result.referenceVerified ? "后端连接和密钥引用验证通过" : "后端配置初始化通过"); }
+    catch (cause) { setError(cause); } finally { setTesting(false); }
+  }
+  async function save() {
+    setSaving(true); setError("");
+    try { const result = await updateSecretBackendSettings(payload()); const effective = { ...initial, ...result }; setSettings(effective); setApplied(effective); setTested(true); notice.success("Secret Backend 已热切换，无需重启"); }
+    catch (cause) { setError(cause); } finally { setSaving(false); }
+  }
+  if (loading) return <div className="storage-loading"><Spin /><Text type="secondary">加载安全设置</Text></div>;
+  const vault = ["vault", "vault-kv2"].includes(settings.backend);
+  const nomad = ["nomad", "nomad-var", "nomad-variables"].includes(settings.backend);
+  const appliedExternal = ["vault", "vault-kv2", "nomad", "nomad-var", "nomad-variables"].includes(applied.backend);
+  return <div className="storage-page">{holder}
+    {error && <Alert closable onClose={() => setError("")} type="error" showIcon message={error?.message || String(error)} description={error?.code || null} />}
+    <section className="storage-status" aria-label="当前 Secret Backend 状态">
+      <div><Badge status={applied.backend === "disabled" ? "default" : "success"} /><span>运行后端</span><strong>{backendLabels[applied.backend] || applied.backend}</strong></div>
+      <div><span>配置来源</span><strong>{applied.origin === "managed" ? "管理后台" : "启动配置"}</strong></div>
+      <div><span>凭据边界</span><strong>{appliedExternal ? "启动信任根" : "后端托管"}</strong></div>
+      <Button aria-label="刷新安全设置" icon={<ReloadOutlined />} onClick={load}>刷新</Button>
+    </section>
+    <div className="storage-layout">
+      <aside className="storage-guidance">
+        <Title level={2}>Secret Backend</Title>
+        <Text>这里管理密钥引用的解析后端。页面和数据库都不会接收、保存或回显实际密钥值。</Text>
+        <div className="storage-boundary"><strong>信任边界</strong><ul><li>Vault/Nomad token 只从服务启动环境读取。</li><li>测试结果只返回成功或失败，不返回密钥值。</li><li>保存前会验证全部已启用的密钥引用。</li></ul></div>
+        <Tag color={applied.origin === "managed" ? "success" : "warning"}>{applied.origin === "managed" ? "已由控制面托管" : "仍使用启动兜底"}</Tag>
+      </aside>
+      <main className="storage-editor">
+        <div className="storage-editor-heading"><div><Title level={2}>后端配置</Title><Text type="secondary">先测试草稿，再保存并热应用；持久化失败会自动回滚。</Text></div><Space><Button aria-label="测试 Secret Backend" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined />} onClick={testConnection}>测试</Button><Button aria-label="保存并应用 Secret Backend" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined />} onClick={save}>保存并应用</Button></Space></div>
+        {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以测试、保存和热切换 Secret Backend。" />}
+        <Form layout="vertical" disabled={!canManage}>
+          <Form.Item label="密钥后端"><Select aria-label="密钥后端" value={settings.backend} onChange={(value) => patch("backend", value)} options={[{ value: "env", label: "环境变量" }, { value: "file", label: "受控 JSON 文件" }, { value: "sops", label: "SOPS 加密文件" }, { value: "vault", label: "HashiCorp Vault KV v2" }, { value: "nomad", label: "Nomad Variables" }, { value: "disabled", label: "禁用解析" }]} /></Form.Item>
+          {settings.backend === "env" && <Form.Item label="环境变量前缀"><Input aria-label="环境变量前缀" value={settings.envPrefix} onChange={(event) => patch("envPrefix", event.target.value)} /></Form.Item>}
+          {settings.backend === "file" && <Form.Item required label="JSON 文件路径"><Input aria-label="JSON 文件路径" value={settings.secretFile} onChange={(event) => patch("secretFile", event.target.value)} placeholder="/run/secrets/vela.json" /></Form.Item>}
+          {settings.backend === "sops" && <div className="storage-form-grid"><Form.Item required label="SOPS 文件路径"><Input aria-label="SOPS 文件路径" value={settings.sopsFile} onChange={(event) => patch("sopsFile", event.target.value)} /></Form.Item><Form.Item required label="SOPS 命令"><Input aria-label="SOPS 命令" value={settings.sopsCommand} onChange={(event) => patch("sopsCommand", event.target.value)} /></Form.Item><Form.Item label="值字段"><Input aria-label="SOPS 值字段" value={settings.sopsSecretField} onChange={(event) => patch("sopsSecretField", event.target.value)} /></Form.Item></div>}
+          {vault && <div className="storage-form-grid"><Form.Item required label="Vault 地址"><Input aria-label="Vault 地址" value={settings.vaultAddr} onChange={(event) => patch("vaultAddr", event.target.value)} placeholder="https://vault.example.com" /></Form.Item><Form.Item label="Namespace"><Input aria-label="Vault Namespace" value={settings.vaultNamespace} onChange={(event) => patch("vaultNamespace", event.target.value)} /></Form.Item><Form.Item required label="KV Mount"><Input aria-label="Vault KV Mount" value={settings.vaultKVMount} onChange={(event) => patch("vaultKVMount", event.target.value)} /></Form.Item><Form.Item label="值字段"><Input aria-label="Vault 值字段" value={settings.vaultSecretField} onChange={(event) => patch("vaultSecretField", event.target.value)} /></Form.Item></div>}
+          {nomad && <div className="storage-form-grid"><Form.Item required label="Nomad 地址"><Input aria-label="Nomad 地址" value={settings.nomadAddr} onChange={(event) => patch("nomadAddr", event.target.value)} placeholder="https://nomad.example.com" /></Form.Item><Form.Item label="Namespace"><Input aria-label="Nomad Namespace" value={settings.nomadNamespace} onChange={(event) => patch("nomadNamespace", event.target.value)} /></Form.Item><Form.Item label="Region"><Input aria-label="Nomad Region" value={settings.nomadRegion} onChange={(event) => patch("nomadRegion", event.target.value)} /></Form.Item><Form.Item label="变量路径前缀"><Input aria-label="Nomad 变量路径前缀" value={settings.nomadVariablePathPrefix} onChange={(event) => patch("nomadVariablePathPrefix", event.target.value)} /></Form.Item><Form.Item label="值字段"><Input aria-label="Nomad 值字段" value={settings.nomadVariableItemKey} onChange={(event) => patch("nomadVariableItemKey", event.target.value)} /></Form.Item></div>}
+          {settings.backend !== "disabled" && <Form.Item label="测试密钥引用" extra="可选；测试只确认能解析为非空值，绝不会返回值。"><Select aria-label="测试密钥引用" allowClear showSearch optionFilterProp="label" value={testSecretRef || undefined} onChange={(value) => { setTestSecretRef(value || ""); setTested(false); }} options={options} placeholder="选择一个已启用的密钥引用" /></Form.Item>}
+        </Form>
+        {tested && <Alert type="success" showIcon message="草稿验证通过" description="保存时服务端还会验证全部已启用的密钥引用。" />}
+      </main>
+    </div>
+    <AuthenticationSettings canManage={canManage} references={references} />
+  </div>;
+}
+
+const initialAuth = {
+  enabled: false, authorizationUrl: "", issuer: "", audience: "", jwksUrl: "", tokenUrl: "", clientId: "", clientSecretRef: "",
+  scope: "openid profile email", responseType: "code", roleClaim: "roles", subjectClaim: "sub", adminRole: "admin", operatorRole: "operator", viewerRole: "viewer",
+  sessionHmacSecretRef: "", sessionTtlSeconds: 3600, sessionStore: false, bootstrapRecovery: false,
+};
+
+function AuthenticationSettings({ canManage, references }) {
+  const [notice, holder] = message.useMessage();
+  const [settings, setSettings] = useState(initialAuth);
+  const [applied, setApplied] = useState(initialAuth);
+  const [loading, setLoading] = useState(true);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [tested, setTested] = useState(false);
+  const options = useMemo(() => references.filter((item) => item.status === "enabled").map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })), [references]);
+  async function load() {
+    setLoading(true); setError("");
+    try { const current = await getAuthSettings(); const effective = { ...initialAuth, ...current }; setSettings(effective); setApplied(effective); setTested(false); }
+    catch (cause) { setError(cause); } finally { setLoading(false); }
+  }
+  useEffect(() => { load(); }, []);
+  function patch(key, value) { setSettings((current) => ({ ...current, [key]: value })); setTested(false); }
+  function payload() { const next = { ...settings }; delete next.origin; delete next.updatedAt; delete next.bootstrapRecovery; return next; }
+  function valid() {
+    if (!settings.enabled) return true;
+    const oidcFields = [settings.issuer, settings.audience, settings.jwksUrl];
+    return settings.bootstrapRecovery || oidcFields.every((value) => String(value || "").trim());
+  }
+  async function testProvider() {
+    setTesting(true); setError(""); setTested(false);
+    try { await testAuthSettings(payload()); setTested(true); notice.success("认证配置和 JWKS 验证通过"); }
+    catch (cause) { setError(cause); } finally { setTesting(false); }
+  }
+  async function save() {
+    setSaving(true); setError("");
+    try { const result = await updateAuthSettings(payload()); const effective = { ...initialAuth, ...result }; setSettings(effective); setApplied(effective); setTested(true); notice.success("认证与会话策略已热切换"); }
+    catch (cause) { setError(cause); } finally { setSaving(false); }
+  }
+  if (loading) return <div className="storage-loading"><Spin /><Text type="secondary">加载认证设置</Text></div>;
+  return <div className="storage-layout" aria-label="认证与会话设置">{holder}
+    <aside className="storage-guidance"><Title level={2}>认证与会话</Title><Text>OIDC Provider 与会话策略由控制面托管。静态管理员令牌只作为启动恢复通道，不能在页面编辑或回显。</Text><div className="storage-boundary"><strong>防锁死策略</strong><ul><li>保存操作必须由当前管理员发起。</li><li>启用认证时必须保留恢复令牌或完整 OIDC。</li><li>Client Secret 与 HMAC Key 只能使用密钥引用。</li></ul></div><Tag color={applied.bootstrapRecovery ? "warning" : "success"}>{applied.bootstrapRecovery ? "启动恢复通道可用" : "无启动恢复令牌"}</Tag></aside>
+    <main className="storage-editor">
+      {error && <Alert closable onClose={() => setError("")} type="error" showIcon message={error?.message || String(error)} description={error?.code || null} />}
+      <div className="storage-editor-heading"><div><Title level={2}>OIDC Provider</Title><Text type="secondary">Studio 从公开只读端点动态读取登录参数，不再依赖构建期变量。</Text></div><Space><Button aria-label="测试认证配置" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined />} onClick={testProvider}>测试</Button><Button aria-label="保存并应用认证配置" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined />} onClick={save}>保存并应用</Button></Space></div>
+      {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以修改认证和会话策略。" />}
+      <Form layout="vertical" disabled={!canManage}>
+        <div className="storage-switches"><label><span><strong>启用 API 认证</strong><small>关闭时所有请求视为管理员，仅适合本地开发</small></span><Switch aria-label="启用 API 认证" checked={settings.enabled} onChange={(value) => patch("enabled", value)} /></label><label><span><strong>持久会话撤销</strong><small>在数据库记录和撤销平台会话</small></span><Switch aria-label="持久会话撤销" checked={settings.sessionStore} onChange={(value) => patch("sessionStore", value)} /></label></div>
+        <div className="storage-form-grid"><Form.Item label="Authorization URL"><Input aria-label="OIDC Authorization URL" value={settings.authorizationUrl} onChange={(event) => patch("authorizationUrl", event.target.value)} placeholder="https://idp.example.com/oauth2/authorize" /></Form.Item><Form.Item label="Issuer"><Input aria-label="OIDC Issuer" value={settings.issuer} onChange={(event) => patch("issuer", event.target.value)} /></Form.Item><Form.Item label="Audience"><Input aria-label="OIDC Audience" value={settings.audience} onChange={(event) => patch("audience", event.target.value)} /></Form.Item><Form.Item label="JWKS URL"><Input aria-label="OIDC JWKS URL" value={settings.jwksUrl} onChange={(event) => patch("jwksUrl", event.target.value)} /></Form.Item><Form.Item label="Token URL"><Input aria-label="OIDC Token URL" value={settings.tokenUrl} onChange={(event) => patch("tokenUrl", event.target.value)} /></Form.Item><Form.Item label="Client ID"><Input aria-label="OIDC Client ID" value={settings.clientId} onChange={(event) => patch("clientId", event.target.value)} /></Form.Item><Form.Item label="Client Secret 引用"><Select aria-label="OIDC Client Secret 引用" allowClear showSearch optionFilterProp="label" value={settings.clientSecretRef || undefined} onChange={(value) => patch("clientSecretRef", value || "")} options={options} /></Form.Item><Form.Item label="Session HMAC 引用"><Select aria-label="Session HMAC 引用" allowClear showSearch optionFilterProp="label" value={settings.sessionHmacSecretRef || undefined} onChange={(value) => patch("sessionHmacSecretRef", value || "")} options={options} /></Form.Item><Form.Item label="Scope"><Input aria-label="OIDC Scope" value={settings.scope} onChange={(event) => patch("scope", event.target.value)} /></Form.Item><Form.Item label="登录响应模式"><Select aria-label="OIDC 响应模式" value={settings.responseType} onChange={(value) => patch("responseType", value)} options={[{ value: "code", label: "Authorization Code + PKCE" }, { value: "token", label: "Bearer Token（兼容）" }]} /></Form.Item><Form.Item label="会话有效期（秒）"><InputNumber aria-label="会话有效期（秒）" min={300} max={86400} value={settings.sessionTtlSeconds} onChange={(value) => patch("sessionTtlSeconds", value || 3600)} /></Form.Item></div>
+        <div className="storage-form-grid"><Form.Item label="角色 Claim"><Input aria-label="OIDC 角色 Claim" value={settings.roleClaim} onChange={(event) => patch("roleClaim", event.target.value)} /></Form.Item><Form.Item label="Subject Claim"><Input aria-label="OIDC Subject Claim" value={settings.subjectClaim} onChange={(event) => patch("subjectClaim", event.target.value)} /></Form.Item><Form.Item label="管理员角色值"><Input aria-label="OIDC 管理员角色值" value={settings.adminRole} onChange={(event) => patch("adminRole", event.target.value)} /></Form.Item><Form.Item label="操作员角色值"><Input aria-label="OIDC 操作员角色值" value={settings.operatorRole} onChange={(event) => patch("operatorRole", event.target.value)} /></Form.Item><Form.Item label="只读角色值"><Input aria-label="OIDC 只读角色值" value={settings.viewerRole} onChange={(event) => patch("viewerRole", event.target.value)} /></Form.Item></div>
+      </Form>
+      {tested && <Alert type="success" showIcon message="认证草稿验证通过" description="JWKS 可访问，Secret Reference 可解析；保存后新请求立即使用新策略。" />}
+    </main>
+  </div>;
+}

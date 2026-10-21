@@ -253,6 +253,22 @@ class ProductionReadinessCliTest(unittest.TestCase):
         self.assertEqual(env["NOMAD_TOKEN"], "nomad-token-sentinel")
         self.assertNotIn("AUTH_RUNNER_TOKEN", env)
 
+    def test_gitlab_command_keeps_provider_credential_out_of_argv(self):
+        args = parse_args(
+            "--gitlab-live",
+            "--gitlab-base-url", "https://gitlab.example.test",
+            "--gitlab-token", "deploy-password-sentinel",
+            "--gitlab-auth-mode", "deploy-token",
+            "--gitlab-username", "gitlab+deploy-token-7",
+            "--gitlab-path", "42/engine/1.2.3/engine.tar.gz",
+        )
+
+        command = production_readiness_cli.gitlab_command(args, pathlib.Path("."))
+        self.assertNotIn("deploy-password-sentinel", command)
+        self.assertIn("deploy-token", command)
+        env = production_readiness_cli.gitlab_env(args)
+        self.assertEqual(env["GITLAB_PROVIDER_TOKEN"], "deploy-password-sentinel")
+
     def test_nomad_command_keeps_token_out_of_argv_and_enables_acl_mtls_gates(self):
         args = parse_args(
             "--nomad-live",

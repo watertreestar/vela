@@ -21,7 +21,7 @@ Use this mode to debug one queued build without Nomad.
 ```bash
 PACKAGING_API_URL=http://localhost:8080 \
 TARGET=linux \
-MINIO_PUBLIC_URL=http://localhost:9000 \
+S3_PUBLIC_URL=http://localhost:9000 \
 bun package-runner.js
 ```
 
@@ -49,7 +49,7 @@ Host prerequisites:
 - Docker installed and reachable by the Nomad task.
 - Docker socket mounted into the runner when using Dagger's default Docker engine driver.
 - Dagger CLI and Docker CLI available in the runner image or through the configured runner command.
-- Network access from the runner to `PACKAGING_API_URL` and `MINIO_PUBLIC_URL`.
+- Network access from the runner to `PACKAGING_API_URL`; `S3_PUBLIC_URL` is only needed for legacy/unlocked direct object downloads.
 - Stable cache directories for Bun, Dagger, and mirrored artifacts.
 
 Build the image on every Linux packager node or push it to an internal registry:
@@ -124,7 +124,7 @@ Host prerequisites:
 - Bun installed and available in `PATH`.
 - Inno Setup or WiX installed for real `setup.exe` output.
 - Optional SignTool and signing certificate configured on the host.
-- Network access to the Packaging API and MinIO public URL.
+- Network access to the Packaging API and, only when direct object downloads are enabled, the S3 public URL.
 
 Prepare the Windows runner host:
 
@@ -246,7 +246,9 @@ Core:
 - `RUNNER_ID` - stable runner identifier.
 - `TARGET` - `linux` or `windows`.
 - `ARTIFACT_ROOT` - local artifact mirror for test runners.
-- `MINIO_PUBLIC_URL` - HTTP base URL used to download `minio://...` component URIs.
+- `S3_PUBLIC_URL` - optional HTTP/CDN base for direct `s3://...` downloads. Locked S3 components are fetched through the build-scoped Conductor endpoint, so private storage credentials stay server-side.
+- `MINIO_PUBLIC_URL` and `minio://` - deprecated compatibility inputs for historical BuildLocks.
+- S3 access key, secret key, and session token are never Runner configuration and must not be injected into a Nomad task.
 - GitLab Provider credentials are not Runner configuration. Provider-backed components are downloaded through the build-scoped Conductor component endpoint using the existing Runner bearer and execution capability; `GITLAB_PACKAGE_TOKEN` and `PRIVATE-TOKEN` must not appear in the task environment.
 - `HEARTBEAT_INTERVAL_MS` - runner heartbeat interval, default `30000`.
 - `PACKAGING_API_TOKEN_FILE` - safe relative file name in `$NOMAD_SECRETS_DIR` containing the Runner bearer; default `vela-runner-auth`. The bearer is never an environment variable.

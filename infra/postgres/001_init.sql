@@ -50,3 +50,9 @@ create table if not exists secret_references (
 );
 
 create index if not exists secret_references_status_idx on secret_references(status, name);
+
+create table if not exists system_settings (
+  key text primary key,
+  payload jsonb not null,
+  updated_at timestamptz not null
+);

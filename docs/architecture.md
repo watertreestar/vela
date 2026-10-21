@@ -10,18 +10,16 @@ flowchart LR
   API --> Store[(PostgreSQL<br/>builds, uploads, manifests)]
   API --> ProductRepo[(Product Manifests<br/>products/*)]
   API --> Nomad[Nomad Scheduler]
-  API --> MinIO[(MinIO<br/>artifacts + installers)]
+  API --> S3[(S3-compatible storage<br/>artifacts + installers)]
 
   Nomad --> LinuxRunner[Linux Runner<br/>Docker + Bun + Dagger]
   Nomad --> WindowsRunner[Windows Runner<br/>Bun + Inno Setup + SignTool]
 
   LinuxRunner --> API
   WindowsRunner --> API
-  LinuxRunner --> MinIO
-  WindowsRunner --> MinIO
 
-  SourceRepos[Service Repos / CI Artifacts] --> MinIO
-  Upload[Manual Uploads] --> MinIO
+  SourceRepos[Service Repos / CI Artifacts] --> S3
+  Upload[Manual Uploads] --> API
 ```
 
 ## Data Flow
@@ -34,7 +32,7 @@ sequenceDiagram
   participant Store
   participant Nomad
   participant Runner
-  participant MinIO
+  participant S3
 
   User->>UI: select product, target, version, profile, config overrides
   UI->>API: POST /api/builds
@@ -52,11 +50,11 @@ sequenceDiagram
   API-->>Runner: build lock + final config + component URIs
 
   Runner->>API: POST /api/runner/heartbeat
-  Runner->>MinIO: download selected components or manual uploads
+  Runner->>API: download locked private components through scoped proxy
   Runner->>Runner: render config and generate Dagger plan
   Runner->>Runner: Dagger packages Linux tar.gz / Windows raw_exec builds setup.exe
   Runner->>API: POST /api/uploads for package + checksum
-  API->>MinIO: store package when ARTIFACT_STORE=minio
+  API->>S3: store package when ARTIFACT_STORE=s3
   Runner->>API: POST /api/runner/tasks/{id}/complete
   API->>Store: status=succeeded, artifactUri, downloadUrl
 
@@ -119,7 +117,7 @@ UI overrides > pipeline variables > customer overlay > profile overlay > target 
 ```mermaid
 flowchart LR
   Component[Component Definition] --> Source{Source Type}
-  Source --> Repo[Repository Artifact<br/>GitLab/MinIO latest or version]
+  Source --> Repo[Repository Artifact<br/>GitLab/S3 latest or version]
   Source --> Upload[Manual Upload]
   Source --> Fixed[Fixed URL / Object Path]
 

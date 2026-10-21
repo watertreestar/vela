@@ -6,11 +6,58 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   server: {
     port: 5173,
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        strictExecutionOrder: true,
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              name: "react-runtime",
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 50,
+            },
+            {
+              name: "antd-data",
+              test: /node_modules[\\/]antd[\\/](?:es|lib)[\\/](?:table|list|descriptions|pagination|empty|tag|badge)[\\/]/,
+              priority: 45,
+            },
+            {
+              name: "antd-components",
+              test: /node_modules[\\/]antd[\\/]/,
+              priority: 40,
+            },
+            {
+              name: "antd-foundation",
+              test: /node_modules[\\/]@ant-design[\\/]/,
+              priority: 30,
+            },
+            {
+              name: "antd-primitives",
+              test: /node_modules[\\/](?:rc-[^\\/]+|@rc-component)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: "motion",
+              test: /node_modules[\\/](?:framer-motion|motion-dom|motion-utils)[\\/]/,
+              priority: 10,
+            },
+            {
+              name: "vendor",
+              test: /node_modules[\\/]/,
+              minSize: 24 * 1024,
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

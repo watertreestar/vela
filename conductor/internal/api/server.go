@@ -26,24 +26,30 @@ import (
 )
 
 type Server struct {
-	store                  store.Store
-	scheduler              nomad.Scheduler
-	artifacts              artifactStore
-	auth                   AuthConfig
-	auditKey               string
-	auditKeyID             string
-	executionHMACKey       string
-	executionCapabilityTTL time.Duration
-	gitLabWebhookSecret    string
-	gitLabWebhookResolver  func() (string, error)
-	gitLabAutomationRules  []GitLabAutomationRule
-	gitLabStatusWriteback  bool
-	secretResolver         func(string) (string, error)
+	store                   store.Store
+	scheduler               nomad.Scheduler
+	artifacts               artifactStore
+	auth                    AuthConfig
+	authManager             *AuthManager
+	auditKey                string
+	auditKeyID              string
+	executionHMACKey        string
+	executionCapabilityTTL  time.Duration
+	gitLabWebhookSecret     string
+	gitLabWebhookResolver   func() (string, error)
+	gitLabAutomationRules   []GitLabAutomationRule
+	gitLabStatusWriteback   bool
+	secretResolver          func(string) (string, error)
+	secretBackend           secretBackendManager
+	configuredSecretRefs    []string
+	gitLabProviderSecretRef string
+	gitLabWebhookSecretRef  string
 }
 
 type resolveDependencies struct {
-	store     store.Store
-	artifacts artifactResolver
+	store                 store.Store
+	artifacts             artifactResolver
+	beforeResolveArtifact func(domain.ComponentSource) error
 }
 
 type artifactResolver interface {
@@ -64,6 +70,7 @@ type artifactStore interface {
 
 type ServerOptions struct {
 	Auth                   AuthConfig
+	AuthManager            *AuthManager
 	AuditArchiveHMACKey    string
 	AuditArchiveHMACKeyID  string
 	RunnerExecutionHMACKey string
@@ -73,6 +80,15 @@ type ServerOptions struct {
 	GitLabAutomationRules  []GitLabAutomationRule
 	GitLabStatusWriteback  bool
 	SecretResolver         func(string) (string, error)
+	SecretBackend          secretBackendManager
+	// ConfiguredSecretRefs lists secret references consumed outside product
+	// manifests (for example GitLab provider and webhook credentials). Values
+	// are normalized and used only for aggregate governance/usage checks.
+	ConfiguredSecretRefs []string
+	// These role-specific references enforce governance immediately before a
+	// GitLab provider or webhook credential is resolved or used.
+	GitLabProviderSecretRef string
+	GitLabWebhookSecretRef  string
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
@@ -88,25 +104,43 @@ func NewServerWithAuth(store store.Store, scheduler nomad.Scheduler, artifacts a
 }
 
 func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore, options ServerOptions) Server {
+	providerSecretRef := normalizeConfiguredSecretRef(options.GitLabProviderSecretRef)
+	webhookSecretRef := normalizeConfiguredSecretRef(options.GitLabWebhookSecretRef)
+	configuredSecretRefs := append([]string(nil), options.ConfiguredSecretRefs...)
+	configuredSecretRefs = append(configuredSecretRefs, providerSecretRef, webhookSecretRef)
 	return Server{
-		store:                  store,
-		scheduler:              scheduler,
-		artifacts:              artifacts,
-		auth:                   options.Auth,
-		auditKey:               options.AuditArchiveHMACKey,
-		auditKeyID:             options.AuditArchiveHMACKeyID,
-		executionHMACKey:       options.RunnerExecutionHMACKey,
-		executionCapabilityTTL: options.RunnerCapabilityTTL,
-		gitLabWebhookSecret:    options.GitLabWebhookSecret,
-		gitLabWebhookResolver:  options.GitLabWebhookResolver,
-		gitLabAutomationRules:  append([]GitLabAutomationRule(nil), options.GitLabAutomationRules...),
-		gitLabStatusWriteback:  options.GitLabStatusWriteback,
-		secretResolver:         options.SecretResolver,
+		store:                   store,
+		scheduler:               scheduler,
+		artifacts:               artifacts,
+		auth:                    options.Auth,
+		authManager:             options.AuthManager,
+		auditKey:                options.AuditArchiveHMACKey,
+		auditKeyID:              options.AuditArchiveHMACKeyID,
+		executionHMACKey:        options.RunnerExecutionHMACKey,
+		executionCapabilityTTL:  options.RunnerCapabilityTTL,
+		gitLabWebhookSecret:     options.GitLabWebhookSecret,
+		gitLabWebhookResolver:   options.GitLabWebhookResolver,
+		gitLabAutomationRules:   append([]GitLabAutomationRule(nil), options.GitLabAutomationRules...),
+		gitLabStatusWriteback:   options.GitLabStatusWriteback,
+		secretResolver:          options.SecretResolver,
+		secretBackend:           options.SecretBackend,
+		configuredSecretRefs:    normalizeConfiguredSecretRefs(configuredSecretRefs),
+		gitLabProviderSecretRef: providerSecretRef,
+		gitLabWebhookSecretRef:  webhookSecretRef,
 	}
 }
 
 func (s Server) resolveDependencies() resolveDependencies {
-	return resolveDependencies{store: s.store, artifacts: s.artifacts}
+	return resolveDependencies{
+		store:     s.store,
+		artifacts: s.artifacts,
+		beforeResolveArtifact: func(source domain.ComponentSource) error {
+			if isGitLabComponentSource(source.Kind) {
+				return s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC())
+			}
+			return nil
+		},
+	}
 }
 
 func (d resolveDependencies) ReadOverlay(productID string, kind string, name string) (map[string]any, error) {
@@ -121,12 +155,18 @@ func (d resolveDependencies) ResolveArtifactSource(source domain.ComponentSource
 	if d.artifacts == nil {
 		return domain.ArtifactResolution{}, false, nil
 	}
+	if d.beforeResolveArtifact != nil {
+		if err := d.beforeResolveArtifact(source); err != nil {
+			return domain.ArtifactResolution{}, true, err
+		}
+	}
 	return d.artifacts.ResolveArtifactSource(source, version)
 }
 
 func (s Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/auth/config", s.publicAuthConfig)
 	mux.HandleFunc("POST /api/auth/oidc/token", s.oidcTokenBroker)
 	mux.HandleFunc("POST /api/auth/logout", s.withAuth(s.logout, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /metrics", s.withAuth(s.metrics, roleViewer, roleOperator, roleAdmin))
@@ -137,6 +177,15 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("PUT /api/secret-references/{id}", s.withAuth(s.updateSecretReference, roleAdmin))
 	mux.HandleFunc("DELETE /api/secret-references/{id}", s.withAuth(s.deleteSecretReference, roleAdmin))
 	mux.HandleFunc("POST /api/secret-references/{id}/verify", s.withAuth(s.verifySecretReference, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/settings/artifact-storage", s.withAuth(s.getArtifactStorageSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/settings/artifact-storage/test", s.withAuth(s.testArtifactStorageSettings, roleAdmin))
+	mux.HandleFunc("PUT /api/settings/artifact-storage", s.withAuth(s.updateArtifactStorageSettings, roleAdmin))
+	mux.HandleFunc("GET /api/settings/secret-backend", s.withAuth(s.getSecretBackendSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/settings/secret-backend/test", s.withAuth(s.testSecretBackendSettings, roleAdmin))
+	mux.HandleFunc("PUT /api/settings/secret-backend", s.withAuth(s.updateSecretBackendSettings, roleAdmin))
+	mux.HandleFunc("GET /api/settings/auth", s.withAuth(s.getAuthSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/settings/auth/test", s.withAuth(s.testAuthSettings, roleAdmin))
+	mux.HandleFunc("PUT /api/settings/auth", s.withAuth(s.updateAuthSettings, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers", s.withAuth(s.listSourceProviders, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/projects", s.withAuth(s.listSourceProviderProjects, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/packages", s.withAuth(s.listSourceProviderPackages, roleViewer, roleOperator, roleAdmin))
@@ -146,6 +195,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/source-providers/{id}/job-artifact-files", s.withAuth(s.listSourceProviderJobArtifactFiles, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/registry-repositories", s.withAuth(s.listSourceProviderRegistryRepositories, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/registry-tags", s.withAuth(s.listSourceProviderRegistryTags, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/source-providers/{id}/readiness", s.withAuth(s.getSourceProviderReadiness, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/source-providers/{id}/pipeline-triggers", s.withAuth(s.triggerGitLabPipeline, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/component-sources/resolve", s.withAuth(s.resolveComponentSource, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/integrations/gitlab/events/{providerId}", s.receiveGitLabEvent)
@@ -215,13 +265,28 @@ func (s Server) metrics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	body := buildMetrics(builds, uploads, time.Now().UTC())
+	now := time.Now().UTC()
+	body := buildMetrics(builds, uploads, now)
 	references, err := s.store.ListSecretReferences()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		// Secret-reference governance is an independent subsystem. Keep the
+		// existing build/runner/upload telemetry scrapeable when its store is
+		// unavailable and surface the failure explicitly instead.
+		body += buildSecretReferenceOperationalMetrics(nil, secretReferenceInventory{}, false, false, s.secretResolver != nil, now)
+	} else {
+		inventory, inventoryComplete := s.secretReferenceInventoryFromBuilds(builds)
+		body += buildSecretReferenceOperationalMetrics(references, inventory, true, inventoryComplete, s.secretResolver != nil, now)
 	}
-	body += buildSecretReferenceMetrics(references, time.Now().UTC())
+	if provider, ok := s.artifacts.(gitLabReadinessProvider); ok {
+		readiness := provider.GitLabProviderReadiness(r.Context(), false)
+		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, now); err != nil {
+			readiness.Status = "not_ready"
+			readiness.Authenticated = false
+			readiness.ErrorCode = secretGovernanceErrorCode(err)
+			readiness.Message = "GitLab provider credential is blocked by secret-reference governance"
+		}
+		body += buildGitLabProviderMetrics(readiness)
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))
@@ -458,7 +523,7 @@ func (s Server) downloadBuild(w http.ResponseWriter, r *http.Request) {
 		if !s.authorizeUploadDownload(w, r, linkedUpload) {
 			return
 		}
-	} else if s.auth.Enabled {
+	} else if s.authEnabled() {
 		if _, ok := s.requireAuth(w, r, roleViewer, roleOperator, roleAdmin); !ok {
 			return
 		}
@@ -635,7 +700,7 @@ func (s Server) getRunnerE2EEvidence(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, runnerE2EEvidence(build, final, checksum, s.auth.Enabled))
+	writeJSON(w, http.StatusOK, runnerE2EEvidence(build, final, checksum, s.authEnabled()))
 }
 
 func (s Server) exportBuildReleaseEvidenceArchive(w http.ResponseWriter, r *http.Request) {
@@ -714,6 +779,12 @@ func (s Server) approveBuild(w http.ResponseWriter, r *http.Request) {
 	}
 
 	secretRefs := secret.SecretRefs(current)
+	if err := s.enforceSecretReferenceGovernance(secretRefs, time.Now().UTC()); err != nil {
+		s.recordBuildSecretGovernanceAudit(r, current, secretRefs, "approve", err)
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	s.recordBuildSecretGovernanceAudit(r, current, secretRefs, "approve", nil)
 	prepared, capability, err := s.prepareDispatch(id, current.Status)
 	if err != nil {
 		writeError(w, http.StatusConflict, err)
@@ -907,6 +978,12 @@ func (s Server) retryBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secretRefs := secret.SecretRefs(current)
+	if err := s.enforceSecretReferenceGovernance(secretRefs, time.Now().UTC()); err != nil {
+		s.recordBuildSecretGovernanceAudit(r, current, secretRefs, "retry", err)
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	s.recordBuildSecretGovernanceAudit(r, current, secretRefs, "retry", nil)
 	prepared, capability, err := s.prepareDispatch(id, current.Status)
 	if err != nil {
 		writeError(w, http.StatusConflict, err)
@@ -1010,7 +1087,7 @@ func (s Server) getBuildLogs(w http.ResponseWriter, r *http.Request) {
 func (s Server) appendBuildLog(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	claims := domain.ExecutionClaims{}
-	if s.auth.Enabled {
+	if s.authEnabled() {
 		var err error
 		claims, err = s.authorizeExecution(r, id, domain.BuildRunning)
 		if err != nil {
@@ -1026,7 +1103,7 @@ func (s Server) appendBuildLog(w http.ResponseWriter, r *http.Request) {
 	if request.Source == "" {
 		request.Source = "runner"
 	}
-	if s.auth.Enabled {
+	if s.authEnabled() {
 		request.Source = claims.RunnerID
 	}
 	updated, err := s.store.UpdateBuild(r.PathValue("id"), func(build *domain.Build) error {
@@ -1099,7 +1176,7 @@ func (s Server) streamBuildLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) prepareDispatch(id, expectedState string) (domain.Build, string, error) {
-	if s.auth.Enabled && strings.TrimSpace(s.executionHMACKey) == "" {
+	if s.authEnabled() && strings.TrimSpace(s.executionHMACKey) == "" {
 		return domain.Build{}, "", errors.New("RUNNER_EXECUTION_HMAC_KEY is required when AUTH_ENABLED=true")
 	}
 	var prepared domain.Build
@@ -1132,7 +1209,7 @@ func (s Server) prepareDispatch(id, expectedState string) (domain.Build, string,
 	if err != nil {
 		return domain.Build{}, "", err
 	}
-	if !s.auth.Enabled {
+	if !s.authEnabled() {
 		return prepared, "", nil
 	}
 	capability, err := issueExecutionCapability(s.executionHMACKey, domain.ExecutionClaims{BuildID: prepared.ID, Attempt: prepared.Attempt, Target: prepared.Target, RunnerID: prepared.RunnerID, JTI: prepared.ExecutionJTI, IssuedAt: now, ExpiresAt: *prepared.ExecutionExpiresAt})
@@ -1159,7 +1236,7 @@ func (s Server) failDispatch(id string, prepared domain.Build, schedulerLog stri
 }
 
 func (s Server) authorizeExecution(r *http.Request, id, requiredState string) (domain.ExecutionClaims, error) {
-	if !s.auth.Enabled {
+	if !s.authEnabled() {
 		return domain.ExecutionClaims{}, nil
 	}
 	claims, err := verifyExecutionCapability(s.executionHMACKey, r.Header.Get("X-Runner-Execution"), time.Now().UTC())
@@ -1191,7 +1268,7 @@ func (s Server) claimRunnerTask(w http.ResponseWriter, r *http.Request) {
 			writeErrorText(w, http.StatusBadRequest, "runnerId is required")
 			return
 		}
-		if s.auth.Enabled {
+		if s.authEnabled() {
 			writeErrorText(w, http.StatusNotFound, "build-scoped claim is required")
 			return
 		}
@@ -1401,7 +1478,7 @@ func (s Server) verifyRunnerOutputs(buildID string) error {
 
 func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if s.auth.Enabled {
+	if s.authEnabled() {
 		if _, err := s.authorizeExecution(r, id, domain.BuildRunning); err != nil {
 			writeErrorText(w, http.StatusForbidden, err.Error())
 			return
@@ -1418,7 +1495,7 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	}
 	var verifiedAt time.Time
 	var verifiedFinal domain.UploadRecord
-	if status == domain.BuildSucceeded && s.auth.Enabled {
+	if status == domain.BuildSucceeded && s.authEnabled() {
 		if err := s.verifyRunnerOutputs(id); err != nil {
 			writeErrorText(w, http.StatusConflict, err.Error())
 			return
@@ -1444,7 +1521,7 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 		build.Error = request.Error
 		build.UpdatedAt = time.Now().UTC()
 		if status == domain.BuildSucceeded {
-			if s.auth.Enabled {
+			if s.authEnabled() {
 				// verifyRunnerOutputs and the final record were read before this store
 				// update, avoiding nested JSONStore locking in the mutation callback.
 				build.ArtifactURI = verifiedFinal.URI
@@ -1489,7 +1566,7 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 
 func (s Server) downloadRunnerInput(w http.ResponseWriter, r *http.Request) {
 	id, uploadID := r.PathValue("id"), r.PathValue("uploadId")
-	if s.auth.Enabled {
+	if s.authEnabled() {
 		if _, err := s.authorizeExecution(r, id, domain.BuildRunning); err != nil {
 			writeErrorText(w, http.StatusForbidden, err.Error())
 			return
@@ -1532,7 +1609,7 @@ type resolvedComponentStore interface {
 
 func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) {
 	buildID, componentID := r.PathValue("id"), r.PathValue("componentId")
-	if s.auth.Enabled {
+	if s.authEnabled() {
 		if _, err := s.authorizeExecution(r, buildID, domain.BuildRunning); err != nil {
 			writeErrorText(w, http.StatusForbidden, err.Error())
 			return
@@ -1550,7 +1627,9 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 	var locked *domain.ResolvedComponent
 	for index := range build.BuildLock.Components {
 		component := &build.BuildLock.Components[index]
-		if component.ID == componentID && component.SourceIdentity != nil && strings.TrimSpace(component.SHA256) != "" {
+		uri := strings.ToLower(strings.TrimSpace(component.URI))
+		isS3Component := strings.HasPrefix(uri, "s3://") || strings.HasPrefix(uri, "minio://")
+		if component.ID == componentID && (component.SourceIdentity != nil || isS3Component) && strings.TrimSpace(component.SHA256) != "" {
 			locked = component
 			break
 		}
@@ -1558,6 +1637,13 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 	if locked == nil {
 		writeErrorText(w, http.StatusForbidden, "component is not locked for this build")
 		return
+	}
+	if isGitLabComponentSource(locked.Source.Kind) {
+		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+			s.recordRuntimeSecretGovernanceFailure(r, locked.SourceIdentity.ProviderID, "runner_component_download", err)
+			writeError(w, http.StatusConflict, err)
+			return
+		}
 	}
 	componentStore, ok := s.artifacts.(resolvedComponentStore)
 	if !ok {
@@ -1583,7 +1669,7 @@ func (s Server) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if id == "" {
-		if s.auth.Enabled {
+		if s.authEnabled() {
 			writeErrorText(w, http.StatusNotFound, "build-scoped heartbeat is required")
 			return
 		}
@@ -1594,7 +1680,7 @@ func (s Server) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := domain.ExecutionClaims{}
-	if s.auth.Enabled {
+	if s.authEnabled() {
 		var err error
 		claims, err = s.authorizeExecution(r, id, domain.BuildRunning)
 		if err != nil {
@@ -1926,7 +2012,7 @@ func (s Server) downloadUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) authorizeUploadDownload(w http.ResponseWriter, r *http.Request, record domain.UploadRecord) bool {
-	if !s.auth.Enabled {
+	if !s.authEnabled() {
 		return true
 	}
 	switch normalizedDownloadPolicy(record.DownloadPolicy) {
@@ -2096,7 +2182,7 @@ func (s Server) auditPrincipal(r *http.Request) authPrincipal {
 	if principal, ok := r.Context().Value(authPrincipalContextKey{}).(authPrincipal); ok && principal.ID != "" {
 		return principal
 	}
-	if !s.auth.Enabled {
+	if !s.authEnabled() {
 		return authPrincipal{ID: "system", Role: roleAdmin}
 	}
 	if principal, ok := s.authenticate(r); ok {
@@ -2300,6 +2386,41 @@ var errorSpecs = map[string]errorSpec{
 		Message:    "build state does not allow this action",
 		Severity:   "warning",
 		Category:   "business",
+	},
+	"SECRET_REFERENCE_UNMANAGED": {
+		Code:          "SECRET_REFERENCE_UNMANAGED",
+		MessageKey:    "errors.secretReference.unmanaged",
+		Message:       "a required secret reference is not registered",
+		Severity:      "error",
+		Category:      "secret_governance",
+		UserActionKey: "actions.registerSecretReference",
+		UserAction:    "register and verify the required secret reference before retrying",
+	},
+	"SECRET_REFERENCE_DISABLED": {
+		Code:          "SECRET_REFERENCE_DISABLED",
+		MessageKey:    "errors.secretReference.disabled",
+		Message:       "a required secret reference is disabled",
+		Severity:      "error",
+		Category:      "secret_governance",
+		UserActionKey: "actions.enableSecretReference",
+		UserAction:    "enable and verify the required secret reference before retrying",
+	},
+	"SECRET_REFERENCE_EXPIRED": {
+		Code:          "SECRET_REFERENCE_EXPIRED",
+		MessageKey:    "errors.secretReference.expired",
+		Message:       "a required secret reference is expired",
+		Severity:      "error",
+		Category:      "secret_governance",
+		UserActionKey: "actions.rotateSecretReference",
+		UserAction:    "rotate and verify the required secret reference before retrying",
+	},
+	"SECRET_REFERENCE_GOVERNANCE_UNAVAILABLE": {
+		Code:       "SECRET_REFERENCE_GOVERNANCE_UNAVAILABLE",
+		MessageKey: "errors.secretReference.governanceUnavailable",
+		Message:    "secret reference governance is unavailable",
+		Severity:   "critical",
+		Category:   "secret_governance",
+		Retryable:  true,
 	},
 	"BUILD_CREATE_INVALID_RELEASE_CHANNEL": {
 		Code:          "BUILD_CREATE_INVALID_RELEASE_CHANNEL",

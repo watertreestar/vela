@@ -84,13 +84,15 @@ type gitLabJobPayload struct {
 
 func (s *Store) SourceProviders() []domain.SourceProvider {
 	return []domain.SourceProvider{{
-		ID:              s.gitlabProviderID,
-		Name:            s.gitlabProviderID,
-		Kind:            "gitlab",
-		BaseURL:         s.gitlabPackageBaseURL,
-		Enabled:         s.gitlabPackageBaseURL != "",
-		AuthConfigured:  s.gitlabAuthConfigured,
-		AllowedProjects: append([]string(nil), s.gitlabAllowedProjects...),
+		ID:               s.gitlabProviderID,
+		Name:             s.gitlabProviderID,
+		Kind:             "gitlab",
+		BaseURL:          s.gitlabPackageBaseURL,
+		Enabled:          s.gitlabPackageBaseURL != "",
+		AuthConfigured:   s.gitlabAuthConfigured,
+		AuthMode:         s.gitlabAuthMode,
+		LegacyCredential: s.gitlabLegacyTokenConfigured,
+		AllowedProjects:  append([]string(nil), s.gitlabAllowedProjects...),
 	}}
 }
 

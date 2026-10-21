@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import os
 import re
@@ -33,6 +34,31 @@ def env_or(value: str | None, key: str, fallback: str = "") -> str:
     if value:
         return value
     return os.environ.get(key, fallback)
+
+
+def normalize_auth_mode(value: str) -> str:
+    mode = value.strip().lower()
+    if mode in ("", "private-token"):
+        return "private-token"
+    if mode == "deploy-token":
+        return mode
+    if mode in ("job-token", "ci-job-token"):
+        return "job-token"
+    raise ValueError("auth mode must be private-token, deploy-token, or job-token")
+
+
+def auth_headers(token: str, auth_mode: str, username: str) -> dict[str, str]:
+    if not token:
+        return {}
+    mode = normalize_auth_mode(auth_mode)
+    if mode == "deploy-token":
+        if not username.strip():
+            raise ValueError("deploy-token auth requires --username or GITLAB_PROVIDER_USERNAME")
+        encoded = base64.b64encode(f"{username.strip()}:{token}".encode("utf-8")).decode("ascii")
+        return {"Authorization": f"Basic {encoded}"}
+    if mode == "job-token":
+        return {"JOB-TOKEN": token}
+    return {"PRIVATE-TOKEN": token}
 
 
 def has_wildcard(value: str) -> bool:
@@ -94,7 +120,15 @@ def build_download_url(base_url: str, repository: str, path: str) -> str:
     )
 
 
-def validate_inputs(args: argparse.Namespace, base_url: str, repository: str, path: str, token: str) -> list[CheckResult]:
+def validate_inputs(
+    args: argparse.Namespace,
+    base_url: str,
+    repository: str,
+    path: str,
+    token: str,
+    auth_mode: str,
+    username: str,
+) -> list[CheckResult]:
     results = [
         CheckResult("GitLab base URL configured", "ok" if base_url else "fail", base_url or "GITLAB_PACKAGE_BASE_URL missing"),
         CheckResult("GitLab repository configured", "ok" if repository else "fail", repository or "--repository missing"),
@@ -103,7 +137,9 @@ def validate_inputs(args: argparse.Namespace, base_url: str, repository: str, pa
     if args.production:
         results.append(CheckResult("GitLab base URL uses HTTPS", "ok" if base_url.startswith("https://") else "fail", base_url or "<missing>"))
     if args.require_token:
-        results.append(CheckResult("GitLab token configured", "ok" if token else "fail", "PRIVATE-TOKEN configured" if token else "GITLAB_PACKAGE_TOKEN missing"))
+        results.append(CheckResult("GitLab credential configured", "ok" if token else "fail", f"{auth_mode} credential configured" if token else "GitLab credential missing"))
+    if auth_mode == "deploy-token":
+        results.append(CheckResult("GitLab Deploy Token username", "ok" if username.strip() else "fail", "configured" if username.strip() else "GITLAB_PROVIDER_USERNAME missing"))
     if path and has_wildcard(path):
         results.append(CheckResult("GitLab exact file path", "fail", "wildcards are not supported for GitLab package resolver"))
     elif path:
@@ -111,10 +147,9 @@ def validate_inputs(args: argparse.Namespace, base_url: str, repository: str, pa
     return results
 
 
-def download_and_hash(url: str, token: str, timeout: int) -> tuple[int, int, str]:
+def download_and_hash(url: str, token: str, timeout: int, auth_mode: str = "private-token", username: str = "") -> tuple[int, int, str]:
     headers = {"Accept": "application/octet-stream"}
-    if token:
-        headers["PRIVATE-TOKEN"] = token
+    headers.update(auth_headers(token, auth_mode, username))
     request = urllib.request.Request(url, headers=headers)
     hash_value = hashlib.sha256()
     size = 0
@@ -128,10 +163,16 @@ def download_and_hash(url: str, token: str, timeout: int) -> tuple[int, int, str
         return response.status, size, hash_value.hexdigest()
 
 
-def download_text(url: str, token: str, timeout: int, max_bytes: int = 16 * 1024) -> tuple[int, str]:
+def download_text(
+    url: str,
+    token: str,
+    timeout: int,
+    max_bytes: int = 16 * 1024,
+    auth_mode: str = "private-token",
+    username: str = "",
+) -> tuple[int, str]:
     headers = {"Accept": "text/plain"}
-    if token:
-        headers["PRIVATE-TOKEN"] = token
+    headers.update(auth_headers(token, auth_mode, username))
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         payload = response.read(max_bytes + 1)
@@ -147,10 +188,17 @@ def parse_sha256_sidecar(value: str) -> str:
 
 def validate(args: argparse.Namespace) -> list[CheckResult]:
     base_url = env_or(args.base_url, "GITLAB_PACKAGE_BASE_URL")
-    token = env_or(args.token, "GITLAB_PACKAGE_TOKEN")
+    try:
+        auth_mode = normalize_auth_mode(env_or(args.auth_mode, "GITLAB_PROVIDER_AUTH_MODE", "private-token"))
+    except ValueError as exc:
+        return [CheckResult("GitLab authentication mode", "fail", str(exc))]
+    username = env_or(args.username, "GITLAB_PROVIDER_USERNAME")
+    token = env_or(args.token, "GITLAB_PROVIDER_TOKEN") or os.environ.get("GITLAB_PACKAGE_TOKEN", "")
+    if auth_mode == "job-token" and not token:
+        token = os.environ.get("CI_JOB_TOKEN", "")
     repository = args.repository or "gitlab"
     path = args.path or gitlab_path_from_parts(args)
-    results = validate_inputs(args, base_url, repository, path, token)
+    results = validate_inputs(args, base_url, repository, path, token, auth_mode, username)
     if any(result.status == "fail" for result in results):
         return results
     try:
@@ -160,7 +208,7 @@ def validate(args: argparse.Namespace) -> list[CheckResult]:
         return results
     results.append(CheckResult("GitLab package URL", "ok", url))
     try:
-        status, size, digest = download_and_hash(url, token, args.timeout)
+        status, size, digest = download_and_hash(url, token, args.timeout, auth_mode, username)
     except urllib.error.HTTPError as exc:
         results.append(CheckResult("GitLab package download", "fail", f"HTTP {exc.code} from GitLab package registry"))
         return results
@@ -172,7 +220,9 @@ def validate(args: argparse.Namespace) -> list[CheckResult]:
 
     if args.require_sidecar:
         try:
-            sidecar_status, sidecar_payload = download_text(url + ".sha256", token, args.timeout)
+            sidecar_status, sidecar_payload = download_text(
+                url + ".sha256", token, args.timeout, auth_mode=auth_mode, username=username
+            )
         except urllib.error.HTTPError as exc:
             results.append(CheckResult("GitLab sha256 sidecar", "fail", f"HTTP {exc.code} from GitLab package registry"))
             return results
@@ -226,7 +276,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
     check = subparsers.add_parser("check", help="download a GitLab Generic Package Registry file and compute sha256")
     check.add_argument("--base-url", help="defaults to GITLAB_PACKAGE_BASE_URL")
-    check.add_argument("--token", help="defaults to GITLAB_PACKAGE_TOKEN")
+    check.add_argument("--token", help="defaults to GITLAB_PROVIDER_TOKEN, then legacy GITLAB_PACKAGE_TOKEN; job-token also accepts CI_JOB_TOKEN")
+    check.add_argument("--auth-mode", choices=["private-token", "deploy-token", "job-token", "ci-job-token"], help="defaults to GITLAB_PROVIDER_AUTH_MODE")
+    check.add_argument("--username", help="Deploy Token username; defaults to GITLAB_PROVIDER_USERNAME")
     check.add_argument("--repository", default="gitlab", help="gitlab or gitlab:<project>; defaults to gitlab")
     check.add_argument("--path", help="project/package/version/file, or package/version/file when repository=gitlab:<project>")
     check.add_argument("--project", help="project id or URL-encoded project path; used when --path is omitted")

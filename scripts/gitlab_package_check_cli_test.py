@@ -15,10 +15,14 @@ import gitlab_package_check_cli
 class GitLabPackageHandler(BaseHTTPRequestHandler):
     payload = b"gitlab package artifact"
     last_private_token = ""
+    last_job_token = ""
+    last_authorization = ""
     status_code = 200
 
     def do_GET(self):
         self.__class__.last_private_token = self.headers.get("PRIVATE-TOKEN", "")
+        self.__class__.last_job_token = self.headers.get("JOB-TOKEN", "")
+        self.__class__.last_authorization = self.headers.get("Authorization", "")
         if self.path == "/api/v4/projects/42/packages/generic/engine/1.2.3/engine.tar.gz.sha256":
             digest = hashlib.sha256(self.payload).hexdigest()
             self.send_response(200)
@@ -45,6 +49,8 @@ def args(**overrides):
     defaults = {
         "base_url": "",
         "token": "",
+        "auth_mode": "private-token",
+        "username": "",
         "repository": "gitlab",
         "path": "42/engine/1.2.3/engine.tar.gz",
         "project": "",
@@ -65,6 +71,8 @@ class GitLabPackageCheckCliTest(unittest.TestCase):
     def setUp(self):
         GitLabPackageHandler.payload = b"gitlab package artifact"
         GitLabPackageHandler.last_private_token = ""
+        GitLabPackageHandler.last_job_token = ""
+        GitLabPackageHandler.last_authorization = ""
         GitLabPackageHandler.status_code = 200
         self.server = HTTPServer(("127.0.0.1", 0), GitLabPackageHandler)
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
@@ -107,6 +115,33 @@ class GitLabPackageCheckCliTest(unittest.TestCase):
         self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 1)
         self.assertTrue(any(result.name == "GitLab expected sha256" and result.status == "fail" for result in results))
 
+    def test_deploy_token_uses_basic_auth(self):
+        results = gitlab_package_check_cli.validate(
+            args(base_url=self.base_url, token="deploy-password", auth_mode="deploy-token", username="gitlab+deploy-token-7")
+        )
+
+        self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 0, results)
+        expected = "Basic " + __import__("base64").b64encode(b"gitlab+deploy-token-7:deploy-password").decode("ascii")
+        self.assertEqual(GitLabPackageHandler.last_authorization, expected)
+        self.assertEqual(GitLabPackageHandler.last_private_token, "")
+
+    def test_job_token_uses_job_token_header(self):
+        results = gitlab_package_check_cli.validate(
+            args(base_url=self.base_url, token="ci-job-value", auth_mode="ci-job-token")
+        )
+
+        self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 0, results)
+        self.assertEqual(GitLabPackageHandler.last_job_token, "ci-job-value")
+        self.assertEqual(GitLabPackageHandler.last_private_token, "")
+
+    def test_deploy_token_requires_dedicated_username(self):
+        results = gitlab_package_check_cli.validate(
+            args(base_url=self.base_url, token="deploy-password", auth_mode="deploy-token")
+        )
+
+        self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 1)
+        self.assertTrue(any(result.name == "GitLab Deploy Token username" and result.status == "fail" for result in results))
+
     def test_required_sidecar_matches_downloaded_package(self):
         results = gitlab_package_check_cli.validate(
             args(base_url=self.base_url, require_sidecar=True)
@@ -128,7 +163,7 @@ class GitLabPackageCheckCliTest(unittest.TestCase):
         results = gitlab_package_check_cli.validate(args(base_url=self.base_url, require_token=True))
 
         self.assertEqual(gitlab_package_check_cli.result_exit_code(results), 1)
-        self.assertTrue(any(result.name == "GitLab token configured" and result.status == "fail" for result in results))
+        self.assertTrue(any(result.name == "GitLab credential configured" and result.status == "fail" for result in results))
 
     def test_path_can_be_built_from_parts(self):
         path = gitlab_package_check_cli.gitlab_path_from_parts(

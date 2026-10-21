@@ -112,15 +112,19 @@ def args(**overrides):
         "api_start_timeout": 1,
         "runner_timeout": 60,
         "artifact_store": "local",
-        "minio_container": "packaging-rustfs",
-        "minio_endpoint": "127.0.0.1:9000",
-        "api_minio_endpoint": "",
-        "minio_public_url": "",
-        "runner_minio_public_url": "",
-        "minio_access_key": "rustfsadmin",
-        "minio_secret_key": "rustfsadmin",
-        "minio_bucket": "packaging-artifacts",
-        "minio_use_ssl": False,
+        "s3_container": "packaging-rustfs",
+        "s3_endpoint": "127.0.0.1:9000",
+        "api_s3_endpoint": "",
+        "s3_public_url": "",
+        "runner_s3_public_url": "",
+        "s3_access_key": "rustfsadmin",
+        "s3_secret_key": "rustfsadmin",
+        "s3_session_token": "",
+        "s3_bucket": "packaging-artifacts",
+        "s3_region": "",
+        "s3_use_ssl": False,
+        "s3_force_path_style": True,
+        "s3_use_iam": False,
         "store_driver": "postgres",
         "database_url": "postgres://test",
     }
@@ -129,6 +133,15 @@ def args(**overrides):
 
 
 class AcceptanceCliTest(unittest.TestCase):
+    def test_parser_accepts_s3_names_and_legacy_minio_aliases(self):
+        parser = acceptance_cli.build_parser()
+        current = parser.parse_args(["--artifact-store", "s3", "--s3-endpoint", "objects.test:9000", "--s3-bucket", "current"])
+        legacy = parser.parse_args(["--artifact-store", "minio", "--minio-endpoint", "legacy.test:9000", "--minio-bucket", "legacy"])
+
+        self.assertEqual((current.s3_endpoint, current.s3_bucket), ("objects.test:9000", "current"))
+        self.assertEqual((legacy.s3_endpoint, legacy.s3_bucket), ("legacy.test:9000", "legacy"))
+        self.assertEqual(acceptance_cli.artifact_store_env(legacy, False)["ARTIFACT_STORE"], "s3")
+
     def test_auth_enabled_mode_refuses_local_fixture_boundary(self):
         with self.assertRaisesRegex(RuntimeError, "not implemented"):
             acceptance_cli.ensure_auth_mode_secret_boundary(args(auth_enabled=True))
@@ -151,16 +164,26 @@ class AcceptanceCliTest(unittest.TestCase):
         self.assertIn("DAGGER_LINUX_INSTALL_TOOLS=skip", command)
         self.assertIn("packaging-runner:local", command)
 
-    def test_docker_runner_command_sets_minio_public_url(self):
+    def test_docker_runner_command_sets_s3_public_url(self):
         command = acceptance_cli.docker_runner_command(
             args(
-                artifact_store="minio",
+                artifact_store="s3",
                 docker_network="packaging-net",
-                runner_minio_public_url="http://packaging-rustfs:9000",
+                runner_s3_public_url="http://packaging-rustfs:9000",
             )
         )
 
-        self.assertIn("MINIO_PUBLIC_URL=http://packaging-rustfs:9000", command)
+        self.assertIn("S3_PUBLIC_URL=http://packaging-rustfs:9000", command)
+        self.assertNotIn("S3_ACCESS_KEY=", command)
+        self.assertNotIn("S3_SECRET_KEY=", command)
+
+    def test_artifact_store_env_supports_iam_without_static_credentials(self):
+        env = acceptance_cli.artifact_store_env(args(artifact_store="s3", s3_use_iam=True), False)
+
+        self.assertEqual(env["ARTIFACT_STORE"], "s3")
+        self.assertEqual(env["S3_USE_IAM"], "true")
+        self.assertNotIn("S3_ACCESS_KEY", env)
+        self.assertNotIn("S3_SECRET_KEY", env)
 
     def test_docker_runner_command_sets_linux_fixture_packager(self):
         command = acceptance_cli.docker_runner_command(args(linux_packager_fixture=True))
@@ -208,13 +231,13 @@ class AcceptanceCliTest(unittest.TestCase):
             command,
         )
 
-    def test_minio_component_overrides_use_runner_api_download_url(self):
+    def test_s3_component_overrides_use_runner_api_download_url(self):
         overrides = acceptance_cli.component_overrides(
-            args(artifact_store="minio", runner_api_url="http://packaging-api:8080"),
+            args(artifact_store="s3", runner_api_url="http://packaging-api:8080"),
             {
                 "ui": {
                     "id": "upload-1",
-                    "uri": "minio://packaging-artifacts/uploads/upload-1/ui.bin",
+                    "uri": "s3://packaging-artifacts/uploads/upload-1/ui.bin",
                     "downloadUrl": "http://127.0.0.1:8080/api/uploads/upload-1/download",
                 }
             },
@@ -264,7 +287,7 @@ class AcceptanceCliTest(unittest.TestCase):
         self.assertIn("/api/builds/build-acceptance/validate-preview", post_paths)
         self.assertIn(("GET", "/api/builds/build-acceptance/release-check", None), fake.calls)
 
-    def test_run_acceptance_requires_minio_artifact_uri_in_minio_mode(self):
+    def test_run_acceptance_requires_s3_artifact_uri_in_s3_mode(self):
         fake = FakeAcceptanceApi()
 
         def mark_succeeded(_args, _root):
@@ -279,8 +302,8 @@ class AcceptanceCliTest(unittest.TestCase):
             patch("acceptance_cli.ensure_environment"),
             patch("acceptance_cli.run_runner", side_effect=mark_succeeded),
         ):
-            with self.assertRaisesRegex(RuntimeError, "expected minio artifact URI"):
-                acceptance_cli.run_acceptance(args(artifact_store="minio"))
+            with self.assertRaisesRegex(RuntimeError, "expected s3 artifact URI"):
+                acceptance_cli.run_acceptance(args(artifact_store="s3"))
 
     def test_verify_artifact_download_checks_linux_fixture_marker(self):
         build = {

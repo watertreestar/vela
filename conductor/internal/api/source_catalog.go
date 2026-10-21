@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
 )
 
@@ -21,8 +24,12 @@ type sourceCatalog interface {
 	ListGitLabRegistryTags(providerID string, project string, repositoryID int64, page int, perPage int) (domain.SourceCatalogPage[domain.GitLabRegistryTag], error)
 }
 
+type gitLabReadinessProvider interface {
+	GitLabProviderReadiness(context.Context, bool) domain.GitLabProviderReadiness
+}
+
 func (s Server) listSourceProviderRegistryRepositories(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -41,7 +48,7 @@ func (s Server) listSourceProviderRegistryRepositories(w http.ResponseWriter, r 
 }
 
 func (s Server) listSourceProviderRegistryTags(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -65,7 +72,7 @@ func (s Server) listSourceProviderRegistryTags(w http.ResponseWriter, r *http.Re
 }
 
 func (s Server) listSourceProviderPipelines(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -86,7 +93,7 @@ func (s Server) listSourceProviderPipelines(w http.ResponseWriter, r *http.Reque
 }
 
 func (s Server) listSourceProviderJobs(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -110,7 +117,7 @@ func (s Server) listSourceProviderJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) listSourceProviderJobArtifactFiles(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -146,8 +153,31 @@ func (s Server) listSourceProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, providers)
 }
 
+func (s Server) getSourceProviderReadiness(w http.ResponseWriter, r *http.Request) {
+	provider, ok := s.artifacts.(gitLabReadinessProvider)
+	if !ok {
+		writeAPIError(w, http.StatusServiceUnavailable, "SOURCE_PROVIDER_UNAVAILABLE", "Source provider readiness is unavailable", nil)
+		return
+	}
+	providerID := strings.TrimSpace(r.PathValue("id"))
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		s.recordRuntimeSecretGovernanceFailure(r, providerID, "gitlab_provider_readiness", err)
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	readiness := provider.GitLabProviderReadiness(r.Context(), false)
+	if readiness.ProviderID != providerID {
+		writeError(w, http.StatusNotFound, apperr.NotFound("source provider", providerID))
+		return
+	}
+	s.recordSourceCatalogAudit(r, "source.provider.readiness", "source_provider", providerID, map[string]string{
+		"status": readiness.Status, "errorCode": readiness.ErrorCode,
+	})
+	writeJSON(w, http.StatusOK, readiness)
+}
+
 func (s Server) listSourceProviderProjects(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -165,7 +195,7 @@ func (s Server) listSourceProviderProjects(w http.ResponseWriter, r *http.Reques
 }
 
 func (s Server) listSourceProviderPackages(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -184,7 +214,7 @@ func (s Server) listSourceProviderPackages(w http.ResponseWriter, r *http.Reques
 }
 
 func (s Server) listSourceProviderPackageFiles(w http.ResponseWriter, r *http.Request) {
-	catalog, ok := s.sourceCatalog(w)
+	catalog, ok := s.sourceCatalog(w, r)
 	if !ok {
 		return
 	}
@@ -227,6 +257,13 @@ func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
 		}})
 		return
 	}
+	if isGitLabComponentSource(request.Source.Kind) {
+		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+			s.recordRuntimeSecretGovernanceFailure(r, request.Source.ProviderID, "component_source_resolve", err)
+			writeError(w, http.StatusConflict, err)
+			return
+		}
+	}
 	resolution, handled, err := s.artifacts.ResolveArtifactSource(request.Source, strings.TrimSpace(request.Version))
 	if err != nil {
 		writeAPIErrorWithCause(w, http.StatusUnprocessableEntity, "COMPONENT_SOURCE_RESOLVE_FAILED", "Component source could not be resolved", nil, err)
@@ -246,7 +283,12 @@ func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resolution)
 }
 
-func (s Server) sourceCatalog(w http.ResponseWriter) (sourceCatalog, bool) {
+func (s Server) sourceCatalog(w http.ResponseWriter, r *http.Request) (sourceCatalog, bool) {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		s.recordRuntimeSecretGovernanceFailure(r, strings.TrimSpace(r.PathValue("id")), "gitlab_provider", err)
+		writeError(w, http.StatusConflict, err)
+		return nil, false
+	}
 	catalog, ok := s.artifacts.(sourceCatalog)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable, "SOURCE_PROVIDER_UNAVAILABLE", "Source provider catalog is unavailable", nil)

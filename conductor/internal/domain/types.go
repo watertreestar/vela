@@ -155,14 +155,101 @@ type ArtifactResolution struct {
 	SourceIdentity *ComponentSourceIdentity `json:"sourceIdentity,omitempty"`
 }
 
+// ArtifactStorageSettings is the operator-managed storage configuration. It
+// deliberately stores only secret references, never credential values.
+type ArtifactStorageSettings struct {
+	Backend               string    `json:"backend"`
+	Endpoint              string    `json:"endpoint,omitempty"`
+	Bucket                string    `json:"bucket,omitempty"`
+	PublicURL             string    `json:"publicUrl,omitempty"`
+	Region                string    `json:"region,omitempty"`
+	UseSSL                bool      `json:"useSSL"`
+	ForcePathStyle        bool      `json:"forcePathStyle"`
+	AutoCreateBucket      bool      `json:"autoCreateBucket"`
+	CredentialMode        string    `json:"credentialMode,omitempty"`
+	AccessKeySecretRef    string    `json:"accessKeySecretRef,omitempty"`
+	SecretKeySecretRef    string    `json:"secretKeySecretRef,omitempty"`
+	SessionTokenSecretRef string    `json:"sessionTokenSecretRef,omitempty"`
+	Origin                string    `json:"origin,omitempty"`
+	UpdatedAt             time.Time `json:"updatedAt,omitempty"`
+}
+
+// SecretBackendSettings contains only operator-safe backend metadata. Backend
+// credentials remain bootstrap trust roots and are never persisted here.
+type SecretBackendSettings struct {
+	Backend                 string    `json:"backend"`
+	SecretFile              string    `json:"secretFile,omitempty"`
+	EnvPrefix               string    `json:"envPrefix,omitempty"`
+	SOPSFile                string    `json:"sopsFile,omitempty"`
+	SOPSCommand             string    `json:"sopsCommand,omitempty"`
+	SOPSSecretField         string    `json:"sopsSecretField,omitempty"`
+	VaultAddr               string    `json:"vaultAddr,omitempty"`
+	VaultNamespace          string    `json:"vaultNamespace,omitempty"`
+	VaultKVMount            string    `json:"vaultKVMount,omitempty"`
+	VaultSecretField        string    `json:"vaultSecretField,omitempty"`
+	VaultAuthMode           string    `json:"vaultAuthMode,omitempty"`
+	NomadAddr               string    `json:"nomadAddr,omitempty"`
+	NomadNamespace          string    `json:"nomadNamespace,omitempty"`
+	NomadRegion             string    `json:"nomadRegion,omitempty"`
+	NomadVariablePathPrefix string    `json:"nomadVariablePathPrefix,omitempty"`
+	NomadVariableItemKey    string    `json:"nomadVariableItemKey,omitempty"`
+	NomadAuthMode           string    `json:"nomadAuthMode,omitempty"`
+	Origin                  string    `json:"origin,omitempty"`
+	UpdatedAt               time.Time `json:"updatedAt,omitempty"`
+}
+
+// AuthSettings contains browser-safe authentication metadata and secret
+// references. Static recovery tokens and resolved secret values are excluded.
+type AuthSettings struct {
+	Enabled              bool      `json:"enabled"`
+	AuthorizationURL     string    `json:"authorizationUrl,omitempty"`
+	Issuer               string    `json:"issuer,omitempty"`
+	Audience             string    `json:"audience,omitempty"`
+	JWKSURL              string    `json:"jwksUrl,omitempty"`
+	TokenURL             string    `json:"tokenUrl,omitempty"`
+	ClientID             string    `json:"clientId,omitempty"`
+	ClientSecretRef      string    `json:"clientSecretRef,omitempty"`
+	Scope                string    `json:"scope,omitempty"`
+	ResponseType         string    `json:"responseType,omitempty"`
+	RoleClaim            string    `json:"roleClaim,omitempty"`
+	SubjectClaim         string    `json:"subjectClaim,omitempty"`
+	AdminRole            string    `json:"adminRole,omitempty"`
+	OperatorRole         string    `json:"operatorRole,omitempty"`
+	ViewerRole           string    `json:"viewerRole,omitempty"`
+	SessionHMACSecretRef string    `json:"sessionHmacSecretRef,omitempty"`
+	SessionTTLSeconds    int64     `json:"sessionTtlSeconds,omitempty"`
+	SessionStore         bool      `json:"sessionStore"`
+	BootstrapRecovery    bool      `json:"bootstrapRecovery"`
+	Origin               string    `json:"origin,omitempty"`
+	UpdatedAt            time.Time `json:"updatedAt,omitempty"`
+}
+
 type SourceProvider struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Kind            string   `json:"kind"`
-	BaseURL         string   `json:"baseUrl"`
-	Enabled         bool     `json:"enabled"`
-	AuthConfigured  bool     `json:"authConfigured"`
-	AllowedProjects []string `json:"allowedProjects,omitempty"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Kind             string   `json:"kind"`
+	BaseURL          string   `json:"baseUrl"`
+	Enabled          bool     `json:"enabled"`
+	AuthConfigured   bool     `json:"authConfigured"`
+	AuthMode         string   `json:"authMode,omitempty"`
+	LegacyCredential bool     `json:"legacyCredential"`
+	AllowedProjects  []string `json:"allowedProjects,omitempty"`
+}
+
+type GitLabProviderReadiness struct {
+	ProviderID       string    `json:"providerId"`
+	Status           string    `json:"status"`
+	Configured       bool      `json:"configured"`
+	Reachable        bool      `json:"reachable"`
+	Authenticated    bool      `json:"authenticated"`
+	AuthConfigured   bool      `json:"authConfigured"`
+	AuthMode         string    `json:"authMode"`
+	LegacyCredential bool      `json:"legacyCredential"`
+	ReadinessProject string    `json:"readinessProject,omitempty"`
+	LatencyMillis    int64     `json:"latencyMillis"`
+	CheckedAt        time.Time `json:"checkedAt"`
+	ErrorCode        string    `json:"errorCode,omitempty"`
+	Message          string    `json:"message,omitempty"`
 }
 
 type SourceCatalogPage[T any] struct {
@@ -619,15 +706,20 @@ type SecretReferenceInput struct {
 }
 
 type SecretReferenceReadiness struct {
-	Status         string `json:"status"`
-	Total          int    `json:"total"`
-	Enabled        int    `json:"enabled"`
-	Healthy        int    `json:"healthy"`
-	Failing        int    `json:"failing"`
-	Unchecked      int    `json:"unchecked"`
-	Expiring       int    `json:"expiring"`
-	Expired        int    `json:"expired"`
-	BackendEnabled bool   `json:"backendEnabled"`
+	Status            string `json:"status"`
+	Total             int    `json:"total"`
+	Enabled           int    `json:"enabled"`
+	Healthy           int    `json:"healthy"`
+	Failing           int    `json:"failing"`
+	Unchecked         int    `json:"unchecked"`
+	Expiring          int    `json:"expiring"`
+	Expired           int    `json:"expired"`
+	Stale             int    `json:"stale"`
+	InUse             int    `json:"inUse"`
+	Unmanaged         int    `json:"unmanaged"`
+	DisabledInUse     int    `json:"disabledInUse"`
+	BackendEnabled    bool   `json:"backendEnabled"`
+	InventoryComplete bool   `json:"inventoryComplete"`
 }
 
 type Build struct {

@@ -39,6 +39,12 @@ route:
       group_by: ["alertname", "status", "target", "severity"]
       repeat_interval: 2h
 
+    - receiver: packaging-gitlab-ops
+      matchers:
+        - category="gitlab"
+      group_by: ["alertname", "provider_id", "severity"]
+      repeat_interval: 1h
+
 receivers:
   - name: packaging-default
     webhook_configs:
@@ -68,6 +74,11 @@ receivers:
   - name: packaging-build-ops
     webhook_configs:
       - url: http://alert-router.internal/packaging/build
+        send_resolved: true
+
+  - name: packaging-gitlab-ops
+    webhook_configs:
+      - url: http://alert-router.internal/packaging/gitlab
         send_resolved: true
 
 inhibit_rules:

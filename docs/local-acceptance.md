@@ -97,7 +97,7 @@ python scripts/rustfs_check.py
 - Endpoint：`127.0.0.1:9000`
 - 凭据：`rustfsadmin` / `rustfsadmin`
 
-该检查会在需要时把容器连接到 Docker `bridge`，确认 TCP 端口可访问，然后运行后端 RustFS 集成测试。测试会创建临时 bucket，上传组件制品和 `.sha256` sidecar，解析 `artifact-repository` 通配符来源，并确认结果可以锁定为精确 `minio://bucket/object` URI 和 sha256。
+该检查会在需要时把容器连接到 Docker `bridge`，确认 TCP 端口可访问，然后运行后端 RustFS 集成测试。测试会创建临时 bucket，上传组件制品和 `.sha256` sidecar，解析 `artifact-repository` 通配符来源，并确认结果可以锁定为精确 `s3://bucket/object` URI 和 sha256。
 
 如果要同时验证审计归档对象锁：
 
@@ -239,11 +239,11 @@ python scripts/acceptance_cli.py run \
 | `--api-docker-network` | `packaging-net` | API 和 runner 使用的 Docker 网络 |
 | `--postgres-container` | `packaging-postgres` | PostgreSQL 容器名 |
 | `--database-url` | 默认 PostgreSQL URL | 数据库连接 |
-| `--artifact-store` | `local` | `local` 或 `minio`；`minio` 可用于 RustFS/MinIO-compatible 全链路验收 |
-| `--minio-container` | `packaging-rustfs` | RustFS/MinIO-compatible 容器名，Docker API 模式下会连接到验收网络 |
-| `--minio-endpoint` | `127.0.0.1:9000` | 宿主机访问对象存储的 endpoint |
-| `--api-minio-endpoint` | 自动推导 | API 容器访问对象存储的 endpoint，默认使用 `--minio-container:9000` |
-| `--runner-minio-public-url` | 自动推导 | runner 访问对象存储对象的 HTTP base URL |
+| `--artifact-store` | `local` | `local` 或 `s3`；`minio` 仅为弃用兼容别名 |
+| `--s3-container` | `packaging-rustfs` | 本地 S3-compatible 测试容器名，Docker API 模式下会连接到验收网络 |
+| `--s3-endpoint` | `127.0.0.1:9000` | 宿主机访问 S3 Provider 的 endpoint |
+| `--api-s3-endpoint` | 自动推导 | API 容器访问对象存储的 endpoint，默认使用 `--s3-container:9000` |
+| `--runner-s3-public-url` | 自动推导 | 可选的公开对象 HTTP base URL；私有锁定组件通过 API 代理 |
 | `--runner-image` | `packaging-runner:local` | runner 镜像名 |
 | `--rebuild-runner` | false | 是否强制重建 runner 镜像 |
 | `--dagger-base-image-source` | `host` | Dagger 基础镜像来源 |
@@ -294,19 +294,20 @@ python scripts/acceptance_cli.py run --no-cancel-stale-acceptance
 }
 ```
 
-如果使用 RustFS/MinIO-compatible 存储：
+如果使用 RustFS 作为 S3-compatible 测试实现：
 
 ```bash
 python scripts/acceptance_cli.py run \
-  --artifact-store minio \
-  --minio-container packaging-rustfs \
-  --minio-endpoint 127.0.0.1:9000 \
-  --minio-access-key rustfsadmin \
-  --minio-secret-key rustfsadmin \
-  --minio-bucket packaging-artifacts
+  --artifact-store s3 \
+  --s3-container packaging-rustfs \
+  --s3-endpoint 127.0.0.1:9000 \
+  --s3-access-key rustfsadmin \
+  --s3-secret-key rustfsadmin \
+  --s3-bucket packaging-artifacts \
+  --s3-force-path-style
 ```
 
-此模式会启动临时 API 时设置 `ARTIFACT_STORE=minio` 和 MinIO/RustFS 连接参数，runner 仍通过 API 上传最终安装包，API 会把最终制品写入 RustFS/MinIO-compatible 存储。脚本会额外校验最终 `artifactUri` 必须以 `minio://` 开头，`downloadUrl` 仍通过 API 下载验证。
+此模式会启动临时 API 时设置 `ARTIFACT_STORE=s3` 和 `S3_*` 连接参数，runner 仍通过 API 上传最终安装包，API 会把最终制品写入 S3-compatible 存储。脚本会额外校验最终 `artifactUri` 必须以 `s3://` 开头，`downloadUrl` 仍通过 API 下载验证。旧 `--minio-*` 参数仍作为命令行 alias 保留一个迁移周期。
 
 ## 12. 清理命令
 

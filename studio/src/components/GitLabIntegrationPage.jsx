@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Empty, Form, Input, Select, Space, Table, Tag, Typography, message } from "antd";
 import {
   listGitLabIntegrationEvents,
+  getSourceProviderReadiness,
   listSourceProviderProjects,
   listSourceProviders,
   triggerGitLabPipeline,
@@ -51,6 +52,7 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
   const [events, setEvents] = useState([]);
   const [providers, setProviders] = useState([]);
   const [projects, setProjects] = useState([]);
+  const [readiness, setReadiness] = useState(null);
   const [providerId, setProviderId] = useState("");
   const [project, setProject] = useState("");
   const [ref, setRef] = useState("main");
@@ -83,13 +85,16 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
   useEffect(() => { load(); }, []);
 
   useEffect(() => {
-    if (!providerId) { setProjects([]); return; }
+    if (!providerId) { setProjects([]); setReadiness(null); return; }
     let active = true;
     setProjectsLoading(true);
     listSourceProviderProjects(providerId, { page: 1, perPage: 100 })
       .then((result) => { if (active) setProjects(result?.items || []); })
       .catch((cause) => { if (active) setError(cause); })
       .finally(() => { if (active) setProjectsLoading(false); });
+    getSourceProviderReadiness(providerId)
+      .then((result) => { if (active) setReadiness(result); })
+      .catch((cause) => { if (active) setError(cause); });
     return () => { active = false; };
   }, [providerId]);
 
@@ -146,6 +151,19 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
       message="GitLab success 不等于 Vela Release"
       description="流水线成功只登记候选，或按服务端规则创建待审批 Preview。审批、Preview 验证和 Release Gate 仍由 Vela 决定。"
     />
+    {readiness && <Alert
+      type={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}
+      showIcon
+      message={readiness.status === "ready" ? "GitLab Provider 在线" : readiness.status === "degraded" ? "GitLab Provider 可用但需要迁移" : "GitLab Provider 未就绪"}
+      description={<Space wrap>
+        <Tag color={readiness.reachable ? "success" : "error"}>{readiness.reachable ? "网络可达" : "网络不可达"}</Tag>
+        <Tag color={readiness.authenticated ? "success" : "error"}>{readiness.authenticated ? "凭据有效" : "凭据未通过"}</Tag>
+        <Tag>{readiness.authMode || "未知认证"}</Tag>
+        {readiness.legacyCredential && <Tag color="warning">旧 GITLAB_PACKAGE_TOKEN 待迁移</Tag>}
+        {readiness.latencyMillis >= 0 && <Text type="secondary">{readiness.latencyMillis} ms</Text>}
+        {readiness.message && <Text type="secondary">{readiness.message}</Text>}
+      </Space>}
+    />}
     {error && <Alert closable type="error" showIcon message="GitLab 联动请求失败" description={errorMessage(error)} onClose={() => setError("")} />}
     <section className="vela-gitlab-trigger" aria-labelledby="gitlab-trigger-title">
       <div className="vela-gitlab-trigger-copy">

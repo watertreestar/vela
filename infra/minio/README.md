@@ -1,4 +1,8 @@
-# MinIO Layout
+# S3-Compatible Object Layout
+
+This directory name is retained for repository compatibility. The layout and
+configuration contract are S3 protocol based and do not require MinIO; AWS S3,
+RustFS, MinIO, Ceph RGW, R2, and equivalent providers are supported.
 
 Suggested buckets:
 

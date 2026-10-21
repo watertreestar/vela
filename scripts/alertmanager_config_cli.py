@@ -18,6 +18,7 @@ REQUIRED_RECEIVERS = {
     "packaging-release-managers",
     "packaging-artifact-ops",
     "packaging-build-ops",
+    "packaging-gitlab-ops",
 }
 REQUIRED_MATCHERS = {
     'severity="critical"',
@@ -25,6 +26,7 @@ REQUIRED_MATCHERS = {
     'category="release-gate"',
     'category="artifact"',
     'category="build"',
+    'category="gitlab"',
 }
 
 

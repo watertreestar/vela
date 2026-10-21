@@ -163,9 +163,9 @@ func (s NomadScheduler) buildJobWithSecrets(build domain.Build, product domain.P
 		"PROFILE":           build.Profile,
 		"CUSTOMER":          build.Customer,
 		"VERSION":           build.Version,
-		"MINIO_BUCKET":      s.cfg.MinIOBucket,
+		"S3_BUCKET":         s.cfg.EffectiveS3Bucket(),
 	}
-	addEnv(env, "MINIO_PUBLIC_URL", s.cfg.MinIOPublicURL)
+	addEnv(env, "S3_PUBLIC_URL", s.cfg.EffectiveS3PublicURL())
 	if build.Target == "linux" && s.cfg.ArtifactRoot != "" {
 		addEnv(env, "ARTIFACT_ROOT", "/artifacts")
 	} else {
@@ -299,7 +299,7 @@ func (s DryRunScheduler) Submit(build domain.Build, product domain.Product, _ st
 		build.Target,
 		build.Profile,
 		build.Version,
-		s.cfg.MinIOBucket,
+		s.cfg.EffectiveS3Bucket(),
 	)
 	return id, log, nil
 }

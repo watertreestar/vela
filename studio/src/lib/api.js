@@ -167,8 +167,28 @@ export function logoutAuth(token = readStoredAuth().token) {
 }
 
 export function oidcLoginConfigured(config = OIDC_CONFIG) {
+  if (config.enabled === false) return false;
   if (!config.authorizationUrl || !config.clientId) return false;
   return !isOIDCCodeFlow(config) || Boolean(config.tokenUrl || config.brokerUrl);
+}
+
+export function mergeRuntimeOIDCConfig(dynamic, fallback = OIDC_CONFIG) {
+  if (!dynamic || typeof dynamic !== "object") return { ...fallback };
+  return {
+    ...fallback,
+    enabled: false,
+    authorizationUrl: "",
+    tokenUrl: "",
+    brokerUrl: "",
+    clientId: "",
+    scope: "openid profile email",
+    responseType: "token",
+    roleClaim: "roles",
+    adminRole: "admin",
+    operatorRole: "operator",
+    viewerRole: "viewer",
+    ...dynamic,
+  };
 }
 
 export function oidcRedirectUri(config = OIDC_CONFIG) {
@@ -404,8 +424,16 @@ export function getHealth() {
   return request("/api/health");
 }
 
+export function getPublicAuthConfig() {
+  return request("/api/auth/config");
+}
+
 export function listSourceProviders() {
   return request("/api/source-providers");
+}
+
+export function getSourceProviderReadiness(providerId) {
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/readiness`);
 }
 
 export function listSecretReferences() {
@@ -414,6 +442,42 @@ export function listSecretReferences() {
 
 export function getSecretReferenceReadiness() {
   return request("/api/secret-references/readiness");
+}
+
+export function getArtifactStorageSettings() {
+  return request("/api/settings/artifact-storage");
+}
+
+export function testArtifactStorageSettings(input) {
+  return request("/api/settings/artifact-storage/test", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateArtifactStorageSettings(input) {
+  return request("/api/settings/artifact-storage", { method: "PUT", body: JSON.stringify(input) });
+}
+
+export function getSecretBackendSettings() {
+  return request("/api/settings/secret-backend");
+}
+
+export function testSecretBackendSettings(input) {
+  return request("/api/settings/secret-backend/test", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateSecretBackendSettings(input) {
+  return request("/api/settings/secret-backend", { method: "PUT", body: JSON.stringify(input) });
+}
+
+export function getAuthSettings() {
+  return request("/api/settings/auth");
+}
+
+export function testAuthSettings(input) {
+  return request("/api/settings/auth/test", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateAuthSettings(input) {
+  return request("/api/settings/auth", { method: "PUT", body: JSON.stringify(input) });
 }
 
 export function createSecretReference(input) {

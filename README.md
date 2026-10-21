@@ -9,7 +9,7 @@ Internal packaging control plane for Linux and Windows installer builds.
 - `products/` - Product manifests.
 - `infra/nomad/` - Nomad job templates and examples.
 - `infra/dagger/` - Dagger packaging workflow example.
-- `infra/minio/` - MinIO bucket and artifact conventions.
+- `infra/minio/` - legacy MinIO example for the provider-neutral S3 storage contract.
 - `docs/` - Architecture and phase plans.
 
 Key docs:
@@ -77,8 +77,8 @@ Useful runner variables:
 - `PACKAGING_API_URL` - API URL, default `http://localhost:8080`.
 - `RUNNER_ID` - runner identity.
 - `TARGET` - optional target filter, for example `linux` or `windows`.
-- `ARTIFACT_ROOT` - local root for resolving `minio://...` or repository URIs during local tests.
-- `MINIO_PUBLIC_URL` - public HTTP base for downloading `minio://...` objects.
+- `ARTIFACT_ROOT` - local root for resolving repository URIs during local tests.
+- `S3_PUBLIC_URL` - optional public/CDN base for unlocked `s3://...` inputs; locked private S3 components are proxied by Conductor.
 - `LSAPCTL_BUILD_CMD` - command run before packaging; receives `OUTPUT_DIR`.
 - `LINUX_PACKAGER_CMD` - custom Linux packager command; receives `OUTPUT`.
 - `WINDOWS_PACKAGER_CMD` - custom Windows setup command; receives `OUTPUT`.
@@ -106,6 +106,14 @@ docker compose --profile nomad-container up -d nomad
 cd conductor
 go run ./cmd/server
 ```
+
+`ARTIFACT_STORE` and `S3_*` are bootstrap/disaster-recovery fallbacks, not the
+normal day-two configuration surface. After Conductor starts, an administrator
+uses Studio **平台 → 制品存储** to select local or S3-compatible storage, choose
+governed Secret References or IAM/workload identity, test the existing bucket,
+and save the configuration. The change is persisted and hot-applied without a
+restart. Credential values stay in the configured Secret Backend and are never
+stored in Vela's settings database or sent to the browser or Runner.
 
 Studio:
 
@@ -146,7 +154,7 @@ python scripts/acceptance_cli.py run --rebuild-runner
 python scripts/acceptance_cli.py run --api-mode host --runner-api-url http://host.docker.internal:8080
 python scripts/acceptance_cli.py run --api-url http://127.0.0.1:8081 --api-container packaging-api-docker --runner-api-url http://packaging-api-docker:8080
 python scripts/acceptance_cli.py run --linux-packager-fixture --rebuild-runner
-python scripts/acceptance_cli.py run --artifact-store minio --minio-container packaging-rustfs --minio-endpoint 127.0.0.1:9000 --minio-access-key rustfsadmin --minio-secret-key rustfsadmin
+python scripts/acceptance_cli.py run --artifact-store s3 --s3-container packaging-rustfs --s3-endpoint 127.0.0.1:9000 --s3-access-key rustfsadmin --s3-secret-key rustfsadmin --s3-force-path-style
 python scripts/acceptance_cli.py run --target windows --rebuild-runner
 python scripts/windows_runner_check_cli.py check --packager-command "iscc C:\\packaging-runner\\context\\rendered\\setup.iss" --signing-command "signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 %OUTPUT%"
 ```
@@ -160,7 +168,7 @@ python scripts/rustfs_check.py --production --skip-container-check --endpoint ru
 ```
 
 The RustFS check expects a local container named `packaging-rustfs` by default, endpoint `127.0.0.1:9000`, and credentials `rustfsadmin/rustfsadmin`. It connects the container to Docker `bridge` when needed and runs the conductor integration test that verifies wildcard artifact resolution and `.sha256` sidecar locking. If the active Docker context is remote, pass its reachable endpoint plus `--integration-endpoint <remote-host-visible-endpoint>` (and, when needed, `--remote-docker-host <ssh-host>`) so the Go test runs beside RustFS rather than incorrectly probing the local workstation.
-Use `--production --skip-container-check --object-lock --object-lock-bucket ... --retention-mode ... --retention-days ...` for a managed production-like RustFS bucket; production mode refuses to pass without an explicit object-lock bucket and valid retention policy. The service speaks S3, so existing `MINIO_*` application setting names remain for backward compatibility.
+Use `--production --skip-container-check --object-lock --object-lock-bucket ... --retention-mode ... --retention-days ...` for a managed production-like RustFS bucket; production mode refuses to pass without an explicit object-lock bucket and valid retention policy. RustFS is only the local S3-compatible test implementation; production may use AWS S3, MinIO, Ceph RGW, R2, or another compatible service.
 
 Observability checks:
 
@@ -250,19 +258,20 @@ Conductor variables:
 - `NOMAD_LINUX_NODE_CLASS` - default `linux-packager`.
 - `NOMAD_WINDOWS_NODE_CLASS` - default `windows-packager`.
 - `WINDOWS_RUNNER_COMMAND` - default `bun C:\packaging-runner\package-runner.js`.
-- `ARTIFACT_STORE` - `local` or `minio`; defaults to `minio` when `MINIO_ENDPOINT` is set, otherwise `local`.
-- `MINIO_ENDPOINT`
-- `MINIO_PUBLIC_URL` - HTTP base used by runner to download `minio://...` components.
-- `MINIO_ACCESS_KEY`
-- `MINIO_SECRET_KEY`
-- `MINIO_BUCKET`
+- `ARTIFACT_STORE` - `local` or `s3`; defaults to `s3` when `S3_ENDPOINT` (or legacy `MINIO_ENDPOINT`) is set, otherwise `local`.
+- `S3_ENDPOINT` - HTTP(S) endpoint for AWS S3, RustFS, MinIO, Ceph RGW, R2, or another S3-compatible service.
+- `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_SESSION_TOKEN` - static/temporary credentials held only by Conductor. AWS credential aliases are also accepted.
+- `S3_USE_IAM` - use the workload/instance-role credential chain instead of static credentials.
+- `S3_BUCKET`, `S3_REGION`, `S3_USE_SSL`, `S3_FORCE_PATH_STYLE` - bucket and provider addressing settings.
+- `S3_PUBLIC_URL` - optional public/CDN base. Runner does not receive S3 credentials; locked private components are downloaded through Conductor.
+- `MINIO_*` and `ARTIFACT_STORE=minio` - deprecated read-compatible aliases for migration only. New records use `s3://`; historical `minio://` BuildLocks remain readable.
 - `ARTIFACT_ROOT` - local artifact mirror path for test runners.
 - `GITLAB_PACKAGE_BASE_URL` - optional GitLab base URL, for example `https://gitlab.example.com`, used to resolve and download GitLab Generic Package Registry component sources.
 - `GITLAB_PACKAGE_TOKEN` - legacy Conductor-only GitLab token. It is never injected into Runner tasks; prefer `GITLAB_PROVIDER_SECRET_REF` in production.
 - `GITLAB_PROVIDER_ID` - stable identifier used by first-class `gitlab-package` sources, default `default`.
 - `GITLAB_PROVIDER_SECRET_REF` - optional `secret:` / `secret://` reference resolved through the configured env/file/SOPS/Vault/Nomad Variables Secret Backend on each provider request, so credential rotation does not require a Conductor restart; takes precedence over `GITLAB_PACKAGE_TOKEN`.
 - `GITLAB_REQUIRE_SECRET_REFS` - production fail-closed mode. When `true`, a configured GitLab provider must use `GITLAB_PROVIDER_SECRET_REF`, and configured Pipeline automation must use `GITLAB_WEBHOOK_SECRET_REF`.
-- `COMPONENT_SOURCE_BINDINGS_FILE` - deployment-owned mapping from vendor-neutral Manifest `managed/sourceRef` values to concrete MinIO or GitLab sources; defaults to `<PRODUCTS_DIR>/source-bindings.json`.
+- `COMPONENT_SOURCE_BINDINGS_FILE` - deployment-owned mapping from vendor-neutral Manifest `managed/sourceRef` values to concrete S3 or GitLab sources; defaults to `<PRODUCTS_DIR>/source-bindings.json`.
 - `GITLAB_PACKAGE_ALLOWED_PROJECTS` - optional comma-separated allowlist of GitLab project IDs or paths; `platform/*` permits a namespace. Empty preserves the legacy allow-all behavior.
 - `GITLAB_PACKAGE_REQUIRE_SHA256` - require `<package-file>.sha256` and reject the component when its digest does not match, default `false` for compatibility.
 - `GITLAB_PACKAGE_MAX_BYTES` - maximum GitLab package bytes hashed by Conductor, default `1073741824` (1 GiB).
@@ -299,11 +308,11 @@ Authenticated Studio clients browse allowlisted GitLab projects, Generic Package
 - `OIDC_ADMIN_ROLE`, `OIDC_OPERATOR_ROLE`, `OIDC_VIEWER_ROLE` - external role values mapped to platform `admin`, `operator`, and `viewer`; defaults are the same names.
 - `AUTH_SESSION_HMAC_KEY`, `AUTH_SESSION_TTL_SECONDS` - optional platform session token signing key and TTL for the server-side OIDC broker. Set a long random key in production.
 - `AUTH_SESSION_STORE_ENABLED` - optional `true`/`false`; when `true`, broker-issued platform sessions are persisted in the conductor store and can be revoked through `POST /api/auth/logout`.
-- Studio OIDC login uses `VITE_OIDC_AUTHORIZATION_URL` and `VITE_OIDC_CLIENT_ID`; optional browser-side mapping variables are `VITE_OIDC_SCOPE`, `VITE_OIDC_RESPONSE_TYPE`, `VITE_OIDC_TOKEN_URL`, `VITE_OIDC_BROKER_URL`, `VITE_OIDC_REDIRECT_URI`, `VITE_OIDC_ROLE_CLAIM`, `VITE_OIDC_ADMIN_ROLE`, `VITE_OIDC_OPERATOR_ROLE`, and `VITE_OIDC_VIEWER_ROLE`. `VITE_OIDC_RESPONSE_TYPE=code` enables browser Authorization Code + PKCE and requires either `VITE_OIDC_TOKEN_URL` for browser token exchange or `VITE_OIDC_BROKER_URL=/api/auth/oidc/token` for server-side exchange and platform session tokens; `token` keeps the simpler bearer-token callback flow for local or legacy IdP setups.
+- Studio 优先从公开只读的 `GET /api/auth/config` 获取运行时 OIDC 登录参数；`VITE_OIDC_*` 只作为构建期灾备 fallback。管理员可在“平台 → 安全设置”测试、保存并热切换 OIDC/JWKS 与会话策略。Client Secret 和 Session HMAC 只能使用 Secret Reference，静态 admin/operator/viewer/runner token 永远只作为启动/恢复信任根。
 - `AUDIT_ARCHIVE_HMAC_KEY` - optional key used to add `hmac-sha256` signatures to `/api/audit-events/archive` responses.
 - `AUDIT_ARCHIVE_HMAC_KEY_ID` - optional non-secret key identifier included in signed audit archive responses for HMAC key rotation evidence.
-- `AUDIT_ARCHIVE_RETENTION_MODE` - optional MinIO/RustFS object-lock mode for audit archives, `GOVERNANCE` or `COMPLIANCE`.
-- `AUDIT_ARCHIVE_RETENTION_DAYS` - retention duration for audit archive object lock; applies only with MinIO/RustFS and a retention mode.
+- `AUDIT_ARCHIVE_RETENTION_MODE` - optional S3 Object Lock mode for audit archives, `GOVERNANCE` or `COMPLIANCE`.
+- `AUDIT_ARCHIVE_RETENTION_DAYS` - retention duration for S3 Object Lock; applies only with the S3 backend and a retention mode.
 - `AUDIT_ARCHIVE_LEGAL_HOLD` - set to `true` to write audit archives with object legal hold enabled when the bucket supports object lock.
 - `SECRET_BACKEND` - `env`, `file`, `sops`, `vault`, or `nomad`; defaults to `env`. Resolves `secret:<name>` / `secret://<name>` references only when submitting runner jobs.
 - `SECRET_ENV_PREFIX` - environment variable prefix for `SECRET_BACKEND=env`, default `PACKAGING_SECRET_`; `secret:db/root-password` maps to `PACKAGING_SECRET_DB_ROOT_PASSWORD`.
@@ -311,10 +320,12 @@ Authenticated Studio clients browse allowlisted GitLab projects, Generic Package
 - `SOPS_FILE`, `SOPS_COMMAND`, `SOPS_SECRET_FIELD` - SOPS encrypted JSON backend settings when `SECRET_BACKEND=sops`; defaults to command `sops` and field `value`.
 - `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_NAMESPACE`, `VAULT_KV_MOUNT`, `VAULT_SECRET_FIELD` - Vault KV v2 backend settings. `secret:db/root-password` reads `/v1/<mount>/data/db/root-password` and defaults to field `value`.
 - `NOMAD_TOKEN`, `NOMAD_VARIABLE_PATH_PREFIX`, `NOMAD_VARIABLE_ITEM_KEY` - Nomad Variables backend settings when `SECRET_BACKEND=nomad`; uses `NOMAD_ADDR`, `NOMAD_NAMESPACE`, and `NOMAD_REGION`, reads `/v1/var/<prefix>/<secret-ref>`, and defaults to item `value`.
+
+上述 Secret Backend 环境变量同样只承担 bootstrap/灾备职责。“平台 → 安全设置”可以可视化管理安全元数据、测试单个引用、验证全部已启用引用并热切换后端。`VAULT_TOKEN` 与 `NOMAD_TOKEN` 不进入数据库、API 响应或浏览器，仍由部署环境注入。
 - `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and lowercase variants are forwarded to runner tasks.
 
 When conductor auth is enabled, use the admin console "访问令牌" dialog to store either a static platform token, an OIDC access token, or a platform session token issued by the optional server-side OIDC broker. The studio injects `Authorization` headers for API requests and protected downloads. Clearing the token calls `POST /api/auth/logout`; persisted broker sessions are revoked when `AUTH_SESSION_STORE_ENABLED=true`, while static/OIDC tokens are treated as client-side logout. Local/dev without a token still works when `AUTH_ENABLED=false`. Runner APIs should continue to use `AUTH_RUNNER_TOKEN`; OIDC roles are intended for human admin/operator/viewer identities.
 
 Secret references stay as references in Manifest and Build Lock. The API resolves them at Nomad submit time and injects `PACKAGING_SECRET_*` environment variables into the runner; the runner replaces references while rendering the packaging workspace. Approve/retry writes a `secret.resolve` audit event with referenced secret names and counts, never secret values. Studio 的“密钥引用”管理面可登记负责人、用途、版本、轮换/到期时间并执行不回显值的在线验证；它不在 Vela 中保存密钥，也不会替代 Vault/Nomad Variables/SOPS。完整 API、RBAC、轮换流程和指标见 [`docs/secret-reference-management.md`](docs/secret-reference-management.md)。
 
-Audit archive exports are persisted through the configured artifact store under `audit-archives/sha256/<digest>.json`; release evidence exports are persisted under `release-evidence/sha256/<digest>.json`. MinIO-compatible storage returns a `minio://...` archive URI, while local development returns `local-audit-archive://...` or `local-release-evidence://...`. For production WORM retention, create or use a RustFS/MinIO bucket with object lock enabled, then configure `AUDIT_ARCHIVE_RETENTION_MODE`, `AUDIT_ARCHIVE_RETENTION_DAYS`, and optionally `AUDIT_ARCHIVE_LEGAL_HOLD=true`.
+Audit archive exports are persisted through the configured artifact store under `audit-archives/sha256/<digest>.json`; release evidence exports are persisted under `release-evidence/sha256/<digest>.json`. S3 storage returns an `s3://...` archive URI, while local development returns `local-audit-archive://...` or `local-release-evidence://...`. For production WORM retention, create or use an S3 bucket with Object Lock enabled, then configure `AUDIT_ARCHIVE_RETENTION_MODE`, `AUDIT_ARCHIVE_RETENTION_DAYS`, and optionally `AUDIT_ARCHIVE_LEGAL_HOLD=true`.

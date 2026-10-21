@@ -35,7 +35,7 @@ Recommended manifest shape:
       "required": true,
       "source": {
         "kind": "artifact-repository",
-        "repository": "minio",
+        "repository": "s3",
         "path": "artifact/Publish/engine/main/latest/location-engine-*.tar.gz"
       }
     },

@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"vela/conductor/internal/apperr"
@@ -189,7 +191,88 @@ create table if not exists secret_references (
 );
 
 create index if not exists secret_references_status_idx on secret_references(status, name);
+
+create table if not exists system_settings (
+  key text primary key,
+  payload jsonb not null,
+  updated_at timestamptz not null
+);
 `)
+	return err
+}
+
+func (s *PostgresStore) ReadArtifactStorageSettings() (domain.ArtifactStorageSettings, bool, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'artifact-storage'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ArtifactStorageSettings{}, false, nil
+		}
+		return domain.ArtifactStorageSettings{}, false, err
+	}
+	var settings domain.ArtifactStorageSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return domain.ArtifactStorageSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *PostgresStore) WriteArtifactStorageSettings(settings domain.ArtifactStorageSettings) error {
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('artifact-storage', $1::jsonb, $2)
+on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), settings.UpdatedAt)
+	return err
+}
+
+func (s *PostgresStore) ReadSecretBackendSettings() (domain.SecretBackendSettings, bool, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'secret-backend'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SecretBackendSettings{}, false, nil
+		}
+		return domain.SecretBackendSettings{}, false, err
+	}
+	var settings domain.SecretBackendSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return domain.SecretBackendSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *PostgresStore) WriteSecretBackendSettings(settings domain.SecretBackendSettings) error {
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('secret-backend', $1::jsonb, $2)
+on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), settings.UpdatedAt)
+	return err
+}
+
+func (s *PostgresStore) ReadAuthSettings() (domain.AuthSettings, bool, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'auth'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.AuthSettings{}, false, nil
+		}
+		return domain.AuthSettings{}, false, err
+	}
+	var settings domain.AuthSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return domain.AuthSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *PostgresStore) WriteAuthSettings(settings domain.AuthSettings) error {
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('auth', $1::jsonb, $2)
+on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), settings.UpdatedAt)
 	return err
 }
 
@@ -922,7 +1005,7 @@ func (s *PostgresStore) ReadSecretReference(id string) (domain.SecretReference, 
 	return reference, nil
 }
 
-func (s *PostgresStore) SaveSecretReference(reference domain.SecretReference) error {
+func (s *PostgresStore) CreateSecretReference(reference domain.SecretReference) error {
 	payload, err := json.Marshal(reference)
 	if err != nil {
 		return err
@@ -930,25 +1013,119 @@ func (s *PostgresStore) SaveSecretReference(reference domain.SecretReference) er
 	_, err = s.db.Exec(`
 insert into secret_references (id, name, secret_ref, status, payload, created_at, updated_at)
 values ($1, $2, $3, $4, $5::jsonb, $6, $7)
-on conflict (id) do update set name = excluded.name, secret_ref = excluded.secret_ref,
-  status = excluded.status, payload = excluded.payload, updated_at = excluded.updated_at
 `, reference.ID, reference.Name, reference.SecretRef, reference.Status, string(payload), reference.CreatedAt, reference.UpdatedAt)
-	return err
+	return mapSecretReferenceWriteError(err)
 }
 
-func (s *PostgresStore) DeleteSecretReference(id string) error {
-	result, err := s.db.Exec(`delete from secret_references where id = $1`, id)
+func (s *PostgresStore) UpdateSecretReference(reference domain.SecretReference, expectedUpdatedAt time.Time) error {
+	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
-	count, err := result.RowsAffected()
+	defer func() { _ = tx.Rollback() }()
+	existing, err := readSecretReferenceForUpdate(tx, reference.ID)
 	if err != nil {
 		return err
 	}
-	if count == 0 {
-		return apperr.NotFound("secret_reference", id)
+	if err := ensureSecretReferenceUnchanged(existing.UpdatedAt, expectedUpdatedAt, "secret reference changed concurrently"); err != nil {
+		return err
 	}
-	return nil
+	payload, err := json.Marshal(reference)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`
+update secret_references
+set name = $2, secret_ref = $3, status = $4, payload = $5::jsonb, updated_at = $6
+where id = $1
+`, reference.ID, reference.Name, reference.SecretRef, reference.Status, string(payload), reference.UpdatedAt)
+	if err := mapSecretReferenceWriteError(err); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresStore) UpdateSecretReferenceVerification(id string, expectedUpdatedAt time.Time, result SecretReferenceVerification) (domain.SecretReference, error) {
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return domain.SecretReference{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	reference, err := readSecretReferenceForUpdate(tx, id)
+	if err != nil {
+		return domain.SecretReference{}, err
+	}
+	if err := ensureSecretReferenceUnchanged(reference.UpdatedAt, expectedUpdatedAt, "secret reference changed during verification"); err != nil {
+		return domain.SecretReference{}, err
+	}
+	if reference.Status != "enabled" {
+		return domain.SecretReference{}, apperr.Conflict("SECRET_REFERENCE_DISABLED", "disabled secret references cannot be verified")
+	}
+	reference.LastCheckAt = &result.CheckedAt
+	reference.UpdatedAt = result.CheckedAt
+	if result.Succeeded {
+		reference.LastSuccessAt = &result.CheckedAt
+		reference.LastError = ""
+	} else {
+		reference.LastFailureAt = &result.CheckedAt
+		reference.LastError = result.LastError
+	}
+	payload, err := json.Marshal(reference)
+	if err != nil {
+		return domain.SecretReference{}, err
+	}
+	if _, err := tx.Exec(`update secret_references set payload = $2::jsonb, updated_at = $3 where id = $1`, id, string(payload), reference.UpdatedAt); err != nil {
+		return domain.SecretReference{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.SecretReference{}, err
+	}
+	return reference, nil
+}
+
+func (s *PostgresStore) DeleteSecretReference(id string, expectedUpdatedAt time.Time) error {
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	reference, err := readSecretReferenceForUpdate(tx, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureSecretReferenceUnchanged(reference.UpdatedAt, expectedUpdatedAt, "secret reference changed concurrently"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`delete from secret_references where id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func readSecretReferenceForUpdate(tx *sql.Tx, id string) (domain.SecretReference, error) {
+	var raw []byte
+	if err := tx.QueryRow(`select payload from secret_references where id = $1 for update`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SecretReference{}, apperr.NotFound("secret_reference", id)
+		}
+		return domain.SecretReference{}, err
+	}
+	var reference domain.SecretReference
+	if err := json.Unmarshal(raw, &reference); err != nil {
+		return domain.SecretReference{}, err
+	}
+	return reference, nil
+}
+
+func mapSecretReferenceWriteError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return apperr.Conflict("SECRET_REFERENCE_CONFLICT", "secret reference is already registered")
+	}
+	return err
 }
 
 func (s *PostgresStore) readBuildForUpdate(ctx context.Context, tx *sql.Tx, id string) (domain.Build, error) {

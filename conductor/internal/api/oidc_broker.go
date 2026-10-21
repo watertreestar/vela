@@ -36,6 +36,7 @@ type oidcTokenResponse struct {
 }
 
 func (s Server) oidcTokenBroker(w http.ResponseWriter, r *http.Request) {
+	auth := s.authConfig()
 	if !s.oidcBrokerEnabled() {
 		writeAPIError(w, http.StatusNotFound, "AUTH_BROKER_NOT_CONFIGURED", "OIDC token broker is not configured", nil)
 		return
@@ -52,7 +53,7 @@ func (s Server) oidcTokenBroker(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "VALIDATION_REQUIRED_FIELD", "code, codeVerifier, and redirectUri are required", nil)
 		return
 	}
-	token, err := exchangeOIDCCodeForToken(r, s.auth.oidcConfig(), input)
+	token, err := exchangeOIDCCodeForToken(r, auth.oidcConfig(), input)
 	if err != nil {
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "OIDC_TOKEN_EXCHANGE_FAILED", "OIDC token exchange failed", nil, err)
 		return
@@ -65,7 +66,7 @@ func (s Server) oidcTokenBroker(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadGateway, "OIDC_TOKEN_EXCHANGE_FAILED", "OIDC token response did not contain an access token or id token", nil)
 		return
 	}
-	principal, err := verifyOIDCJWT(r.Context(), upstreamToken, s.auth.oidcConfig(), time.Now().UTC())
+	principal, err := verifyOIDCJWT(r.Context(), upstreamToken, auth.oidcConfig(), time.Now().UTC())
 	if err != nil {
 		writeAPIErrorWithCause(w, http.StatusUnauthorized, "AUTH_FORBIDDEN", "OIDC token was rejected by platform policy", nil, err)
 		return
@@ -84,7 +85,7 @@ func (s Server) oidcTokenBroker(w http.ResponseWriter, r *http.Request) {
 		Status:       "success",
 		Summary:      "platform session token issued",
 		Metadata: map[string]string{
-			"sessionStore": strconv.FormatBool(s.auth.SessionStore),
+			"sessionStore": strconv.FormatBool(auth.SessionStore),
 		},
 	})
 	writeJSON(w, http.StatusOK, oidcTokenBrokerResponse{
@@ -98,12 +99,13 @@ func (s Server) oidcTokenBroker(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) oidcBrokerEnabled() bool {
-	config := s.auth.oidcConfig()
-	return s.auth.Enabled &&
+	auth := s.authConfig()
+	config := auth.oidcConfig()
+	return auth.Enabled &&
 		config.enabled() &&
 		config.tokenURL != "" &&
 		config.clientID != "" &&
-		strings.TrimSpace(s.auth.SessionHMACKey) != ""
+		strings.TrimSpace(auth.SessionHMACKey) != ""
 }
 
 func exchangeOIDCCodeForToken(r *http.Request, config oidcConfig, input oidcTokenBrokerRequest) (oidcTokenResponse, error) {

@@ -59,7 +59,11 @@ func TestNomadJobRunsPackagingRunner(t *testing.T) {
 func TestNomadJobDoesNotPassGitLabCredentialsToRunner(t *testing.T) {
 	scheduler := NomadScheduler{cfg: config.Config{
 		APIBaseURL:           "http://packaging-api:8080",
-		MinIOBucket:          "packaging-artifacts",
+		S3Bucket:             "packaging-artifacts",
+		S3PublicURL:          "https://objects.example.test",
+		S3AccessKey:          "conductor-only-access-key",
+		S3SecretKey:          "conductor-only-secret-key",
+		S3SessionToken:       "conductor-only-session-token",
 		RunnerImage:          "packaging-runner:test",
 		RunnerCommand:        "bun /app/package-runner.js",
 		GitLabPackageBaseURL: "https://gitlab.example.test",
@@ -80,6 +84,14 @@ func TestNomadJobDoesNotPassGitLabCredentialsToRunner(t *testing.T) {
 	}
 	if _, ok := task.Env["GITLAB_PACKAGE_TOKEN"]; ok {
 		t.Fatalf("gitlab token must stay in Conductor: %#v", task.Env)
+	}
+	for _, key := range []string{"S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} {
+		if _, ok := task.Env[key]; ok {
+			t.Fatalf("S3 credential %s must stay in Conductor: %#v", key, task.Env)
+		}
+	}
+	if task.Env["S3_BUCKET"] != "packaging-artifacts" || task.Env["S3_PUBLIC_URL"] != "https://objects.example.test" {
+		t.Fatalf("provider-neutral S3 download metadata missing: %#v", task.Env)
 	}
 }
 

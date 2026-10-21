@@ -35,7 +35,7 @@ type oidcJWK struct {
 }
 
 func (s Server) authenticateOIDC(r *http.Request, token string) (authPrincipal, bool) {
-	config := s.auth.oidcConfig()
+	config := s.authConfig().oidcConfig()
 	if !config.enabled() {
 		return authPrincipal{}, false
 	}

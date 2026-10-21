@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-const product = { id: "lsap", name: "智能定位平台", targets: ["linux", "windows"], targetConfig: { linux: { installDir: "/opt/lsap" }, windows: { installDir: "C:\\Program Files\\LSAP" } }, profiles: ["qa", "prod"], versions: ["latest", "1.0.0"], components: [{ id: "guard", required: true, source: { kind: "artifact-repository", repository: "minio", path: "guard/{{version}}/guard.tar.gz" } }], workloads: [{ id: "location-guard", component: "guard", module: "map", runtime: "docker", docker: { image: "registry.local/guard:{{version}}", ports: ["{{ports.web}}:8080"] } }], config: { ports: { web: 48000 }, customer: { name: "默认客户", license: "community" }, database: { passwordPolicy: "strong" }, modules: { map: true } } };
+const product = { id: "lsap", name: "智能定位平台", targets: ["linux", "windows"], targetConfig: { linux: { installDir: "/opt/lsap" }, windows: { installDir: "C:\\Program Files\\LSAP" } }, profiles: ["qa", "prod"], versions: ["latest", "1.0.0"], components: [{ id: "guard", required: true, source: { kind: "artifact-repository", repository: "s3", path: "guard/{{version}}/guard.tar.gz" } }], workloads: [{ id: "location-guard", component: "guard", module: "map", runtime: "docker", docker: { image: "registry.local/guard:{{version}}", ports: ["{{ports.web}}:8080"] } }], config: { ports: { web: 48000 }, customer: { name: "默认客户", license: "community" }, database: { passwordPolicy: "strong" }, modules: { map: true } } };
 const singleTargetProduct = { ...product, id: "single-target", name: "单目标产品", targets: ["linux"], targetConfig: { linux: { installDir: "/opt/single-target" } } };
-const lock = { productId: "lsap", config: product.config, components: [{ id: "guard", version: "1.0.0", uri: "minio://guard/1.0.0.tar.gz", sha256: "abc" }], workloads: product.workloads };
+const lock = { productId: "lsap", config: product.config, components: [{ id: "guard", version: "1.0.0", uri: "s3://guard/1.0.0.tar.gz", sha256: "abc" }], workloads: product.workloads };
 const builds = [
   { id: "build-pending", productId: "lsap", target: "linux", profile: "qa", version: "latest", customer: "acme", status: "pending_approval", finalConfig: product.config, buildLock: { ...lock, buildId: "build-pending" }, updatedAt: "2026-05-28T06:00:00Z" },
-  { id: "build-success", productId: "lsap", target: "windows", profile: "prod", version: "1.0.0", customer: "bank", status: "succeeded", artifactUri: "minio://setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success" }, updatedAt: "2026-05-28T06:10:00Z" },
-  { id: "build-gated", productId: "lsap", target: "linux", profile: "qa", version: "latest", customer: "trial", status: "preview_validated", artifactUri: "minio://latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", components: [{ id: "guard", version: "latest", uri: "minio://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z" },
+  { id: "build-success", productId: "lsap", target: "windows", profile: "prod", version: "1.0.0", customer: "bank", status: "succeeded", artifactUri: "s3://artifacts/setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success" }, updatedAt: "2026-05-28T06:10:00Z" },
+  { id: "build-gated", productId: "lsap", target: "linux", profile: "qa", version: "latest", customer: "trial", status: "preview_validated", artifactUri: "s3://artifacts/latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", components: [{ id: "guard", version: "latest", uri: "s3://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z" },
 ];
 function withRelease(build) { const ready = build.status === "preview_validated" && build.version !== "latest"; return { ...build, releaseCheckSummary: { releaseReady: ready, blockingCount: ready ? 0 : 1, firstBlockedTitle: ready ? "" : "版本必须固定", firstBlockedReason: ready ? "" : build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。" } }; }
 async function mockApi(page) {
@@ -54,6 +54,47 @@ test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer"
   await expect(page.getByRole("button", { name: "发布 Release" })).toBeDisabled();
 });
 
+test("构建记录适配可用宽高且详情使用可操作的细滚动条", async ({ page }, testInfo) => {
+  const state = await mockApi(page);
+  state.builds = Array.from({ length: 24 }, (_, index) => ({ ...structuredClone(builds[0]), id: `build-${index}-a-long-identifier-for-layout-check` }));
+  if (testInfo.project.name === "chromium") await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/");
+  await nav(page, "构建记录", testInfo.project.name);
+  const table = page.locator(".vela-build-table .ant-table-content");
+  await expect.poll(() => table.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  if (testInfo.project.name === "chromium") {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+    await page.getByRole("button", { name: "展开导航" }).click();
+    for (const size of [{ width: 1024, height: 768 }, { width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => table.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+    }
+  }
+  await page.screenshot({ path: testInfo.outputPath("build-records-fit.png"), fullPage: true });
+  await page.getByRole("button", { name: state.builds[0].id, exact: true }).click();
+  const viewport = page.getByRole("region", { name: "构建详情内容" });
+  await expect(viewport.getByText(`logs for ${state.builds[0].id}`)).toBeVisible();
+  await expect(page.locator(".vela-scroll-thumb, .vela-scroll-track")).toHaveCount(0);
+  expect(await viewport.evaluate((element) => getComputedStyle(element).overflowY)).toBe("auto");
+  expect(await viewport.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  expect(await page.locator(".ant-drawer-body").last().evaluate((element) => getComputedStyle(element).overflow)).toBe("hidden");
+  const command = page.locator(".vela-drawer-command");
+  expect((await command.boundingBox()).height).toBeLessThan(testInfo.project.name === "chromium" ? 120 : 180);
+  await viewport.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await viewport.evaluate((element) => { element.scrollTop = 0; });
+  if (testInfo.project.name === "chromium") {
+    const box = await viewport.boundingBox();
+    await page.mouse.move(box.x + box.width - 24, box.y + box.height / 2);
+    await page.mouse.wheel(0, 240);
+    await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  }
+  await viewport.evaluate((element) => { element.scrollTop = 0; });
+  await page.screenshot({ path: testInfo.outputPath("compact-build-detail.png"), fullPage: true });
+});
+
 test("桌面侧栏默认是 64px 窄轨道且分组使用细线", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "mobile-chrome", "desktop sidebar coverage");
   await mockApi(page); await page.goto("/");
@@ -93,10 +134,16 @@ test("组件可切换固定链接和上传来源且不显示 BuildLock 侧栏", 
   test.skip(testInfo.project.name === "mobile-chrome", "desktop source composition coverage");
   await mockApi(page); await page.goto("/"); await nav(page, "创建构建", testInfo.project.name);
   await page.getByRole("button", { name: "保存并继续" }).click();
-  await page.locator("label").filter({ hasText: "固定链接" }).click();
+  const sourceSelect = page.locator(".ant-select").filter({ has: page.getByLabel("guard 来源") });
+  expect((await sourceSelect.boundingBox()).width).toBeLessThanOrEqual(169);
+  await expect(page.locator(".vela-component-heading .ant-radio-group")).toHaveCount(0);
+  expect(await page.locator(".vela-component-editor").evaluate((element) => getComputedStyle(element).borderTopWidth)).toBe("0px");
+  await sourceSelect.click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "固定链接" }).click();
   await page.getByPlaceholder("https://downloads.example.com/component.tar.gz").fill("https://downloads.example.com/guard.zip");
   await expect(page.getByLabel("BuildLock 实时蓝图")).toHaveCount(0);
-  await page.locator("label").filter({ hasText: "上传文件" }).click();
+  await sourceSelect.click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "上传文件" }).click();
   await page.locator("input[type=file]").setInputFiles({ name: "guard.tar.gz", mimeType: "application/gzip", buffer: Buffer.from("guard") });
   await expect(page.getByText("文件已上传")).toBeVisible();
   await expect(page.getByText("已关联 upload-component-1")).toBeVisible();
@@ -167,6 +214,26 @@ test("菜单切换时内容区位置和宽度保持稳定", async ({ page }, tes
     expect(Math.abs(current.x - initial.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(current.width - initial.width)).toBeLessThanOrEqual(1);
   }
+});
+
+test("创建向导使用平面内容区和受控表单宽度", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "mobile-chrome", "desktop form density coverage");
+  await mockApi(page); await page.goto("/"); await nav(page, "创建构建", testInfo.project.name);
+  const panel = page.locator(".vela-create-panel");
+  const panelStyle = await panel.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { borderTopWidth: style.borderTopWidth, backgroundColor: style.backgroundColor };
+  });
+  expect(panelStyle).toEqual({ borderTopWidth: "0px", backgroundColor: "rgba(0, 0, 0, 0)" });
+  expect((await page.locator(".vela-create-workspace").boundingBox()).width).toBeLessThanOrEqual(1081);
+  const productSelect = page.locator(".ant-select").filter({ has: page.locator("#vela-product-select") });
+  expect((await productSelect.boundingBox()).width).toBeLessThanOrEqual(561);
+  expect((await page.locator(".vela-form-grid").boundingBox()).width).toBeLessThanOrEqual(761);
+  for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
+  await expect(page.getByRole("heading", { name: "运行与安装参数" })).toBeVisible();
+  const fieldWidths = await page.locator(".vela-form-grid .ant-form-item").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().width));
+  expect(Math.max(...fieldWidths)).toBeLessThanOrEqual(380);
+  expect((await page.locator(".vela-runtime-preview").boundingBox()).width).toBeLessThanOrEqual(761);
 });
 
 test("审计和日志工作区可定位证据上下文", async ({ page }, testInfo) => {
@@ -254,6 +321,53 @@ test("窗口缩小后导航切换为移动抽屉且无页面横向溢出", async
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
   await expect(page.getByText("Web 端口", { exact: true })).toBeVisible();
+});
+
+test("总览按更新时间展示构建，队列支持键盘操作且详情不重复嵌套标签", async ({ page }, testInfo) => {
+  await mockApi(page); await page.goto("/");
+  const recent = page.getByRole("region", { name: "最近构建" });
+  await expect(recent.getByRole("button", { name: "查看构建 build-gated" })).toBeVisible();
+  expect(await recent.getByRole("button", { name: /^查看构建 / }).allTextContents()).toEqual(["build-gated", "build-success", "build-pending"]);
+  await expect(page.getByText("当前优先事项")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("overview.png"), fullPage: true });
+  const queue = page.getByRole("button", { name: "需要处理：1，查看队列", exact: true });
+  await queue.focus(); await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/filter=attention/);
+  await page.getByRole("button", { name: "build-pending", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "构建详情" });
+  await expect(drawer.getByText("logs for build-pending")).toBeVisible();
+  await expect(drawer.getByRole("tablist")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("build-detail.png"), fullPage: true });
+});
+
+test("空总览提供创建入口且资源链接保持可用", async ({ page }, testInfo) => {
+  const state = await mockApi(page); state.builds = [];
+  await page.goto("/");
+  const recent = page.getByRole("region", { name: "最近构建" });
+  await expect(recent.getByText("还没有构建记录，选择产品后发起第一次 Preview 构建。")).toBeVisible();
+  await recent.getByRole("button", { name: "创建构建" }).click();
+  await expect(page.getByRole("heading", { name: "选择交付目标" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("create.png"), fullPage: true });
+  await nav(page, "总览", testInfo.project.name);
+  await page.getByRole("navigation", { name: "平台资源" }).getByRole("button", { name: /产品定义/ }).click();
+  await expect(page.getByLabel("Manifest JSON")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("manifest.png"), fullPage: true });
+});
+
+test("工作区视觉检查保留可操作布局", async ({ page }, testInfo) => {
+  await mockApi(page); await page.goto("/");
+  for (const [name, file] of [["制品上传", "uploads"], ["审计", "audit"], ["日志与锁定", "logs"], ["创建构建", "create"]]) {
+    await nav(page, name, testInfo.project.name);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    if (name === "日志与锁定") await expect(page.getByText("logs for build-pending")).toBeVisible();
+    if (name === "创建构建") {
+      for (let index = 0; index < 2; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
+      await expect(page.getByRole("switch", { name: "停用 location-guard" })).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`${file}.png`), fullPage: true });
+  }
 });
 
 test("移动端所有工作区保持在视口内", async ({ page }, testInfo) => {

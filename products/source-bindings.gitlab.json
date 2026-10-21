@@ -1,0 +1,42 @@
+{
+  "lsap.location-engine": {
+    "kind": "gitlab-package",
+    "providerId": "corp-gitlab",
+    "project": "platform/location-engine",
+    "packageName": "location-engine",
+    "packageVersion": "{{version}}",
+    "file": "location-engine-linux-amd64.tar.gz"
+  },
+  "lsap.location-guard": {
+    "kind": "gitlab-package",
+    "providerId": "corp-gitlab",
+    "project": "platform/location-guard",
+    "packageName": "location-guard",
+    "packageVersion": "{{version}}",
+    "file": "location-guard-linux-amd64.tar.gz"
+  },
+  "lsap.location-push": {
+    "kind": "gitlab-package",
+    "providerId": "corp-gitlab",
+    "project": "platform/location-push",
+    "packageName": "location-push",
+    "packageVersion": "{{version}}",
+    "file": "location-push-linux-amd64.tar.gz"
+  },
+  "lsap.ui": {
+    "kind": "gitlab-package",
+    "providerId": "corp-gitlab",
+    "project": "platform/location-guard-ui",
+    "packageName": "location-guard-ui",
+    "packageVersion": "{{version}}",
+    "file": "location-guard-ui.zip"
+  },
+  "lsap.location-worker": {
+    "kind": "gitlab-package",
+    "providerId": "corp-gitlab",
+    "project": "platform/location-worker",
+    "packageName": "location-worker",
+    "packageVersion": "{{version}}",
+    "file": "location-worker-linux-amd64"
+  }
+}

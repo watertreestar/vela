@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"vela/conductor/internal/domain"
 	storepkg "vela/conductor/internal/store"
@@ -18,12 +19,14 @@ type fakeGitLabAutomation struct {
 	failingArtifactStore
 	project       domain.GitLabProject
 	resolveErr    error
+	resolveCalls  int
 	triggered     bool
 	triggerVars   map[string]string
 	statusUpdates int
 }
 
 func (f *fakeGitLabAutomation) ResolveGitLabProject(string, string) (domain.GitLabProject, error) {
+	f.resolveCalls++
 	if f.resolveErr != nil {
 		return domain.GitLabProject{}, f.resolveErr
 	}
@@ -211,6 +214,66 @@ func TestGitLabPipelineTriggerIsAuthorizedAndAsynchronous(t *testing.T) {
 	if strings.Contains(string(encoded), "must-not-be-audited") || events[0].Metadata["variableKeys"] != "TOKEN_VALUE,VELA_PRODUCT" {
 		t.Fatalf("trigger audit leaked values or omitted keys: %s", encoded)
 	}
+}
+
+func TestGitLabRuntimeCredentialGovernanceGatesResolution(t *testing.T) {
+	t.Run("webhook", func(t *testing.T) {
+		dataStore, _ := newTestServerStore(t)
+		now := time.Now().UTC()
+		if err := dataStore.CreateSecretReference(domain.SecretReference{
+			ID: "webhook-disabled", Name: "Webhook", SecretRef: "secret:gitlab/webhook", Status: "disabled", CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resolverCalls := 0
+		server := NewServerWithOptions(dataStore, nil, &fakeGitLabAutomation{project: testGitLabProject()}, ServerOptions{
+			GitLabWebhookSecretRef: "secret:gitlab/webhook",
+			GitLabWebhookResolver: func() (string, error) {
+				resolverCalls++
+				return "must-not-be-resolved", nil
+			},
+		}).Routes()
+		response := doRequestWithHeaders(t, server, http.MethodPost, "/api/integrations/gitlab/events/corp", `{}`, gitLabHeaders("unused", "governance-webhook"))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Fatalf("webhook gate status = %d: %s", response.Code, response.Body.String())
+		}
+		if resolverCalls != 0 {
+			t.Fatalf("webhook resolver called %d times despite governance gate", resolverCalls)
+		}
+	})
+
+	t.Run("provider", func(t *testing.T) {
+		dataStore, _ := newTestServerStore(t)
+		now := time.Now().UTC()
+		if err := dataStore.CreateSecretReference(domain.SecretReference{
+			ID: "provider-expired", Name: "Provider", SecretRef: "secret:gitlab/provider", Status: "enabled", CreatedAt: now, UpdatedAt: now,
+			ExpiresAt: func() *time.Time { expired := now.Add(-time.Minute); return &expired }(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		automation := &fakeGitLabAutomation{project: testGitLabProject()}
+		server := NewServerWithOptions(dataStore, nil, automation, ServerOptions{
+			Auth:                    testAuthConfig(),
+			GitLabProviderSecretRef: "secret://gitlab/provider",
+			GitLabAutomationRules: []GitLabAutomationRule{{
+				ProviderID: "corp", Project: "42", Refs: []string{"main"}, AllowTrigger: true,
+			}},
+		}).Routes()
+		response := doRequestWithHeaders(t, server, http.MethodPost, "/api/source-providers/corp/pipeline-triggers", `{"project":"42","ref":"main"}`, bearer("operator-token"))
+		if response.Code != http.StatusConflict {
+			t.Fatalf("provider gate status = %d: %s", response.Code, response.Body.String())
+		}
+		if automation.resolveCalls != 0 || automation.triggered {
+			t.Fatalf("GitLab provider was called despite expired credential governance: resolves=%d triggered=%t", automation.resolveCalls, automation.triggered)
+		}
+		var apiResponse domain.APIErrorResponse
+		if err := json.NewDecoder(response.Body).Decode(&apiResponse); err != nil {
+			t.Fatal(err)
+		}
+		if apiResponse.Error.Code != "SECRET_REFERENCE_EXPIRED" {
+			t.Fatalf("provider gate code = %s", apiResponse.Error.Code)
+		}
+	})
 }
 
 func testGitLabServer(dataStore *storepkg.JSONStore, automation *fakeGitLabAutomation, writeback bool) http.Handler {

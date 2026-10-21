@@ -5,16 +5,21 @@ import {
   completeOIDCRedirect,
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
+  getArtifactStorageSettings,
   listAuditEvents,
   listGitLabIntegrationEvents,
   listProducts,
   listSourceProviderRegistryRepositories,
   listSourceProviderRegistryTags,
   logoutAuth,
+  mergeRuntimeOIDCConfig,
   oidcCallbackParams,
+  oidcLoginConfigured,
   roleFromJWT,
   setAuthState,
+  testArtifactStorageSettings,
   triggerGitLabPipeline,
+  updateArtifactStorageSettings,
   uploadArtifact,
 } from "./api";
 
@@ -159,6 +164,19 @@ describe("api error contract", () => {
     expect(global.fetch.mock.calls[1][0]).toBe("http://localhost:8080/api/source-providers/corp%2Fgitlab/registry-tags?project=platform%2Fapi&registryRepositoryId=17&page=1&perPage=50");
   });
 
+  it("reads, tests, and updates managed artifact storage settings", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: "ready" }) });
+    const input = { backend: "s3", endpoint: "https://objects.example.test", bucket: "artifacts", credentialMode: "iam" };
+
+    await getArtifactStorageSettings();
+    await testArtifactStorageSettings(input);
+    await updateArtifactStorageSettings(input);
+
+    expect(global.fetch).toHaveBeenNthCalledWith(1, "http://localhost:8080/api/settings/artifact-storage", expect.any(Object));
+    expect(global.fetch).toHaveBeenNthCalledWith(2, "http://localhost:8080/api/settings/artifact-storage/test", expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
+    expect(global.fetch).toHaveBeenNthCalledWith(3, "http://localhost:8080/api/settings/artifact-storage", expect.objectContaining({ method: "PUT", body: JSON.stringify(input) }));
+  });
+
   it("posts logout with the current bearer token", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -238,6 +256,23 @@ describe("api error contract", () => {
         }),
       }),
     );
+  });
+});
+
+describe("runtime OIDC configuration", () => {
+  it("treats a reachable runtime response as authoritative, including omitted and cleared fields", () => {
+    expect(mergeRuntimeOIDCConfig({ enabled: true, authorizationUrl: "", clientId: "" }, {
+      authorizationUrl: "https://stale.example.test/authorize", tokenUrl: "https://stale.example.test/token",
+      brokerUrl: "/stale-broker", clientId: "stale-client", redirectUri: "/callback",
+    })).toEqual({
+      enabled: true, authorizationUrl: "", tokenUrl: "", brokerUrl: "", clientId: "", redirectUri: "/callback",
+      scope: "openid profile email", responseType: "token", roleClaim: "roles", adminRole: "admin",
+      operatorRole: "operator", viewerRole: "viewer",
+    });
+  });
+
+  it("does not show OIDC login when runtime authentication is disabled", () => {
+    expect(oidcLoginConfigured({ enabled: false, authorizationUrl: "https://idp.example.test/authorize", clientId: "vela" })).toBe(false);
   });
 });
 

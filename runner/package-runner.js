@@ -406,10 +406,10 @@ function localUploadDownloadURL(uri) {
   return id ? `${API_URL}/api/uploads/${id}/download` : "";
 }
 
-function minioDownloadURL(uri) {
-  const publicURL = process.env.MINIO_PUBLIC_URL || "";
+function s3DownloadURL(uri) {
+  const publicURL = process.env.S3_PUBLIC_URL || process.env.MINIO_PUBLIC_URL || "";
   if (!publicURL) return "";
-  return `${publicURL.replace(/\/$/, "")}/${uri.replace("minio://", "")}`;
+  return `${publicURL.replace(/\/$/, "")}/${uri.replace(/^(?:s3|minio):\/\//, "")}`;
 }
 
 function downloadHeaders(url) {
@@ -551,7 +551,8 @@ export async function downloadComponents(build, workspace) {
       continue;
     }
     const target = path.join(componentsDir, imageSource ? `${component.id}.oci.tar` : fileNameForComponent(component));
-    if (locked?.sourceIdentity?.providerId) {
+    const s3Component = component.uri.startsWith("s3://") || component.uri.startsWith("minio://");
+    if (locked?.sourceIdentity?.providerId || (s3Component && locked?.sha256)) {
       await downloadToFile(
         `${API_URL}/api/runner/tasks/${build.id}/components/${encodeURIComponent(component.id)}/download`,
         target,
@@ -563,13 +564,13 @@ export async function downloadComponents(build, workspace) {
         throw new Error(`component ${component.id} is not a locked local upload`);
       }
       await downloadToFile(`${API_URL}/api/runner/tasks/${build.id}/inputs/${locked.source?.uploadId || component.uri.split("//")[1].split("/")[0]}/download`, target);
-    } else if (component.uri.startsWith("minio://") && process.env.MINIO_PUBLIC_URL) {
-      await downloadToFile(minioDownloadURL(component.uri), target);
+    } else if (s3Component && (process.env.S3_PUBLIC_URL || process.env.MINIO_PUBLIC_URL)) {
+      await downloadToFile(s3DownloadURL(component.uri), target);
     } else {
       const copied = await resolveLocalArtifact(component.uri, target);
       if (!copied) {
         throw new Error(
-          `cannot download ${component.id} from ${component.uri}; set MINIO_PUBLIC_URL or ARTIFACT_ROOT`,
+          `cannot download ${component.id} from ${component.uri}; set S3_PUBLIC_URL or ARTIFACT_ROOT`,
         );
       }
     }

@@ -222,8 +222,8 @@ def ensure_docker_network(args: argparse.Namespace, root: pathlib.Path) -> None:
         )
     if args.store_driver in {"postgres", "postgresql", ""}:
         connect_container_to_network(args.postgres_container, args.api_docker_network, root, "postgres")
-    if args.artifact_store == "minio":
-        connect_container_to_network(args.minio_container, args.api_docker_network, root, "MinIO-compatible storage")
+    if uses_s3_store(args):
+        connect_container_to_network(args.s3_container, args.api_docker_network, root, "S3-compatible storage")
 
 
 def connect_container_to_network(container: str, network: str, root: pathlib.Path, label: str) -> None:
@@ -246,42 +246,55 @@ def docker_database_url(args: argparse.Namespace) -> str:
     return args.database_url
 
 
-def api_minio_endpoint(args: argparse.Namespace) -> str:
-    if args.api_minio_endpoint:
-        return args.api_minio_endpoint
-    if args.api_mode == "docker" and args.minio_container:
-        return f"{args.minio_container}:9000"
-    return args.minio_endpoint
+def uses_s3_store(args: argparse.Namespace) -> bool:
+    return args.artifact_store in {"s3", "minio"}
 
 
-def runner_minio_public_url(args: argparse.Namespace) -> str:
-    if args.runner_minio_public_url:
-        return args.runner_minio_public_url.rstrip("/")
-    if args.minio_public_url:
-        return args.minio_public_url.rstrip("/")
-    if args.docker_network and args.minio_container:
-        return f"http://{args.minio_container}:9000"
+def api_s3_endpoint(args: argparse.Namespace) -> str:
+    if args.api_s3_endpoint:
+        return args.api_s3_endpoint
+    if args.api_mode == "docker" and args.s3_container:
+        return f"{args.s3_container}:9000"
+    return args.s3_endpoint
+
+
+def runner_s3_public_url(args: argparse.Namespace) -> str:
+    if args.runner_s3_public_url:
+        return args.runner_s3_public_url.rstrip("/")
+    if args.s3_public_url:
+        return args.s3_public_url.rstrip("/")
+    if args.docker_network and args.s3_container:
+        return f"http://{args.s3_container}:9000"
     parsed = urllib.parse.urlparse(args.api_url)
     scheme = parsed.scheme or "http"
-    return f"{scheme}://{args.minio_endpoint}"
+    return f"{scheme}://{args.s3_endpoint}"
 
 
 def artifact_store_env(args: argparse.Namespace, for_api_container: bool) -> dict[str, str]:
-    env = {"ARTIFACT_STORE": args.artifact_store}
-    if args.artifact_store != "minio":
+    env = {"ARTIFACT_STORE": "s3" if uses_s3_store(args) else args.artifact_store}
+    if not uses_s3_store(args):
         return env
-    endpoint = api_minio_endpoint(args) if for_api_container else args.minio_endpoint
+    endpoint = api_s3_endpoint(args) if for_api_container else args.s3_endpoint
     env.update(
         {
-            "MINIO_ENDPOINT": endpoint,
-            "MINIO_ACCESS_KEY": args.minio_access_key,
-            "MINIO_SECRET_KEY": args.minio_secret_key,
-            "MINIO_BUCKET": args.minio_bucket,
-            "MINIO_USE_SSL": "true" if args.minio_use_ssl else "false",
+            "S3_ENDPOINT": endpoint,
+            "S3_BUCKET": args.s3_bucket,
+            "S3_REGION": args.s3_region,
+            "S3_USE_SSL": "true" if args.s3_use_ssl else "false",
+            "S3_FORCE_PATH_STYLE": "true" if args.s3_force_path_style else "false",
+            "S3_USE_IAM": "true" if args.s3_use_iam else "false",
         }
     )
-    if args.minio_public_url:
-        env["MINIO_PUBLIC_URL"] = args.minio_public_url.rstrip("/")
+    if not args.s3_use_iam:
+        env.update(
+            {
+                "S3_ACCESS_KEY": args.s3_access_key,
+                "S3_SECRET_KEY": args.s3_secret_key,
+                "S3_SESSION_TOKEN": args.s3_session_token,
+            }
+        )
+    if args.s3_public_url:
+        env["S3_PUBLIC_URL"] = args.s3_public_url.rstrip("/")
     return env
 
 
@@ -575,7 +588,7 @@ def component_overrides(args: argparse.Namespace, uploads: dict[str, dict[str, A
             "kind": "manual-upload",
             "uploadId": upload["id"],
         }
-        if args.artifact_store == "minio":
+        if uses_s3_store(args):
             override["uri"] = runner_download_url(args, upload)
         overrides[component_id] = override
     return overrides
@@ -655,8 +668,8 @@ def docker_runner_command(args: argparse.Namespace) -> list[str]:
         env["DAGGER_LINUX_PACKAGE_CMD"] = args.linux_fixture_command
         if args.dagger_install_tools == "skip":
             env["DAGGER_LINUX_INSTALL_TOOLS"] = DEFAULT_LINUX_FIXTURE_INSTALL_TOOLS
-    if args.artifact_store == "minio":
-        env["MINIO_PUBLIC_URL"] = runner_minio_public_url(args)
+    if uses_s3_store(args):
+        env["S3_PUBLIC_URL"] = runner_s3_public_url(args)
     if args.target == "windows":
         windows_command = args.windows_packager_command
         if not windows_command and uses_windows_packager_fixture(args):
@@ -786,8 +799,8 @@ def run_acceptance(args: argparse.Namespace) -> int:
         run_runner(args, root)
         build = assert_build_status(args.api_url, build["id"], "succeeded")
         print(f"    artifact={build.get('artifactUri', '')}")
-        if args.artifact_store == "minio" and not str(build.get("artifactUri", "")).startswith("minio://"):
-            raise RuntimeError(f"expected minio artifact URI, got {build.get('artifactUri', '')}")
+        if uses_s3_store(args) and not str(build.get("artifactUri", "")).startswith("s3://"):
+            raise RuntimeError(f"expected s3 artifact URI, got {build.get('artifactUri', '')}")
 
         progress.step("Verify artifact download")
         verify_artifact_download(args, build)
@@ -874,16 +887,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-api", action="store_true")
     parser.add_argument("--api-start-timeout", type=int, default=45)
     parser.add_argument("--runner-timeout", type=int, default=600)
-    parser.add_argument("--artifact-store", choices=["local", "minio"], default=os.environ.get("ARTIFACT_STORE", "local"))
-    parser.add_argument("--minio-container", default=os.environ.get("MINIO_CONTAINER", "packaging-rustfs"))
-    parser.add_argument("--minio-endpoint", default=os.environ.get("MINIO_ENDPOINT") or os.environ.get("RUSTFS_ENDPOINT", "127.0.0.1:9000"))
-    parser.add_argument("--api-minio-endpoint", default=os.environ.get("API_MINIO_ENDPOINT", ""))
-    parser.add_argument("--minio-public-url", default=os.environ.get("MINIO_PUBLIC_URL", ""))
-    parser.add_argument("--runner-minio-public-url", default=os.environ.get("RUNNER_MINIO_PUBLIC_URL", ""))
-    parser.add_argument("--minio-access-key", default=os.environ.get("MINIO_ACCESS_KEY") or os.environ.get("RUSTFS_ACCESS_KEY", "rustfsadmin"))
-    parser.add_argument("--minio-secret-key", default=os.environ.get("MINIO_SECRET_KEY") or os.environ.get("RUSTFS_SECRET_KEY", "rustfsadmin"))
-    parser.add_argument("--minio-bucket", default=os.environ.get("MINIO_BUCKET") or os.environ.get("RUSTFS_BUCKET", "packaging-artifacts"))
-    parser.add_argument("--minio-use-ssl", action=argparse.BooleanOptionalAction, default=os.environ.get("MINIO_USE_SSL", "false") == "true")
+    parser.add_argument("--artifact-store", choices=["local", "s3", "minio"], default=os.environ.get("ARTIFACT_STORE", "local"), help="artifact backend; minio is a deprecated alias for s3")
+    parser.add_argument("--s3-container", "--minio-container", dest="s3_container", default=os.environ.get("S3_CONTAINER") or os.environ.get("MINIO_CONTAINER", "packaging-rustfs"))
+    parser.add_argument("--s3-endpoint", "--minio-endpoint", dest="s3_endpoint", default=os.environ.get("S3_ENDPOINT") or os.environ.get("MINIO_ENDPOINT") or os.environ.get("RUSTFS_ENDPOINT", "127.0.0.1:9000"))
+    parser.add_argument("--api-s3-endpoint", "--api-minio-endpoint", dest="api_s3_endpoint", default=os.environ.get("API_S3_ENDPOINT") or os.environ.get("API_MINIO_ENDPOINT", ""))
+    parser.add_argument("--s3-public-url", "--minio-public-url", dest="s3_public_url", default=os.environ.get("S3_PUBLIC_URL") or os.environ.get("MINIO_PUBLIC_URL", ""))
+    parser.add_argument("--runner-s3-public-url", "--runner-minio-public-url", dest="runner_s3_public_url", default=os.environ.get("RUNNER_S3_PUBLIC_URL") or os.environ.get("RUNNER_MINIO_PUBLIC_URL", ""))
+    parser.add_argument("--s3-access-key", "--minio-access-key", dest="s3_access_key", default=os.environ.get("S3_ACCESS_KEY") or os.environ.get("MINIO_ACCESS_KEY") or os.environ.get("RUSTFS_ACCESS_KEY", "rustfsadmin"))
+    parser.add_argument("--s3-secret-key", "--minio-secret-key", dest="s3_secret_key", default=os.environ.get("S3_SECRET_KEY") or os.environ.get("MINIO_SECRET_KEY") or os.environ.get("RUSTFS_SECRET_KEY", "rustfsadmin"))
+    parser.add_argument("--s3-session-token", default=os.environ.get("S3_SESSION_TOKEN") or os.environ.get("AWS_SESSION_TOKEN", ""))
+    parser.add_argument("--s3-bucket", "--minio-bucket", dest="s3_bucket", default=os.environ.get("S3_BUCKET") or os.environ.get("MINIO_BUCKET") or os.environ.get("RUSTFS_BUCKET", "packaging-artifacts"))
+    parser.add_argument("--s3-region", default=os.environ.get("S3_REGION") or os.environ.get("AWS_REGION", ""))
+    parser.add_argument("--s3-use-ssl", "--minio-use-ssl", dest="s3_use_ssl", action=argparse.BooleanOptionalAction, default=(os.environ.get("S3_USE_SSL") or os.environ.get("MINIO_USE_SSL", "false")) == "true")
+    parser.add_argument("--s3-force-path-style", action=argparse.BooleanOptionalAction, default=os.environ.get("S3_FORCE_PATH_STYLE", "false") == "true")
+    parser.add_argument("--s3-use-iam", action=argparse.BooleanOptionalAction, default=os.environ.get("S3_USE_IAM", "false") == "true")
     parser.add_argument("--store-driver", default=os.environ.get("STORE_DRIVER", "postgres"))
     parser.add_argument(
         "--database-url",

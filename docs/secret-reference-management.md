@@ -9,9 +9,12 @@ Vela 的密钥管理面管理引用，不托管密钥值。Vault KV v2、Nomad V
 - viewer/operator/admin 可读；operator/admin 可验证；只有 admin 可修改或删除。
 - 在线验证实时调用当前 `SECRET_BACKEND`，只判断结果是否非空。解析值和上游原始错误均不进入响应、数据库、普通日志或审计。
 - 创建、更新、验证和删除生成 `secret.reference.*` 审计事件。审计只含引用名、负责人、版本和结果。
-- `/metrics` 暴露 `vela_secret_references{state=...}` 聚合 gauge；不使用引用名作为 label，避免泄露并控制基数。
+- `/metrics` 暴露 `vela_secret_references{state=...}` 聚合 gauge；不使用引用名作为 label，避免泄露并控制基数。密钥治理存储故障不会中断已有构建、Runner 和上传指标，而由 `vela_secret_reference_store_up` 单独表达。
+- 管理面会盘点当前 Product Manifest、所有 `profiles`/`customers` 持久化 overlay、仍可执行或重试的 Build，以及 GitLab Provider/webhook 的进程配置引用。任一 overlay 无法读取时 `inventoryComplete=false`；未登记或已停用但仍被使用的引用会令 readiness 为 `not_ready`。
+- Build 审批和重试会在改变状态、解析密钥或提交调度器之前执行生产门禁。必需引用未登记、已停用或按治理元数据过期时返回 `409`，Build 保持原状态并写入 `secret.governance.check` 审计。
+- 配置为引用的 GitLab Provider 和 webhook 凭据在每次运行时解析、Provider API 调用、流水线触发、状态回写和 Runner 组件代理前执行同一门禁；门禁失败时不会访问 Secret Backend 或 GitLab。
 
-管理面不会创建、更新或删除外部后端中的密钥，也不替代 Vault 的 policy、lease、dynamic secret 或自动轮换能力。删除 Vela 记录不会删除外部密钥。
+管理面不会创建、更新或删除外部后端中的密钥，也不替代 Vault 的 policy、lease、dynamic secret 或自动轮换能力。删除 Vela 记录不会删除外部密钥；仍被配置、Product、overlay 或可执行 Build 使用的记录不能删除。
 
 ## API
 
@@ -41,7 +44,10 @@ Vela 的密钥管理面管理引用，不托管密钥值。Vault KV v2、Nomad V
 - `state="expired" > 0`：告警并阻止依赖该凭据的生产操作。
 - `state="expiring" > 0`：30 天内到期预警。
 - `state="unchecked" > 0`：新建或修改引用后尚未完成在线验证。
+- `state="stale" > 0`：最近一次成功验证已超过 7 天，需要重新验证。
+- `state="unmanaged" > 0` 或 `state="disabled_in_use" > 0`：实际使用与治理清单不一致，需登记或修正启停状态。
+- `vela_secret_reference_store_up == 0`、`vela_secret_reference_inventory_up == 0` 或 `vela_secret_reference_backend_enabled == 0`：治理存储、使用清单或解析后端不可用。
 
-仓库中的 `infra/prometheus/vela-rules.yml` 已提供上述 failure、expired 和 unchecked/expiring 告警规则。
+仓库中的 `infra/prometheus/vela-rules.yml` 已提供 failure、expired、验证陈旧、清单漂移与治理子系统不可用告警规则。
 
-聚合 readiness 在存在失败/过期记录或 Resolver 未接入时为 `not_ready`；存在未验证/即将到期记录时为 `degraded`。它是治理信号，不替代具体业务调用的实时失败处理。
+聚合 readiness 在存在失败、过期、未登记、已停用仍在使用、清单不完整或 Resolver 未接入时为 `not_ready`；存在未验证、验证超过 7 天或即将到期记录时为 `degraded`。`expiresAt` 是人工维护的治理元数据，不是从厂商 Secret Backend 读取的租约。该信号不替代具体业务调用的实时失败处理。

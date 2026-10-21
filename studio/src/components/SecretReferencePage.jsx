@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, Descriptions, Empty, Form, Input, List, Modal, Popconfirm, Select, Space, Spin, Tag, Typography, message } from "antd";
 import { CheckCircleOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
@@ -9,9 +9,15 @@ import "./secret-reference-page.css";
 
 const { Title, Text } = Typography;
 const emptyForm = { id: "", name: "", secretRef: "", purpose: "", owner: "", status: "enabled", version: "", rotatedAt: "", expiresAt: "" };
+const verificationMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 
 function when(value) { return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—"; }
-function toInputTime(value) { return value ? new Date(value).toISOString().slice(0, 16) : ""; }
+function toInputTime(value) {
+  if (!value) return "";
+  const instant = new Date(value);
+  const localTime = new Date(instant.getTime() - instant.getTimezoneOffset() * 60 * 1000);
+  return localTime.toISOString().slice(0, 16);
+}
 function toPayload(form) {
   return {
     ...form,
@@ -26,7 +32,26 @@ function health(reference) {
   if (reference.expiresAt && Date.parse(reference.expiresAt) <= Date.now()) return ["已过期", "error"];
   if (!reference.lastCheckAt) return ["未验证", "warning"];
   if (reference.lastFailureAt && (!reference.lastSuccessAt || Date.parse(reference.lastFailureAt) > Date.parse(reference.lastSuccessAt))) return ["验证失败", "error"];
+  if (!reference.lastSuccessAt) return ["未验证", "warning"];
+  if (Date.now() - Date.parse(reference.lastSuccessAt) > verificationMaxAgeMs) return ["待复验", "warning"];
   return ["可用", "success"];
+}
+
+function readinessSignals(readiness) {
+  if (!readiness) return [];
+  return [
+    [readiness.backendEnabled === false, "解析后端未启用", "error"],
+    [readiness.backendEnabled === true, "解析后端已启用", "success"],
+    [readiness.inventoryComplete === false, "使用清单盘点不完整", "error"],
+    [readiness.inventoryComplete === true, "使用清单盘点完整", "success"],
+    [readiness.unmanaged > 0, `未登记且使用中 ${readiness.unmanaged}`, "error"],
+    [readiness.disabledInUse > 0, `已停用但使用中 ${readiness.disabledInUse}`, "error"],
+    [readiness.failing > 0, `验证失败 ${readiness.failing}`, "error"],
+    [readiness.expired > 0, `已过期 ${readiness.expired}`, "error"],
+    [readiness.stale > 0, `待复验 ${readiness.stale}`, "warning"],
+    [readiness.unchecked > 0, `未验证 ${readiness.unchecked}`, "warning"],
+    [readiness.expiring > 0, `即将到期 ${readiness.expiring}`, "warning"],
+  ].filter(([visible]) => visible).map(([, label, color]) => ({ label, color }));
 }
 
 export function SecretReferencePage({ canManage = true, canVerify = true }) {
@@ -39,20 +64,45 @@ export function SecretReferencePage({ canManage = true, canVerify = true }) {
   const [verifying, setVerifying] = useState("");
   const [error, setError] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorMode, setEditorMode] = useState("create");
   const [form, setForm] = useState(emptyForm);
+  const loadSequence = useRef(0);
+  const selectionSequence = useRef(0);
   const selected = useMemo(() => references.find((item) => item.id === selectedId) || references[0], [references, selectedId]);
+  const governanceSignals = readinessSignals(readiness);
 
   async function load(preferredId = "") {
+    const requestSequence = ++loadSequence.current;
+    const selectionAtStart = selectionSequence.current;
     setLoading(true); setError("");
     try {
       const [items, state] = await Promise.all([listSecretReferences(), getSecretReferenceReadiness()]);
+      if (requestSequence !== loadSequence.current) return;
       setReferences(items || []); setReadiness(state);
-      setSelectedId((current) => preferredId || current || items?.[0]?.id || "");
-    } catch (cause) { setError(cause); } finally { setLoading(false); }
+      setSelectedId((current) => {
+        const has = (id) => id && items?.some((item) => item.id === id);
+        if (selectionSequence.current === selectionAtStart && has(preferredId)) return preferredId;
+        if (has(current)) return current;
+        return items?.[0]?.id || "";
+      });
+    } catch (cause) {
+      if (requestSequence === loadSequence.current) setError(cause);
+    } finally {
+      if (requestSequence === loadSequence.current) setLoading(false);
+    }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    return () => { loadSequence.current += 1; };
+  }, []);
+
+  function selectReference(id) {
+    selectionSequence.current += 1;
+    setSelectedId(id);
+  }
 
   function edit(reference) {
+    setEditorMode(reference ? "edit" : "create");
     setForm(reference ? { ...emptyForm, ...reference, rotatedAt: toInputTime(reference.rotatedAt), expiresAt: toInputTime(reference.expiresAt) } : emptyForm);
     setEditorOpen(true);
   }
@@ -61,14 +111,14 @@ export function SecretReferencePage({ canManage = true, canVerify = true }) {
     setSaving(true); setError("");
     try {
       const payload = toPayload(form);
-      const saved = selected && form.id === selected.id ? await updateSecretReference(selected.id, payload) : await createSecretReference(payload);
-      setEditorOpen(false); notice.success(form.id ? "密钥引用已更新" : "密钥引用已创建"); await load(saved.id);
+      const saved = editorMode === "edit" ? await updateSecretReference(form.id, payload) : await createSecretReference(payload);
+      setEditorOpen(false); notice.success(editorMode === "edit" ? "密钥引用已更新" : "密钥引用已创建"); await load(saved.id);
     } catch (cause) { setError(cause); } finally { setSaving(false); }
   }
   async function verify(reference) {
     setVerifying(reference.id); setError("");
-    try { await verifySecretReference(reference.id); notice.success("引用验证通过，密钥值未被返回"); await load(reference.id); }
-    catch (cause) { await load(reference.id); setError(cause); }
+    try { await verifySecretReference(reference.id); notice.success("引用验证通过，密钥值未被返回"); await load(); }
+    catch (cause) { await load(); setError(cause); }
     finally { setVerifying(""); }
   }
   async function remove(reference) {
@@ -82,12 +132,13 @@ export function SecretReferencePage({ canManage = true, canVerify = true }) {
     {error && <Alert closable onClose={() => setError("")} type="error" showIcon message={error?.message || String(error)} description={error?.code ? `${error.code}${error.requestId ? ` · Request ${error.requestId}` : ""}` : null} />}
     <section className="secret-readiness" aria-label="密钥引用就绪状态">
       <div><Badge status={readiness?.status === "ready" ? "success" : readiness?.status === "degraded" ? "warning" : "error"} /><span>控制面状态</span><strong>{readiness?.status === "ready" ? "就绪" : readiness?.status === "degraded" ? "需关注" : "未就绪"}</strong></div>
-      <div><span>已启用</span><strong>{readiness?.enabled ?? 0}</strong></div><div><span>可用</span><strong>{readiness?.healthy ?? 0}</strong></div><div><span>失败 / 过期</span><strong>{(readiness?.failing ?? 0) + (readiness?.expired ?? 0)}</strong></div>
-      <Button icon={<ReloadOutlined />} onClick={() => load(selected?.id)}>刷新</Button>
+      <div><span>已启用 / 使用中</span><strong>{readiness?.enabled ?? 0} / {readiness?.inUse ?? 0}</strong></div><div><span>可用</span><strong>{readiness?.healthy ?? 0}</strong></div><div><span>需处理</span><strong>{(readiness?.failing ?? 0) + (readiness?.expired ?? 0) + (readiness?.stale ?? 0) + (readiness?.unmanaged ?? 0) + (readiness?.disabledInUse ?? 0)}</strong></div>
+      <Button icon={<ReloadOutlined />} onClick={() => load()}>刷新</Button>
     </section>
+    {readiness && <Alert type={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"} showIcon message={readiness.status === "ready" ? "治理检查通过" : readiness.status === "degraded" ? "治理状态需要关注" : "治理状态未就绪"} description={<Space wrap>{governanceSignals.map((signal) => <Tag key={signal.label} color={signal.color}>{signal.label}</Tag>)}</Space>} />}
     <div className="secret-workspace">
       <aside className="secret-index"><div className="secret-index-heading"><div><Text strong>引用目录</Text><Text type="secondary">{references.length} 个引用</Text></div><Button aria-label="新建密钥引用" type="text" icon={<PlusOutlined />} disabled={!canManage} onClick={() => edit(null)} /></div>
-        <List dataSource={references} locale={{ emptyText: "尚未登记密钥引用" }} renderItem={(item) => { const state = health(item); return <List.Item className={item.id === selected?.id ? "is-active" : ""}><button type="button" onClick={() => setSelectedId(item.id)}><span><strong>{item.name}</strong><Tag color={state[1]}>{state[0]}</Tag></span><code>{item.secretRef}</code></button></List.Item>; }} />
+        <List dataSource={references} locale={{ emptyText: "尚未登记密钥引用" }} renderItem={(item) => { const state = health(item); return <List.Item className={item.id === selected?.id ? "is-active" : ""}><button type="button" onClick={() => selectReference(item.id)}><span><strong>{item.name}</strong><Tag color={state[1]}>{state[0]}</Tag></span><code>{item.secretRef}</code></button></List.Item>; }} />
       </aside>
       <main className="secret-detail">{selected ? <>
         <div className="secret-detail-heading"><div><Space><Title level={2}>{selected.name}</Title><Tag>{selected.status === "enabled" ? "已启用" : "已停用"}</Tag></Space><code>{selected.secretRef}</code></div><Space wrap><Button disabled={!canVerify || selected.status !== "enabled"} loading={verifying === selected.id} icon={<CheckCircleOutlined />} onClick={() => verify(selected)}>在线验证</Button><Button disabled={!canManage} onClick={() => edit(selected)}>编辑</Button><Popconfirm title="删除此引用元数据？" description="不会删除外部密钥，但 Vela 将失去其治理记录。" onConfirm={() => remove(selected)}><Button danger disabled={!canManage} icon={<DeleteOutlined />}>删除</Button></Popconfirm></Space></div>
@@ -106,9 +157,9 @@ export function SecretReferencePage({ canManage = true, canVerify = true }) {
         ]} />
       </> : <Empty description="尚未登记密钥引用；管理员可先创建引用，再执行在线验证"><Button type="primary" disabled={!canManage} onClick={() => edit(null)}>新建密钥引用</Button></Empty>}</main>
     </div>
-    <Modal title={form.id ? "编辑密钥引用" : "新建密钥引用"} open={editorOpen} onCancel={() => setEditorOpen(false)} onOk={save} okText="保存" confirmLoading={saving} destroyOnHidden>
+    <Modal title={editorMode === "edit" ? "编辑密钥引用" : "新建密钥引用"} open={editorOpen} onCancel={() => setEditorOpen(false)} onOk={save} okText="保存" confirmLoading={saving} destroyOnHidden>
       <Form layout="vertical" className="secret-form">
-        {!form.id && <Form.Item label="引用 ID" extra="可选；留空由服务端生成。创建后不可修改。"><Input value={form.id} onChange={(event) => setForm({ ...form, id: event.target.value })} placeholder="gitlab-reader" /></Form.Item>}
+        {editorMode === "create" && <Form.Item label="引用 ID" extra="可选；留空由服务端生成。创建后不可修改。"><Input value={form.id} onChange={(event) => setForm({ ...form, id: event.target.value })} placeholder="gitlab-reader" /></Form.Item>}
         <Form.Item required label="名称"><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="GitLab 制品读取凭据" /></Form.Item>
         <Form.Item required label="密钥引用" extra="只填写引用，不要粘贴 token、密码或私钥。"><Input value={form.secretRef} onChange={(event) => setForm({ ...form, secretRef: event.target.value })} placeholder="secret:gitlab/corp-reader" /></Form.Item>
         <Form.Item label="用途"><Input value={form.purpose} onChange={(event) => setForm({ ...form, purpose: event.target.value })} placeholder="读取受控项目的 Package 与 Registry" /></Form.Item>

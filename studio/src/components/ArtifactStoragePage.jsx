@@ -1,0 +1,92 @@
+import { useEffect, useMemo, useState } from "react";
+import { Alert, Badge, Button, Form, Input, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { getArtifactStorageSettings, listSecretReferences, testArtifactStorageSettings, updateArtifactStorageSettings } from "../lib/api";
+import "./artifact-storage-page.css";
+
+const { Title, Text } = Typography;
+const initial = {
+  backend: "local", endpoint: "", bucket: "", publicUrl: "", region: "",
+  useSSL: true, forcePathStyle: false, autoCreateBucket: false,
+  credentialMode: "secret-refs", accessKeySecretRef: "", secretKeySecretRef: "", sessionTokenSecretRef: "",
+};
+
+export function ArtifactStoragePage({ canManage = false }) {
+  const [notice, holder] = message.useMessage();
+  const [settings, setSettings] = useState(initial);
+  const [applied, setApplied] = useState(initial);
+  const [references, setReferences] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [testState, setTestState] = useState(null);
+  const isS3 = settings.backend === "s3";
+  const options = useMemo(() => references.filter((item) => item.status === "enabled").map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })), [references]);
+
+  async function load() {
+    setLoading(true); setError("");
+    try {
+      const [current, refs] = await Promise.all([getArtifactStorageSettings(), listSecretReferences()]);
+      const effective = { ...initial, ...current };
+      setSettings(effective); setApplied(effective); setReferences(refs || []); setTestState(null);
+    } catch (cause) { setError(cause); } finally { setLoading(false); }
+  }
+  useEffect(() => { load(); }, []);
+  function patch(key, value) { setSettings((current) => ({ ...current, [key]: value })); setTestState(null); }
+  function payload() {
+    const next = { ...settings };
+    delete next.origin; delete next.updatedAt;
+    return next;
+  }
+  function valid() {
+    if (!isS3) return true;
+    if (!settings.endpoint.trim() || !settings.bucket.trim()) return false;
+    if (settings.credentialMode === "secret-refs") return Boolean(settings.accessKeySecretRef && settings.secretKeySecretRef);
+    return ["iam", "bootstrap"].includes(settings.credentialMode);
+  }
+  async function testConnection() {
+    setTesting(true); setError(""); setTestState(null);
+    try { const result = await testArtifactStorageSettings(payload()); setTestState(result); if (result.status === "bucket_missing") notice.warning("连接可用；保存配置时将创建 bucket"); else notice.success("存储连接与 bucket 访问验证通过"); }
+    catch (cause) { setError(cause); setTestState({ status: "failed" }); }
+    finally { setTesting(false); }
+  }
+  async function save() {
+    setSaving(true); setError("");
+    try { const result = await updateArtifactStorageSettings(payload()); const effective = { ...initial, ...result }; setSettings(effective); setApplied(effective); setTestState({ status: "ready" }); notice.success("制品存储已热切换，无需重启"); }
+    catch (cause) { setError(cause); } finally { setSaving(false); }
+  }
+  if (loading) return <div className="storage-loading"><Spin /><Text type="secondary">加载制品存储配置</Text></div>;
+  return <div className="storage-page">{holder}
+    {error && <Alert closable onClose={() => setError("")} type="error" showIcon message={error?.message || String(error)} description={error?.code || null} />}
+    <section className="storage-status" aria-label="当前制品存储状态">
+      <div><Badge status={testState?.status === "failed" ? "error" : "success"} /><span>运行后端</span><strong>{applied.backend === "s3" ? "S3-compatible" : "本地文件"}</strong></div>
+      <div><span>配置来源</span><strong>{applied.origin === "managed" ? "管理后台" : "启动配置"}</strong></div>
+      <div><span>凭据方式</span><strong>{applied.backend === "local" ? "不需要" : applied.credentialMode === "iam" ? "工作负载身份" : applied.credentialMode === "secret-refs" ? "密钥引用" : "启动环境"}</strong></div>
+      <Button aria-label="刷新" icon={<ReloadOutlined />} onClick={load}>刷新</Button>
+    </section>
+    <div className="storage-layout">
+      <aside className="storage-guidance">
+        <Title level={2}>制品存储</Title>
+        <Text>这里管理运行中的对象存储连接。保存后立即生效，Product Manifest 继续只引用逻辑来源。</Text>
+        <div className="storage-boundary"><strong>配置边界</strong><ul><li>页面只保存 endpoint、bucket 和策略。</li><li>Access Key 与 Secret Key 必须来自密钥引用。</li><li>Runner 不接收对象存储凭据。</li></ul></div>
+        <Tag color={applied.origin === "managed" ? "success" : "warning"}>{applied.origin === "managed" ? "已由控制面托管" : "仍使用启动兜底"}</Tag>
+      </aside>
+      <main className="storage-editor">
+        <div className="storage-editor-heading"><div><Title level={2}>连接配置</Title><Text type="secondary">MinIO、RustFS、AWS S3、Ceph RGW、R2 均按 S3 协议接入。</Text></div><Space><Button aria-label="测试连接" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined />} onClick={testConnection}>测试连接</Button><Button aria-label="保存并应用" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined />} onClick={save}>保存并应用</Button></Space></div>
+        {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以测试、保存和热切换制品存储。" />}
+        <Form layout="vertical" disabled={!canManage}>
+          <Form.Item label="存储后端"><Select aria-label="存储后端" value={settings.backend} onChange={(value) => patch("backend", value)} options={[{ value: "s3", label: "S3-compatible 对象存储" }, { value: "local", label: "本地文件（仅开发）" }]} /></Form.Item>
+          {isS3 && <>
+            <div className="storage-form-grid"><Form.Item required label="S3 Endpoint"><Input aria-label="S3 Endpoint" value={settings.endpoint} onChange={(event) => patch("endpoint", event.target.value)} placeholder="https://objects.example.com" /></Form.Item><Form.Item required label="Bucket"><Input aria-label="Bucket" value={settings.bucket} onChange={(event) => patch("bucket", event.target.value)} placeholder="packaging-artifacts" /></Form.Item><Form.Item label="Region"><Input aria-label="Region" value={settings.region} onChange={(event) => patch("region", event.target.value)} placeholder="留空时由 Provider 推断" /></Form.Item><Form.Item label="公开/CDN 地址"><Input aria-label="公开/CDN 地址" value={settings.publicUrl} onChange={(event) => patch("publicUrl", event.target.value)} placeholder="可选；私有对象由 Conductor 代理" /></Form.Item></div>
+            <Form.Item label="凭据方式"><Select aria-label="凭据方式" value={settings.credentialMode} onChange={(value) => patch("credentialMode", value)} options={[{ value: "secret-refs", label: "密钥引用（推荐）" }, { value: "iam", label: "IAM / 工作负载身份" }, ...(settings.origin === "bootstrap" || settings.credentialMode === "bootstrap" ? [{ value: "bootstrap", label: "启动环境（迁移兼容）" }] : [])]} /></Form.Item>
+            {settings.credentialMode === "secret-refs" && <div className="storage-form-grid"><Form.Item required label="Access Key 引用"><Select aria-label="Access Key 引用" showSearch optionFilterProp="label" value={settings.accessKeySecretRef || undefined} onChange={(value) => patch("accessKeySecretRef", value)} options={options} placeholder="选择已启用的密钥引用" /></Form.Item><Form.Item required label="Secret Key 引用"><Select aria-label="Secret Key 引用" showSearch optionFilterProp="label" value={settings.secretKeySecretRef || undefined} onChange={(value) => patch("secretKeySecretRef", value)} options={options} placeholder="选择已启用的密钥引用" /></Form.Item><Form.Item label="Session Token 引用"><Select aria-label="Session Token 引用" allowClear showSearch optionFilterProp="label" value={settings.sessionTokenSecretRef || undefined} onChange={(value) => patch("sessionTokenSecretRef", value || "")} options={options} placeholder="临时凭据时选择" /></Form.Item></div>}
+            <div className="storage-switches"><label><span><strong>TLS</strong><small>使用 HTTPS 连接 Provider</small></span><Switch checked={settings.useSSL} onChange={(value) => patch("useSSL", value)} /></label><label><span><strong>Path-style</strong><small>Ceph、RustFS 等兼容实现常用</small></span><Switch checked={settings.forcePathStyle} onChange={(value) => patch("forcePathStyle", value)} /></label><label><span><strong>自动创建 Bucket</strong><small>关闭后测试和应用只接受已有 bucket</small></span><Switch checked={settings.autoCreateBucket} onChange={(value) => patch("autoCreateBucket", value)} /></label></div>
+          </>}
+        </Form>
+        {testState?.status === "ready" && <Alert type="success" showIcon message="连接可用" description="Endpoint、凭据和 bucket 访问已验证；测试不会自动创建 bucket。" />}
+        {testState?.status === "bucket_missing" && <Alert type="warning" showIcon message="连接可用，Bucket 尚不存在" description="测试没有执行写操作；保存配置时将按当前“自动创建 Bucket”策略创建它。" />}
+      </main>
+    </div>
+  </div>;
+}

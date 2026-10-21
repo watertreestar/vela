@@ -87,6 +87,16 @@ groups:
 
   - name: vela.secret-references
     rules:
+      - alert: VelaSecretReferenceGovernanceUnavailable
+        expr: vela_secret_reference_store_up == 0 or vela_secret_reference_inventory_up == 0 or vela_secret_reference_backend_enabled == 0
+        for: 5m
+        labels:
+          severity: critical
+          category: secret
+        annotations:
+          summary: Vela secret-reference governance is unavailable
+          description: The governance store, usage inventory, or configured secret resolver is unavailable. Other Vela metrics remain scrapeable.
+
       - alert: VelaSecretReferenceResolutionFailing
         expr: vela_secret_references{state="failing"} > 0
         for: 5m
@@ -108,11 +118,63 @@ groups:
           description: Rotate or disable expired credentials before dependent production operations continue.
 
       - alert: VelaSecretReferenceNeedsValidation
-        expr: vela_secret_references{state=~"unchecked|expiring"} > 0
+        expr: vela_secret_references{state=~"unchecked|stale|expiring"} > 0
         for: 30m
         labels:
           severity: warning
           category: secret
         annotations:
           summary: A Vela secret reference needs validation or rotation
-          description: An enabled reference is unchecked or reaches its governance expiry within 30 days.
+          description: An enabled reference is unchecked, has not verified successfully within seven days, or reaches its governance expiry within 30 days.
+
+      - alert: VelaSecretReferenceInventoryDrift
+        expr: vela_secret_references{state=~"unmanaged|disabled_in_use"} > 0
+        for: 5m
+        labels:
+          severity: critical
+          category: secret
+        annotations:
+          summary: Secret-reference usage differs from the governance inventory
+          description: At least one configured, product, or actionable-build reference is unregistered or disabled in governance.
+
+  - name: vela.gitlab-provider
+    rules:
+      - alert: VelaGitLabProviderUnavailable
+        expr: vela_gitlab_provider_configured == 1 and on(provider_id, auth_mode) vela_gitlab_provider_up == 0
+        for: 5m
+        labels:
+          severity: critical
+          category: gitlab
+        annotations:
+          summary: Vela GitLab provider is unavailable
+          description: The configured GitLab provider failed its live package-readiness check. Inspect network, TLS, allowlist and credential state.
+
+      - alert: VelaGitLabProviderAuthenticationFailed
+        expr: vela_gitlab_provider_configured == 1 and on(provider_id, auth_mode) vela_gitlab_provider_authenticated == 0
+        for: 5m
+        labels:
+          severity: critical
+          category: gitlab
+        annotations:
+          summary: Vela GitLab provider authentication is failing
+          description: GitLab did not accept the configured provider credential or secret-reference governance blocked its use.
+
+      - alert: VelaGitLabProviderReadinessSlow
+        expr: vela_gitlab_provider_up == 1 and vela_gitlab_provider_readiness_latency_seconds > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: gitlab
+        annotations:
+          summary: Vela GitLab provider readiness is slow
+          description: GitLab package-readiness latency has exceeded five seconds for ten minutes. Inspect network, TLS and GitLab API saturation.
+
+      - alert: VelaGitLabLegacyCredentialConfigured
+        expr: vela_gitlab_provider_legacy_credential == 1
+        for: 30m
+        labels:
+          severity: warning
+          category: gitlab
+        annotations:
+          summary: Vela still uses deprecated GITLAB_PACKAGE_TOKEN configuration
+          description: Migrate the credential into the configured Secret Backend and set GITLAB_PROVIDER_SECRET_REF before enabling deny policy.

@@ -57,6 +57,10 @@ Authorization: Bearer <platform-session-token>
 
 Logout revokes the persisted platform session when `AUTH_SESSION_STORE_ENABLED=true`. For static tokens or raw IdP access tokens it is a no-op for the server and can still be used by the studio as a unified "clear local token" action.
 
+Studio reads browser-safe runtime login metadata from the public `GET /api/auth/config` endpoint. Authentication administrators use `GET/POST/PUT /api/settings/auth` (with `/test` for POST) to read, verify and hot-apply OIDC/JWKS and session settings. The managed contract accepts only `clientSecretRef` and `sessionHmacSecretRef`; raw values and static recovery tokens are excluded. Updates are admin-only, verify JWKS, enforce Secret Reference governance, and reject configurations that would remove every admin access path.
+
+Secret Backend metadata is managed through `GET /api/settings/secret-backend`, `POST /api/settings/secret-backend/test`, and `PUT /api/settings/secret-backend`. The test endpoint may resolve a `testSecretRef` but returns only readiness. Updates verify every enabled reference before hot-switching and persist no Vault/Nomad token or secret value.
+
 ## Operations
 
 ```http
@@ -74,6 +78,25 @@ Key metric families:
 - `packaging_runner_cache_entries`, `packaging_runner_cache_bytes`, `packaging_runner_cache_files`, `packaging_runner_cache_scan_truncated`
 
 Runner cache metrics are parsed from the latest runner `cache <stage>:` heartbeat/log summaries. The same snapshots are still written by the runner under `context/rendered/runner-cache-<stage>.json`.
+
+## Artifact storage settings
+
+```http
+GET  /api/settings/artifact-storage
+POST /api/settings/artifact-storage/test
+PUT  /api/settings/artifact-storage
+```
+
+Viewer/operator/admin can read the effective safe configuration; only admin can
+test or update it. The mutation body selects `local` or `s3`, connection metadata,
+bucket behavior, and either governed `accessKeySecretRef` / `secretKeySecretRef`
+/ optional `sessionTokenSecretRef`, or `credentialMode: iam`. Raw credential
+fields are rejected. Testing is read-only and can return `bucket_missing` when
+the Provider is reachable and the submitted policy permits creation during
+apply. Updating tests first, creates only a confirmed-missing bucket when that
+policy is enabled, persists the safe settings, writes an audit event, and
+hot-applies the new Store without a restart. `origin` distinguishes managed
+settings from the environment-variable bootstrap fallback.
 
 ## Source providers
 
@@ -448,7 +471,7 @@ Exports the reproducibility report as a signed release evidence archive. When au
 - `signatureAlgorithm`, `signatureKeyId`, and `signature`: present when `AUDIT_ARCHIVE_HMAC_KEY` is configured; the same key settings are used for audit archives and release evidence archives.
 - `archiveUri`, `archiveStoredAt`, `archiveRetentionMode`, `archiveRetainUntil`, and `archiveLegalHold`: storage and object-lock evidence when an artifact store is configured.
 
-The archive is persisted under `release-evidence/sha256/<digest>.json`. Local storage returns `local-release-evidence://sha256/<digest>.json`; RustFS-backed S3 storage returns `minio://<bucket>/release-evidence/sha256/<digest>.json` for compatibility with the existing URI scheme. Exporting an archive writes a `release.evidence.archive.export` audit event.
+The archive is persisted under `release-evidence/sha256/<digest>.json`. Local storage returns `local-release-evidence://sha256/<digest>.json`; S3-compatible storage returns `s3://<bucket>/release-evidence/sha256/<digest>.json`. Historical `minio://` records remain readable. Exporting an archive writes a `release.evidence.archive.export` audit event.
 
 ## Audit Events
 
@@ -506,7 +529,7 @@ Each event includes `actorId`, `actorRole`, `resourceType`, `resourceId`, `reque
 
 Exporting an archive records a separate `audit.archive.export` event. The export event is not included in the archive being generated because it is written after the archive payload is computed.
 
-When artifact storage is configured, archive payloads are persisted under `audit-archives/sha256/<digest>.json`. Local storage returns `local-audit-archive://sha256/<digest>.json`; RustFS-backed S3 storage returns `minio://<bucket>/audit-archives/sha256/<digest>.json` for compatibility. RustFS WORM retention requires a bucket created with object lock enabled; otherwise the S3 API rejects object-lock headers.
+When artifact storage is configured, archive payloads are persisted under `audit-archives/sha256/<digest>.json`. Local storage returns `local-audit-archive://sha256/<digest>.json`; S3-compatible storage returns `s3://<bucket>/audit-archives/sha256/<digest>.json`. WORM retention requires a bucket created with Object Lock enabled; otherwise the S3 API rejects object-lock headers.
 
 ## Notifications
 
@@ -695,7 +718,7 @@ Conductor accepts only a component present in that Build Lock with a provider id
 ```json
 {
   "status": "succeeded",
-  "artifactUri": "minio://packaging-artifacts/products/lsap/qa/latest/linux/build-id",
+  "artifactUri": "s3://packaging-artifacts/products/lsap/qa/latest/linux/build-id",
   "downloadUrl": "https://artifact.example.com/lsap/latest/linux.tar.gz"
 }
 ```

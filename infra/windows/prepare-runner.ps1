@@ -1,7 +1,8 @@
 param(
   [string]$RunnerDir = "C:\packaging-runner",
   [string]$ApiUrl = "http://127.0.0.1:8080",
-  [string]$MinioPublicUrl = "",
+  [Alias("MinioPublicUrl")]
+  [string]$S3PublicUrl = "",
   [string]$WindowsPackagerCmd = "",
   [string]$RunnerTokenFile = "vela-runner-auth"
 )
@@ -16,7 +17,7 @@ Copy-Item -Force -Path "$PSScriptRoot\..\..\runner\package.json" -Destination "$
 PACKAGING_API_URL=$ApiUrl
 RUNNER_ID=windows-$env:COMPUTERNAME
 TARGET=windows
-MINIO_PUBLIC_URL=$MinioPublicUrl
+S3_PUBLIC_URL=$S3PublicUrl
 WINDOWS_PACKAGER_CMD=$WindowsPackagerCmd
 PACKAGING_API_TOKEN_FILE=$RunnerTokenFile
 # AUTH_RUNNER_TOKEN is deliberately never written to runner.env. Nomad writes it

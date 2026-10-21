@@ -34,6 +34,10 @@ tags:
     description: Server-side component source catalogs and immutable resolution previews.
   - name: Secret References
     description: Governed metadata and live health checks for references resolved by external secret backends.
+  - name: Artifact Storage
+    description: Runtime-managed local or S3-compatible artifact storage configuration without credential values.
+  - name: Security Settings
+    description: Runtime-managed Secret Backend and authentication metadata without credential values.
   - name: Integrations
     description: Authenticated GitLab pipeline deliveries, traceability, and asynchronous triggers.
   - name: Builds
@@ -94,6 +98,15 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
         '500': {$ref: '#/components/responses/InternalError'}
+  /api/auth/config:
+    get:
+      tags: [Authentication]
+      operationId: getPublicAuthConfiguration
+      summary: Read browser-safe runtime OIDC login configuration
+      responses:
+        '200':
+          description: Safe dynamic login metadata; credentials and secret references are excluded.
+          content: {application/json: {schema: {$ref: '#/components/schemas/PublicAuthConfiguration'}}}
   /api/auth/logout:
     post:
       tags: [Authentication]
@@ -108,6 +121,136 @@ paths:
               schema: {$ref: '#/components/schemas/LogoutResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/settings/artifact-storage:
+    get:
+      tags: [Artifact Storage]
+      operationId: getArtifactStorageSettings
+      summary: Read the effective artifact storage configuration
+      description: Returns safe connection metadata and secret-reference identifiers; credential values are never returned.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Effective managed or bootstrap-fallback settings.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ArtifactStorageSettings'}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/UpstreamFailure'}
+    put:
+      tags: [Artifact Storage]
+      operationId: updateArtifactStorageSettings
+      summary: Validate, persist, and hot-apply artifact storage settings
+      description: |
+        Admin only. The server resolves governed secret references, tests bucket access,
+        swaps the active store, and persists only safe metadata. Raw access keys, secret
+        keys, session tokens, and passwords are not accepted by this contract.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ArtifactStorageSettingsInput'}}}
+      responses:
+        '200':
+          description: Persisted settings now active in the running Conductor process.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ArtifactStorageSettings'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/artifact-storage/test:
+    post:
+      tags: [Artifact Storage]
+      operationId: testArtifactStorageSettings
+      summary: Test artifact storage without changing the active configuration
+      description: Admin only. S3 testing is read-only and never creates a missing bucket; when automatic creation is enabled, a reachable provider with a missing bucket returns bucket_missing.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ArtifactStorageSettingsInput'}}}
+      responses:
+        '200':
+          description: Endpoint, credentials, and bucket access are usable.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ArtifactStorageReadiness'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/secret-backend:
+    get:
+      tags: [Security Settings]
+      operationId: getSecretBackendSettings
+      summary: Read effective Secret Backend metadata
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Safe managed or bootstrap settings., content: {application/json: {schema: {$ref: '#/components/schemas/SecretBackendSettings'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Security Settings]
+      operationId: updateSecretBackendSettings
+      summary: Validate, persist, and hot-apply Secret Backend settings
+      description: Admin only. Every enabled Secret Reference must resolve before the active backend is changed. Vault and Nomad tokens remain bootstrap trust roots and are not accepted here.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SecretBackendSettingsInput'}}}}
+      responses:
+        '200': {description: Persisted settings now active., content: {application/json: {schema: {$ref: '#/components/schemas/SecretBackendSettings'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/secret-backend/test:
+    post:
+      tags: [Security Settings]
+      operationId: testSecretBackendSettings
+      summary: Test a Secret Backend draft without exposing a secret value
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/SecretBackendSettingsInput'}}}}
+      responses:
+        '200': {description: Backend initialization and optional reference resolution succeeded., content: {application/json: {schema: {$ref: '#/components/schemas/SettingsReadiness'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/auth:
+    get:
+      tags: [Security Settings]
+      operationId: getAuthSettings
+      summary: Read safe authentication and session settings
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Effective authentication metadata and secret references., content: {application/json: {schema: {$ref: '#/components/schemas/AuthSettings'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Security Settings]
+      operationId: updateAuthSettings
+      summary: Validate, persist, and hot-apply authentication settings
+      description: Admin only. Rejects lockout-prone settings and raw client secrets or HMAC keys.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AuthSettingsInput'}}}}
+      responses:
+        '200': {description: Persisted settings now active., content: {application/json: {schema: {$ref: '#/components/schemas/AuthSettings'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/auth/test:
+    post:
+      tags: [Security Settings]
+      operationId: testAuthSettings
+      summary: Resolve authentication secret references and verify JWKS readiness
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AuthSettingsInput'}}}}
+      responses:
+        '200': {description: Authentication draft is usable., content: {application/json: {schema: {$ref: '#/components/schemas/SettingsReadiness'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/source-providers:
     get:
       tags: [Source Providers]
@@ -138,6 +281,7 @@ paths:
               schema: {type: array, items: {$ref: '#/components/schemas/SecretReference'}}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
     post:
       tags: [Secret References]
       operationId: createSecretReference
@@ -155,6 +299,10 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409':
+          description: The id or canonical secret reference is already registered.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/secret-references/readiness:
     get:
       tags: [Secret References]
@@ -167,6 +315,7 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/SecretReferenceReadiness'}}}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/secret-references/{id}:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -177,7 +326,10 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: Reference metadata., content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
     put:
       tags: [Secret References]
       operationId: updateSecretReference
@@ -189,8 +341,13 @@ paths:
       responses:
         '200': {description: Updated reference metadata., content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The canonical secret reference is already registered, or the record changed concurrently.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500': {$ref: '#/components/responses/InternalError'}
     delete:
       tags: [Secret References]
       operationId: deleteSecretReference
@@ -198,8 +355,13 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '204': {description: Metadata deleted.}
+        '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The reference is still used by configuration, a product or overlay, or an actionable build; or the record changed concurrently.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/secret-references/{id}/verify:
     parameters:
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -211,10 +373,12 @@ paths:
       security: [{bearerAuth: []}]
       responses:
         '200': {description: Reference resolved to a non-empty value., content: {application/json: {schema: {$ref: '#/components/schemas/SecretReference'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '409': {description: The reference is disabled., content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '409': {description: The reference is disabled or changed concurrently while verification was running., content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/projects:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -234,8 +398,10 @@ paths:
               schema: {$ref: '#/components/schemas/GitLabProjectPage'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/packages:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -257,9 +423,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/package-files:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -281,9 +449,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/pipelines:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -306,9 +476,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/jobs:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -330,9 +502,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Pipeline or project cannot be selected, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/job-artifact-files:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -354,9 +528,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Job artifact is unavailable, expired, or erased, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/registry-repositories:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -377,9 +553,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Project is outside the provider allowlist, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/registry-tags:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -401,9 +579,11 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {description: Repository does not belong to the selected allowlisted project, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/source-providers/{id}/pipeline-triggers:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     post:
@@ -425,7 +605,28 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/source-providers/{id}/readiness:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Source Providers]
+      operationId: getSourceProviderReadiness
+      summary: Read cached live readiness for a GitLab provider
+      description: Checks an exact allowlisted project's Generic Package endpoint with the configured server-side credential. Results are cached briefly and never expose credential values.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Safe provider connectivity, authentication and migration state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitLabProviderReadiness'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '503': {$ref: '#/components/responses/UpstreamFailure'}
   /api/integrations/gitlab/events/{providerId}:
     parameters:
       - {name: providerId, in: path, required: true, schema: {type: string}}
@@ -454,7 +655,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '422': {description: Pipeline identity or release manifest is invalid, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
-        '503': {description: Webhook authentication or GitLab automation provider is not configured, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: Webhook authentication, its governed secret reference, or GitLab automation provider is unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   /api/integrations/gitlab/events:
     get:
       tags: [Integrations]
@@ -492,8 +693,10 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '422': {description: Unsupported or unresolved component source, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '503': {description: Source resolver is unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/products:
     get:
       tags: [Products]
@@ -838,8 +1041,11 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/BuildStateConflict'}
+        '409':
+          description: The Build state conflicts with approval, or a required secret reference is unregistered, disabled, or expired.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
         '502': {$ref: '#/components/responses/SchedulerSubmitFailed'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/builds/{id}/reject:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
     post:
@@ -915,8 +1121,11 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/BuildStateConflict'}
+        '409':
+          description: The Build state conflicts with retry, or a required secret reference is unregistered, disabled, or expired.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
         '502': {$ref: '#/components/responses/SchedulerSubmitFailed'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/builds/{id}/cancel:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
     post:
@@ -1328,6 +1537,11 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
+    SecretGovernanceConflict:
+      description: A required secret reference is unregistered, disabled, or expired; no credential is resolved or sent upstream.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
     PreviewGateBlocked:
       description: Preview validation checks are blocked. Inspect `error.details`.
       content:
@@ -1364,6 +1578,136 @@ components:
       required: [status]
       properties:
         status: {type: string, const: ok}
+    ArtifactStorageSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [backend, useSSL, forcePathStyle, autoCreateBucket]
+      description: Safe storage connection metadata. Raw credential fields are intentionally absent.
+      properties:
+        backend: {type: string, enum: [local, s3]}
+        endpoint: {type: string, description: Required for the s3 backend.}
+        bucket: {type: string, description: Required for the s3 backend.}
+        publicUrl: {type: string, description: Optional public or CDN base URL; private downloads remain proxied by Conductor.}
+        region: {type: string}
+        useSSL: {type: boolean}
+        forcePathStyle: {type: boolean}
+        autoCreateBucket: {type: boolean, description: Applied only while activating settings; the test endpoint never creates a bucket.}
+        credentialMode: {type: string, enum: [secret-refs, iam, bootstrap], description: Bootstrap is migration-only; new managed S3 configurations should use governed secret references or workload identity.}
+        accessKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        secretKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        sessionTokenSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+    ArtifactStorageSettings:
+      type: object
+      additionalProperties: false
+      required: [backend, useSSL, forcePathStyle, autoCreateBucket]
+      properties:
+        backend: {type: string, enum: [local, s3]}
+        endpoint: {type: string}
+        bucket: {type: string}
+        publicUrl: {type: string}
+        region: {type: string}
+        useSSL: {type: boolean}
+        forcePathStyle: {type: boolean}
+        autoCreateBucket: {type: boolean}
+        credentialMode: {type: string, enum: [secret-refs, iam, bootstrap]}
+        accessKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        secretKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        sessionTokenSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        origin: {type: string, enum: [bootstrap, managed], readOnly: true}
+        updatedAt: {type: string, format: date-time, readOnly: true}
+    ArtifactStorageReadiness:
+      type: object
+      required: [status, checkedAt]
+      properties:
+        status: {type: string, enum: [ready, bucket_missing]}
+        checkedAt: {type: string, format: date-time}
+        bucketExists: {type: boolean}
+        canCreateOnApply: {type: boolean}
+    SecretBackendSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [backend]
+      description: Operator-safe backend metadata. Token and password fields are intentionally absent.
+      properties:
+        backend: {type: string, enum: [env, file, sops, vault, vault-kv2, nomad, nomad-var, nomad-variables, disabled, none]}
+        secretFile: {type: string}
+        envPrefix: {type: string}
+        sopsFile: {type: string}
+        sopsCommand: {type: string}
+        sopsSecretField: {type: string}
+        vaultAddr: {type: string}
+        vaultNamespace: {type: string}
+        vaultKVMount: {type: string}
+        vaultSecretField: {type: string}
+        vaultAuthMode: {type: string, enum: [bootstrap-token]}
+        nomadAddr: {type: string}
+        nomadNamespace: {type: string}
+        nomadRegion: {type: string}
+        nomadVariablePathPrefix: {type: string}
+        nomadVariableItemKey: {type: string}
+        nomadAuthMode: {type: string, enum: [bootstrap-token]}
+        testSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$', description: Optional probe; its value is never returned or persisted.}
+    SecretBackendSettings:
+      allOf:
+        - {$ref: '#/components/schemas/SecretBackendSettingsInput'}
+        - type: object
+          properties:
+            origin: {type: string, enum: [bootstrap, managed], readOnly: true}
+            updatedAt: {type: string, format: date-time, readOnly: true}
+    AuthSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      description: Safe OIDC/session metadata. Client secrets and HMAC values must be Secret References.
+      properties:
+        enabled: {type: boolean}
+        authorizationUrl: {type: string, format: uri}
+        issuer: {type: string, format: uri}
+        audience: {type: string}
+        jwksUrl: {type: string, format: uri}
+        tokenUrl: {type: string, format: uri}
+        clientId: {type: string}
+        clientSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        scope: {type: string}
+        responseType: {type: string, enum: [code, token]}
+        roleClaim: {type: string}
+        subjectClaim: {type: string}
+        adminRole: {type: string}
+        operatorRole: {type: string}
+        viewerRole: {type: string}
+        sessionHmacSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        sessionTtlSeconds: {type: integer, minimum: 1}
+        sessionStore: {type: boolean}
+    AuthSettings:
+      allOf:
+        - {$ref: '#/components/schemas/AuthSettingsInput'}
+        - type: object
+          properties:
+            bootstrapRecovery: {type: boolean, readOnly: true}
+            origin: {type: string, enum: [bootstrap, managed], readOnly: true}
+            updatedAt: {type: string, format: date-time, readOnly: true}
+    PublicAuthConfiguration:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        authorizationUrl: {type: string, format: uri}
+        brokerUrl: {type: string}
+        clientId: {type: string}
+        scope: {type: string}
+        responseType: {type: string, enum: [code, token]}
+        roleClaim: {type: string}
+        adminRole: {type: string}
+        operatorRole: {type: string}
+        viewerRole: {type: string}
+    SettingsReadiness:
+      type: object
+      required: [status, checkedAt]
+      properties:
+        status: {type: string, const: ready}
+        checkedAt: {type: string, format: date-time}
+        referenceVerified: {type: boolean}
+        oidcVerified: {type: boolean}
     SecretReferenceInput:
       type: object
       required: [name, secretRef]
@@ -1391,7 +1735,7 @@ components:
             updatedAt: {type: string, format: date-time}
     SecretReferenceReadiness:
       type: object
-      required: [status, total, enabled, healthy, failing, unchecked, expiring, expired, backendEnabled]
+      required: [status, total, enabled, healthy, failing, unchecked, expiring, expired, stale, inUse, unmanaged, disabledInUse, backendEnabled, inventoryComplete]
       properties:
         status: {type: string, enum: [ready, degraded, not_ready]}
         total: {type: integer, minimum: 0}
@@ -1401,7 +1745,12 @@ components:
         unchecked: {type: integer, minimum: 0}
         expiring: {type: integer, minimum: 0}
         expired: {type: integer, minimum: 0}
+        stale: {type: integer, minimum: 0, description: Enabled references whose last successful verification is older than seven days.}
+        inUse: {type: integer, minimum: 0, description: Unique references found in runtime configuration, current products and overlays, or actionable builds.}
+        unmanaged: {type: integer, minimum: 0, description: In-use references without a governance record.}
+        disabledInUse: {type: integer, minimum: 0, description: In-use references whose governance record is disabled.}
         backendEnabled: {type: boolean}
+        inventoryComplete: {type: boolean, description: False when one or more usage sources could not be inventoried.}
     OidcTokenBrokerRequest:
       type: object
       required: [code, codeVerifier, redirectUri]
@@ -1513,7 +1862,7 @@ components:
         provenanceUri: {type: string, format: uri}
     SourceProvider:
       type: object
-      required: [id, name, kind, baseUrl, enabled, authConfigured]
+      required: [id, name, kind, baseUrl, enabled, authConfigured, legacyCredential]
       properties:
         id: {type: string}
         name: {type: string}
@@ -1521,9 +1870,28 @@ components:
         baseUrl: {type: string, format: uri}
         enabled: {type: boolean}
         authConfigured: {type: boolean, description: Indicates whether server-side authentication exists without exposing it.}
+        authMode: {type: string, enum: [private-token, deploy-token, job-token]}
+        legacyCredential: {type: boolean, description: True when deprecated GITLAB_PACKAGE_TOKEN configuration is active.}
         allowedProjects:
           type: array
           items: {type: string}
+    GitLabProviderReadiness:
+      type: object
+      required: [providerId, status, configured, reachable, authenticated, authConfigured, authMode, legacyCredential, latencyMillis, checkedAt]
+      properties:
+        providerId: {type: string}
+        status: {type: string, enum: [ready, degraded, not_ready, disabled]}
+        configured: {type: boolean}
+        reachable: {type: boolean}
+        authenticated: {type: boolean}
+        authConfigured: {type: boolean}
+        authMode: {type: string, enum: [private-token, deploy-token, job-token]}
+        legacyCredential: {type: boolean}
+        readinessProject: {type: string, description: Exact allowlisted project used for the live package check.}
+        latencyMillis: {type: integer, format: int64, minimum: 0}
+        checkedAt: {$ref: '#/components/schemas/DateTime'}
+        errorCode: {type: string}
+        message: {type: string}
     GitLabProject:
       type: object
       required: [id, name, path, pathWithNamespace, archived]

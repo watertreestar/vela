@@ -15,7 +15,7 @@ Required services:
 
 - PostgreSQL
 - Nomad server
-- RustFS when `ARTIFACT_STORE=minio`（该配置名保留为既有 S3 适配器兼容层）
+- an S3-compatible Provider when `ARTIFACT_STORE=s3`（RustFS/MinIO/AWS S3/Ceph/R2 均可）
 - Packaging API
 
 API variables for real Nomad scheduling:
@@ -33,13 +33,18 @@ PACKAGING_API_URL=http://<api-host>:8080
 AUTH_ENABLED=true
 AUTH_RUNNER_TOKEN=<runner-static-bearer>
 PACKAGING_API_TOKEN_FILE=vela-runner-auth
-ARTIFACT_STORE=minio
-# RustFS is the local/live test service. MINIO_* remains the existing S3 adapter namespace.
-MINIO_ENDPOINT=<rustfs-host>:9000
-MINIO_ACCESS_KEY=<rustfs-access-key>
-MINIO_SECRET_KEY=<rustfs-secret-key>
-MINIO_BUCKET=packaging-artifacts
-MINIO_PUBLIC_URL=http://<rustfs-host>:9000
+ARTIFACT_STORE=s3
+S3_ENDPOINT=https://<s3-endpoint>
+S3_ACCESS_KEY=<access-key>
+S3_SECRET_KEY=<secret-key>
+S3_SESSION_TOKEN=
+S3_BUCKET=packaging-artifacts
+S3_REGION=<region>
+S3_USE_SSL=true
+S3_FORCE_PATH_STYLE=false
+S3_USE_IAM=false
+# Optional; private locked components are proxied by Conductor.
+S3_PUBLIC_URL=https://<public-or-cdn-base>
 ```
 
 With `AUTH_ENABLED=true` and `DRY_RUN=false`, Conductor rejects startup without `AUTH_RUNNER_TOKEN`. For each dispatch it stores the bearer in the job's task-owned Nomad Variable path, and the task workload identity renders it through a non-`env` template into `$NOMAD_SECRETS_DIR/vela-runner-auth`. Linux template mode is `0400`; Windows uses the allocation secrets-directory ACL and makes no POSIX-mode claim. The bearer must never be added to `runner.env`, task environment, Build/Audit records, workspace, or logs.
@@ -49,7 +54,7 @@ Proxy variables are inherited by the API process and forwarded into Nomad runner
 ```bash
 HTTP_PROXY=http://proxy.internal:8080
 HTTPS_PROXY=http://proxy.internal:8080
-NO_PROXY=localhost,127.0.0.1,<api-host>,<minio-host>,<nomad-host>
+NO_PROXY=localhost,127.0.0.1,<api-host>,<s3-endpoint-host>,<nomad-host>
 ```
 
 ## Linux Runner Host
@@ -61,7 +66,7 @@ Host requirements:
 - Nomad client
 - Docker
 - Docker socket access for Dagger, or a configured `DAGGER_RUNNER_HOST`
-- network access to Packaging API and MinIO
+- network access to Packaging API; direct S3 access is optional because private locked inputs are proxied
 - runner image available locally or in a registry
 
 Build the runner image:
@@ -133,7 +138,7 @@ Linux installation checklist:
 2. Join the host to the Nomad cluster with `infra/nomad/linux-client.hcl`.
 3. Create cache directories under `/var/cache/packaging`.
 4. Build or pull the runner Docker image on the host.
-5. Configure the API with `DRY_RUN=false`, `NOMAD_ADDR`, `PACKAGING_RUNNER_IMAGE`, `PACKAGING_API_URL`, `MINIO_PUBLIC_URL`, and Linux cache variables.
+5. Configure the API with `DRY_RUN=false`, `NOMAD_ADDR`, `PACKAGING_RUNNER_IMAGE`, `PACKAGING_API_URL`, `S3_*`, and Linux cache variables.
 6. Submit one preview Linux build and verify the job appears in Nomad.
 7. Confirm the build detail page shows runner logs, artifact metadata, and passing Preview gate checks.
 
@@ -162,7 +167,7 @@ Host requirements:
 - Bun in `PATH`
 - Inno Setup or WiX installed when real setup.exe output is required
 - optional SignTool and signing certificate
-- network access to Packaging API and MinIO
+- network access to Packaging API; optional access to the configured S3 public URL
 - proxy variables configured at process or service level when outbound access requires a proxy
 
 Prepare runner files:
@@ -171,7 +176,7 @@ Prepare runner files:
 powershell -ExecutionPolicy Bypass -File infra\windows\prepare-runner.ps1 `
   -RunnerDir C:\packaging-runner `
   -ApiUrl http://<api-host>:8080 `
-  -MinioPublicUrl http://<minio-host>:9000 `
+  -S3PublicUrl https://<s3-public-host> `
   -WindowsPackagerCmd 'iscc C:\packaging-runner\context\rendered\setup.iss'
 ```
 
@@ -195,7 +200,7 @@ Configure proxy/cache variables before starting Nomad or in the Windows service 
 ```powershell
 [Environment]::SetEnvironmentVariable("HTTP_PROXY", "http://proxy.internal:8080", "Machine")
 [Environment]::SetEnvironmentVariable("HTTPS_PROXY", "http://proxy.internal:8080", "Machine")
-[Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1,<api-host>,<minio-host>,<nomad-host>", "Machine")
+[Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1,<api-host>,<s3-endpoint-host>,<nomad-host>", "Machine")
 [Environment]::SetEnvironmentVariable("BUN_INSTALL_CACHE_DIR", "C:\packaging-cache\bun", "Machine")
 [Environment]::SetEnvironmentVariable("ARTIFACT_ROOT", "C:\packaging-cache\artifacts", "Machine")
 ```
@@ -257,7 +262,7 @@ sequenceDiagram
   participant Nomad
   participant Host as Nomad Client Host
   participant Runner
-  participant MinIO
+  participant S3
 
   UI->>API: POST /api/builds
   API->>DB: pending_approval + build lock
@@ -269,12 +274,12 @@ sequenceDiagram
   Runner->>API: claim task
   API->>DB: running + runnerId
   Runner->>API: heartbeat/logs
-  Runner->>MinIO: download selected components
+  Runner->>API: download locked private components through scoped proxy
   Runner->>Runner: generate pipeline-plan.json
   Runner->>Host: dagger run linux-package.mjs
   Host->>Runner: export package artifact
   Runner->>API: upload artifact
-  API->>MinIO: store artifact when ARTIFACT_STORE=minio
+  API->>S3: store artifact when ARTIFACT_STORE=s3
   Runner->>API: complete task
   API->>DB: succeeded + downloadUrl
 ```
@@ -334,7 +339,7 @@ If a build is stuck:
 
 - Check API logs for scheduler submit errors.
 - Check Nomad allocation logs for runner startup failures.
-- Check network access from the runner host to `PACKAGING_API_URL` and `MINIO_PUBLIC_URL`.
+- Check network access from the runner host to `PACKAGING_API_URL`; check `S3_PUBLIC_URL` only when direct public object downloads are enabled.
 - Check `RUNNER_TIMEOUT_SECONDS` and runner heartbeat logs.
 - Retry only after fixing the environment issue that caused the failure.
 

@@ -79,8 +79,8 @@ Conductor 下载文件并计算 SHA-256。Runner 使用 build-scoped capability 
 - Vela 已支持异步触发 GitLab Pipeline，并通过后续 webhook 关联最终状态；当前不在触发请求中同步等待流水线完成。
 - 构建请求已支持 `componentVersions`，同一次产品构建可以为不同组件选择独立版本。
 - GitLab Generic Package 不支持通配符，必须提供精确文件名。
-- 当前 Generic Package 认证发送 `PRIVATE-TOKEN`，Provider token 已支持现有 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用；Deploy Token 专用用户名/密码头、Job Token 等多认证模式仍待后续 Phase 扩展。
-- Product Manifest 已改为厂商无关的 `managed/sourceRef`；默认部署绑定仍指向 MinIO，生产可通过 `COMPONENT_SOURCE_BINDINGS_FILE` 切换为 GitLab，而无需修改 Manifest。
+- Provider 已按场景支持三种认证：`private-token` 发送 `PRIVATE-TOKEN`；`deploy-token` 使用 `GITLAB_PROVIDER_USERNAME` 与 Secret Backend 中的密码执行 Basic Auth；`job-token`/`ci-job-token` 对 API 发送 `JOB-TOKEN`，对 Registry 使用固定用户名 `gitlab-ci-token`。Provider token 支持 env/file/SOPS/Vault/Nomad Variables Secret Backend 引用，常驻生产推荐只读 Deploy Token 或 Project Access Token，CI Job Token 仅用于受控 CI 生命周期。
+- Product Manifest 已改为厂商无关的 `managed/sourceRef`；默认部署绑定指向 S3-compatible 存储，生产可通过 `COMPONENT_SOURCE_BINDINGS_FILE` 切换为 GitLab，而无需修改 Manifest。
 
 因此，“组件已托管在 GitLab”不再要求操作者上传组件或复制下载 URL。Provider 配置完成后，操作者可在 Studio 选择项目、Generic Package、指定成功 Pipeline 的 Job Artifact 精确文件，或 Container Registry 的 repository、tag、平台与交付模式。Generic Package 仍是非镜像组件的推荐 Release 接口；Job Artifact 只适合作为会过期的 Preview 候选来源。容器镜像则锁定到平台 manifest digest，可在线拉取或进入离线安装包。源码仓库本身不会由 Vela Runner 隐式克隆并重新构建。
 
@@ -337,7 +337,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：在不改变现有构建主流程的前提下，让所有现有 Workload 组件无需手工上传或填写 URL 即可从 GitLab 构建产物解析。
 
-实施状态：解析器的项目 allowlist、可强制 `.sha256` sidecar、下载大小/超时限制、Runner 二次摘要验证以及 live gate sidecar 检查已经实现。`products/lsap/product.json` 已迁移为厂商无关的逻辑来源；默认绑定仍保留 MinIO 兼容行为。切换真实 GitLab 绑定与私有 GitLab live 验收仍需部署方提供 base URL、项目 ID/path、Package 名称与文件名约定。
+实施状态：解析器的项目 allowlist、可强制 `.sha256` sidecar、下载大小/超时限制、Runner 二次摘要验证以及 live gate sidecar 检查已经实现。`products/lsap/product.json` 已迁移为厂商无关的逻辑来源；默认绑定使用正式 `repository=s3`，旧 `repository=minio` 仅作为兼容输入。切换真实 GitLab 绑定与私有 GitLab live 验收仍需部署方提供 base URL、项目 ID/path、Package 名称与文件名约定。
 
 交付：
 
@@ -461,17 +461,17 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
 
-实施状态：第二批密钥引用治理已完成。Product Manifest 支持厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 负责映射具体 MinIO 或 GitLab 来源，BuildLock 仍保存解析后的具体来源和不可变身份。LSAP Manifest 已迁移到逻辑来源，默认绑定文件保留原 MinIO 行为。Provider token 与 webhook secret ref 会在每次请求时重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止生产环境使用兼容的原始 token/secret 变量。Vela 现提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、聚合 readiness、低基数指标、审计和 Studio 管理页，但仍由 Vault/Nomad Variables/SOPS 等外部系统保存密钥值。可信签名/漏洞验证器、GitLab 专用限流熔断和 live GitLab 验收仍待后续批次。
+实施状态：密钥引用治理、分场景认证、Provider live readiness 和可观测性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。Provider token 与 webhook secret ref 每次请求重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器、GitLab 专用限流熔断和真实私有 GitLab live acceptance 仍待部署环境验收。
 
 交付：
 
-- Deploy Token、Project Access Token、CI Job Token 的分场景认证适配。
+- Deploy Token、Project Access Token、CI Job Token 的分场景认证适配。（已完成）
 - GitLab 凭据通过 Vault/Nomad Variables 等 Secret Backend 注入并支持轮换。
 - API 限流、分页缓存、熔断、超时、下载大小和并发限制。
 - SBOM、签名、provenance 和漏洞策略接入 Release Gate。
 - GitLab 不可用、token 过期、Package 被删除和 Job Artifact 过期的告警与恢复流程。
-- Provider live readiness、指标、仪表盘和通知路由。
-- 旧 `GITLAB_PACKAGE_TOKEN` 环境变量迁移与弃用周期。
+- Provider live readiness、指标、Studio/Grafana 仪表盘和通知路由。（已完成）
+- 旧 `GITLAB_PACKAGE_TOKEN` 环境变量迁移与弃用周期。（已完成：`allow` → 默认 `warn` → 生产 `deny`）
 
 验收：
 
