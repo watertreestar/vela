@@ -61,7 +61,9 @@ func BootstrapGitLabProviderSettings(cfg config.Config) domain.GitLabProviderSet
 		AllowedProjects:  append([]string(nil), cfg.GitLabPackageAllowedProjects...),
 		ReadinessProject: strings.TrimSpace(cfg.GitLabReadinessProject),
 		RegistryUsername: strings.TrimSpace(cfg.GitLabRegistryUsername), RegistryScheme: strings.TrimSpace(cfg.GitLabRegistryScheme),
-		Origin: "bootstrap",
+		WebhookURL: strings.TrimSpace(cfg.GitLabWebhookURL), WebhookSecretRef: strings.TrimSpace(cfg.GitLabWebhookSecretRef),
+		WebhookManagementSecretRef: strings.TrimSpace(cfg.GitLabWebhookManagementSecretRef),
+		Origin:                     "bootstrap",
 	}
 }
 
@@ -191,6 +193,9 @@ func (m *Manager) configForGitLab(cfg config.Config, settings domain.GitLabProvi
 	settings.ReadinessProject = strings.TrimSpace(settings.ReadinessProject)
 	settings.RegistryUsername = strings.TrimSpace(settings.RegistryUsername)
 	settings.RegistryScheme = strings.ToLower(strings.TrimSpace(settings.RegistryScheme))
+	settings.WebhookURL = strings.TrimRight(strings.TrimSpace(settings.WebhookURL), "/")
+	settings.WebhookSecretRef = strings.TrimSpace(settings.WebhookSecretRef)
+	settings.WebhookManagementSecretRef = strings.TrimSpace(settings.WebhookManagementSecretRef)
 	if settings.ID == "" {
 		settings.ID = "default"
 	}
@@ -305,6 +310,9 @@ func (m *Manager) ApplyGitLabProviderSettings(settings domain.GitLabProviderSett
 	settings.AllowedProjects = normalizeProjectAllowlist(settings.AllowedProjects)
 	settings.ReadinessProject = strings.TrimSpace(settings.ReadinessProject)
 	settings.RegistryUsername, settings.RegistryScheme = strings.TrimSpace(settings.RegistryUsername), strings.ToLower(strings.TrimSpace(settings.RegistryScheme))
+	settings.WebhookURL = strings.TrimRight(strings.TrimSpace(settings.WebhookURL), "/")
+	settings.WebhookSecretRef = strings.TrimSpace(settings.WebhookSecretRef)
+	settings.WebhookManagementSecretRef = strings.TrimSpace(settings.WebhookManagementSecretRef)
 	if strings.TrimSpace(settings.Origin) == "" {
 		settings.Origin = "managed"
 	}
@@ -320,6 +328,86 @@ func (m *Manager) GitLabProviderSettings() domain.GitLabProviderSettings {
 	settings := m.gitLabSettings
 	settings.AllowedProjects = append([]string(nil), settings.AllowedProjects...)
 	return settings
+}
+
+func (m *Manager) ResolveGitLabWebhookSecret() (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	ref := strings.TrimSpace(m.gitLabSettings.WebhookSecretRef)
+	if ref == "" {
+		return "", nil
+	}
+	return m.resolveGitLabWebhookReference(ref, "webhook verification")
+}
+
+func (m *Manager) ListGitLabProjectWebhooks(providerID string, project string) (domain.GitLabProjectWebhookStatus, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	settings := m.gitLabSettings
+	if err := validateGitLabWebhookManagementSettings(settings, false); err != nil {
+		return domain.GitLabProjectWebhookStatus{}, err
+	}
+	managementToken, err := m.resolveGitLabWebhookReference(settings.WebhookManagementSecretRef, "webhook management")
+	if err != nil {
+		return domain.GitLabProjectWebhookStatus{}, err
+	}
+	return m.current.ListGitLabProjectWebhooks(providerID, project, settings.WebhookURL, managementToken)
+}
+
+func (m *Manager) EnsureGitLabProjectWebhook(providerID string, project string) (domain.GitLabProjectWebhookResult, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	settings := m.gitLabSettings
+	if err := validateGitLabWebhookManagementSettings(settings, true); err != nil {
+		return domain.GitLabProjectWebhookResult{}, err
+	}
+	managementToken, err := m.resolveGitLabWebhookReference(settings.WebhookManagementSecretRef, "webhook management")
+	if err != nil {
+		return domain.GitLabProjectWebhookResult{}, err
+	}
+	webhookSecret, err := m.resolveGitLabWebhookReference(settings.WebhookSecretRef, "webhook verification")
+	if err != nil {
+		return domain.GitLabProjectWebhookResult{}, err
+	}
+	return m.current.EnsureGitLabProjectWebhook(providerID, project, settings.WebhookURL, managementToken, webhookSecret)
+}
+
+func (m *Manager) DeleteGitLabProjectWebhook(providerID string, project string, hookID int64) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	settings := m.gitLabSettings
+	if err := validateGitLabWebhookManagementSettings(settings, false); err != nil {
+		return err
+	}
+	managementToken, err := m.resolveGitLabWebhookReference(settings.WebhookManagementSecretRef, "webhook management")
+	if err != nil {
+		return err
+	}
+	return m.current.DeleteGitLabProjectWebhook(providerID, project, hookID, settings.WebhookURL, managementToken)
+}
+
+func (m *Manager) resolveGitLabWebhookReference(reference string, purpose string) (string, error) {
+	if m.resolve == nil {
+		return "", fmt.Errorf("resolve GitLab %s secret: Secret Backend resolver is unavailable", purpose)
+	}
+	value, err := m.resolve(strings.TrimSpace(reference))
+	if err != nil {
+		return "", fmt.Errorf("resolve GitLab %s secret: %w", purpose, err)
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", fmt.Errorf("resolve GitLab %s secret: secret is empty", purpose)
+	}
+	return value, nil
+}
+
+func validateGitLabWebhookManagementSettings(settings domain.GitLabProviderSettings, requireVerificationSecret bool) error {
+	if strings.TrimSpace(settings.WebhookURL) == "" || strings.TrimSpace(settings.WebhookManagementSecretRef) == "" {
+		return fmt.Errorf("GitLab webhook URL and management secret reference must be configured")
+	}
+	if requireVerificationSecret && strings.TrimSpace(settings.WebhookSecretRef) == "" {
+		return fmt.Errorf("GitLab webhook verification secret reference must be configured")
+	}
+	return nil
 }
 
 func (m *Manager) StorageSettings() domain.ArtifactStorageSettings {

@@ -14,6 +14,7 @@ const initial = {
   enabled: false, id: "default", name: "GitLab", baseUrl: "",
   credentialType: "service-account-pat", username: "", secretRef: "",
   allowedProjects: [], readinessProject: "", registryUsername: "", registryScheme: "",
+  webhookUrl: "", webhookSecretRef: "", webhookManagementSecretRef: "",
 };
 
 const credentialOptions = [
@@ -66,7 +67,12 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }) {
   function valid() {
     if (!settings.enabled) return true;
     if (!settings.id.trim() || !settings.baseUrl.trim() || !settings.secretRef) return false;
-    return settings.credentialType !== "deploy-token" || Boolean(settings.username.trim());
+    if (settings.credentialType === "deploy-token" && !settings.username.trim()) return false;
+    const webhookValues = [settings.webhookUrl, settings.webhookSecretRef, settings.webhookManagementSecretRef];
+    return webhookValues.every(Boolean) || webhookValues.every((value) => !value);
+  }
+  function useCurrentWebhookUrl() {
+    patch("webhookUrl", `${window.location.origin}/api/integrations/gitlab/events/${settings.id.trim() || "default"}`);
   }
   async function testConnection() {
     setTesting(true); setError(""); setReadiness(null);
@@ -98,6 +104,7 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }) {
       <div><Badge status={applied.enabled ? "success" : "default"} /><span>运行状态</span><strong>{applied.enabled ? "已启用" : "未启用"}</strong></div>
       <div><span>Provider</span><strong>{applied.name || applied.id}</strong></div>
       <div><span>项目边界</span><strong>{applied.allowedProjects?.length ? `${applied.allowedProjects.length} 条 allowlist` : "凭证可见项目"}</strong></div>
+      <div><span>Webhook 托管</span><strong>{applied.webhookUrl ? "已配置" : "未配置"}</strong></div>
       <Tag color={applied.origin === "managed" ? "success" : "warning"}>{applied.origin === "managed" ? "控制面托管" : "启动配置兜底"}</Tag>
     </div>
     {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以测试或修改 Provider；项目选择仍可正常使用。" />}
@@ -118,6 +125,14 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }) {
         <Form.Item label="项目 allowlist" extra="每行一个数字 ID、group/project 或 group/*。留空表示允许选择该 Token 本身可见的全部项目。">
           <Input.TextArea aria-label="GitLab 项目 allowlist" rows={3} value={allowlist} onChange={(event) => { setAllowlist(event.target.value); setReadiness(null); }} placeholder={"platform/*\nshared/components"} />
         </Form.Item>
+        <div className="gitlab-provider-subsection">
+          <div className="gitlab-provider-subsection-heading"><div><Title level={3}>Webhook 自动托管</Title><Text type="secondary">配置后可在项目列表中由 Vela 创建、修复或删除 Pipeline Webhook。</Text></div><Button type="link" onClick={useCurrentWebhookUrl}>使用当前控制台地址</Button></div>
+          <div className="gitlab-provider-grid">
+            <Form.Item className="is-wide" label="Vela Webhook URL" extra="必须是外部 GitLab Server 可访问的 HTTPS 地址，路径中的 Provider ID 必须与上方一致。"><Input aria-label="Vela Webhook URL" value={settings.webhookUrl} onChange={(event) => patch("webhookUrl", event.target.value)} placeholder={`https://vela.example.com/api/integrations/gitlab/events/${settings.id || "corp-gitlab"}`} /></Form.Item>
+            <Form.Item label="回调校验密钥引用" extra="独立随机 secret，GitLab 回调时用于 X-Gitlab-Token；不得复用任何 API token。"><Select aria-label="GitLab Webhook 校验密钥引用" allowClear showSearch optionFilterProp="label" value={settings.webhookSecretRef || undefined} onChange={(value) => patch("webhookSecretRef", value || "")} options={secretOptions} placeholder="选择 Webhook secret 引用" /></Form.Item>
+            <Form.Item label="Webhook 管理凭据引用" extra="用于调用 GitLab Project Hooks API，需要 api scope 和目标项目 Maintainer 权限；建议与只读 Provider token 分离。"><Select aria-label="GitLab Webhook 管理凭据引用" allowClear showSearch optionFilterProp="label" value={settings.webhookManagementSecretRef || undefined} onChange={(value) => patch("webhookManagementSecretRef", value || "")} options={secretOptions} placeholder="选择具备 api 权限的 token 引用" /></Form.Item>
+          </div>
+        </div>
       </>}
     </Form>
     {readiness && <Alert type={readinessType(readiness.status)} showIcon message={readiness.status === "ready" ? "Provider 可用" : readiness.status === "degraded" ? "Provider 可用但需要迁移" : "Provider 尚未就绪"} description={<Space wrap><Text>{readiness.message || "身份认证和项目目录访问成功。"}</Text>{readiness.latencyMillis >= 0 && <Tag>{readiness.latencyMillis} ms</Tag>}</Space>} />}

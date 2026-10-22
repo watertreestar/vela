@@ -257,7 +257,7 @@ Secret Backend 与认证配置也采用同一运行时 manager 模式。`/api/se
 
 GitLab Provider 凭据同样只存在于 Conductor。Runner 通过 `/api/runner/tasks/{buildId}/components/{componentId}/download` 和当前 build execution capability 获取已经锁定的组件；Conductor 校验 BuildLock ownership、GitLab origin 和 SHA-256 后才返回内容。Nomad task environment 不包含 GitLab base URL 或 token。
 
-GitLab Provider 的常规配置由 `GET/POST/PUT /api/settings/gitlab-provider` 管理。管理员只提交 Base URL、凭证类型、Secret Reference 和可选 allowlist；更新先验证 `membership=true` 项目目录访问，再原子切换运行时 Store 并写入 `system_settings`，失败时回滚。环境变量只作为 bootstrap/灾备 fallback。空 allowlist 使用 GitLab 身份本身的项目权限边界，非空 allowlist 再按项目 ID、完整 namespace 或 `group/*` 收窄。来源解析时服务端重新读取项目身份，BuildLock 同时锁定数字 project ID 和 path snapshot。
+GitLab Provider 的常规配置由 `GET/POST/PUT /api/settings/gitlab-provider` 管理。管理员只提交 Base URL、凭证类型、Secret Reference、可选 allowlist，以及可选的 Webhook URL/校验引用/管理凭据引用；更新先验证 `membership=true` 项目目录访问，再原子切换运行时 Store 并写入 `system_settings`，失败时回滚。环境变量只作为 bootstrap/灾备 fallback。空 allowlist 使用 GitLab 身份本身的项目权限边界，非空 allowlist 再按项目 ID、完整 namespace 或 `group/*` 收窄。来源解析时服务端重新读取项目身份，BuildLock 同时锁定数字 project ID 和 path snapshot。项目 Webhook 由 admin 通过 `GET/PUT/DELETE /api/source-providers/{id}/project-webhooks` 管理：Conductor 先用只读 Provider 身份复核项目，再临时解析具有 `api` scope/Maintainer 权限的独立管理凭据调用 GitLab Project Hooks API；创建/更新固定只启用 Pipeline events 和 SSL verification，删除只能作用于 URL 与当前回调精确匹配的 Hook。三个 secret 均不进入 API、数据库、审计或浏览器。
 
 ### Nomad
 
@@ -271,7 +271,7 @@ GitLab Provider 的常规配置由 `GET/POST/PUT /api/settings/gitlab-provider` 
 
 ### Secret resolution
 
-build config 中 `secret:` / `secret://` 仅作为引用存在。解析器支持 environment、file、SOPS、Vault 和 Nomad Variables。`GITLAB_PROVIDER_SECRET_REF` 与 `GITLAB_WEBHOOK_SECRET_REF` 在每次对应请求时重新解析，因此轮换不需要重启 Conductor；启动时仍执行一次 fail-fast 校验。`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止生产配置回退到原始 token/secret 环境变量。审计记录 ref 名称与计数，禁止记录 value。
+build config 中 `secret:` / `secret://` 仅作为引用存在。解析器支持 environment、file、SOPS、Vault 和 Nomad Variables。GitLab Provider、Webhook 回调校验与 Project Hooks 管理凭据在每次对应请求时重新解析，因此轮换不需要重启 Conductor；回调 secret 轮换后需要对项目执行一次 Hook 校准。启动时仍执行一次 fail-fast 校验，`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止生产配置回退到原始 token/secret 环境变量。审计记录 ref 名称与计数，禁止记录 value。
 
 **实现边界：**当前代码的实际 secret-to-Nomad 注入方式必须配合生产 rollout 安全模型验证；前端不得读取、回显或尝试验证 secrets。
 

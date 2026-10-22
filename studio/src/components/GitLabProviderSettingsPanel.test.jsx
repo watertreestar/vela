@@ -20,13 +20,19 @@ const settings = {
   enabled: true, id: "corp-gitlab", name: "公司 GitLab", baseUrl: "https://gitlab.test",
   credentialType: "service-account-pat", secretRef: "secret:gitlab/org-reader",
   allowedProjects: [], registryUsername: "vela-bot", origin: "managed",
+  webhookUrl: "https://vela.test/api/integrations/gitlab/events/corp-gitlab",
+  webhookSecretRef: "secret:gitlab/webhook", webhookManagementSecretRef: "secret:gitlab/webhook-manager",
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   window.matchMedia = vi.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
   getGitLabProviderSettings.mockResolvedValue(settings);
-  listSecretReferences.mockResolvedValue([{ id: "org", name: "GitLab org reader", secretRef: "secret:gitlab/org-reader", status: "enabled" }]);
+  listSecretReferences.mockResolvedValue([
+    { id: "org", name: "GitLab org reader", secretRef: "secret:gitlab/org-reader", status: "enabled" },
+    { id: "webhook", name: "GitLab webhook", secretRef: "secret:gitlab/webhook", status: "enabled" },
+    { id: "manager", name: "GitLab webhook manager", secretRef: "secret:gitlab/webhook-manager", status: "enabled" },
+  ]);
   testGitLabProviderSettings.mockResolvedValue({ status: "ready", authenticated: true, latencyMillis: 8 });
   updateGitLabProviderSettings.mockResolvedValue(settings);
 });
@@ -38,10 +44,13 @@ it("manages one provider credential without exposing a raw token field", async (
   expect(await screen.findByDisplayValue("https://gitlab.test")).toBeInTheDocument();
   expect(screen.queryByLabelText(/^Token$/)).not.toBeInTheDocument();
   expect(screen.getByText("凭证可见项目")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("https://vela.test/api/integrations/gitlab/events/corp-gitlab")).toBeInTheDocument();
+  expect(screen.getByText("已配置")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "测试目录访问" }));
   await waitFor(() => expect(testGitLabProviderSettings).toHaveBeenCalledWith(expect.objectContaining({
     id: "corp-gitlab", secretRef: "secret:gitlab/org-reader", allowedProjects: [],
+    webhookSecretRef: "secret:gitlab/webhook", webhookManagementSecretRef: "secret:gitlab/webhook-manager",
   })));
   expect(await screen.findByText("Provider 可用")).toBeInTheDocument();
 

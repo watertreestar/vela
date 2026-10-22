@@ -115,6 +115,11 @@ GitLab with `membership=true` and server-side search/pagination. An empty
 non-empty list further restricts access by numeric ID, exact namespace, or
 `group/*`. Updates validate catalog access, persist in `system_settings`, write
 an audit event, and hot-switch the Provider without restarting Conductor.
+Optional `webhookUrl`, `webhookSecretRef`, and
+`webhookManagementSecretRef` fields enable Vela-managed Project Hooks. The
+callback secret must be independent from all GitLab API credentials. The
+management reference resolves a PAT/Group Access Token with `api` scope and
+Maintainer access, and is used only for explicit hook list/ensure/delete calls.
 
 ## Source providers
 
@@ -208,7 +213,19 @@ Release checks `release.gitlab-image-digest` and `release.gitlab-image-policy` r
 POST /api/integrations/gitlab/events/{providerId}
 GET /api/integrations/gitlab/events?limit=100
 POST /api/source-providers/{providerId}/pipeline-triggers
+GET /api/source-providers/{providerId}/project-webhooks?project=42
+PUT /api/source-providers/{providerId}/project-webhooks
+DELETE /api/source-providers/{providerId}/project-webhooks/{hookId}?project=42
 ```
+
+Project-hook management is admin-only. `PUT` accepts `{"project":"42"}`, first
+revalidates the project through the Provider membership/allowlist boundary, and
+then creates or reconciles the exact managed callback through GitLab's Project
+Hooks API. Vela explicitly enables Pipeline events, disables Push/Tag/Job event
+delivery, and enables TLS verification. Repeating `PUT` rotates the callback
+secret without creating another matching hook. `DELETE` refuses to touch hooks
+whose URL differs from the active Provider callback. Responses and audit events
+never contain either token or the callback secret.
 
 The webhook endpoint does not use the platform bearer. It requires `X-Gitlab-Event-UUID` plus either `X-Gitlab-Token: <GITLAB_WEBHOOK_SECRET>` or `X-Vela-Signature: sha256=<HMAC-SHA256(body)>`. The payload is limited to 1 MiB. Missing server secret returns `503`; invalid authentication returns `401`. The delivery UUID is combined with the provider ID to derive stable audit/build IDs, so replayed deliveries do not create another build.
 

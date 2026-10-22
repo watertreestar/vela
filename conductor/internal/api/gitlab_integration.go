@@ -37,6 +37,10 @@ type gitLabAutomationProvider interface {
 	SetGitLabCommitStatus(providerID string, project string, commitSHA string, state string, name string, description string, targetURL string) error
 }
 
+type gitLabWebhookSecretProvider interface {
+	ResolveGitLabWebhookSecret() (string, error)
+}
+
 type gitLabEventEnvelope struct {
 	ObjectKind string `json:"object_kind"`
 	EventID    string `json:"eventId,omitempty"`
@@ -95,7 +99,7 @@ func ParseGitLabAutomationRules(raw string) ([]GitLabAutomationRule, error) {
 
 func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 	providerID := strings.TrimSpace(r.PathValue("providerId"))
-	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabWebhookSecretRef, time.Now().UTC()); err != nil {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabWebhookCredentialRef(), time.Now().UTC()); err != nil {
 		// The webhook caller is not authenticated until after the secret is
 		// resolved and the signature is checked. Do not let an untrusted caller
 		// create durable audit records while governance is unavailable.
@@ -219,6 +223,13 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) resolveGitLabWebhookSecret() (string, error) {
+	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok && manager.GitLabProviderSettings().Origin == "managed" {
+		provider, ok := s.artifacts.(gitLabWebhookSecretProvider)
+		if !ok {
+			return "", fmt.Errorf("managed GitLab webhook secret resolver is unavailable")
+		}
+		return provider.ResolveGitLabWebhookSecret()
+	}
 	if s.gitLabWebhookResolver != nil {
 		return s.gitLabWebhookResolver()
 	}

@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Empty, Form, Input, Select, Space, Table, Tag, Typography, message } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
 import {
+  deleteGitLabProjectWebhook,
+  ensureGitLabProjectWebhook,
+  getGitLabProjectWebhookStatus,
   listGitLabIntegrationEvents,
   getSourceProviderReadiness,
   listSourceProviderProjects,
@@ -46,6 +49,8 @@ function errorMessage(error) {
   if (error?.code === "GITLAB_CIRCUIT_OPEN") return "GitLab Provider 因连续瞬态失败已熔断，请等待探测恢复后重试。";
   if (error?.code === "GITLAB_API_FAILED") return "无法读取 GitLab 项目。检查 Provider 地址、凭据和网络后重试。";
   if (error?.code === "GITLAB_PIPELINE_TRIGGER_FORBIDDEN") return "当前项目或 ref 未命中允许触发的 automation rule。";
+  if (error?.code === "GITLAB_WEBHOOK_MANAGEMENT_NOT_CONFIGURED") return "请先在 Provider 接入中配置 Vela Webhook URL、回调校验密钥引用和 Webhook 管理凭据引用。";
+  if (error?.code === "GITLAB_WEBHOOK_MANAGEMENT_FAILED") return "GitLab 拒绝 Webhook 管理请求。检查管理 Token 的 api scope 和目标项目 Maintainer 权限。";
   return error?.message || String(error);
 }
 
@@ -57,11 +62,17 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
   const [readiness, setReadiness] = useState(null);
   const [providerId, setProviderId] = useState("");
   const [project, setProject] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
   const [ref, setRef] = useState("main");
   const [variables, setVariables] = useState("{}");
   const [loading, setLoading] = useState(true);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [triggering, setTriggering] = useState(false);
+  const [webhookStatus, setWebhookStatus] = useState(null);
+  const [webhookLoading, setWebhookLoading] = useState(false);
+  const [webhookMutating, setWebhookMutating] = useState(false);
+  const [webhookRefresh, setWebhookRefresh] = useState(0);
+  const webhookRequest = useRef(0);
   const [error, setError] = useState("");
 
   const buildById = useMemo(() => new Map(builds.map((item) => [item.id, item])), [builds]);
@@ -88,18 +99,65 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
   useEffect(() => { load(); }, []);
 
   useEffect(() => {
-    if (!providerId) { setProjects([]); setReadiness(null); return; }
+    if (!providerId) { setReadiness(null); return; }
     let active = true;
-    setProjectsLoading(true);
-    listSourceProviderProjects(providerId, { page: 1, perPage: 100 })
-      .then((result) => { if (active) setProjects(result?.items || []); })
-      .catch((cause) => { if (active) setError(cause); })
-      .finally(() => { if (active) setProjectsLoading(false); });
     getSourceProviderReadiness(providerId)
       .then((result) => { if (active) setReadiness(result); })
       .catch((cause) => { if (active) setError(cause); });
     return () => { active = false; };
   }, [providerId]);
+
+  useEffect(() => {
+    if (!providerId) { setProjects([]); setProjectsLoading(false); return; }
+    let active = true;
+    setProjectsLoading(true);
+    const timer = window.setTimeout(() => {
+      listSourceProviderProjects(providerId, { search: projectSearch.trim(), page: 1, perPage: 100 })
+        .then((result) => { if (active) setProjects(result?.items || []); })
+        .catch((cause) => { if (active) setError(cause); })
+        .finally(() => { if (active) setProjectsLoading(false); });
+    }, 180);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [providerId, projectSearch]);
+
+  async function loadWebhookStatus() {
+    const requestId = ++webhookRequest.current;
+    if (!canManage || !providerId || !project) { setWebhookStatus(null); return; }
+    setWebhookLoading(true);
+    try {
+      const result = await getGitLabProjectWebhookStatus(providerId, project);
+      if (webhookRequest.current === requestId) setWebhookStatus(result);
+    } catch (cause) {
+      if (webhookRequest.current !== requestId) return;
+      if (cause?.code === "GITLAB_WEBHOOK_MANAGEMENT_NOT_CONFIGURED") setWebhookStatus({ unconfigured: true });
+      else setError(cause);
+    } finally {
+      if (webhookRequest.current === requestId) setWebhookLoading(false);
+    }
+  }
+
+  useEffect(() => { loadWebhookStatus(); }, [canManage, providerId, project, webhookRefresh]);
+
+  async function ensureWebhook() {
+    if (!providerId || !project) return;
+    setWebhookMutating(true); setError("");
+    try {
+      const result = await ensureGitLabProjectWebhook(providerId, project);
+      notice.success(result.created ? "项目 Webhook 已由 Vela 创建" : "项目 Webhook 已校准并轮换 secret");
+      await loadWebhookStatus();
+    } catch (cause) { setError(cause); }
+    finally { setWebhookMutating(false); }
+  }
+
+  async function removeWebhook(hookId) {
+    setWebhookMutating(true); setError("");
+    try {
+      await deleteGitLabProjectWebhook(providerId, project, hookId);
+      notice.success("Vela 托管的项目 Webhook 已删除");
+      await loadWebhookStatus();
+    } catch (cause) { setError(cause); }
+    finally { setWebhookMutating(false); }
+  }
 
   async function trigger() {
     if (!providerId || !project.trim() || !ref.trim()) {
@@ -148,7 +206,7 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
 
   return <div className="vela-gitlab-page">
     {holder}
-    <GitLabProviderSettingsPanel canManage={canManage} onApplied={load} />
+    <GitLabProviderSettingsPanel canManage={canManage} onApplied={() => { setWebhookRefresh((value) => value + 1); load(); }} />
     <Alert
       type="info"
       showIcon
@@ -171,6 +229,23 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
       </Space>}
     />}
     {error && <Alert closable type="error" showIcon message="GitLab 联动请求失败" description={errorMessage(error)} onClose={() => setError("")} />}
+    {canManage && <section className="vela-gitlab-webhook" aria-labelledby="gitlab-webhook-title">
+      <div className="vela-gitlab-webhook-copy"><Title id="gitlab-webhook-title" level={2}>项目 Webhook</Title><Text type="secondary">选择项目后由 Vela 调用 GitLab API 创建或校准，只启用 Pipeline events，并强制 SSL 校验。</Text></div>
+      <div className="vela-gitlab-webhook-controls">
+        <Select aria-label="Webhook Provider" value={providerId || undefined} placeholder="选择 Provider" onChange={(value) => { setProviderId(value); setProject(""); setProjectSearch(""); }} options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))} />
+        <Select showSearch filterOption={false} onSearch={setProjectSearch} aria-label="Webhook 项目" loading={projectsLoading} value={project || undefined} placeholder={providerId ? "搜索并选择项目" : "先选择 Provider"} onChange={setProject} options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))} />
+        <Button type="primary" loading={webhookMutating} disabled={!providerId || !project || webhookStatus?.unconfigured} onClick={ensureWebhook}>{webhookStatus?.configured ? "校准并轮换密钥" : "由 Vela 创建 Webhook"}</Button>
+      </div>
+      {!project && <Text type="secondary">请选择一个项目查看托管状态。</Text>}
+      {project && webhookLoading && <Text type="secondary">正在读取 GitLab Project Hook 状态…</Text>}
+      {project && !webhookLoading && webhookStatus?.unconfigured && <Alert type="warning" showIcon message="Webhook 自动托管尚未配置" description="先在上方 Provider 接入中填写 Vela Webhook URL，并选择回调校验和 Hook 管理凭据引用。" />}
+      {project && !webhookLoading && webhookStatus && !webhookStatus.unconfigured && <div className="vela-gitlab-webhook-status">
+        <div><Tag color={webhookStatus.configured ? "success" : "default"}>{webhookStatus.configured ? "已托管" : "未创建"}</Tag><Text strong>{webhookStatus.project?.pathWithNamespace || project}</Text></div>
+        <Text code copyable>{webhookStatus.callbackUrl}</Text>
+        {webhookStatus.duplicateCount > 0 && <Alert type="warning" showIcon message={`检测到 ${webhookStatus.duplicateCount} 个重复 Webhook，请逐个清理`} />}
+        {(webhookStatus.items || []).map((hook) => <div className="vela-gitlab-webhook-item" key={hook.id}><Space wrap><Tag>#{hook.id}</Tag><Tag color={hook.pipelineEvents ? "success" : "error"}>{hook.pipelineEvents ? "Pipeline 已启用" : "Pipeline 未启用"}</Tag><Tag color={hook.enableSslVerification ? "success" : "error"}>{hook.enableSslVerification ? "SSL 校验" : "SSL 未校验"}</Tag>{hook.alertStatus && <Tag color={hook.alertStatus === "executable" ? "success" : "warning"}>{hook.alertStatus}</Tag>}</Space><Popconfirm title="删除此项目 Webhook？" description="只会删除 URL 与当前 Vela 回调完全匹配的 Hook。" okText="删除" cancelText="取消" onConfirm={() => removeWebhook(hook.id)}><Button danger loading={webhookMutating}>删除</Button></Popconfirm></div>)}
+      </div>}
+    </section>}
     <section className="vela-gitlab-trigger" aria-labelledby="gitlab-trigger-title">
       <div className="vela-gitlab-trigger-copy">
         <Title id="gitlab-trigger-title" level={2}>发起组件流水线</Title>
@@ -178,10 +253,10 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
       </div>
       <Form layout="vertical" className="vela-gitlab-trigger-form" onFinish={trigger}>
         <Form.Item label="Provider" required>
-          <Select aria-label="GitLab Provider" value={providerId || undefined} placeholder="选择 GitLab Provider" onChange={(value) => { setProviderId(value); setProject(""); }} options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))} />
+          <Select aria-label="GitLab Provider" value={providerId || undefined} placeholder="选择 GitLab Provider" onChange={(value) => { setProviderId(value); setProject(""); setProjectSearch(""); }} options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))} />
         </Form.Item>
         <Form.Item label="项目" required>
-          <Select showSearch aria-label="GitLab 项目" loading={projectsLoading} value={project || undefined} placeholder={providerId ? "选择 allowlist 内项目" : "先选择 Provider"} onChange={setProject} options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))} notFoundContent={providerId ? "没有可用项目；检查 Provider allowlist" : "先选择 Provider"} />
+          <Select showSearch filterOption={false} onSearch={setProjectSearch} aria-label="GitLab 项目" loading={projectsLoading} value={project || undefined} placeholder={providerId ? "搜索 allowlist 内项目" : "先选择 Provider"} onChange={setProject} options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))} notFoundContent={providerId ? "没有可用项目；检查 Provider allowlist" : "先选择 Provider"} />
         </Form.Item>
         <Form.Item label="分支或 tag" required>
           <Input aria-label="Pipeline ref" value={ref} onChange={(event) => setRef(event.target.value)} placeholder="例如 main 或 release/2026.10" />
@@ -207,7 +282,7 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
           dataSource={events}
           columns={columns}
           pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 次回调` }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有 Pipeline 回调；在 GitLab 配置 webhook，或先创建一条允许的 Pipeline" /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有 Pipeline 回调；先在上方由 Vela 创建项目 Webhook，再运行一条允许的 Pipeline" /> }}
           expandable={{ expandedRowRender: (item) => <div className="vela-gitlab-event-detail"><div><Text type="secondary">Pipeline 状态</Text><strong>{item.pipelineStatus || "—"}</strong></div><div><Text type="secondary">产品 / 兼容矩阵</Text><strong>{item.productId || "—"} / {item.compatibilityId || "—"}</strong></div><div><Text type="secondary">Delivery ID</Text><code>{item.deliveryId}</code></div>{item.failureReason && <Alert type="warning" showIcon message="处理说明" description={item.failureReason} />}</div> }}
         />
       </div>

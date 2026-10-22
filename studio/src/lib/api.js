@@ -575,6 +575,23 @@ export function triggerGitLabPipeline(providerId, input) {
   });
 }
 
+export function getGitLabProjectWebhookStatus(providerId, project) {
+  const params = new URLSearchParams({ project: String(project) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/project-webhooks?${params}`);
+}
+
+export function ensureGitLabProjectWebhook(providerId, project) {
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/project-webhooks`, {
+    method: "PUT",
+    body: JSON.stringify({ project: String(project) }),
+  });
+}
+
+export function deleteGitLabProjectWebhook(providerId, project, hookId) {
+  const params = new URLSearchParams({ project: String(project) });
+  return request(`/api/source-providers/${encodeURIComponent(providerId)}/project-webhooks/${encodeURIComponent(hookId)}?${params}`, { method: "DELETE" });
+}
+
 export function listBuilds() {
   return request("/api/builds");
 }

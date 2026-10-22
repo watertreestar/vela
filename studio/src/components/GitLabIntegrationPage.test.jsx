@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitLabIntegrationPage } from "./GitLabIntegrationPage";
 import {
+  deleteGitLabProjectWebhook,
+  ensureGitLabProjectWebhook,
+  getGitLabProjectWebhookStatus,
   getSourceProviderReadiness,
   getGitLabProviderSettings,
   listSecretReferences,
@@ -13,6 +16,9 @@ import {
 } from "../lib/api";
 
 vi.mock("../lib/api", () => ({
+  deleteGitLabProjectWebhook: vi.fn(),
+  ensureGitLabProjectWebhook: vi.fn(),
+  getGitLabProjectWebhookStatus: vi.fn(),
   getGitLabProviderSettings: vi.fn(),
   getSourceProviderReadiness: vi.fn(),
   listSecretReferences: vi.fn(),
@@ -40,6 +46,9 @@ describe("GitLabIntegrationPage", () => {
       state: "preview_pending_approval", buildId: "gitlab-build-1", productId: "lsap",
       compatibilityId: "compat-1", receivedAt: "2026-10-20T10:00:00Z",
     }]);
+    getGitLabProjectWebhookStatus.mockResolvedValue({ project: { id: 42, pathWithNamespace: "platform/workloads" }, callbackUrl: "https://vela.test/api/integrations/gitlab/events/corp", configured: false, duplicateCount: 0, items: [] });
+    ensureGitLabProjectWebhook.mockResolvedValue({ created: true, duplicateCount: 0, webhook: { id: 9 } });
+    deleteGitLabProjectWebhook.mockResolvedValue(undefined);
   });
 
   it("shows traceable pipeline events and opens the linked build", async () => {
@@ -79,5 +88,16 @@ describe("GitLabIntegrationPage", () => {
   it("keeps trigger unavailable for viewers", async () => {
     render(<GitLabIntegrationPage canTrigger={false} />);
     expect(await screen.findByRole("button", { name: "当前角色不可创建 Pipeline" })).toBeDisabled();
+  });
+
+  it("lets an admin create the selected project webhook from Vela", async () => {
+    const user = userEvent.setup();
+    render(<GitLabIntegrationPage canManage />);
+    await screen.findByText("项目 Webhook");
+    await user.click(screen.getByRole("combobox", { name: "Webhook 项目" }));
+    await user.click(await screen.findByText("platform/workloads", { selector: ".ant-select-item-option-content" }));
+    await waitFor(() => expect(getGitLabProjectWebhookStatus).toHaveBeenCalledWith("corp", "42"));
+    await user.click(screen.getByRole("button", { name: "由 Vela 创建 Webhook" }));
+    await waitFor(() => expect(ensureGitLabProjectWebhook).toHaveBeenCalledWith("corp", "42"));
   });
 });

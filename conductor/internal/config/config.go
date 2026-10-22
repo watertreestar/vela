@@ -116,34 +116,36 @@ type Config struct {
 	VaultKVMount              string
 	VaultSecretField          string
 
-	GitLabPackageAllowedProjects   []string
-	GitLabPackageRequireSHA256     bool
-	GitLabPackageMaxBytes          int64
-	GitLabPackageTimeout           time.Duration
-	GitLabProviderID               string
-	GitLabProviderName             string
-	GitLabProviderAuthMode         string
-	GitLabProviderUsername         string
-	GitLabProviderSecretRef        string
-	GitLabLegacyTokenPolicy        string
-	GitLabReadinessProject         string
-	GitLabReadinessCacheTTL        time.Duration
-	GitLabMaxConcurrentRequests    int
-	GitLabRequestsPerSecond        int
-	GitLabRetryMaxAttempts         int
-	GitLabCircuitFailureThreshold  int
-	GitLabCircuitOpenDuration      time.Duration
-	GitLabCatalogCacheTTL          time.Duration
-	GitLabRegistryUsername         string
-	GitLabRegistryScheme           string
-	GitLabRegistryMaxBytes         int64
-	GitLabRegistryAllowedPlatforms []string
-	GitLabWebhookSecret            string
-	GitLabWebhookSecretRef         string
-	GitLabAutomationRulesJSON      string
-	GitLabStatusWriteback          bool
-	GitLabRequireSecretRefs        bool
-	ComponentSourceBindingsFile    string
+	GitLabPackageAllowedProjects     []string
+	GitLabPackageRequireSHA256       bool
+	GitLabPackageMaxBytes            int64
+	GitLabPackageTimeout             time.Duration
+	GitLabProviderID                 string
+	GitLabProviderName               string
+	GitLabProviderAuthMode           string
+	GitLabProviderUsername           string
+	GitLabProviderSecretRef          string
+	GitLabLegacyTokenPolicy          string
+	GitLabReadinessProject           string
+	GitLabReadinessCacheTTL          time.Duration
+	GitLabMaxConcurrentRequests      int
+	GitLabRequestsPerSecond          int
+	GitLabRetryMaxAttempts           int
+	GitLabCircuitFailureThreshold    int
+	GitLabCircuitOpenDuration        time.Duration
+	GitLabCatalogCacheTTL            time.Duration
+	GitLabRegistryUsername           string
+	GitLabRegistryScheme             string
+	GitLabRegistryMaxBytes           int64
+	GitLabRegistryAllowedPlatforms   []string
+	GitLabWebhookSecret              string
+	GitLabWebhookSecretRef           string
+	GitLabWebhookURL                 string
+	GitLabWebhookManagementSecretRef string
+	GitLabAutomationRulesJSON        string
+	GitLabStatusWriteback            bool
+	GitLabRequireSecretRefs          bool
+	ComponentSourceBindingsFile      string
 }
 
 func Load() Config {
@@ -261,34 +263,36 @@ func Load() Config {
 		VaultKVMount:              env("VAULT_KV_MOUNT", "secret"),
 		VaultSecretField:          env("VAULT_SECRET_FIELD", "value"),
 
-		GitLabPackageAllowedProjects:   envList("GITLAB_PACKAGE_ALLOWED_PROJECTS"),
-		GitLabPackageRequireSHA256:     env("GITLAB_PACKAGE_REQUIRE_SHA256", "false") == "true",
-		GitLabPackageMaxBytes:          envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
-		GitLabPackageTimeout:           envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
-		GitLabProviderID:               env("GITLAB_PROVIDER_ID", "default"),
-		GitLabProviderName:             env("GITLAB_PROVIDER_NAME", env("GITLAB_PROVIDER_ID", "default")),
-		GitLabProviderAuthMode:         strings.ToLower(strings.TrimSpace(env("GITLAB_PROVIDER_AUTH_MODE", "private-token"))),
-		GitLabProviderUsername:         strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_USERNAME")),
-		GitLabProviderSecretRef:        os.Getenv("GITLAB_PROVIDER_SECRET_REF"),
-		GitLabLegacyTokenPolicy:        strings.ToLower(strings.TrimSpace(env("GITLAB_LEGACY_TOKEN_POLICY", "warn"))),
-		GitLabReadinessProject:         strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_READINESS_PROJECT")),
-		GitLabReadinessCacheTTL:        envDuration("GITLAB_READINESS_CACHE_SECONDS", 30),
-		GitLabMaxConcurrentRequests:    envInt("GITLAB_MAX_CONCURRENT_REQUESTS", 8),
-		GitLabRequestsPerSecond:        envInt("GITLAB_REQUESTS_PER_SECOND", 10),
-		GitLabRetryMaxAttempts:         envInt("GITLAB_RETRY_MAX_ATTEMPTS", 3),
-		GitLabCircuitFailureThreshold:  envInt("GITLAB_CIRCUIT_FAILURE_THRESHOLD", 5),
-		GitLabCircuitOpenDuration:      envDuration("GITLAB_CIRCUIT_OPEN_SECONDS", 30),
-		GitLabCatalogCacheTTL:          envDuration("GITLAB_CATALOG_CACHE_SECONDS", 15),
-		GitLabRegistryUsername:         env("GITLAB_REGISTRY_USERNAME", "oauth2"),
-		GitLabRegistryScheme:           strings.ToLower(strings.TrimSpace(os.Getenv("GITLAB_REGISTRY_SCHEME"))),
-		GitLabRegistryMaxBytes:         envInt64("GITLAB_REGISTRY_MAX_BYTES", 8<<30),
-		GitLabRegistryAllowedPlatforms: envListDefault("GITLAB_REGISTRY_ALLOWED_PLATFORMS", []string{"linux/amd64", "linux/arm64"}),
-		GitLabWebhookSecret:            os.Getenv("GITLAB_WEBHOOK_SECRET"),
-		GitLabWebhookSecretRef:         os.Getenv("GITLAB_WEBHOOK_SECRET_REF"),
-		GitLabAutomationRulesJSON:      os.Getenv("GITLAB_AUTOMATION_RULES_JSON"),
-		GitLabStatusWriteback:          env("GITLAB_STATUS_WRITEBACK", "false") == "true",
-		GitLabRequireSecretRefs:        env("GITLAB_REQUIRE_SECRET_REFS", "false") == "true",
-		ComponentSourceBindingsFile:    env("COMPONENT_SOURCE_BINDINGS_FILE", filepath.Join(env("PRODUCTS_DIR", "../products"), "source-bindings.json")),
+		GitLabPackageAllowedProjects:     envList("GITLAB_PACKAGE_ALLOWED_PROJECTS"),
+		GitLabPackageRequireSHA256:       env("GITLAB_PACKAGE_REQUIRE_SHA256", "false") == "true",
+		GitLabPackageMaxBytes:            envInt64("GITLAB_PACKAGE_MAX_BYTES", 1<<30),
+		GitLabPackageTimeout:             envDuration("GITLAB_PACKAGE_TIMEOUT_SECONDS", 30),
+		GitLabProviderID:                 env("GITLAB_PROVIDER_ID", "default"),
+		GitLabProviderName:               env("GITLAB_PROVIDER_NAME", env("GITLAB_PROVIDER_ID", "default")),
+		GitLabProviderAuthMode:           strings.ToLower(strings.TrimSpace(env("GITLAB_PROVIDER_AUTH_MODE", "private-token"))),
+		GitLabProviderUsername:           strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_USERNAME")),
+		GitLabProviderSecretRef:          os.Getenv("GITLAB_PROVIDER_SECRET_REF"),
+		GitLabLegacyTokenPolicy:          strings.ToLower(strings.TrimSpace(env("GITLAB_LEGACY_TOKEN_POLICY", "warn"))),
+		GitLabReadinessProject:           strings.TrimSpace(os.Getenv("GITLAB_PROVIDER_READINESS_PROJECT")),
+		GitLabReadinessCacheTTL:          envDuration("GITLAB_READINESS_CACHE_SECONDS", 30),
+		GitLabMaxConcurrentRequests:      envInt("GITLAB_MAX_CONCURRENT_REQUESTS", 8),
+		GitLabRequestsPerSecond:          envInt("GITLAB_REQUESTS_PER_SECOND", 10),
+		GitLabRetryMaxAttempts:           envInt("GITLAB_RETRY_MAX_ATTEMPTS", 3),
+		GitLabCircuitFailureThreshold:    envInt("GITLAB_CIRCUIT_FAILURE_THRESHOLD", 5),
+		GitLabCircuitOpenDuration:        envDuration("GITLAB_CIRCUIT_OPEN_SECONDS", 30),
+		GitLabCatalogCacheTTL:            envDuration("GITLAB_CATALOG_CACHE_SECONDS", 15),
+		GitLabRegistryUsername:           env("GITLAB_REGISTRY_USERNAME", "oauth2"),
+		GitLabRegistryScheme:             strings.ToLower(strings.TrimSpace(os.Getenv("GITLAB_REGISTRY_SCHEME"))),
+		GitLabRegistryMaxBytes:           envInt64("GITLAB_REGISTRY_MAX_BYTES", 8<<30),
+		GitLabRegistryAllowedPlatforms:   envListDefault("GITLAB_REGISTRY_ALLOWED_PLATFORMS", []string{"linux/amd64", "linux/arm64"}),
+		GitLabWebhookSecret:              os.Getenv("GITLAB_WEBHOOK_SECRET"),
+		GitLabWebhookSecretRef:           os.Getenv("GITLAB_WEBHOOK_SECRET_REF"),
+		GitLabWebhookURL:                 strings.TrimSpace(os.Getenv("GITLAB_WEBHOOK_URL")),
+		GitLabWebhookManagementSecretRef: strings.TrimSpace(os.Getenv("GITLAB_WEBHOOK_MANAGEMENT_SECRET_REF")),
+		GitLabAutomationRulesJSON:        os.Getenv("GITLAB_AUTOMATION_RULES_JSON"),
+		GitLabStatusWriteback:            env("GITLAB_STATUS_WRITEBACK", "false") == "true",
+		GitLabRequireSecretRefs:          env("GITLAB_REQUIRE_SECRET_REFS", "false") == "true",
+		ComponentSourceBindingsFile:      env("COMPONENT_SOURCE_BINDINGS_FILE", filepath.Join(env("PRODUCTS_DIR", "../products"), "source-bindings.json")),
 	}
 }
 

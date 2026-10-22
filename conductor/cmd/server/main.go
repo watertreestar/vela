@@ -57,8 +57,6 @@ func main() {
 			log.Fatalf("resolve GitLab webhook secret: %v", err)
 		}
 		gitLabWebhookSecret = ""
-	} else if cfg.GitLabRequireSecretRefs && len(gitLabRules) > 0 {
-		log.Fatal("GITLAB_REQUIRE_SECRET_REFS=true requires GITLAB_WEBHOOK_SECRET_REF when automation rules are configured")
 	}
 
 	scheduler, err := nomad.NewScheduler(cfg)
@@ -82,6 +80,15 @@ func main() {
 	} else if found {
 		if err := artifacts.ApplyGitLabProviderSettings(managedGitLab); err != nil {
 			log.Fatalf("apply managed GitLab provider settings: %v", err)
+		}
+	}
+	if cfg.GitLabRequireSecretRefs && len(gitLabRules) > 0 {
+		effective := artifacts.GitLabProviderSettings()
+		if strings.TrimSpace(effective.WebhookSecretRef) == "" {
+			log.Fatal("GitLab automation rules require a governed webhook secret reference")
+		}
+		if _, err := artifacts.ResolveGitLabWebhookSecret(); err != nil {
+			log.Fatalf("resolve managed GitLab webhook secret: %v", err)
 		}
 	}
 

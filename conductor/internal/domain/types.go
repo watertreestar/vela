@@ -240,19 +240,22 @@ type SourceProvider struct {
 // connection. Credential values never enter this structure; SecretRef points
 // at a governed Secret Backend entry that is resolved only by Conductor.
 type GitLabProviderSettings struct {
-	Enabled          bool      `json:"enabled"`
-	ID               string    `json:"id"`
-	Name             string    `json:"name"`
-	BaseURL          string    `json:"baseUrl"`
-	CredentialType   string    `json:"credentialType"`
-	Username         string    `json:"username,omitempty"`
-	SecretRef        string    `json:"secretRef,omitempty"`
-	AllowedProjects  []string  `json:"allowedProjects,omitempty"`
-	ReadinessProject string    `json:"readinessProject,omitempty"`
-	RegistryUsername string    `json:"registryUsername,omitempty"`
-	RegistryScheme   string    `json:"registryScheme,omitempty"`
-	Origin           string    `json:"origin,omitempty"`
-	UpdatedAt        time.Time `json:"updatedAt,omitempty"`
+	Enabled                    bool      `json:"enabled"`
+	ID                         string    `json:"id"`
+	Name                       string    `json:"name"`
+	BaseURL                    string    `json:"baseUrl"`
+	CredentialType             string    `json:"credentialType"`
+	Username                   string    `json:"username,omitempty"`
+	SecretRef                  string    `json:"secretRef,omitempty"`
+	AllowedProjects            []string  `json:"allowedProjects,omitempty"`
+	ReadinessProject           string    `json:"readinessProject,omitempty"`
+	RegistryUsername           string    `json:"registryUsername,omitempty"`
+	RegistryScheme             string    `json:"registryScheme,omitempty"`
+	WebhookURL                 string    `json:"webhookUrl,omitempty"`
+	WebhookSecretRef           string    `json:"webhookSecretRef,omitempty"`
+	WebhookManagementSecretRef string    `json:"webhookManagementSecretRef,omitempty"`
+	Origin                     string    `json:"origin,omitempty"`
+	UpdatedAt                  time.Time `json:"updatedAt,omitempty"`
 }
 
 type GitLabProviderReadiness struct {
@@ -294,6 +297,35 @@ type GitLabProject struct {
 	PathWithNamespace string `json:"pathWithNamespace"`
 	WebURL            string `json:"webUrl,omitempty"`
 	Archived          bool   `json:"archived"`
+}
+
+// GitLabProjectWebhook is the safe subset of GitLab's project-hook response.
+// GitLab never returns the hook token, and Vela never adds it to this model.
+type GitLabProjectWebhook struct {
+	ID                    int64  `json:"id"`
+	ProjectID             int64  `json:"projectId"`
+	URL                   string `json:"url"`
+	PipelineEvents        bool   `json:"pipelineEvents"`
+	PushEvents            bool   `json:"pushEvents"`
+	EnableSSLVerification bool   `json:"enableSslVerification"`
+	AlertStatus           string `json:"alertStatus,omitempty"`
+	DisabledUntil         string `json:"disabledUntil,omitempty"`
+	CreatedAt             string `json:"createdAt,omitempty"`
+	Managed               bool   `json:"managed"`
+}
+
+type GitLabProjectWebhookStatus struct {
+	Project        GitLabProject          `json:"project"`
+	CallbackURL    string                 `json:"callbackUrl"`
+	Configured     bool                   `json:"configured"`
+	DuplicateCount int                    `json:"duplicateCount"`
+	Items          []GitLabProjectWebhook `json:"items"`
+}
+
+type GitLabProjectWebhookResult struct {
+	Webhook        GitLabProjectWebhook `json:"webhook"`
+	Created        bool                 `json:"created"`
+	DuplicateCount int                  `json:"duplicateCount"`
 }
 
 type GitLabPackage struct {

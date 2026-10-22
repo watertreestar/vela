@@ -30,6 +30,8 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 	t.Setenv("GITLAB_REGISTRY_ALLOWED_PLATFORMS", "linux/amd64, linux/arm64")
 	t.Setenv("GITLAB_WEBHOOK_SECRET", "webhook-secret")
 	t.Setenv("GITLAB_WEBHOOK_SECRET_REF", "secret:gitlab/webhook")
+	t.Setenv("GITLAB_WEBHOOK_URL", "https://vela.example.test/api/integrations/gitlab/events/corp-gitlab")
+	t.Setenv("GITLAB_WEBHOOK_MANAGEMENT_SECRET_REF", "secret:gitlab/webhook-manager")
 	t.Setenv("GITLAB_AUTOMATION_RULES_JSON", `[{"providerId":"corp-gitlab","project":"42","refs":["main"]}]`)
 	t.Setenv("GITLAB_STATUS_WRITEBACK", "true")
 	t.Setenv("GITLAB_REQUIRE_SECRET_REFS", "true")
@@ -67,6 +69,8 @@ func TestLoadGitLabPackagePolicy(t *testing.T) {
 		t.Fatalf("unexpected GitLab registry config: %#v", cfg)
 	}
 	if cfg.GitLabWebhookSecret != "webhook-secret" || cfg.GitLabWebhookSecretRef != "secret:gitlab/webhook" ||
+		cfg.GitLabWebhookURL != "https://vela.example.test/api/integrations/gitlab/events/corp-gitlab" ||
+		cfg.GitLabWebhookManagementSecretRef != "secret:gitlab/webhook-manager" ||
 		cfg.GitLabAutomationRulesJSON == "" || !cfg.GitLabStatusWriteback || !cfg.GitLabRequireSecretRefs ||
 		cfg.ComponentSourceBindingsFile != "/etc/vela/source-bindings.json" {
 		t.Fatalf("unexpected GitLab automation config: %#v", cfg)

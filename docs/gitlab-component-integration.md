@@ -148,6 +148,68 @@ Vela 必须再次解析和验证来源，不能直接信任回调中的 URL 或�
 - 生产 Provider 必须使用 HTTPS，并支持自定义 CA 配置但不得跳过 TLS 校验。
 - GitLab API 调用必须设置超时、响应大小上限和结构化审计事件。
 
+#### 4.1.1 创建组织级访问身份
+
+Vela 不要求为每个 Project 分别登记 token。推荐按 GitLab 权限边界创建一个只读组织身份，再由 Studio 搜索和选择该身份可见的项目：
+
+**同一个顶级 Group 下的项目：优先使用 Group Access Token**
+
+1. 进入顶级 Group 的 **Settings → Access Tokens**。
+2. 创建例如 `vela-provider-reader` 的 token，设置明确的过期时间和轮换责任人。
+3. Role 选择 `Reporter`；scope 至少选择 `read_api`，需要读取 Container Registry 时再选择 `read_registry`。
+4. 将 token 值写入 Vault、Nomad Variables、SOPS 或其他已配置的 Secret Backend；在 Vela 密钥引用模块登记引用，例如 `secret:gitlab/corp-provider`。
+5. 在 Studio **GitLab 联动 → Provider 接入**中选择 `group-access-token` 和该 Secret Reference。allowlist 留空时，项目下拉框显示此 bot 身份有权访问的全部项目；填写 allowlist 时只会进一步收窄。
+
+GitLab 会为 Group Access Token 创建对应的 bot 身份。不要为项目浏览使用 Owner、Administrator 或无期限 token。
+
+**跨多个互不隶属的顶级 Group：使用专用 Service Account PAT**
+
+1. 如果 GitLab 实例支持原生 Service Account，在组织规定的顶级 Group 中创建专用 Service Account；否则创建一个禁止交互式日常使用的独立 bot 用户，例如 `vela-bot`。
+2. 将该身份分别加入需要接入的 Group，通常授予 `Reporter`。不要加入无关 Group。
+3. 为该身份创建有过期时间的 Personal Access Token：项目目录和 Package/Artifact 读取使用 `read_api`，Registry 读取增加 `read_registry`；只有确实需要 Vela 触发 Pipeline 或回写 commit status 时才增加 `api`。
+4. 把 PAT 写入 Secret Backend并登记 Secret Reference，然后在 Provider 接入页选择 `service-account-pat`。Registry username 填该 Service Account/bot 的 GitLab 用户名。
+
+一个 Provider 对应一个组织访问边界。若不同业务域需要不同权限或轮换责任，应创建多个独立 Provider，而不是给单一身份扩大权限。
+
+#### 4.1.2 Provider token 与 Webhook secret
+
+三个凭据承担不同职责，回调校验 secret 绝不能复用任何 GitLab API token：
+
+| 能力 | Provider token | Webhook 管理 token | 回调校验 secret |
+| --- | --- | --- | --- |
+| Studio 搜索项目、Package、Pipeline、Job 和 Registry | 必需 | 不需要 | 不需要 |
+| 手工选择来源并创建 BuildLock | 必需 | 不需要 | 不需要 |
+| Vela 在 GitLab 项目中创建、校准或删除 Hook | 用于复核项目权限与 allowlist | 需要 `api` scope 和项目 Maintainer 权限 | 创建/校准时写入 GitLab |
+| GitLab Pipeline 完成后自动登记候选、组装 Preview | 收到事件后再次复核项目 | 运行时不需要 | 必需 |
+
+需要事件驱动联动时，由 Vela 创建 Project Webhook，正常流程不要求管理员进入 GitLab 项目逐个填写：
+
+1. 在 Secret Backend 生成独立的高熵随机值并登记回调校验引用，例如 `secret:gitlab/corp-webhook`。不要复用 Provider PAT。
+2. 单独创建一个 GitLab PAT 或 Group Access Token 作为 Webhook 管理凭据，授予 `api` scope，并让其在目标项目具有 Maintainer 权限；将其登记为例如 `secret:gitlab/corp-webhook-manager`。该凭据只在显式的 Hook 管理操作中使用，Provider 日常目录读取仍可保持 `Reporter` + `read_api`。
+3. 在 Studio **GitLab 联动 → Provider 接入 → Webhook 自动托管**中填写外部 GitLab Server 可访问的 `https://<vela-host>/api/integrations/gitlab/events/<providerId>`，并选择上述两个 Secret Reference。URL 路径中的 Provider ID 必须与当前 Provider 完全一致。
+4. 保存 Provider 后，在 **GitLab 联动 → 项目 Webhook**中选择项目并点击 **由 Vela 创建 Webhook**。
+5. Conductor 先用 Provider 身份重新解析项目并执行 allowlist 检查，再用 Webhook 管理凭据调用 GitLab Project Hooks API。创建内容固定为 `Pipeline events=true`、`Push/Tag/Job 等事件=false`、`SSL verification=true`。
+6. 对同一回调 URL 重复点击是幂等校准：Vela 更新已有 Hook 并写入当前回调 secret，因此也可用于 secret 轮换。检测到重复 Hook 时 Studio 会告警，但不会擅自删除额外 Hook。
+7. 删除操作只允许删除 URL 与当前 Vela 回调完全匹配的 Hook，不能通过该 API 删除项目中的其他集成。
+8. 在 Vela 配置显式的 project/ref 自动化规则；没有匹配规则时即使签名合法也会 fail closed，不会自动创建 Preview。
+9. 运行一条 canary Pipeline，验证 `202` 回调、Pipeline 回调列表、审计记录和重复投递幂等。
+
+测试前至少配置一条匹配规则。例如只允许项目 `42` 的 `main` 和 `release/*` Pipeline 登记候选：
+
+```json
+[
+  {
+    "providerId": "corp-gitlab",
+    "project": "42",
+    "refs": ["main", "release/*"]
+  }
+]
+```
+
+该 JSON 当前通过 `GITLAB_AUTOMATION_RULES_JSON` 装载。测试成功时 Vela 通常返回 `202`，重复 delivery 返回 `200`。常见失败含义：`401` 表示 Secret token 不一致；`403` 表示项目不在 Provider 权限/allowlist 中或 project/ref 规则不匹配；`422` 表示收到的不是完整 Pipeline Hook；`503` 表示 webhook Secret Reference 无法解析或自动化服务不可用。
+
+因此，只做项目目录浏览、来源选择和手工构建时不要求 Webhook；要启用 Pipeline 最终状态回传、自动候选登记或自动 Preview 时必须配置。Provider、Webhook 回调引用、Webhook 管理引用和项目 Hook 均可在 Studio 中管理；`GITLAB_WEBHOOK_URL`、`GITLAB_WEBHOOK_SECRET_REF` 和 `GITLAB_WEBHOOK_MANAGEMENT_SECRET_REF` 仅保留为 bootstrap/灾备配置。
+
 ### 4.2 组件来源
 
 保留现有四种 source kind 兼容性，新增明确的 GitLab source kind：
@@ -431,7 +493,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：减少人工选择，在组件流水线和 Vela 产品构建之间建立受控联动。
 
-实施状态：后端与 Studio 联动能力均已实现。Conductor 提供独立鉴权的 Pipeline webhook、基于 delivery UUID 的确定性幂等、Provider 项目二次校验、项目/ref 自动化规则、候选登记、受控 release manifest 自动组装、异步 Pipeline trigger、BuildLock Pipeline 身份和 GitLab commit status 回写。自动组装只创建 `pending_approval` Preview，不会把 GitLab success 直接提升为 Release。Studio 已提供 Provider/project/ref/variables trigger 表单和 Pipeline 回调列表，可追踪 pipeline/commit、Vela 状态、关联 Build、失败原因与 compatibility ID；viewer 无法触发 Pipeline，变量值不会在事件表中回显。Studio 单元测试、生产构建、桌面与窄屏浏览器验收均已通过。真实私有 GitLab live 验收仍需部署方提供 webhook secret、规则、项目/ref 和 pipeline API 权限。
+实施状态：后端与 Studio 联动能力均已实现。Conductor 提供独立鉴权的 Pipeline webhook、基于 delivery UUID 的确定性幂等、Provider 项目二次校验、项目/ref 自动化规则、候选登记、受控 release manifest 自动组装、异步 Pipeline trigger、BuildLock Pipeline 身份和 GitLab commit status 回写。Vela 还可使用独立的 `api`/Maintainer 管理凭据创建、幂等校准、检查或安全删除项目 Pipeline Hook，日常 Provider token 仍可保持只读。自动组装只创建 `pending_approval` Preview，不会把 GitLab success 直接提升为 Release。Studio 已提供 Provider/project/ref/variables trigger、Project Webhook 管理和 Pipeline 回调列表，可追踪 pipeline/commit、Vela 状态、关联 Build、失败原因与 compatibility ID；viewer 无法触发 Pipeline 或管理 Hook，变量值不会在事件表中回显。真实私有 GitLab live 验收仍需部署方登记三个凭据边界、规则、项目/ref 并执行 canary。
 
 交付：
 
@@ -463,7 +525,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
 
-实施状态：密钥引用治理、分场景认证、Provider live readiness、可观测性和 Provider 韧性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。GitLab Provider 已迁入管理后台：管理员登记一次组织级 token 引用，即可通过搜索下拉选择该身份可见项目；空 allowlist 以 GitLab 权限为边界，非空 allowlist 再做平台侧收窄。Provider token 与 webhook secret ref 每次请求重新解析，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、共享并发/速率限制、GET/HEAD 退避重试、熔断器、短期 Catalog 缓存、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器与真实私有 GitLab live acceptance 仍待完成。
+实施状态：密钥引用治理、分场景认证、Provider live readiness、可观测性和 Provider 韧性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。GitLab Provider 已迁入管理后台：管理员登记一次组织级 token 引用，即可通过搜索下拉选择该身份可见项目；空 allowlist 以 GitLab 权限为边界，非空 allowlist 再做平台侧收窄。Provider token、Webhook 回调 secret 和 Project Hooks 管理 token 均使用受治理引用并按请求解析；Vela 可在选定项目创建/校准/删除精确回调 URL 的 Pipeline Hook。`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、共享并发/速率限制、GET/HEAD 退避重试、熔断器、短期 Catalog 缓存、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器与真实私有 GitLab live acceptance 仍待完成。
 
 交付：
 

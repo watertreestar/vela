@@ -10,7 +10,7 @@ Vela 的密钥管理面管理引用，不托管密钥值。Vault KV v2、Nomad V
 - 在线验证实时调用当前 `SECRET_BACKEND`，只判断结果是否非空。解析值和上游原始错误均不进入响应、数据库、普通日志或审计。
 - 创建、更新、验证和删除生成 `secret.reference.*` 审计事件。审计只含引用名、负责人、版本和结果。
 - `/metrics` 暴露 `vela_secret_references{state=...}` 聚合 gauge；不使用引用名作为 label，避免泄露并控制基数。密钥治理存储故障不会中断已有构建、Runner 和上传指标，而由 `vela_secret_reference_store_up` 单独表达。
-- 管理面会盘点当前 Product Manifest、所有 `profiles`/`customers` 持久化 overlay、仍可执行或重试的 Build，以及 GitLab Provider/webhook 的进程配置引用。任一 overlay 无法读取时 `inventoryComplete=false`；未登记或已停用但仍被使用的引用会令 readiness 为 `not_ready`。
+- 管理面会盘点当前 Product Manifest、所有 `profiles`/`customers` 持久化 overlay、仍可执行或重试的 Build，以及 GitLab Provider、Webhook 回调校验和 Webhook 管理凭据引用。任一 overlay 无法读取时 `inventoryComplete=false`；未登记或已停用但仍被使用的引用会令 readiness 为 `not_ready`。
 - Build 审批和重试会在改变状态、解析密钥或提交调度器之前执行生产门禁。必需引用未登记、已停用或按治理元数据过期时返回 `409`，Build 保持原状态并写入 `secret.governance.check` 审计。
 - 配置为引用的 GitLab Provider 和 webhook 凭据在每次运行时解析、Provider API 调用、流水线触发、状态回写和 Runner 组件代理前执行同一门禁；门禁失败时不会访问 Secret Backend 或 GitLab。
 
@@ -35,7 +35,7 @@ Vela 的密钥管理面管理引用，不托管密钥值。Vault KV v2、Nomad V
 1. 在外部 Secret Backend 写入新版本；不要改 Product Manifest。
 2. 在 Vela 更新 `version`、`rotatedAt` 和可选 `expiresAt`。
 3. 执行“在线验证”。成功后 `lastSuccessAt` 更新；失败只记录分类状态。
-4. 对 GitLab Provider/webhook 等每请求重新解析的消费者，新版本无需重启即生效。对构建任务，下一次提交时解析。
+4. 对 GitLab Provider、Webhook 回调和 Project Hooks 管理凭据等每请求重新解析的消费者，新版本无需重启即生效。回调 secret 轮换后在 Studio 对纳管项目执行“校准并轮换密钥”，GitLab Hook 才会写入新值；对构建任务，下一次提交时解析。
 5. 通过 `secret.reference.update`、`secret.reference.verify` 和业务访问审计核对轮换结果。
 
 ## 告警建议

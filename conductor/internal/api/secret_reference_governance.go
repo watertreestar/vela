@@ -62,20 +62,40 @@ func (s Server) gitLabProviderCredentialRef() string {
 	return s.gitLabProviderSecretRef
 }
 
+func (s Server) gitLabWebhookCredentialRef() string {
+	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok {
+		settings := manager.GitLabProviderSettings()
+		if settings.Origin == "managed" {
+			return normalizeConfiguredSecretRef(settings.WebhookSecretRef)
+		}
+		if reference := normalizeConfiguredSecretRef(settings.WebhookSecretRef); reference != "" {
+			return reference
+		}
+	}
+	return s.gitLabWebhookSecretRef
+}
+
 func (s Server) activeConfiguredSecretRefs() []string {
 	configured := append([]string(nil), s.configuredSecretRefs...)
-	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok && manager.GitLabProviderSettings().Origin == "managed" {
+	managementRef := ""
+	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok {
+		settings := manager.GitLabProviderSettings()
+		managementRef = settings.WebhookManagementSecretRef
+		if settings.Origin != "managed" {
+			return normalizeConfiguredSecretRefs(append(configured, s.gitLabProviderCredentialRef(), s.gitLabWebhookCredentialRef(), managementRef))
+		}
 		bootstrapProviderRef := normalizeConfiguredSecretRef(s.gitLabProviderSecretRef)
 		webhookRef := normalizeConfiguredSecretRef(s.gitLabWebhookSecretRef)
 		filtered := configured[:0]
 		for _, reference := range configured {
-			if normalizeConfiguredSecretRef(reference) != bootstrapProviderRef || bootstrapProviderRef == "" || bootstrapProviderRef == webhookRef {
+			canonical := normalizeConfiguredSecretRef(reference)
+			if canonical != bootstrapProviderRef && canonical != webhookRef {
 				filtered = append(filtered, reference)
 			}
 		}
-		configured = filtered
+		configured = append(filtered, settings.SecretRef, settings.WebhookSecretRef, settings.WebhookManagementSecretRef)
 	}
-	return normalizeConfiguredSecretRefs(append(configured, s.gitLabProviderCredentialRef()))
+	return normalizeConfiguredSecretRefs(append(configured, s.gitLabProviderCredentialRef(), s.gitLabWebhookCredentialRef(), managementRef))
 }
 
 func canonicalSecretReference(value string) (string, bool) {

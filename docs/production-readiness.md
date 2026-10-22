@@ -311,5 +311,6 @@ python scripts/gitlab_package_check_cli.py check \
 - 使用 viewer bearer 调用 `GET /api/source-providers`，应只看到安全 Provider 元数据和 `authConfigured` 布尔值，不得出现 token。
 - `GET /api/source-providers/{id}/projects` 必须只返回该 Provider 身份有权访问的 membership 项目；配置 allowlist 时只能返回其交集，对 allowlist 外项目调用 Package/文件查询必须在访问具体 Package 前被拒绝。
 - `POST /api/component-sources/resolve` 应返回精确 URI、SHA-256 和 `sourceIdentity`，并在 `/api/audit-events` 中留下 `component_source.resolve`；响应、审计和普通日志中不得出现 token。
-- 生产配置应在管理后台登记 Service Account PAT 或 Group Access Token 的 Secret Reference（bootstrap 可使用 `GITLAB_PROVIDER_SECRET_REF`），并由已验收的 Secret Backend 解析；`GITLAB_PACKAGE_TOKEN` 仅作为迁移兼容项。
+- 生产配置应在管理后台登记 Service Account PAT 或 Group Access Token 的 Secret Reference（bootstrap 可使用 `GITLAB_PROVIDER_SECRET_REF`），并由已验收的 Secret Backend 解析；`GITLAB_PACKAGE_TOKEN` 仅作为迁移兼容项。同一顶级 Group 优先使用 `Reporter` + `read_api` 的 Group Access Token，跨互不隶属 Group 使用最小权限 Service Account PAT；读取 Registry 时增加 `read_registry`，只有 trigger/status writeback 需要时才增加 `api`。
+- 若启用 Pipeline 回调或自动 Preview，必须使用独立于 Provider token 的 webhook secret，并为 Vela Project Hooks API 操作登记具有 `api` scope/项目 Maintainer 权限的独立管理 token。两者均通过 Provider 管理面的 Secret Reference 选择；在 Studio 选择 canary 项目并由 Vela 创建 Hook，确认只订阅 Pipeline events、启用 SSL verification、URL 指向 `/api/integrations/gitlab/events/<providerId>`，重复 ensure 不创建第二个 Hook且删除不能影响其他 URL。只做目录浏览和手工构建时可不配置 Webhook。
 - 检查真实 Nomad Job `Task.Env` 与 allocation 日志：不得包含 `GITLAB_PACKAGE_TOKEN`、`PRIVATE-TOKEN` 或 token 值。Runner 应通过 build-scoped component download API 获取 GitLab 组件，错误 build/component/capability 必须被拒绝。

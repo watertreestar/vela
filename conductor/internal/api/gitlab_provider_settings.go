@@ -104,6 +104,9 @@ func (s Server) decodeGitLabProviderSettings(w http.ResponseWriter, r *http.Requ
 	settings.ReadinessProject = strings.TrimSpace(settings.ReadinessProject)
 	settings.RegistryUsername = strings.TrimSpace(settings.RegistryUsername)
 	settings.RegistryScheme = strings.ToLower(strings.TrimSpace(settings.RegistryScheme))
+	settings.WebhookURL = strings.TrimRight(strings.TrimSpace(settings.WebhookURL), "/")
+	settings.WebhookSecretRef = strings.TrimSpace(settings.WebhookSecretRef)
+	settings.WebhookManagementSecretRef = strings.TrimSpace(settings.WebhookManagementSecretRef)
 	if settings.ID == "" {
 		settings.ID = "default"
 	}
@@ -142,6 +145,33 @@ func (s Server) decodeGitLabProviderSettings(w http.ResponseWriter, r *http.Requ
 	if err := s.enforceConfiguredSecretReferenceGovernance(settings.SecretRef, time.Now().UTC()); err != nil {
 		writeError(w, http.StatusConflict, err)
 		return settings, false
+	}
+	webhookConfigured := settings.WebhookURL != "" || settings.WebhookSecretRef != "" || settings.WebhookManagementSecretRef != ""
+	if webhookConfigured {
+		if settings.WebhookURL == "" || settings.WebhookSecretRef == "" || settings.WebhookManagementSecretRef == "" {
+			writeAPIError(w, http.StatusBadRequest, "GITLAB_WEBHOOK_SETTINGS_INCOMPLETE", "Webhook URL, verification secret reference, and management secret reference must be configured together", nil)
+			return settings, false
+		}
+		parsedWebhook, err := url.Parse(settings.WebhookURL)
+		expectedPath := "/api/integrations/gitlab/events/" + settings.ID
+		if err != nil || parsedWebhook.Host == "" || (parsedWebhook.Scheme != "http" && parsedWebhook.Scheme != "https") || parsedWebhook.User != nil || parsedWebhook.RawQuery != "" || parsedWebhook.Fragment != "" || parsedWebhook.Path != expectedPath {
+			writeAPIError(w, http.StatusBadRequest, "GITLAB_WEBHOOK_URL_INVALID", "Webhook URL must be an HTTP(S) URL whose path matches the Provider ID callback endpoint", nil)
+			return settings, false
+		}
+		if parsedWebhook.Scheme == "http" && !gitLabLoopbackHost(parsedWebhook.Hostname()) {
+			writeAPIError(w, http.StatusBadRequest, "GITLAB_WEBHOOK_TLS_REQUIRED", "Webhook URL must use HTTPS outside loopback development", nil)
+			return settings, false
+		}
+		if settings.WebhookSecretRef == settings.SecretRef || settings.WebhookSecretRef == settings.WebhookManagementSecretRef {
+			writeAPIError(w, http.StatusBadRequest, "GITLAB_WEBHOOK_SECRET_REUSE_FORBIDDEN", "Webhook verification secret must not reuse a GitLab API credential", nil)
+			return settings, false
+		}
+		for _, reference := range []string{settings.WebhookSecretRef, settings.WebhookManagementSecretRef} {
+			if err := s.enforceConfiguredSecretReferenceGovernance(reference, time.Now().UTC()); err != nil {
+				writeError(w, http.StatusConflict, err)
+				return settings, false
+			}
+		}
 	}
 	return settings, true
 }

@@ -1193,7 +1193,9 @@ GITLAB_PROVIDER_ID=corp-gitlab
 GITLAB_PROVIDER_AUTH_MODE=deploy-token
 GITLAB_PROVIDER_USERNAME=gitlab+deploy-token-7
 GITLAB_PROVIDER_SECRET_REF=secret:gitlab/corp-package-reader
+GITLAB_WEBHOOK_URL=https://vela.example.com/api/integrations/gitlab/events/corp-gitlab
 GITLAB_WEBHOOK_SECRET_REF=secret:gitlab/corp-webhook
+GITLAB_WEBHOOK_MANAGEMENT_SECRET_REF=secret:gitlab/corp-webhook-manager
 GITLAB_REQUIRE_SECRET_REFS=true
 COMPONENT_SOURCE_BINDINGS_FILE=/etc/vela/source-bindings.json
 # 仅用于迁移兼容；设置 secret ref 后不再读取：
@@ -1220,9 +1222,30 @@ GITLAB_REGISTRY_ALLOWED_PLATFORMS=linux/amd64,linux/arm64
 
 这些变量现在只承担 bootstrap/灾备兜底。常规生产接入应在 Studio 的“GitLab 联动 → Provider 接入”中填写 Base URL、凭证类型和 Secret Reference；保存后配置写入 `system_settings` 并热切换，无需重启。跨多个 Group 推荐专用 Service Account PAT，单 Group 推荐 Group Access Token，至少授予 `read_api`；读取 Registry 时再授予 `read_registry`。项目 allowlist 留空表示允许该身份有权访问的全部项目，填写后则作为 Vela 的二次权限边界。
 
+组织级身份按以下方式创建：
+
+- 项目都位于同一个顶级 Group 时，进入该 Group 的 **Settings → Access Tokens** 创建 Group Access Token。使用 `Reporter` 角色、`read_api` scope；需要读取镜像时增加 `read_registry`。GitLab 会自动创建对应 bot 身份。
+- 项目跨多个互不隶属的顶级 Group 时，使用 GitLab 原生 Service Account（实例支持时）或独立 bot 用户，并以 `Reporter` 身份加入每个目标 Group。为它创建有过期时间的 PAT：默认 `read_api`，读取 Registry 增加 `read_registry`，只有 Pipeline trigger 或 commit status 回写确有需要时才增加 `api`。
+- token 实际值只写入 Secret Backend；在 Vela 密钥引用模块登记后，Provider 页面只选择 Secret Reference。不要使用 GitLab 管理员、Owner、无期限 token，也不要把 token 复制进 Product Manifest 或 source binding。
+- 一个 Provider 应对应一个组织访问边界。不同权限域使用不同身份和 Provider，项目 allowlist 只作为 GitLab membership 之外的第二层收窄。
+
+Webhook 使用两类独立凭据。仅浏览项目、选择 GitLab 来源和手工创建构建时不需要 Webhook；Pipeline 最终状态回传、自动候选登记或自动 Preview 才需要。项目 Hook 由 Vela 创建，正常流程如下：
+
+1. 在 Secret Backend 创建独立随机值并登记例如 `secret:gitlab/corp-webhook` 的回调校验 Secret Reference，不得复用 Provider PAT。
+2. 创建专用于 Hook 管理的 GitLab PAT/Group Access Token，授予 `api` scope 和目标项目 Maintainer 权限，并登记例如 `secret:gitlab/corp-webhook-manager`。推荐与 `Reporter` + `read_api` 的日常 Provider token 分离。
+3. 进入 Studio **GitLab 联动 → Provider 接入 → Webhook 自动托管**，填写外部 GitLab Server 可访问的 `https://<vela-host>/api/integrations/gitlab/events/<providerId>`，选择“回调校验密钥引用”和“Webhook 管理凭据引用”，然后保存。非本机开发 URL 必须使用 HTTPS，路径中的 Provider ID 必须精确匹配。
+4. 进入同页的 **项目 Webhook**，选择 Provider 和项目，点击 **由 Vela 创建 Webhook**。Vela 会复核项目 ID/path 和 allowlist，再调用 GitLab Project Hooks API，只启用 Pipeline events 并强制 SSL verification。
+5. 重复执行会更新同一 URL 的 Hook 并重新写入当前回调 secret，可用于轮换；如果存在多个同 URL Hook，页面会告警但不会自动删除。删除按钮也只允许删除与当前 Vela URL 精确匹配的 Hook。
+6. 为允许联动的 project/ref 配置 `GITLAB_AUTOMATION_RULES_JSON`；规则缺失或不匹配时系统返回 `403`。例如：`[{"providerId":"corp-gitlab","project":"42","refs":["main","release/*"]}]`。
+7. 运行一条 canary Pipeline。正常接收返回 `202`，重复投递返回 `200`；`401` 检查回调 secret，`403` 检查 Provider allowlist 和自动化规则，`422` 检查事件类型，`503` 检查 Secret Reference 解析和 Conductor 状态。
+
+对应管理 API 为 `GET /api/source-providers/{id}/project-webhooks?project=<id>`、`PUT /api/source-providers/{id}/project-webhooks`（body 为 `{"project":"<id>"}`）和 `DELETE /api/source-providers/{id}/project-webhooks/{hookId}?project=<id>`，全部仅允许 admin。响应不会包含回调 secret、Provider token 或管理 token。只有在 Vela 控制面不可用的灾备情况下，才需要进入 GitLab **Settings → Webhooks** 手工创建相同配置。
+
+完整的权限选择、Webhook 能力矩阵和安全边界见 [`gitlab-component-integration.md`](gitlab-component-integration.md#411-创建组织级访问身份)。
+
 Product Manifest 推荐只写 `{"kind":"managed","sourceRef":"<product>.<component>"}`。`COMPONENT_SOURCE_BINDINGS_FILE` 是部署配置，将逻辑引用映射到 `artifact-repository`、`gitlab-package`、`gitlab-job-artifact` 或 `gitlab-container-image`；该文件不得包含 token。默认示例 `products/source-bindings.json` 使用 S3 回退，生产部署可以换成 GitLab 坐标而无需修改产品 Manifest。缺失、嵌套或不支持的绑定会直接阻止构建。文件结构由 [`component-source-bindings.schema.json`](component-source-bindings.schema.json) 约束。
 
-GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 和 `GITLAB_WEBHOOK_SECRET_REF` 通过当前 `SECRET_BACKEND` 在每次请求时重新解析，并在启动时 fail-fast 校验，因此 Vault、Nomad Variables、env/file/SOPS 中的轮换无需重启 Conductor。`GITLAB_REQUIRE_SECRET_REFS=true` 会拒绝仅配置原始 `GITLAB_PACKAGE_TOKEN` 或 `GITLAB_WEBHOOK_SECRET` 的生产启动。
+GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。Provider、Webhook 回调和 Webhook 管理凭据引用通过当前 `SECRET_BACKEND` 在每次相关请求时重新解析，因此 Vault、Nomad Variables、env/file/SOPS 中的轮换无需重启 Conductor。`GITLAB_REQUIRE_SECRET_REFS=true` 会拒绝仅配置原始 `GITLAB_PACKAGE_TOKEN` 或 `GITLAB_WEBHOOK_SECRET` 的生产启动。
 
 `GITLAB_PROVIDER_AUTH_MODE` 支持三种协议场景：`private-token` 使用 `PRIVATE-TOKEN`，适用于 Service Account PAT、Group Access Token 或 Project Access Token；`deploy-token` 使用 `GITLAB_PROVIDER_USERNAME` 与 Secret Backend 中的密码执行 Basic Auth，Registry 同样使用该用户名；`job-token` 对 API 使用 `JOB-TOKEN`，Registry 使用固定用户名 `gitlab-ci-token`。CI Job Token 只应在受控 CI 生命周期和 GitLab job-token allowlist 范围内使用，Deploy Token 不适合跨项目目录发现，Project Access Token 也只能覆盖单项目。
 

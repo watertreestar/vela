@@ -646,6 +646,59 @@ paths:
         '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
         '500': {$ref: '#/components/responses/InternalError'}
+  /api/source-providers/{id}/project-webhooks:
+    parameters: [{$ref: '#/components/parameters/ProviderId'}]
+    get:
+      tags: [Integrations]
+      operationId: getGitLabProjectWebhookStatus
+      summary: Inspect Vela-managed Pipeline Webhooks for one GitLab project
+      description: Admin only. Returns only hooks whose URL exactly matches the managed Provider callback; hook tokens and unrelated project hooks are never returned.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: project, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Managed project-hook status., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProjectWebhookStatus'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+    put:
+      tags: [Integrations]
+      operationId: ensureGitLabProjectWebhook
+      summary: Create or reconcile a Vela-managed GitLab Project Webhook
+      description: Admin only. Revalidates project membership/allowlist, resolves separate management and callback-secret references server-side, enables Pipeline events only, and enforces TLS verification. Existing matching hooks are updated so secret rotation is idempotent.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProjectWebhookRequest'}}}
+      responses:
+        '200': {description: Existing matching hook reconciled., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProjectWebhookResult'}}}}
+        '201': {description: Project hook created., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProjectWebhookResult'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/source-providers/{id}/project-webhooks/{hookId}:
+    parameters:
+      - {$ref: '#/components/parameters/ProviderId'}
+      - {name: hookId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      - {name: project, in: query, required: true, schema: {type: string}}
+    delete:
+      tags: [Integrations]
+      operationId: deleteGitLabProjectWebhook
+      summary: Delete one Vela-managed GitLab Project Webhook
+      description: Admin only. Refuses to delete hooks whose URL does not exactly match the active managed callback URL.
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Managed hook deleted.}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/source-providers/{id}/readiness:
     parameters: [{$ref: '#/components/parameters/ProviderId'}]
     get:
@@ -1681,6 +1734,9 @@ components:
         readinessProject: {type: string, description: Optional exact project probe; when empty, readiness verifies the membership project catalog.}
         registryUsername: {type: string}
         registryScheme: {type: string, enum: [http, https, '']}
+        webhookUrl: {type: string, format: uri, description: 'Public Vela Pipeline Hook URL. Its path must end with /api/integrations/gitlab/events/{providerId}.'}
+        webhookSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$', description: Independent inbound callback-verification secret; must not reuse an API token.}
+        webhookManagementSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$', description: GitLab PAT or Group Access Token with api scope and Maintainer access, used only for Project Hooks API operations.}
     GitLabProviderSettings:
       allOf:
         - {$ref: '#/components/schemas/GitLabProviderSettingsInput'}
@@ -1976,6 +2032,42 @@ components:
         pathWithNamespace: {type: string}
         webUrl: {type: string, format: uri}
         archived: {type: boolean}
+    GitLabProjectWebhookRequest:
+      type: object
+      additionalProperties: false
+      required: [project]
+      properties:
+        project: {type: string, description: Allowlisted GitLab project ID or full path.}
+    GitLabProjectWebhook:
+      type: object
+      required: [id, projectId, url, pipelineEvents, pushEvents, enableSslVerification, managed]
+      properties:
+        id: {type: integer, format: int64}
+        projectId: {type: integer, format: int64}
+        url: {type: string, format: uri}
+        pipelineEvents: {type: boolean}
+        pushEvents: {type: boolean}
+        enableSslVerification: {type: boolean}
+        alertStatus: {type: string}
+        disabledUntil: {$ref: '#/components/schemas/DateTime'}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        managed: {type: boolean, description: Always true because unrelated hooks are filtered server-side.}
+    GitLabProjectWebhookStatus:
+      type: object
+      required: [project, callbackUrl, configured, duplicateCount, items]
+      properties:
+        project: {$ref: '#/components/schemas/GitLabProject'}
+        callbackUrl: {type: string, format: uri}
+        configured: {type: boolean}
+        duplicateCount: {type: integer, minimum: 0}
+        items: {type: array, items: {$ref: '#/components/schemas/GitLabProjectWebhook'}}
+    GitLabProjectWebhookResult:
+      type: object
+      required: [webhook, created, duplicateCount]
+      properties:
+        webhook: {$ref: '#/components/schemas/GitLabProjectWebhook'}
+        created: {type: boolean}
+        duplicateCount: {type: integer, minimum: 0}
     GitLabPackage:
       type: object
       required: [id, name, version, packageType, status]

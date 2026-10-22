@@ -3,10 +3,13 @@ import {
   clearAuthState,
   buildOIDCAuthorizationURL,
   completeOIDCRedirect,
+  deleteGitLabProjectWebhook,
+  ensureGitLabProjectWebhook,
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   getArtifactStorageSettings,
   getGitLabProviderSettings,
+  getGitLabProjectWebhookStatus,
   listAuditEvents,
   listGitLabIntegrationEvents,
   listProducts,
@@ -155,6 +158,20 @@ describe("api error contract", () => {
         body: JSON.stringify({ project: "42", ref: "main", variables: { VELA_PRODUCT: "lsap" } }),
       }),
     );
+  });
+
+  it("manages GitLab project webhooks through Conductor", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ configured: true }) });
+
+    await getGitLabProjectWebhookStatus("corp/gitlab", "42");
+    await ensureGitLabProjectWebhook("corp/gitlab", "42");
+    await deleteGitLabProjectWebhook("corp/gitlab", "42", 9);
+
+    expect(global.fetch.mock.calls[0][0]).toBe("http://localhost:8080/api/source-providers/corp%2Fgitlab/project-webhooks?project=42");
+    expect(global.fetch.mock.calls[1][0]).toBe("http://localhost:8080/api/source-providers/corp%2Fgitlab/project-webhooks");
+    expect(global.fetch.mock.calls[1][1]).toEqual(expect.objectContaining({ method: "PUT", body: JSON.stringify({ project: "42" }) }));
+    expect(global.fetch.mock.calls[2][0]).toBe("http://localhost:8080/api/source-providers/corp%2Fgitlab/project-webhooks/9?project=42");
+    expect(global.fetch.mock.calls[2][1]).toEqual(expect.objectContaining({ method: "DELETE" }));
   });
 
   it("builds GitLab Registry catalog requests with project ownership parameters", async () => {
