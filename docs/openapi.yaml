@@ -289,6 +289,20 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/auth/discover:
+    post:
+      tags: [Security Settings]
+      operationId: discoverAuthSettings
+      summary: Discover safe OIDC endpoints from an issuer
+      description: Admin only. Reads the standard discovery document, verifies the returned issuer, and returns no credentials.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AuthDiscoveryInput'}}}}
+      responses:
+        '200': {description: Verified provider metadata., content: {application/json: {schema: {$ref: '#/components/schemas/AuthDiscoveryResult'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/source-providers:
     get:
       tags: [Source Providers]
@@ -1687,6 +1701,9 @@ components:
         accessKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
         secretKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
         sessionTokenSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        archiveRetentionMode: {type: string, enum: ['', GOVERNANCE, COMPLIANCE], description: Per-object retention mode for audit and release-evidence archives. Requires an Object-Lock-enabled bucket.}
+        archiveRetentionDays: {type: integer, minimum: 0, maximum: 36500}
+        archiveLegalHold: {type: boolean, description: Apply S3 Legal Hold to new audit and release-evidence archives.}
     ArtifactStorageSettings:
       type: object
       additionalProperties: false
@@ -1704,6 +1721,9 @@ components:
         accessKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
         secretKeySecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
         sessionTokenSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        archiveRetentionMode: {type: string, enum: ['', GOVERNANCE, COMPLIANCE]}
+        archiveRetentionDays: {type: integer, minimum: 0, maximum: 36500}
+        archiveLegalHold: {type: boolean}
         origin: {type: string, enum: [bootstrap, managed], readOnly: true}
         updatedAt: {type: string, format: date-time, readOnly: true}
     ArtifactStorageReadiness:
@@ -1807,6 +1827,21 @@ components:
             bootstrapRecovery: {type: boolean, readOnly: true}
             origin: {type: string, enum: [bootstrap, managed], readOnly: true}
             updatedAt: {type: string, format: date-time, readOnly: true}
+    AuthDiscoveryInput:
+      type: object
+      additionalProperties: false
+      required: [issuer]
+      properties:
+        issuer: {type: string, format: uri}
+    AuthDiscoveryResult:
+      type: object
+      additionalProperties: false
+      required: [issuer, authorizationUrl, tokenUrl, jwksUrl]
+      properties:
+        issuer: {type: string, format: uri}
+        authorizationUrl: {type: string, format: uri}
+        tokenUrl: {type: string, format: uri}
+        jwksUrl: {type: string, format: uri}
     PublicAuthConfiguration:
       type: object
       required: [enabled]
@@ -1827,6 +1862,7 @@ components:
       properties:
         status: {type: string, const: ready}
         checkedAt: {type: string, format: date-time}
+        backendVerified: {type: boolean}
         referenceVerified: {type: boolean}
         oidcVerified: {type: boolean}
     SecretReferenceInput:

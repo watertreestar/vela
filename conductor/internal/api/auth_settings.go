@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,6 +24,17 @@ type publicAuthConfiguration struct {
 	AdminRole        string `json:"adminRole,omitempty"`
 	OperatorRole     string `json:"operatorRole,omitempty"`
 	ViewerRole       string `json:"viewerRole,omitempty"`
+}
+
+type authDiscoveryRequest struct {
+	Issuer string `json:"issuer"`
+}
+
+type authDiscoveryResponse struct {
+	Issuer           string `json:"issuer"`
+	AuthorizationURL string `json:"authorizationUrl"`
+	TokenURL         string `json:"tokenUrl"`
+	JWKSURL          string `json:"jwksUrl"`
 }
 
 func (s Server) publicAuthConfig(w http.ResponseWriter, _ *http.Request) {
@@ -45,6 +57,62 @@ func (s Server) getAuthSettings(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.authManager.Settings())
+}
+
+func (s Server) discoverAuthSettings(w http.ResponseWriter, r *http.Request) {
+	var input authDiscoveryRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "Invalid OIDC discovery request", nil)
+		return
+	}
+	issuer := strings.TrimRight(strings.TrimSpace(input.Issuer), "/")
+	parsed, err := url.ParseRequestURI(issuer)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		writeAPIError(w, http.StatusBadRequest, "AUTH_DISCOVERY_ISSUER_INVALID", "OIDC issuer must be an HTTP(S) origin or path without credentials, query, or fragment", nil)
+		return
+	}
+	discoveryURL := issuer + "/.well-known/openid-configuration"
+	requestCtx, cancel := context.WithTimeout(r.Context(), oidcHTTPTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, discoveryURL, nil)
+	if err != nil {
+		writeAPIErrorWithCause(w, http.StatusBadRequest, "AUTH_DISCOVERY_FAILED", "OIDC discovery request could not be created", nil, err)
+		return
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		writeAPIErrorWithCause(w, http.StatusBadGateway, "AUTH_DISCOVERY_FAILED", "OIDC discovery endpoint could not be reached", nil, err)
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		writeAPIErrorWithCause(w, http.StatusBadGateway, "AUTH_DISCOVERY_FAILED", "OIDC discovery endpoint rejected the request", nil, fmt.Errorf("discovery endpoint returned HTTP %d", response.StatusCode))
+		return
+	}
+	var document struct {
+		Issuer                string `json:"issuer"`
+		AuthorizationEndpoint string `json:"authorization_endpoint"`
+		TokenEndpoint         string `json:"token_endpoint"`
+		JWKSURI               string `json:"jwks_uri"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&document); err != nil {
+		writeAPIErrorWithCause(w, http.StatusBadGateway, "AUTH_DISCOVERY_FAILED", "OIDC discovery document is invalid", nil, err)
+		return
+	}
+	if strings.TrimRight(strings.TrimSpace(document.Issuer), "/") != issuer {
+		writeAPIError(w, http.StatusBadGateway, "AUTH_DISCOVERY_ISSUER_MISMATCH", "OIDC discovery issuer does not match the requested issuer", nil)
+		return
+	}
+	for label, raw := range map[string]string{"authorization_endpoint": document.AuthorizationEndpoint, "token_endpoint": document.TokenEndpoint, "jwks_uri": document.JWKSURI} {
+		endpoint, parseErr := url.ParseRequestURI(strings.TrimSpace(raw))
+		if parseErr != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.User != nil || endpoint.Fragment != "" {
+			writeAPIError(w, http.StatusBadGateway, "AUTH_DISCOVERY_DOCUMENT_INVALID", fmt.Sprintf("OIDC discovery field %s must be an HTTP(S) URL", label), nil)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, authDiscoveryResponse{Issuer: document.Issuer, AuthorizationURL: document.AuthorizationEndpoint, TokenURL: document.TokenEndpoint, JWKSURL: document.JWKSURI})
 }
 
 func (s Server) testAuthSettings(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Button, Form, Input, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { getArtifactStorageSettings, listSecretReferences, testArtifactStorageSettings, updateArtifactStorageSettings } from "../lib/api";
 import "./artifact-storage-page.css";
@@ -9,6 +9,7 @@ const initial = {
   backend: "local", endpoint: "", bucket: "", publicUrl: "", region: "",
   useSSL: true, forcePathStyle: false, autoCreateBucket: false,
   credentialMode: "secret-refs", accessKeySecretRef: "", secretKeySecretRef: "", sessionTokenSecretRef: "",
+  archiveRetentionMode: "", archiveRetentionDays: 0, archiveLegalHold: false,
 };
 
 export function ArtifactStoragePage({ canManage = false }) {
@@ -42,6 +43,7 @@ export function ArtifactStoragePage({ canManage = false }) {
   function valid() {
     if (!isS3) return true;
     if (!settings.endpoint.trim() || !settings.bucket.trim()) return false;
+    if (Boolean(settings.archiveRetentionMode) !== (Number(settings.archiveRetentionDays) > 0)) return false;
     if (settings.credentialMode === "secret-refs") return Boolean(settings.accessKeySecretRef && settings.secretKeySecretRef);
     return ["iam", "bootstrap"].includes(settings.credentialMode);
   }
@@ -63,6 +65,7 @@ export function ArtifactStoragePage({ canManage = false }) {
       <div><Badge status={testState?.status === "failed" ? "error" : "success"} /><span>运行后端</span><strong>{applied.backend === "s3" ? "S3-compatible" : "本地文件"}</strong></div>
       <div><span>配置来源</span><strong>{applied.origin === "managed" ? "管理后台" : "启动配置"}</strong></div>
       <div><span>凭据方式</span><strong>{applied.backend === "local" ? "不需要" : applied.credentialMode === "iam" ? "工作负载身份" : applied.credentialMode === "secret-refs" ? "密钥引用" : "启动环境"}</strong></div>
+      <div><span>归档保护</span><strong>{applied.archiveRetentionMode ? `${applied.archiveRetentionMode} · ${applied.archiveRetentionDays} 天` : applied.archiveLegalHold ? "Legal Hold" : "未启用 WORM"}</strong></div>
       <Button aria-label="刷新" icon={<ReloadOutlined />} onClick={load}>刷新</Button>
     </section>
     <div className="storage-layout">
@@ -82,9 +85,10 @@ export function ArtifactStoragePage({ canManage = false }) {
             <Form.Item label="凭据方式"><Select aria-label="凭据方式" value={settings.credentialMode} onChange={(value) => patch("credentialMode", value)} options={[{ value: "secret-refs", label: "密钥引用（推荐）" }, { value: "iam", label: "IAM / 工作负载身份" }, ...(settings.origin === "bootstrap" || settings.credentialMode === "bootstrap" ? [{ value: "bootstrap", label: "启动环境（迁移兼容）" }] : [])]} /></Form.Item>
             {settings.credentialMode === "secret-refs" && <div className="storage-form-grid"><Form.Item required label="Access Key 引用"><Select aria-label="Access Key 引用" showSearch optionFilterProp="label" value={settings.accessKeySecretRef || undefined} onChange={(value) => patch("accessKeySecretRef", value)} options={options} placeholder="选择已启用的密钥引用" /></Form.Item><Form.Item required label="Secret Key 引用"><Select aria-label="Secret Key 引用" showSearch optionFilterProp="label" value={settings.secretKeySecretRef || undefined} onChange={(value) => patch("secretKeySecretRef", value)} options={options} placeholder="选择已启用的密钥引用" /></Form.Item><Form.Item label="Session Token 引用"><Select aria-label="Session Token 引用" allowClear showSearch optionFilterProp="label" value={settings.sessionTokenSecretRef || undefined} onChange={(value) => patch("sessionTokenSecretRef", value || "")} options={options} placeholder="临时凭据时选择" /></Form.Item></div>}
             <div className="storage-switches"><label><span><strong>TLS</strong><small>使用 HTTPS 连接 Provider</small></span><Switch checked={settings.useSSL} onChange={(value) => patch("useSSL", value)} /></label><label><span><strong>Path-style</strong><small>Ceph、RustFS 等兼容实现常用</small></span><Switch checked={settings.forcePathStyle} onChange={(value) => patch("forcePathStyle", value)} /></label><label><span><strong>自动创建 Bucket</strong><small>关闭后测试和应用只接受已有 bucket</small></span><Switch checked={settings.autoCreateBucket} onChange={(value) => patch("autoCreateBucket", value)} /></label></div>
+            <div className="storage-policy"><Title level={3}>不可变归档策略</Title><Text type="secondary">用于审计归档与 Release Evidence。启用后，Bucket 必须在创建时开启 S3 Object Lock。</Text><div className="storage-form-grid"><Form.Item label="保留模式"><Select aria-label="归档保留模式" value={settings.archiveRetentionMode} onChange={(value) => patch("archiveRetentionMode", value)} options={[{ value: "", label: "不启用保留期" }, { value: "GOVERNANCE", label: "GOVERNANCE" }, { value: "COMPLIANCE", label: "COMPLIANCE" }]} /></Form.Item><Form.Item required={Boolean(settings.archiveRetentionMode)} label="保留天数"><InputNumber aria-label="归档保留天数" min={0} max={36500} disabled={!settings.archiveRetentionMode} value={settings.archiveRetentionDays} onChange={(value) => patch("archiveRetentionDays", value || 0)} /></Form.Item></div><div className="storage-switches"><label><span><strong>Legal Hold</strong><small>每个新归档对象同时设置法务保留</small></span><Switch aria-label="归档 Legal Hold" checked={settings.archiveLegalHold} onChange={(value) => patch("archiveLegalHold", value)} /></label></div></div>
           </>}
         </Form>
-        {testState?.status === "ready" && <Alert type="success" showIcon message="连接可用" description="Endpoint、凭据和 bucket 访问已验证；测试不会自动创建 bucket。" />}
+        {testState?.status === "ready" && <Alert type="success" showIcon message="连接可用" description={settings.archiveRetentionMode || settings.archiveLegalHold ? "Endpoint、凭据、bucket 访问和 Object Lock 能力已验证；测试不会写入对象。" : "Endpoint、凭据和 bucket 访问已验证；测试不会自动创建 bucket。"} />}
         {testState?.status === "bucket_missing" && <Alert type="warning" showIcon message="连接可用，Bucket 尚不存在" description="测试没有执行写操作；保存配置时将按当前“自动创建 Bucket”策略创建它。" />}
       </main>
     </div>

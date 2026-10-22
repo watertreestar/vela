@@ -170,6 +170,9 @@ type ArtifactStorageSettings struct {
 	AccessKeySecretRef    string    `json:"accessKeySecretRef,omitempty"`
 	SecretKeySecretRef    string    `json:"secretKeySecretRef,omitempty"`
 	SessionTokenSecretRef string    `json:"sessionTokenSecretRef,omitempty"`
+	ArchiveRetentionMode  string    `json:"archiveRetentionMode,omitempty"`
+	ArchiveRetentionDays  int       `json:"archiveRetentionDays,omitempty"`
+	ArchiveLegalHold      bool      `json:"archiveLegalHold"`
 	Origin                string    `json:"origin,omitempty"`
 	UpdatedAt             time.Time `json:"updatedAt,omitempty"`
 }

@@ -3,6 +3,7 @@ import {
   clearAuthState,
   buildOIDCAuthorizationURL,
   completeOIDCRedirect,
+  discoverAuthSettings,
   deleteGitLabProjectWebhook,
   ensureGitLabProjectWebhook,
   exportAuditArchive,
@@ -195,6 +196,17 @@ describe("api error contract", () => {
     expect(global.fetch).toHaveBeenNthCalledWith(1, "http://localhost:8080/api/settings/artifact-storage", expect.any(Object));
     expect(global.fetch).toHaveBeenNthCalledWith(2, "http://localhost:8080/api/settings/artifact-storage/test", expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
     expect(global.fetch).toHaveBeenNthCalledWith(3, "http://localhost:8080/api/settings/artifact-storage", expect.objectContaining({ method: "PUT", body: JSON.stringify(input) }));
+  });
+
+  it("discovers managed OIDC endpoints from an issuer", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ issuer: "https://idp.example.test" }) });
+
+    await discoverAuthSettings("https://idp.example.test");
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://localhost:8080/api/settings/auth/discover",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ issuer: "https://idp.example.test" }) }),
+    );
   });
 
   it("reads, tests, and updates managed GitLab provider settings", async () => {

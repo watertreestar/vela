@@ -34,6 +34,7 @@ func TestManagerResolvesS3CredentialReferencesWithoutPersistingValues(t *testing
 	settings := domain.ArtifactStorageSettings{
 		Backend: "s3", Endpoint: "objects.example.test", Bucket: "artifacts", CredentialMode: "secret-refs",
 		AccessKeySecretRef: "secret:s3/access", SecretKeySecretRef: "secret:s3/secret",
+		ArchiveRetentionMode: "governance", ArchiveRetentionDays: 30, ArchiveLegalHold: true,
 	}
 	cfg, err := manager.configFor(settings, true)
 	if err != nil {
@@ -42,8 +43,24 @@ func TestManagerResolvesS3CredentialReferencesWithoutPersistingValues(t *testing
 	if cfg.S3AccessKey != "access" || cfg.S3SecretKey != "secret" || !cfg.S3DisableAutoCreateBucket {
 		t.Fatalf("unexpected resolved S3 config: %#v", cfg)
 	}
+	if cfg.AuditArchiveRetentionMode != "GOVERNANCE" || cfg.AuditArchiveRetentionDays != 30 || !cfg.AuditArchiveLegalHold {
+		t.Fatalf("managed archive policy was not applied: %#v", cfg)
+	}
 	if settings.AccessKeySecretRef == cfg.S3AccessKey || settings.SecretKeySecretRef == cfg.S3SecretKey {
 		t.Fatal("credential values leaked into managed settings")
+	}
+}
+
+func TestManagerRejectsInvalidManagedArchivePolicy(t *testing.T) {
+	manager := &Manager{base: config.Config{DataDir: t.TempDir(), ArtifactStore: "local"}}
+	for _, settings := range []domain.ArtifactStorageSettings{
+		{Backend: "local", ArchiveRetentionMode: "GOVERNANCE", ArchiveRetentionDays: 30},
+		{Backend: "s3", Endpoint: "objects.test", Bucket: "artifacts", CredentialMode: "iam", ArchiveRetentionMode: "INVALID", ArchiveRetentionDays: 30},
+		{Backend: "s3", Endpoint: "objects.test", Bucket: "artifacts", CredentialMode: "iam", ArchiveRetentionMode: "COMPLIANCE"},
+	} {
+		if _, err := manager.configFor(settings, true); err == nil {
+			t.Fatalf("expected invalid policy to fail: %#v", settings)
+		}
 	}
 }
 

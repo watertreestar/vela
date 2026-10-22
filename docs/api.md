@@ -57,9 +57,9 @@ Authorization: Bearer <platform-session-token>
 
 Logout revokes the persisted platform session when `AUTH_SESSION_STORE_ENABLED=true`. For static tokens or raw IdP access tokens it is a no-op for the server and can still be used by the studio as a unified "clear local token" action.
 
-Studio reads browser-safe runtime login metadata from the public `GET /api/auth/config` endpoint. Authentication administrators use `GET/POST/PUT /api/settings/auth` (with `/test` for POST) to read, verify and hot-apply OIDC/JWKS and session settings. The managed contract accepts only `clientSecretRef` and `sessionHmacSecretRef`; raw values and static recovery tokens are excluded. Updates are admin-only, verify JWKS, enforce Secret Reference governance, and reject configurations that would remove every admin access path.
+Studio reads browser-safe runtime login metadata from the public `GET /api/auth/config` endpoint. Authentication administrators use `GET /api/settings/auth`, `POST /api/settings/auth/discover`, `POST /api/settings/auth/test`, and `PUT /api/settings/auth` to discover, verify, and hot-apply OIDC/JWKS and session settings. Discovery reads the issuer's standard OpenID configuration, requires an exact issuer match, and returns only public endpoints. The managed contract accepts only `clientSecretRef` and `sessionHmacSecretRef`; raw values and static recovery tokens are excluded. Updates are admin-only, verify JWKS, enforce Secret Reference governance, and reject configurations that would remove every admin access path.
 
-Secret Backend metadata is managed through `GET /api/settings/secret-backend`, `POST /api/settings/secret-backend/test`, and `PUT /api/settings/secret-backend`. The test endpoint may resolve a `testSecretRef` but returns only readiness. Updates verify every enabled reference before hot-switching and persist no Vault/Nomad token or secret value.
+Secret Backend metadata is managed through `GET /api/settings/secret-backend`, `POST /api/settings/secret-backend/test`, and `PUT /api/settings/secret-backend`. The test endpoint authenticates the Vault token with `lookup-self` or the Nomad token with `acl/token/self`; when no Nomad token is configured it probes cluster reachability. It may additionally resolve a `testSecretRef`, but returns only readiness. Updates verify every enabled reference before hot-switching and persist no Vault/Nomad token or secret value.
 
 ## Operations
 
@@ -91,7 +91,11 @@ Viewer/operator/admin can read the effective safe configuration; only admin can
 test or update it. The mutation body selects `local` or `s3`, connection metadata,
 bucket behavior, and either governed `accessKeySecretRef` / `secretKeySecretRef`
 / optional `sessionTokenSecretRef`, or `credentialMode: iam`. Raw credential
-fields are rejected. Testing is read-only and can return `bucket_missing` when
+fields are rejected. `archiveRetentionMode`, `archiveRetentionDays`, and
+`archiveLegalHold` manage WORM policy for audit and Release Evidence archives.
+When any WORM policy is enabled, testing requires the existing bucket to report
+S3 Object Lock as enabled; a newly auto-created bucket is created with Object
+Lock enabled. Testing is read-only and can return `bucket_missing` when
 the Provider is reachable and the submitted policy permits creation during
 apply. Updating tests first, creates only a confirmed-missing bucket when that
 policy is enabled, persists the safe settings, writes an audit event, and

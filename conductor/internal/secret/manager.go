@@ -52,7 +52,7 @@ func (m *Manager) TestSettings(settings domain.SecretBackendSettings, testRef st
 		return err
 	}
 	if strings.TrimSpace(testRef) == "" {
-		return nil
+		return resolver.Probe()
 	}
 	value, err := resolver.ResolveRef(testRef)
 	if err != nil {

@@ -251,9 +251,9 @@ PostgreSQL 保存：
 
 浏览器和 Runner 都不应直接拥有 S3 凭据。所有上传走 `POST /api/uploads`；锁定的私有 S3 组件通过 build-scoped Conductor endpoint 下载并再次校验 SHA-256，公开对象也可选择 `S3_PUBLIC_URL`。
 
-Artifact Store 使用运行时 manager 间接访问实际后端。`GET/POST/PUT /api/settings/artifact-storage` 读取、测试和更新安全配置；更新路径先解析受治理的 Secret Reference、只读测试 bucket，再原子切换运行时 Store 并写入 `system_settings`（JSON store 使用 `artifact_storage.json`）。失败时保留或回滚到上一运行配置。`ARTIFACT_STORE` 与 `S3_*` 只承担 bootstrap/灾备 fallback；存在托管配置时，启动阶段加载托管配置并覆盖环境变量。连接测试不会创建 bucket，凭据值不会进入数据库、API 响应、浏览器或 Runner。
+Artifact Store 使用运行时 manager 间接访问实际后端。`GET/POST/PUT /api/settings/artifact-storage` 读取、测试和更新安全配置；更新路径先解析受治理的 Secret Reference、只读测试 bucket，再原子切换运行时 Store 并写入 `system_settings`（JSON store 使用 `artifact_storage.json`）。失败时保留或回滚到上一运行配置。`ARTIFACT_STORE` 与 `S3_*` 只承担 bootstrap/灾备 fallback；存在托管配置时，启动阶段加载托管配置并覆盖环境变量。Studio 同时托管归档保留模式、天数与 Legal Hold；启用这些策略时，现有 bucket 必须通过 S3 API 证明已开启 Object Lock，新建 bucket 则在创建时开启。连接测试不会写对象或创建 bucket，凭据值不会进入数据库、API 响应、浏览器或 Runner。
 
-Secret Backend 与认证配置也采用同一运行时 manager 模式。`/api/settings/secret-backend` 只持久化后端类型、地址、namespace、mount、路径和字段映射，切换前验证全部 enabled Secret Reference；Vault/Nomad token 保持为不可导出的启动信任根。`/api/settings/auth` 只持久化 OIDC/JWKS、角色映射、会话策略和 Secret Reference，拒绝原始 client secret/HMAC 字段，并在应用前检查 JWKS 与防锁死条件。静态角色 token 和 runner token 不进入托管配置。两类设置均先测试、再热切换、最后持久化；持久化失败时回滚运行配置。
+Secret Backend 与认证配置也采用同一运行时 manager 模式。`/api/settings/secret-backend` 只持久化后端类型、地址、namespace、mount、路径和字段映射，切换前先验证 Vault/Nomad 启动身份，再验证全部 enabled Secret Reference；Vault/Nomad token 保持为不可导出的启动信任根。`POST /api/settings/auth/discover` 从 Issuer 获取并校验标准 OIDC 元数据，`/api/settings/auth` 只持久化 OIDC/JWKS、角色映射、会话策略和 Secret Reference，拒绝原始 client secret/HMAC 字段，并在应用前检查 JWKS 与防锁死条件。静态角色 token 和 runner token 不进入托管配置。两类设置均先测试、再热切换、最后持久化；持久化失败时回滚运行配置。
 
 GitLab Provider 凭据同样只存在于 Conductor。Runner 通过 `/api/runner/tasks/{buildId}/components/{componentId}/download` 和当前 build execution capability 获取已经锁定的组件；Conductor 校验 BuildLock ownership、GitLab origin 和 SHA-256 后才返回内容。Nomad task environment 不包含 GitLab base URL 或 token。
 

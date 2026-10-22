@@ -195,7 +195,7 @@ VITE_OIDC_VIEWER_ROLE=viewer
 
 配置后，“访问令牌”弹窗会出现“使用 OIDC 登录”。推荐生产配置使用 `VITE_OIDC_RESPONSE_TYPE=code`，前端会生成 PKCE `code_verifier` / `code_challenge`。如果配置 `VITE_OIDC_BROKER_URL=/api/auth/oidc/token`，回调拿到 `code` 后会交给后端 broker 换取平台 session token；如果配置 `VITE_OIDC_TOKEN_URL`，则由浏览器直接向 IdP token endpoint 换取 `access_token` 或 `id_token`。如果企业 IdP 或本地测试仍使用旧模式，可以设置 `VITE_OIDC_RESPONSE_TYPE=token`，登录回调直接携带 `access_token`。
 
-“安全设置”保存认证配置时会先解析 OIDC Client Secret / Session HMAC 的 Secret Reference、请求 JWKS 并确认至少存在一个 key，然后热应用并写入 `system_settings`。启用认证但既没有完整 OIDC，也没有启动 `AUTH_ADMIN_TOKEN` 时会被拒绝，避免锁死管理面。静态 admin/operator/viewer/runner token 不可在 UI 中编辑、不会写入数据库；它们只保留为部署和灾难恢复信任根。
+“安全设置”只需先填写 Issuer，点击“从 Issuer 发现”即可读取标准 OpenID Configuration 并自动填入 Authorization、Token 和 JWKS 端点；服务端会拒绝 issuer 不一致或端点格式不安全的发现文档。保存认证配置时会先解析 OIDC Client Secret / Session HMAC 的 Secret Reference、请求 JWKS 并确认至少存在一个 key，然后热应用并写入 `system_settings`。启用认证但既没有完整 OIDC，也没有启动 `AUTH_ADMIN_TOKEN` 时会被拒绝，避免锁死管理面。静态 admin/operator/viewer/runner token 不可在 UI 中编辑、不会写入数据库；它们只保留为部署和灾难恢复信任根。
 
 前端把最终 token 存入当前浏览器 `localStorage`，后续 API 请求自动带 `Authorization: Bearer ...`。前端会从 JWT role claim 或 broker 返回角色推导按钮权限显示；最终权限仍以后端 OIDC/JWKS 校验、session token 验签、session store 撤销状态和角色映射为准。
 
@@ -1009,7 +1009,7 @@ Manifest、覆盖配置和构建变量中可以使用 secret 引用：
 - `secret:<name>`
 - `secret://<name>`
 
-推荐先用环境变量完成首次启动，再进入 Studio“平台 → 安全设置”迁移 Secret Backend 元数据。页面支持 `env`、JSON file、SOPS、Vault KV v2、Nomad Variables 和 disabled，提供不回显值的引用测试；保存时还会验证全部 enabled Secret Reference，成功后立即热切换。PostgreSQL 使用 `system_settings`，JSON store 使用 `secret_backend.json` 持久化安全元数据。`VAULT_TOKEN`、`NOMAD_TOKEN` 和任何实际密钥值始终由部署环境托管，不能通过该 API/UI 写入。
+推荐先用环境变量完成首次启动，再进入 Studio“平台 → 安全设置”迁移 Secret Backend 元数据。页面支持 `env`、JSON file、SOPS、Vault KV v2、Nomad Variables 和 disabled，提供不回显值的引用测试；即使未选择测试引用，Vault 也会通过 `lookup-self` 验证启动 token，Nomad 在存在 token 时会通过 `acl/token/self` 验证身份。保存时还会验证全部 enabled Secret Reference，成功后立即热切换。PostgreSQL 使用 `system_settings`，JSON store 使用 `secret_backend.json` 持久化安全元数据。`VAULT_TOKEN`、`NOMAD_TOKEN` 和任何实际密钥值始终由部署环境托管，不能通过该 API/UI 写入。
 
 本地或简单生产环境可以使用环境变量 backend：
 

@@ -37,7 +37,7 @@ func (s Server) testSecretBackendSettings(w http.ResponseWriter, r *http.Request
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "SECRET_BACKEND_TEST_FAILED", "Secret backend connection test failed", nil, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "referenceVerified": strings.TrimSpace(input.TestSecretRef) != "", "checkedAt": time.Now().UTC()})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "backendVerified": true, "referenceVerified": strings.TrimSpace(input.TestSecretRef) != "", "checkedAt": time.Now().UTC()})
 }
 
 func (s Server) updateSecretBackendSettings(w http.ResponseWriter, r *http.Request) {

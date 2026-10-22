@@ -5,9 +5,10 @@ import { SecuritySettingsPage } from "./SecuritySettingsPage";
 vi.mock("../lib/api", () => ({
   getSecretBackendSettings: vi.fn(), listSecretReferences: vi.fn(), testSecretBackendSettings: vi.fn(), updateSecretBackendSettings: vi.fn(),
   getAuthSettings: vi.fn(), testAuthSettings: vi.fn(), updateAuthSettings: vi.fn(),
+  discoverAuthSettings: vi.fn(),
 }));
 
-import { getAuthSettings, getSecretBackendSettings, listSecretReferences, testAuthSettings, testSecretBackendSettings, updateAuthSettings, updateSecretBackendSettings } from "../lib/api";
+import { discoverAuthSettings, getAuthSettings, getSecretBackendSettings, listSecretReferences, testAuthSettings, testSecretBackendSettings, updateAuthSettings, updateSecretBackendSettings } from "../lib/api";
 
 describe("SecuritySettingsPage", () => {
   beforeEach(() => {
@@ -20,6 +21,7 @@ describe("SecuritySettingsPage", () => {
     getAuthSettings.mockResolvedValue({ enabled: false, bootstrapRecovery: true, origin: "bootstrap" });
     testAuthSettings.mockResolvedValue({ status: "ready", oidcVerified: false });
     updateAuthSettings.mockResolvedValue({ enabled: false, bootstrapRecovery: true, origin: "managed" });
+    discoverAuthSettings.mockResolvedValue({ issuer: "https://idp.example.test", authorizationUrl: "https://idp.example.test/authorize", tokenUrl: "https://idp.example.test/token", jwksUrl: "https://idp.example.test/jwks" });
   });
 
   it("loads, tests, and applies operator-safe settings", async () => {
@@ -45,5 +47,13 @@ describe("SecuritySettingsPage", () => {
     await waitFor(() => expect(testAuthSettings).toHaveBeenCalledWith(expect.not.objectContaining({ clientSecret: expect.anything(), sessionHmacKey: expect.anything() })));
     fireEvent.click(screen.getByRole("button", { name: "保存并应用认证配置" }));
     await waitFor(() => expect(updateAuthSettings).toHaveBeenCalledWith(expect.objectContaining({ enabled: false })));
+  });
+
+  it("discovers OIDC endpoints from the issuer", async () => {
+    getAuthSettings.mockResolvedValue({ enabled: false, issuer: "https://idp.example.test", bootstrapRecovery: true, origin: "managed" });
+    render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "发现 OIDC 配置" }));
+    await waitFor(() => expect(discoverAuthSettings).toHaveBeenCalledWith("https://idp.example.test"));
+    expect(await screen.findByDisplayValue("https://idp.example.test/jwks")).toBeInTheDocument();
   });
 });

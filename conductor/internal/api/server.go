@@ -184,6 +184,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/settings/secret-backend/test", s.withAuth(s.testSecretBackendSettings, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/secret-backend", s.withAuth(s.updateSecretBackendSettings, roleAdmin))
 	mux.HandleFunc("GET /api/settings/auth", s.withAuth(s.getAuthSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/settings/auth/discover", s.withAuth(s.discoverAuthSettings, roleAdmin))
 	mux.HandleFunc("POST /api/settings/auth/test", s.withAuth(s.testAuthSettings, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/auth", s.withAuth(s.updateAuthSettings, roleAdmin))
 	mux.HandleFunc("GET /api/settings/gitlab-provider", s.withAuth(s.getGitLabProviderSettings, roleViewer, roleOperator, roleAdmin))

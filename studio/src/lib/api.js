@@ -472,6 +472,10 @@ export function getAuthSettings() {
   return request("/api/settings/auth");
 }
 
+export function discoverAuthSettings(issuer) {
+  return request("/api/settings/auth/discover", { method: "POST", body: JSON.stringify({ issuer }) });
+}
+
 export function testAuthSettings(input) {
   return request("/api/settings/auth/test", { method: "POST", body: JSON.stringify(input) });
 }

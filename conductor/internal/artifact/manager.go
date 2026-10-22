@@ -76,19 +76,42 @@ func BootstrapStorageSettings(cfg config.Config) domain.ArtifactStorageSettings 
 	if cfg.S3UseIAM {
 		mode = "iam"
 	}
+	retentionMode := ""
+	retentionDays := 0
+	legalHold := false
+	if backend == "s3" {
+		retentionMode = strings.ToUpper(strings.TrimSpace(cfg.AuditArchiveRetentionMode))
+		retentionDays = cfg.AuditArchiveRetentionDays
+		legalHold = cfg.AuditArchiveLegalHold
+	}
 	return domain.ArtifactStorageSettings{
 		Backend: backend, Endpoint: cfg.EffectiveS3Endpoint(), Bucket: cfg.EffectiveS3Bucket(),
 		PublicURL: cfg.EffectiveS3PublicURL(), Region: cfg.S3Region, UseSSL: cfg.EffectiveS3UseSSL(),
 		ForcePathStyle: cfg.S3ForcePathStyle, AutoCreateBucket: !cfg.S3DisableAutoCreateBucket,
-		CredentialMode: mode, Origin: "bootstrap",
+		CredentialMode: mode, ArchiveRetentionMode: retentionMode,
+		ArchiveRetentionDays: retentionDays, ArchiveLegalHold: legalHold,
+		Origin: "bootstrap",
 	}
 }
 
 func (m *Manager) configFor(settings domain.ArtifactStorageSettings, testOnly bool) (config.Config, error) {
 	cfg := m.base
 	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
+	settings.ArchiveRetentionMode = strings.ToUpper(strings.TrimSpace(settings.ArchiveRetentionMode))
 	if settings.Backend != "local" && settings.Backend != "s3" {
 		return cfg, fmt.Errorf("artifact storage backend must be local or s3")
+	}
+	if settings.ArchiveRetentionMode != "" && settings.ArchiveRetentionMode != "GOVERNANCE" && settings.ArchiveRetentionMode != "COMPLIANCE" {
+		return cfg, fmt.Errorf("archive retention mode must be GOVERNANCE or COMPLIANCE")
+	}
+	if settings.ArchiveRetentionDays < 0 || settings.ArchiveRetentionDays > 36500 {
+		return cfg, fmt.Errorf("archive retention days must be between 0 and 36500")
+	}
+	if (settings.ArchiveRetentionMode == "") != (settings.ArchiveRetentionDays == 0) {
+		return cfg, fmt.Errorf("archive retention mode and days must be configured together")
+	}
+	if settings.Backend != "s3" && (settings.ArchiveRetentionMode != "" || settings.ArchiveLegalHold) {
+		return cfg, fmt.Errorf("archive retention and legal hold require the s3 backend")
 	}
 	cfg.ArtifactStore = settings.Backend
 	if settings.Backend == "local" {
@@ -102,6 +125,9 @@ func (m *Manager) configFor(settings domain.ArtifactStorageSettings, testOnly bo
 	cfg.S3ForcePathStyle = settings.ForcePathStyle
 	cfg.S3DisableAutoCreateBucket = testOnly || !settings.AutoCreateBucket
 	cfg.S3UseIAM = false
+	cfg.AuditArchiveRetentionMode = settings.ArchiveRetentionMode
+	cfg.AuditArchiveRetentionDays = settings.ArchiveRetentionDays
+	cfg.AuditArchiveLegalHold = settings.ArchiveLegalHold
 	cfg.MinIOEndpoint, cfg.MinIOBucket, cfg.MinIOPublicURL = "", "", ""
 	cfg.MinIOAccessKey, cfg.MinIOSecretKey, cfg.MinIOUseSSL = "", "", false
 	if cfg.S3Endpoint == "" || cfg.S3Bucket == "" {
@@ -174,6 +200,7 @@ func (m *Manager) ApplyStorageSettings(settings domain.ArtifactStorageSettings) 
 		return err
 	}
 	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
+	settings.ArchiveRetentionMode = strings.ToUpper(strings.TrimSpace(settings.ArchiveRetentionMode))
 	if strings.TrimSpace(settings.Origin) == "" {
 		settings.Origin = "managed"
 	}

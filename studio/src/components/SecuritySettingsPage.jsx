@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { getAuthSettings, getSecretBackendSettings, listSecretReferences, testAuthSettings, testSecretBackendSettings, updateAuthSettings, updateSecretBackendSettings } from "../lib/api";
+import { discoverAuthSettings, getAuthSettings, getSecretBackendSettings, listSecretReferences, testAuthSettings, testSecretBackendSettings, updateAuthSettings, updateSecretBackendSettings } from "../lib/api";
 import "./artifact-storage-page.css";
 
 const { Title, Text } = Typography;
@@ -105,6 +105,7 @@ function AuthenticationSettings({ canManage, references }) {
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   const [error, setError] = useState("");
   const [tested, setTested] = useState(false);
   const options = useMemo(() => references.filter((item) => item.status === "enabled").map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })), [references]);
@@ -126,6 +127,14 @@ function AuthenticationSettings({ canManage, references }) {
     try { await testAuthSettings(payload()); setTested(true); notice.success("认证配置和 JWKS 验证通过"); }
     catch (cause) { setError(cause); } finally { setTesting(false); }
   }
+  async function discoverProvider() {
+    setDiscovering(true); setError(""); setTested(false);
+    try {
+      const discovered = await discoverAuthSettings(settings.issuer);
+      setSettings((current) => ({ ...current, ...discovered }));
+      notice.success("已从 Issuer 读取 OIDC 端点，请继续测试后再保存");
+    } catch (cause) { setError(cause); } finally { setDiscovering(false); }
+  }
   async function save() {
     setSaving(true); setError("");
     try { const result = await updateAuthSettings(payload()); const effective = { ...initialAuth, ...result }; setSettings(effective); setApplied(effective); setTested(true); notice.success("认证与会话策略已热切换"); }
@@ -136,7 +145,7 @@ function AuthenticationSettings({ canManage, references }) {
     <aside className="storage-guidance"><Title level={2}>认证与会话</Title><Text>OIDC Provider 与会话策略由控制面托管。静态管理员令牌只作为启动恢复通道，不能在页面编辑或回显。</Text><div className="storage-boundary"><strong>防锁死策略</strong><ul><li>保存操作必须由当前管理员发起。</li><li>启用认证时必须保留恢复令牌或完整 OIDC。</li><li>Client Secret 与 HMAC Key 只能使用密钥引用。</li></ul></div><Tag color={applied.bootstrapRecovery ? "warning" : "success"}>{applied.bootstrapRecovery ? "启动恢复通道可用" : "无启动恢复令牌"}</Tag></aside>
     <main className="storage-editor">
       {error && <Alert closable onClose={() => setError("")} type="error" showIcon message={error?.message || String(error)} description={error?.code || null} />}
-      <div className="storage-editor-heading"><div><Title level={2}>OIDC Provider</Title><Text type="secondary">Studio 从公开只读端点动态读取登录参数，不再依赖构建期变量。</Text></div><Space><Button aria-label="测试认证配置" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined />} onClick={testProvider}>测试</Button><Button aria-label="保存并应用认证配置" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined />} onClick={save}>保存并应用</Button></Space></div>
+      <div className="storage-editor-heading"><div><Title level={2}>OIDC Provider</Title><Text type="secondary">填写 Issuer 后可自动发现登录、Token 和 JWKS 端点。</Text></div><Space wrap><Button aria-label="发现 OIDC 配置" disabled={!canManage || !String(settings.issuer || "").trim()} loading={discovering} onClick={discoverProvider}>从 Issuer 发现</Button><Button aria-label="测试认证配置" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined />} onClick={testProvider}>测试</Button><Button aria-label="保存并应用认证配置" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined />} onClick={save}>保存并应用</Button></Space></div>
       {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以修改认证和会话策略。" />}
       <Form layout="vertical" disabled={!canManage}>
         <div className="storage-switches"><label><span><strong>启用 API 认证</strong><small>关闭时所有请求视为管理员，仅适合本地开发</small></span><Switch aria-label="启用 API 认证" checked={settings.enabled} onChange={(value) => patch("enabled", value)} /></label><label><span><strong>持久会话撤销</strong><small>在数据库记录和撤销平台会话</small></span><Switch aria-label="持久会话撤销" checked={settings.sessionStore} onChange={(value) => patch("sessionStore", value)} /></label></div>

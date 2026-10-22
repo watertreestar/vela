@@ -226,6 +226,58 @@ func TestResolverReadsNomadVariableSecrets(t *testing.T) {
 	}
 }
 
+func TestResolverProbeVerifiesExternalBackendAuthentication(t *testing.T) {
+	t.Run("vault", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/auth/token/lookup-self" || r.Header.Get("X-Vault-Token") != "vault-token" {
+				http.Error(w, "unauthorized", http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"safe-metadata-only"}}`))
+		}))
+		defer server.Close()
+		resolver, err := NewResolver(config.Config{SecretBackend: "vault", VaultAddr: server.URL, VaultToken: "vault-token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.Probe(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("nomad", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/acl/token/self" || r.Header.Get("X-Nomad-Token") != "nomad-token" {
+				http.Error(w, "unauthorized", http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"AccessorID":"safe-metadata-only"}`))
+		}))
+		defer server.Close()
+		resolver, err := NewResolver(config.Config{SecretBackend: "nomad", NomadAddr: server.URL, NomadToken: "nomad-token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.Probe(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestResolverProbeRejectsInvalidExternalBackendCredential(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unauthorized", http.StatusForbidden)
+	}))
+	defer server.Close()
+	resolver, err := NewResolver(config.Config{SecretBackend: "vault", VaultAddr: server.URL, VaultToken: "expired"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.Probe(); err == nil {
+		t.Fatal("expected invalid Vault token probe to fail")
+	}
+}
+
 func TestResolverVaultRequiresConfiguration(t *testing.T) {
 	if _, err := NewResolver(config.Config{SecretBackend: "vault"}); err == nil {
 		t.Fatalf("expected missing vault config error")

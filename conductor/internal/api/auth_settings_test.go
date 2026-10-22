@@ -58,6 +58,47 @@ func TestManagedAuthSettingsAndPublicConfiguration(t *testing.T) {
 	}
 }
 
+func TestAuthSettingsDiscoveryReturnsSafeProviderMetadata(t *testing.T) {
+	var issuer string
+	discovery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issuer":"` + issuer + `","authorization_endpoint":"` + issuer + `/authorize","token_endpoint":"` + issuer + `/token","jwks_uri":"` + issuer + `/jwks"}`))
+	}))
+	issuer = discovery.URL
+	t.Cleanup(discovery.Close)
+	st, _ := newTestServerStore(t)
+	handler := NewServerWithAuth(st, nil, nil, testAuthConfig()).Routes()
+
+	response := doRequestWithHeaders(t, handler, http.MethodPost, "/api/settings/auth/discover", `{"issuer":"`+issuer+`"}`, bearer("admin-token"))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"jwksUrl":"`+issuer+`/jwks"`) {
+		t.Fatalf("unexpected discovery response: %d %s", response.Code, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), "secret") {
+		t.Fatalf("discovery response leaked secret material: %s", response.Body.String())
+	}
+	response = doRequestWithHeaders(t, handler, http.MethodPost, "/api/settings/auth/discover", `{"issuer":"`+issuer+`"}`, bearer("operator-token"))
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("expected admin-only discovery, got %d", response.Code)
+	}
+}
+
+func TestAuthSettingsDiscoveryRejectsIssuerMismatch(t *testing.T) {
+	discovery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"issuer":"https://other.example.test","authorization_endpoint":"https://other.example.test/authorize","token_endpoint":"https://other.example.test/token","jwks_uri":"https://other.example.test/jwks"}`))
+	}))
+	t.Cleanup(discovery.Close)
+	st, _ := newTestServerStore(t)
+	handler := NewServerWithAuth(st, nil, nil, testAuthConfig()).Routes()
+	response := doRequestWithHeaders(t, handler, http.MethodPost, "/api/settings/auth/discover", `{"issuer":"`+discovery.URL+`"}`, bearer("admin-token"))
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "AUTH_DISCOVERY_ISSUER_MISMATCH") {
+		t.Fatalf("expected issuer mismatch, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
 func TestAuthSettingsRejectRawSecretFieldsAndLockout(t *testing.T) {
 	st, _ := newTestServerStore(t)
 	bootstrap := AuthConfig{Enabled: false}

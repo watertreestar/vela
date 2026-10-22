@@ -1,6 +1,7 @@
 package secret
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
@@ -131,6 +133,70 @@ func (r Resolver) ResolveRef(ref string) (string, error) {
 		return "", fmt.Errorf("invalid secret reference")
 	}
 	return r.lookup(name)
+}
+
+// Probe verifies that an external backend accepts its bootstrap trust root.
+// It never reads or returns an application secret value.
+func (r Resolver) Probe() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	switch strings.ToLower(strings.TrimSpace(r.cfg.SecretBackend)) {
+	case "vault", "vault-kv2":
+		base, err := url.Parse(strings.TrimRight(r.cfg.VaultAddr, "/"))
+		if err != nil {
+			return err
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, base.JoinPath("v1", "auth", "token", "lookup-self").String(), nil)
+		if err != nil {
+			return err
+		}
+		request.Header.Set("X-Vault-Token", r.cfg.VaultToken)
+		if namespace := strings.TrimSpace(r.cfg.VaultNamespace); namespace != "" {
+			request.Header.Set("X-Vault-Namespace", namespace)
+		}
+		return r.probeRequest(request, "Vault token lookup")
+	case "nomad", "nomad-var", "nomad-variables":
+		base, err := url.Parse(strings.TrimRight(r.cfg.NomadAddr, "/"))
+		if err != nil {
+			return err
+		}
+		path := []string{"v1", "status", "leader"}
+		if strings.TrimSpace(r.cfg.NomadToken) != "" {
+			path = []string{"v1", "acl", "token", "self"}
+		}
+		probeURL := base.JoinPath(path...)
+		query := probeURL.Query()
+		if region := strings.TrimSpace(r.cfg.NomadRegion); region != "" {
+			query.Set("region", region)
+		}
+		probeURL.RawQuery = query.Encode()
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, probeURL.String(), nil)
+		if err != nil {
+			return err
+		}
+		if token := strings.TrimSpace(r.cfg.NomadToken); token != "" {
+			request.Header.Set("X-Nomad-Token", token)
+		}
+		return r.probeRequest(request, "Nomad authentication")
+	default:
+		return nil
+	}
+}
+
+func (r Resolver) probeRequest(request *http.Request, label string) error {
+	client := r.httpClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("%s returned HTTP %d", label, response.StatusCode)
+	}
+	return nil
 }
 
 func (r Resolver) lookup(name string) (string, error) {

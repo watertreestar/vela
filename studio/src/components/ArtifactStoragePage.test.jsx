@@ -16,6 +16,9 @@ const settings = {
   accessKeySecretRef: "secret:s3/access-key",
   secretKeySecretRef: "secret:s3/secret-key",
   sessionTokenSecretRef: "",
+  archiveRetentionMode: "GOVERNANCE",
+  archiveRetentionDays: 30,
+  archiveLegalHold: false,
   origin: "managed",
 };
 
@@ -57,6 +60,8 @@ it("loads managed S3 settings and secret references without rendering raw creden
   expect(screen.getByText("S3 Access Key · secret:s3/access-key")).toBeInTheDocument();
   expect(screen.queryByLabelText(/password|secret key value|access key value/i)).not.toBeInTheDocument();
   expect(screen.queryByDisplayValue(/top-secret|plaintext-credential/i)).not.toBeInTheDocument();
+  expect(screen.getAllByText("GOVERNANCE").length).toBeGreaterThan(0);
+  expect(screen.getByRole("spinbutton", { name: "归档保留天数" })).toHaveValue("30");
 });
 
 it("tests the current connection and saves it through the managed settings endpoints", async () => {
@@ -72,7 +77,7 @@ it("tests the current connection and saves it through the managed settings endpo
   await user.click(screen.getByRole("button", { name: "保存并应用" }));
   await waitFor(() => expect(calls.some((call) => call.path === "/api/settings/artifact-storage" && call.method === "PUT")).toBe(true));
   const saved = JSON.parse(calls.find((call) => call.method === "PUT").body);
-  expect(saved).toMatchObject({ backend: "s3", credentialMode: "secret-refs", accessKeySecretRef: "secret:s3/access-key" });
+  expect(saved).toMatchObject({ backend: "s3", credentialMode: "secret-refs", accessKeySecretRef: "secret:s3/access-key", archiveRetentionMode: "GOVERNANCE", archiveRetentionDays: 30 });
   expect(saved).not.toHaveProperty("origin");
 });
 

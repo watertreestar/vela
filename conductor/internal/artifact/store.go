@@ -258,6 +258,11 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 		if err := store.ensureBucket(context.Background()); err != nil {
 			return nil, err
 		}
+		if store.auditArchiveRetentionModeValue() != "" || store.auditArchiveLegalHold {
+			if err := store.verifyBucketObjectLock(context.Background()); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return store, nil
 }
@@ -1447,6 +1452,17 @@ func (s *Store) ensureBucket(ctx context.Context) error {
 		return fmt.Errorf("%w: %q and automatic creation is disabled", ErrS3BucketMissing, s.bucket)
 	}
 	return s.minioClient.MakeBucket(ctx, s.bucket, minio.MakeBucketOptions{ObjectLocking: s.auditArchiveRetentionModeValue() != "" || s.auditArchiveLegalHold})
+}
+
+func (s *Store) verifyBucketObjectLock(ctx context.Context) error {
+	status, _, _, _, err := s.minioClient.GetObjectLockConfig(ctx, s.bucket)
+	if err != nil {
+		return fmt.Errorf("verify S3 bucket Object Lock: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(status), "Enabled") {
+		return fmt.Errorf("S3 bucket %q does not have Object Lock enabled", s.bucket)
+	}
+	return nil
 }
 
 func minioObjectName(id string, filename string) string {
