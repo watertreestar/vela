@@ -160,7 +160,7 @@ func (s Server) getSourceProviderReadiness(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	providerID := strings.TrimSpace(r.PathValue("id"))
-	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 		s.recordRuntimeSecretGovernanceFailure(r, providerID, "gitlab_provider_readiness", err)
 		writeError(w, http.StatusConflict, err)
 		return
@@ -258,7 +258,7 @@ func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isGitLabComponentSource(request.Source.Kind) {
-		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 			s.recordRuntimeSecretGovernanceFailure(r, request.Source.ProviderID, "component_source_resolve", err)
 			writeError(w, http.StatusConflict, err)
 			return
@@ -284,7 +284,7 @@ func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Server) sourceCatalog(w http.ResponseWriter, r *http.Request) (sourceCatalog, bool) {
-	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 		s.recordRuntimeSecretGovernanceFailure(r, strings.TrimSpace(r.PathValue("id")), "gitlab_provider", err)
 		writeError(w, http.StatusConflict, err)
 		return nil, false

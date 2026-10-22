@@ -148,7 +148,7 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "GITLAB_AUTOMATION_UNAVAILABLE", "GitLab automation provider is unavailable", nil)
 		return
 	}
-	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 		s.recordRuntimeSecretGovernanceFailure(r, providerID, "gitlab_provider", err)
 		writeError(w, http.StatusConflict, err)
 		return
@@ -409,7 +409,7 @@ func (s Server) triggerGitLabPipeline(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "Pipeline trigger request is invalid", nil)
 		return
 	}
-	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 		s.recordRuntimeSecretGovernanceFailure(r, providerID, "gitlab_pipeline_trigger", err)
 		writeError(w, http.StatusConflict, err)
 		return
@@ -451,7 +451,7 @@ func (s Server) writeGitLabBuildStatus(r *http.Request, build domain.Build, stat
 	if !s.gitLabStatusWriteback || identity == nil || strings.TrimSpace(identity.CommitSHA) == "" {
 		return
 	}
-	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+	if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 		s.recordRuntimeSecretGovernanceFailure(r, identity.ProviderID, "gitlab_status_writeback", err)
 		return
 	}

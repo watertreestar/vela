@@ -142,6 +142,10 @@ func TestResolveArtifactSourceFromGitLabGenericPackage(t *testing.T) {
 func TestResolveFirstClassGitLabPackageCapturesSourceIdentity(t *testing.T) {
 	payload := []byte("first class gitlab package")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/projects/42" {
+			_, _ = w.Write([]byte(`{"id":42,"name":"engine","path":"engine","path_with_namespace":"platform/engine"}`))
+			return
+		}
 		if r.URL.Path != "/api/v4/projects/42/packages/generic/engine/2.3.1/engine-linux.tar.gz" {
 			t.Fatalf("unexpected gitlab request path: %s", r.URL.Path)
 		}
@@ -172,7 +176,7 @@ func TestResolveFirstClassGitLabPackageCapturesSourceIdentity(t *testing.T) {
 		t.Fatalf("expected first-class GitLab package to resolve, resolved=%v err=%v", resolved, err)
 	}
 	identity := resolution.SourceIdentity
-	if identity == nil || identity.ProviderID != "corp-gitlab" || identity.ProjectID != "42" || identity.PackageVersion != "2.3.1" || identity.File != "engine-linux.tar.gz" {
+	if identity == nil || identity.ProviderID != "corp-gitlab" || identity.ProjectID != "42" || identity.ProjectPath != "platform/engine" || identity.PackageVersion != "2.3.1" || identity.File != "engine-linux.tar.gz" {
 		t.Fatalf("unexpected GitLab source identity: %#v", identity)
 	}
 	if identity.ResolvedAt.IsZero() {
@@ -183,6 +187,10 @@ func TestResolveFirstClassGitLabPackageCapturesSourceIdentity(t *testing.T) {
 func TestManagedSourceBindingResolvesToConcreteLockedSource(t *testing.T) {
 	payload := []byte("managed source package")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/projects/42" {
+			_, _ = w.Write([]byte(`{"id":42,"name":"engine","path":"engine","path_with_namespace":"platform/engine"}`))
+			return
+		}
 		if r.URL.Path != "/api/v4/projects/42/packages/generic/engine/2.3.1/engine-2.3.1.tar.gz" {
 			t.Fatalf("unexpected managed source request path: %s", r.URL.Path)
 		}

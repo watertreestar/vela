@@ -16,19 +16,53 @@ import (
 // Manager keeps artifact storage hot-reconfigurable while presenting the same
 // interfaces as Store. A read lock pins one configuration for each operation.
 type Manager struct {
-	mu       sync.RWMutex
-	base     config.Config
-	resolve  func(string) (string, error)
-	current  *Store
-	settings domain.ArtifactStorageSettings
+	mu             sync.RWMutex
+	reconfigureMu  sync.Mutex
+	base           config.Config
+	resolve        func(string) (string, error)
+	current        *Store
+	settings       domain.ArtifactStorageSettings
+	gitLabSettings domain.GitLabProviderSettings
 }
 
 func NewManager(base config.Config, resolve func(string) (string, error)) (*Manager, error) {
-	current, err := NewStore(base)
+	current, err := newStore(base, resolve)
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{base: base, resolve: resolve, current: current, settings: BootstrapStorageSettings(base)}, nil
+	return &Manager{
+		base: base, resolve: resolve, current: current,
+		settings: BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
+	}, nil
+}
+
+func BootstrapGitLabProviderSettings(cfg config.Config) domain.GitLabProviderSettings {
+	providerID := strings.TrimSpace(cfg.GitLabProviderID)
+	if providerID == "" {
+		providerID = "default"
+	}
+	providerName := strings.TrimSpace(cfg.GitLabProviderName)
+	if providerName == "" {
+		providerName = providerID
+	}
+	credentialType := "private-token"
+	switch strings.ToLower(strings.TrimSpace(cfg.GitLabProviderAuthMode)) {
+	case "deploy-token":
+		credentialType = "deploy-token"
+	case "job-token", "ci-job-token":
+		credentialType = "ci-job-token"
+	}
+	return domain.GitLabProviderSettings{
+		Enabled: strings.TrimSpace(cfg.GitLabPackageBaseURL) != "",
+		ID:      providerID, Name: providerName,
+		BaseURL:        strings.TrimRight(strings.TrimSpace(cfg.GitLabPackageBaseURL), "/"),
+		CredentialType: credentialType, Username: strings.TrimSpace(cfg.GitLabProviderUsername),
+		SecretRef:        strings.TrimSpace(cfg.GitLabProviderSecretRef),
+		AllowedProjects:  append([]string(nil), cfg.GitLabPackageAllowedProjects...),
+		ReadinessProject: strings.TrimSpace(cfg.GitLabReadinessProject),
+		RegistryUsername: strings.TrimSpace(cfg.GitLabRegistryUsername), RegistryScheme: strings.TrimSpace(cfg.GitLabRegistryScheme),
+		Origin: "bootstrap",
+	}
 }
 
 func BootstrapStorageSettings(cfg config.Config) domain.ArtifactStorageSettings {
@@ -108,25 +142,184 @@ func (m *Manager) TestStorageSettings(settings domain.ArtifactStorageSettings) e
 	if err != nil {
 		return err
 	}
-	_, err = NewStore(cfg)
+	m.mu.RLock()
+	gitLabSettings := m.gitLabSettings
+	m.mu.RUnlock()
+	cfg, err = m.configForGitLab(cfg, gitLabSettings)
+	if err != nil {
+		return err
+	}
+	_, err = newStore(cfg, m.resolve)
 	return err
 }
 
 func (m *Manager) ApplyStorageSettings(settings domain.ArtifactStorageSettings) error {
+	m.reconfigureMu.Lock()
+	defer m.reconfigureMu.Unlock()
 	cfg, err := m.configFor(settings, false)
 	if err != nil {
 		return err
 	}
-	next, err := NewStore(cfg)
+	m.mu.RLock()
+	gitLabSettings := m.gitLabSettings
+	m.mu.RUnlock()
+	cfg, err = m.configForGitLab(cfg, gitLabSettings)
+	if err != nil {
+		return err
+	}
+	next, err := newStore(cfg, m.resolve)
 	if err != nil {
 		return err
 	}
 	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
-	settings.Origin = "managed"
+	if strings.TrimSpace(settings.Origin) == "" {
+		settings.Origin = "managed"
+	}
 	m.mu.Lock()
 	m.current, m.settings = next, settings
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *Manager) configForGitLab(cfg config.Config, settings domain.GitLabProviderSettings) (config.Config, error) {
+	settings.ID = strings.TrimSpace(settings.ID)
+	settings.Name = strings.TrimSpace(settings.Name)
+	settings.BaseURL = strings.TrimRight(strings.TrimSpace(settings.BaseURL), "/")
+	settings.CredentialType = strings.ToLower(strings.TrimSpace(settings.CredentialType))
+	settings.Username = strings.TrimSpace(settings.Username)
+	settings.SecretRef = strings.TrimSpace(settings.SecretRef)
+	settings.ReadinessProject = strings.TrimSpace(settings.ReadinessProject)
+	settings.RegistryUsername = strings.TrimSpace(settings.RegistryUsername)
+	settings.RegistryScheme = strings.ToLower(strings.TrimSpace(settings.RegistryScheme))
+	if settings.ID == "" {
+		settings.ID = "default"
+	}
+	if settings.Name == "" {
+		settings.Name = settings.ID
+	}
+	// Bootstrap settings retain the complete legacy/environment configuration
+	// already present in cfg. Managed settings below deliberately require a
+	// governed secret reference and clear any raw bootstrap token.
+	if strings.EqualFold(strings.TrimSpace(settings.Origin), "bootstrap") {
+		return cfg, nil
+	}
+	if !settings.Enabled {
+		cfg.GitLabPackageBaseURL, cfg.GitLabPackageToken, cfg.GitLabProviderSecretRef = "", "", ""
+		cfg.GitLabProviderID = settings.ID
+		cfg.GitLabProviderName = settings.Name
+		cfg.GitLabProviderUsername, cfg.GitLabRegistryUsername, cfg.GitLabReadinessProject = "", "", ""
+		cfg.GitLabPackageAllowedProjects = nil
+		return cfg, nil
+	}
+	if settings.BaseURL == "" || settings.SecretRef == "" {
+		return cfg, fmt.Errorf("enabled GitLab provider requires base URL and secret reference")
+	}
+	switch settings.CredentialType {
+	case "private-token", "service-account-pat", "group-access-token", "project-access-token":
+		cfg.GitLabProviderAuthMode = "private-token"
+	case "deploy-token":
+		if settings.Username == "" {
+			return cfg, fmt.Errorf("GitLab deploy token requires username")
+		}
+		cfg.GitLabProviderAuthMode = "deploy-token"
+	case "ci-job-token", "job-token":
+		cfg.GitLabProviderAuthMode = "job-token"
+	default:
+		return cfg, fmt.Errorf("unsupported GitLab credential type")
+	}
+	if settings.RegistryScheme != "" && settings.RegistryScheme != "http" && settings.RegistryScheme != "https" {
+		return cfg, fmt.Errorf("GitLab registry scheme must be http or https")
+	}
+	cfg.GitLabPackageBaseURL = settings.BaseURL
+	cfg.GitLabPackageToken = ""
+	cfg.GitLabProviderID = settings.ID
+	cfg.GitLabProviderName = settings.Name
+	cfg.GitLabProviderUsername = settings.Username
+	cfg.GitLabProviderSecretRef = settings.SecretRef
+	cfg.GitLabPackageAllowedProjects = normalizeProjectAllowlist(settings.AllowedProjects)
+	cfg.GitLabReadinessProject = settings.ReadinessProject
+	cfg.GitLabRegistryUsername = settings.RegistryUsername
+	cfg.GitLabRegistryScheme = settings.RegistryScheme
+	cfg.GitLabRequireSecretRefs = true
+	return cfg, nil
+}
+
+func normalizeProjectAllowlist(values []string) []string {
+	seen := map[string]bool{}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" && !seen[value] {
+			seen[value] = true
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func (m *Manager) TestGitLabProviderSettings(settings domain.GitLabProviderSettings) domain.GitLabProviderReadiness {
+	// Provider testing must not depend on the current artifact bucket being
+	// reachable. The draft Store uses local artifact storage and exercises only
+	// the GitLab API/credential path.
+	cfg := m.base
+	cfg.ArtifactStore = "local"
+	cfg, err := m.configForGitLab(cfg, settings)
+	if err != nil {
+		return domain.GitLabProviderReadiness{ProviderID: settings.ID, Status: "not_ready", ErrorCode: "GITLAB_PROVIDER_SETTINGS_INVALID", Message: err.Error(), CheckedAt: time.Now().UTC()}
+	}
+	next, err := newStore(cfg, m.resolve)
+	if err != nil {
+		return domain.GitLabProviderReadiness{ProviderID: settings.ID, Status: "not_ready", ErrorCode: "GITLAB_PROVIDER_SETTINGS_INVALID", Message: err.Error(), CheckedAt: time.Now().UTC()}
+	}
+	return next.GitLabProviderReadiness(context.Background(), true)
+}
+
+func (m *Manager) ApplyGitLabProviderSettings(settings domain.GitLabProviderSettings) error {
+	m.reconfigureMu.Lock()
+	defer m.reconfigureMu.Unlock()
+	m.mu.RLock()
+	storage := m.settings
+	m.mu.RUnlock()
+	cfg, err := m.configFor(storage, false)
+	if err == nil {
+		cfg, err = m.configForGitLab(cfg, settings)
+	}
+	if err != nil {
+		return err
+	}
+	next, err := newStore(cfg, m.resolve)
+	if err != nil {
+		return err
+	}
+	settings.ID = strings.TrimSpace(settings.ID)
+	if settings.ID == "" {
+		settings.ID = "default"
+	}
+	settings.Name = strings.TrimSpace(settings.Name)
+	if settings.Name == "" {
+		settings.Name = settings.ID
+	}
+	settings.BaseURL = strings.TrimRight(strings.TrimSpace(settings.BaseURL), "/")
+	settings.CredentialType = strings.ToLower(strings.TrimSpace(settings.CredentialType))
+	settings.Username, settings.SecretRef = strings.TrimSpace(settings.Username), strings.TrimSpace(settings.SecretRef)
+	settings.AllowedProjects = normalizeProjectAllowlist(settings.AllowedProjects)
+	settings.ReadinessProject = strings.TrimSpace(settings.ReadinessProject)
+	settings.RegistryUsername, settings.RegistryScheme = strings.TrimSpace(settings.RegistryUsername), strings.ToLower(strings.TrimSpace(settings.RegistryScheme))
+	if strings.TrimSpace(settings.Origin) == "" {
+		settings.Origin = "managed"
+	}
+	m.mu.Lock()
+	m.current, m.gitLabSettings = next, settings
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) GitLabProviderSettings() domain.GitLabProviderSettings {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	settings := m.gitLabSettings
+	settings.AllowedProjects = append([]string(nil), settings.AllowedProjects...)
+	return settings
 }
 
 func (m *Manager) StorageSettings() domain.ArtifactStorageSettings {

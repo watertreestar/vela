@@ -8,6 +8,7 @@ import {
   triggerGitLabPipeline,
 } from "../lib/api";
 import "./gitlab-integration-page.css";
+import { GitLabProviderSettingsPanel } from "./GitLabProviderSettingsPanel";
 
 const { Title, Text } = Typography;
 
@@ -48,7 +49,7 @@ function errorMessage(error) {
   return error?.message || String(error);
 }
 
-export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = true }) {
+export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = true, canManage = false }) {
   const [notice, holder] = message.useMessage();
   const [events, setEvents] = useState([]);
   const [providers, setProviders] = useState([]);
@@ -74,8 +75,9 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
         listSourceProviders(),
       ]);
       setEvents(Array.isArray(nextEvents) ? nextEvents : []);
-      setProviders((nextProviders || []).filter((item) => item.kind === "gitlab" && item.enabled !== false));
-      setProviderId((current) => current || nextProviders?.find((item) => item.kind === "gitlab" && item.enabled !== false)?.id || "");
+      const enabledProviders = (nextProviders || []).filter((item) => item.kind === "gitlab" && item.enabled !== false);
+      setProviders(enabledProviders);
+      setProviderId((current) => enabledProviders.some((item) => item.id === current) ? current : enabledProviders[0]?.id || "");
     } catch (cause) {
       setError(cause);
     } finally {
@@ -146,6 +148,7 @@ export function GitLabIntegrationPage({ builds = [], onOpenBuild, canTrigger = t
 
   return <div className="vela-gitlab-page">
     {holder}
+    <GitLabProviderSettingsPanel canManage={canManage} onApplied={load} />
     <Alert
       type="info"
       showIcon

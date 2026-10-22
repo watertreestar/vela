@@ -98,6 +98,24 @@ policy is enabled, persists the safe settings, writes an audit event, and
 hot-applies the new Store without a restart. `origin` distinguishes managed
 settings from the environment-variable bootstrap fallback.
 
+## GitLab Provider settings
+
+```http
+GET  /api/settings/gitlab-provider
+POST /api/settings/gitlab-provider/test
+PUT  /api/settings/gitlab-provider
+```
+
+Viewer/operator/admin can read safe Provider metadata; only admin can test or
+update it. The managed configuration contains a Secret Backend reference, never
+the token value. For cross-project discovery use a service-account Personal
+Access Token or a Group Access Token with `read_api`; the project catalog calls
+GitLab with `membership=true` and server-side search/pagination. An empty
+`allowedProjects` permits every project visible to that GitLab identity, while a
+non-empty list further restricts access by numeric ID, exact namespace, or
+`group/*`. Updates validate catalog access, persist in `system_settings`, write
+an audit event, and hot-switch the Provider without restarting Conductor.
+
 ## Source providers
 
 All source-provider endpoints require viewer, operator, or admin authentication when `AUTH_ENABLED=true`. Studio and other clients call Conductor only; they never receive the GitLab token or call GitLab directly.
@@ -115,7 +133,7 @@ GET /api/source-providers/{id}/registry-tags?project=42&registryRepositoryId=17&
 POST /api/component-sources/resolve
 ```
 
-The provider response contains safe metadata only: provider id, kind, base URL, enabled/auth-configured booleans, and the project allowlist. Catalog responses use `{items, page, perPage, nextPage}`. Project results are filtered against `GITLAB_PACKAGE_ALLOWED_PROJECTS`; Package and file queries first resolve the project through GitLab and enforce the same allowlist against both project ID and full namespace path.
+The provider response contains safe metadata only: provider id, kind, base URL, enabled/auth-configured booleans, and the project allowlist. Catalog responses use `{items, page, perPage, nextPage}`. Project results are filtered against the managed allowlist (or the bootstrap `GITLAB_PACKAGE_ALLOWED_PROJECTS` fallback); Package and file queries first resolve the project through GitLab and enforce the same allowlist against both project ID and full namespace path. BuildLock records both the immutable numeric project ID and the server-resolved namespace path snapshot.
 
 Product Manifests can remain vendor-neutral by using a deployment-managed source reference:
 

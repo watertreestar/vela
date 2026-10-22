@@ -49,6 +49,35 @@ func normalizeConfiguredSecretRef(value string) string {
 	return canonical
 }
 
+func (s Server) gitLabProviderCredentialRef() string {
+	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok {
+		settings := manager.GitLabProviderSettings()
+		if settings.Origin == "managed" && !settings.Enabled {
+			return ""
+		}
+		if reference := normalizeConfiguredSecretRef(settings.SecretRef); reference != "" {
+			return reference
+		}
+	}
+	return s.gitLabProviderSecretRef
+}
+
+func (s Server) activeConfiguredSecretRefs() []string {
+	configured := append([]string(nil), s.configuredSecretRefs...)
+	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok && manager.GitLabProviderSettings().Origin == "managed" {
+		bootstrapProviderRef := normalizeConfiguredSecretRef(s.gitLabProviderSecretRef)
+		webhookRef := normalizeConfiguredSecretRef(s.gitLabWebhookSecretRef)
+		filtered := configured[:0]
+		for _, reference := range configured {
+			if normalizeConfiguredSecretRef(reference) != bootstrapProviderRef || bootstrapProviderRef == "" || bootstrapProviderRef == webhookRef {
+				filtered = append(filtered, reference)
+			}
+		}
+		configured = filtered
+	}
+	return normalizeConfiguredSecretRefs(append(configured, s.gitLabProviderCredentialRef()))
+}
+
 func canonicalSecretReference(value string) (string, bool) {
 	name, ok := secret.ParseRef(value)
 	if !ok {
@@ -105,7 +134,7 @@ func (inventory secretReferenceInventory) usageCount(reference string) int {
 }
 
 func (s Server) secretReferenceInventoryFromBuilds(builds []domain.Build) (secretReferenceInventory, bool) {
-	inventory := newSecretReferenceInventory(s.configuredSecretRefs)
+	inventory := newSecretReferenceInventory(s.activeConfiguredSecretRefs())
 	for _, build := range builds {
 		if !buildMayResolveSecrets(build.Status) {
 			continue
@@ -155,7 +184,7 @@ func buildMayResolveSecrets(status string) bool {
 func (s Server) loadSecretReferenceInventory() (secretReferenceInventory, bool, error) {
 	builds, err := s.store.ListBuilds()
 	if err != nil {
-		return newSecretReferenceInventory(s.configuredSecretRefs), false, err
+		return newSecretReferenceInventory(s.activeConfiguredSecretRefs()), false, err
 	}
 	inventory, complete := s.secretReferenceInventoryFromBuilds(builds)
 	if !complete {

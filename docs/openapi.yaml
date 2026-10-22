@@ -176,6 +176,44 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/gitlab-provider:
+    get:
+      tags: [Source Providers]
+      operationId: getGitLabProviderSettings
+      summary: Read the effective GitLab Provider configuration
+      description: Returns safe connection metadata and a governed secret-reference identifier; the token value is never returned.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Effective managed or bootstrap-fallback settings., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProviderSettings'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [Source Providers]
+      operationId: updateGitLabProviderSettings
+      summary: Validate, persist, and hot-apply a GitLab Provider
+      description: Admin only. The server resolves the governed token reference and verifies project-catalog access before switching the active Provider. Raw tokens are rejected.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProviderSettingsInput'}}}}
+      responses:
+        '200': {description: Persisted settings now active., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProviderSettings'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/gitlab-provider/test:
+    post:
+      tags: [Source Providers]
+      operationId: testGitLabProviderSettings
+      summary: Verify a GitLab Provider draft without changing active settings
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProviderSettingsInput'}}}}
+      responses:
+        '200': {description: Point-in-time Provider readiness., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabProviderReadiness'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
   /api/settings/secret-backend:
     get:
       tags: [Security Settings]
@@ -1623,6 +1661,33 @@ components:
         checkedAt: {type: string, format: date-time}
         bucketExists: {type: boolean}
         canCreateOnApply: {type: boolean}
+    GitLabProviderSettingsInput:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      description: Provider-level GitLab metadata. Token/password fields are intentionally absent.
+      properties:
+        enabled: {type: boolean}
+        id: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$'}
+        name: {type: string}
+        baseUrl: {type: string, format: uri}
+        credentialType: {type: string, enum: [service-account-pat, group-access-token, project-access-token, deploy-token, ci-job-token, private-token]}
+        username: {type: string, description: Required for Deploy Token authentication.}
+        secretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
+        allowedProjects:
+          type: array
+          description: Numeric IDs, exact namespace paths, or group/* patterns. Empty means all projects visible to the credential.
+          items: {type: string}
+        readinessProject: {type: string, description: Optional exact project probe; when empty, readiness verifies the membership project catalog.}
+        registryUsername: {type: string}
+        registryScheme: {type: string, enum: [http, https, '']}
+    GitLabProviderSettings:
+      allOf:
+        - {$ref: '#/components/schemas/GitLabProviderSettingsInput'}
+        - type: object
+          properties:
+            origin: {type: string, enum: [bootstrap, managed], readOnly: true}
+            updatedAt: {type: string, format: date-time, readOnly: true}
     SecretBackendSettingsInput:
       type: object
       additionalProperties: false

@@ -1218,15 +1218,17 @@ GITLAB_REGISTRY_ALLOWED_PLATFORMS=linux/amd64,linux/arm64
 # GITLAB_REGISTRY_SCHEME=http
 ```
 
+这些变量现在只承担 bootstrap/灾备兜底。常规生产接入应在 Studio 的“GitLab 联动 → Provider 接入”中填写 Base URL、凭证类型和 Secret Reference；保存后配置写入 `system_settings` 并热切换，无需重启。跨多个 Group 推荐专用 Service Account PAT，单 Group 推荐 Group Access Token，至少授予 `read_api`；读取 Registry 时再授予 `read_registry`。项目 allowlist 留空表示允许该身份有权访问的全部项目，填写后则作为 Vela 的二次权限边界。
+
 Product Manifest 推荐只写 `{"kind":"managed","sourceRef":"<product>.<component>"}`。`COMPONENT_SOURCE_BINDINGS_FILE` 是部署配置，将逻辑引用映射到 `artifact-repository`、`gitlab-package`、`gitlab-job-artifact` 或 `gitlab-container-image`；该文件不得包含 token。默认示例 `products/source-bindings.json` 使用 S3 回退，生产部署可以换成 GitLab 坐标而无需修改产品 Manifest。缺失、嵌套或不支持的绑定会直接阻止构建。文件结构由 [`component-source-bindings.schema.json`](component-source-bindings.schema.json) 约束。
 
 GitLab resolver 会访问 `/api/v4/projects/<project>/packages/generic/<package>/<version>/<file>`，并把响应内容的 sha256 写入 Build Lock。启用 sidecar 策略后还会读取 `<file>.sha256` 并比较摘要。`GITLAB_PROVIDER_SECRET_REF` 和 `GITLAB_WEBHOOK_SECRET_REF` 通过当前 `SECRET_BACKEND` 在每次请求时重新解析，并在启动时 fail-fast 校验，因此 Vault、Nomad Variables、env/file/SOPS 中的轮换无需重启 Conductor。`GITLAB_REQUIRE_SECRET_REFS=true` 会拒绝仅配置原始 `GITLAB_PACKAGE_TOKEN` 或 `GITLAB_WEBHOOK_SECRET` 的生产启动。
 
-`GITLAB_PROVIDER_AUTH_MODE` 支持三种明确场景：`private-token` 使用 `PRIVATE-TOKEN`，适用于最小权限 Project Access Token；`deploy-token` 使用 `GITLAB_PROVIDER_USERNAME` 与 Secret Backend 中的密码执行 Basic Auth，Registry 同样使用该用户名；`job-token` 对 API 使用 `JOB-TOKEN`，Registry 使用固定用户名 `gitlab-ci-token`。CI Job Token 只应在受控 CI 生命周期和 GitLab job-token allowlist 范围内使用，常驻生产 Conductor 推荐只读 Deploy Token 或 Project Access Token。
+`GITLAB_PROVIDER_AUTH_MODE` 支持三种协议场景：`private-token` 使用 `PRIVATE-TOKEN`，适用于 Service Account PAT、Group Access Token 或 Project Access Token；`deploy-token` 使用 `GITLAB_PROVIDER_USERNAME` 与 Secret Backend 中的密码执行 Basic Auth，Registry 同样使用该用户名；`job-token` 对 API 使用 `JOB-TOKEN`，Registry 使用固定用户名 `gitlab-ci-token`。CI Job Token 只应在受控 CI 生命周期和 GitLab job-token allowlist 范围内使用，Deploy Token 不适合跨项目目录发现，Project Access Token 也只能覆盖单项目。
 
 旧 `GITLAB_PACKAGE_TOKEN` 的弃用分三步执行：`GITLAB_LEGACY_TOKEN_POLICY=allow` 仅用于短期回退；默认 `warn` 继续兼容，但 readiness 为 `degraded`、启动写入不含值的告警日志并暴露 `vela_gitlab_provider_legacy_credential=1`；完成 Secret Backend 迁移后生产设置 `deny`，旧变量存在即拒绝启动。`GITLAB_REQUIRE_SECRET_REFS=true` 保留为同时约束 Provider 与 webhook 原始 secret 的生产强门禁。
 
-`GET /api/source-providers/{id}/readiness` 会使用配置凭据访问一个精确 allowlist 项目的 Generic Package 列表。显式设置 `GITLAB_PROVIDER_READINESS_PROJECT`，或确保 allowlist 至少包含一个非通配符项目。结果按 `GITLAB_READINESS_CACHE_SECONDS` 短时缓存。所有 GitLab API、Package 和 Registry 出站请求共享并发/速率限制；只有 GET/HEAD 会针对网络错误、`429` 和 `5xx` 退避重试，Pipeline trigger 与状态回写等 POST 不会自动重放。连续瞬态失败达到阈值后请求 fail-fast，等待半开探测恢复。Catalog JSON 页面按 `GITLAB_CATALOG_CACHE_SECONDS` 缓存，最多保留 256 个查询键，成功写操作会清空缓存。
+`GET /api/source-providers/{id}/readiness` 默认通过 `GET /api/v4/projects?membership=true&simple=true&per_page=1` 验证组织级身份和项目目录权限，不再强制要求固定测试项目。若配置 `readinessProject`（bootstrap 对应 `GITLAB_PROVIDER_READINESS_PROJECT`），则额外以该精确项目的 Generic Package 列表作为探针。结果按 `GITLAB_READINESS_CACHE_SECONDS` 短时缓存。所有 GitLab API、Package 和 Registry 出站请求共享并发/速率限制；只有 GET/HEAD 会针对网络错误、`429` 和 `5xx` 退避重试，Pipeline trigger 与状态回写等 POST 不会自动重放。连续瞬态失败达到阈值后请求 fail-fast，等待半开探测恢复。Catalog JSON 页面按 `GITLAB_CATALOG_CACHE_SECONDS` 缓存，最多保留 256 个查询键，成功写操作会清空缓存。
 
 指标除 readiness、认证和旧凭据状态外，还包含 `vela_gitlab_provider_circuit_open`、in-flight 请求数、请求/失败/重试/熔断拒绝计数以及 catalog cache hit/miss。所有标签保持低基数，不包含 token、URL、项目或 ref。
 
@@ -1234,7 +1236,7 @@ Grafana 可导入 `infra/grafana/vela-gitlab-provider-dashboard.json` 查看 Pro
 
 Runner 不直接连接私有 GitLab。它使用 runner bearer 和本次 build execution capability 请求 `/api/runner/tasks/{buildId}/components/{componentId}/download`；Conductor 只接受 BuildLock 中带 Provider 身份和 SHA-256 的组件，在服务端下载并重新校验后返回。Nomad task environment 不包含 `GITLAB_PACKAGE_BASE_URL` 或 `GITLAB_PACKAGE_TOKEN`。
 
-Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages`、`/{id}/package-files`、`/{id}/pipelines`、`/{id}/jobs`、`/{id}/job-artifact-files`、`/{id}/registry-repositories` 和 `/{id}/registry-tags` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage`，项目结果会按 `GITLAB_PACKAGE_ALLOWED_PROJECTS` 过滤。Package、Pipeline、Job、文件和 Registry 查询都会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256/digest 和来源身份。以上响应和审计记录不会包含 GitLab token。
+Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/source-providers`、`/{id}/projects`、`/{id}/packages`、`/{id}/package-files`、`/{id}/pipelines`、`/{id}/jobs`、`/{id}/job-artifact-files`、`/{id}/registry-repositories` 和 `/{id}/registry-tags` API；不得直接连接 GitLab。目录 API 需要 viewer/operator/admin bearer，支持 `page`/`perPage` 和服务端搜索，项目结果按当前托管 allowlist（或 bootstrap `GITLAB_PACKAGE_ALLOWED_PROJECTS`）过滤。Package、Pipeline、Job、文件和 Registry 查询都会先向 GitLab 重新解析项目，再同时按 project ID 与 namespace path 校验 allowlist；BuildLock 保存数字 ID 和 namespace path 快照。`POST /api/component-sources/resolve` 可在不创建 Build 的情况下预览精确 URI、SHA-256/digest 和来源身份。以上响应和审计记录不会包含 GitLab token。
 
 GitLab Job Artifact 仅用于 Preview 候选制品。Studio 按 Project → branch/tag/commit → 成功 Pipeline → 成功且有未过期制品的 Job → ZIP 内精确文件选择。Conductor 在解析时重新核对 pipeline/ref/commit/job 归属、成功状态、擦除与过期状态，然后将 project、commit、pipeline、job、artifact path、SHA-256 和 GitLab 返回的过期时间写入 BuildLock。Runner 仍通过 build-scoped Conductor proxy 下载并二次校验摘要；Runner 和浏览器都不会获得 GitLab token。
 

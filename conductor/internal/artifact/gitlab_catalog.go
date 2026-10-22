@@ -85,7 +85,7 @@ type gitLabJobPayload struct {
 func (s *Store) SourceProviders() []domain.SourceProvider {
 	return []domain.SourceProvider{{
 		ID:               s.gitlabProviderID,
-		Name:             s.gitlabProviderID,
+		Name:             s.gitlabProviderName,
 		Kind:             "gitlab",
 		BaseURL:          s.gitlabPackageBaseURL,
 		Enabled:          s.gitlabPackageBaseURL != "",
@@ -460,22 +460,27 @@ func (s *Store) downloadGitLabJobArtifactArchive(projectID int64, jobID int64) (
 }
 
 func (s *Store) allowedGitLabProjectID(providerID string, project string) (int64, error) {
+	payload, err := s.allowedGitLabProject(providerID, project)
+	return payload.ID, err
+}
+
+func (s *Store) allowedGitLabProject(providerID string, project string) (gitLabProjectPayload, error) {
 	if err := s.validateGitLabProvider(providerID); err != nil {
-		return 0, err
+		return gitLabProjectPayload{}, err
 	}
 	project = strings.TrimSpace(project)
 	if project == "" {
-		return 0, apperr.Validation("VALIDATION_INVALID_REQUEST", "project is required").WithField("project")
+		return gitLabProjectPayload{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "project is required").WithField("project")
 	}
 	var payload gitLabProjectPayload
 	_, err := s.gitLabCatalogJSON("/api/v4/projects/"+gitlabProjectPath(project), nil, &payload)
 	if err != nil {
-		return 0, err
+		return gitLabProjectPayload{}, err
 	}
 	if payload.ID <= 0 || !s.gitLabProjectPayloadAllowed(payload) {
-		return 0, apperr.Business("GITLAB_PROJECT_FORBIDDEN", "GitLab project is outside the provider allowlist")
+		return gitLabProjectPayload{}, apperr.Business("GITLAB_PROJECT_FORBIDDEN", "GitLab project is outside the provider allowlist")
 	}
-	return payload.ID, nil
+	return payload, nil
 }
 
 func (s *Store) gitLabProjectPayloadAllowed(project gitLabProjectPayload) bool {

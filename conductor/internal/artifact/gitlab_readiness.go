@@ -69,16 +69,15 @@ func (s *Store) checkGitLabProviderReadiness(ctx context.Context, now time.Time)
 			}
 		}
 	}
-	if project == "" {
-		result.ErrorCode, result.Message = "GITLAB_READINESS_PROJECT_REQUIRED", "configure an exact allowlisted GitLab readiness project"
-		return result
-	}
-	if !gitLabProjectAllowed(project, s.gitlabAllowedProjects) {
+	if project != "" && !gitLabProjectAllowed(project, s.gitlabAllowedProjects) {
 		result.ErrorCode, result.Message = "GITLAB_READINESS_PROJECT_FORBIDDEN", "GitLab readiness project is outside the provider allowlist"
 		return result
 	}
-	result.ReadinessProject = project
-	endpoint := s.gitlabPackageBaseURL + "/api/v4/projects/" + gitlabProjectPath(project) + "/packages?per_page=1&package_type=generic"
+	endpoint := s.gitlabPackageBaseURL + "/api/v4/projects?membership=true&simple=true&per_page=1"
+	if project != "" {
+		result.ReadinessProject = project
+		endpoint = s.gitlabPackageBaseURL + "/api/v4/projects/" + gitlabProjectPath(project) + "/packages?per_page=1&package_type=generic"
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		result.ErrorCode, result.Message = "GITLAB_READINESS_REQUEST_INVALID", "GitLab readiness request could not be created"

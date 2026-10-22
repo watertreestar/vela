@@ -276,6 +276,31 @@ on conflict (key) do update set payload = excluded.payload, updated_at = exclude
 	return err
 }
 
+func (s *PostgresStore) ReadGitLabProviderSettings() (domain.GitLabProviderSettings, bool, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'gitlab-provider'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.GitLabProviderSettings{}, false, nil
+		}
+		return domain.GitLabProviderSettings{}, false, err
+	}
+	var settings domain.GitLabProviderSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return domain.GitLabProviderSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *PostgresStore) WriteGitLabProviderSettings(settings domain.GitLabProviderSettings) error {
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('gitlab-provider', $1::jsonb, $2)
+on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), settings.UpdatedAt)
+	return err
+}
+
 func (s *PostgresStore) seedProducts(ctx context.Context) error {
 	entries, err := os.ReadDir(s.productsDir)
 	if err != nil {

@@ -29,6 +29,7 @@ type JSONStore struct {
 	artifactStorageFile  string
 	secretBackendFile    string
 	authSettingsFile     string
+	gitLabProviderFile   string
 	mu                   sync.Mutex
 }
 
@@ -49,7 +50,31 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		artifactStorageFile:  filepath.Join(dataDir, "artifact_storage.json"),
 		secretBackendFile:    filepath.Join(dataDir, "secret_backend.json"),
 		authSettingsFile:     filepath.Join(dataDir, "auth_settings.json"),
+		gitLabProviderFile:   filepath.Join(dataDir, "gitlab_provider.json"),
 	}, nil
+}
+
+func (s *JSONStore) ReadGitLabProviderSettings() (domain.GitLabProviderSettings, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload, err := os.ReadFile(s.gitLabProviderFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.GitLabProviderSettings{}, false, nil
+	}
+	if err != nil {
+		return domain.GitLabProviderSettings{}, false, err
+	}
+	var settings domain.GitLabProviderSettings
+	if err := json.Unmarshal(payload, &settings); err != nil {
+		return domain.GitLabProviderSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *JSONStore) WriteGitLabProviderSettings(settings domain.GitLabProviderSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomic(s.gitLabProviderFile, settings)
 }
 
 func (s *JSONStore) ReadAuthSettings() (domain.AuthSettings, bool, error) {

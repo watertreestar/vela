@@ -480,6 +480,18 @@ export function updateAuthSettings(input) {
   return request("/api/settings/auth", { method: "PUT", body: JSON.stringify(input) });
 }
 
+export function getGitLabProviderSettings() {
+  return request("/api/settings/gitlab-provider");
+}
+
+export function testGitLabProviderSettings(input) {
+  return request("/api/settings/gitlab-provider/test", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateGitLabProviderSettings(input) {
+  return request("/api/settings/gitlab-provider", { method: "PUT", body: JSON.stringify(input) });
+}
+
 export function createSecretReference(input) {
   return request("/api/secret-references", { method: "POST", body: JSON.stringify(input) });
 }

@@ -659,7 +659,7 @@ function Page(props) {
   if (page === "products") return <Manifest {...props} />;
   if (page === "overlays") return <Overlays {...props} />;
   if (page === "audit") return <Audit {...props.audit} />;
-  if (page === "integrations") return <GitLabIntegrationPage builds={props.allBuilds || props.builds} canTrigger={can(props.auth, "pipeline.trigger")} onOpenBuild={(build, buildId) => { props.changePage("builds", { build: buildId }); if (build) props.inspect(build, { syncRoute: false, resetTab: true }); }} />;
+  if (page === "integrations") return <GitLabIntegrationPage builds={props.allBuilds || props.builds} canTrigger={can(props.auth, "pipeline.trigger")} canManage={can(props.auth, "integration.manage")} onOpenBuild={(build, buildId) => { props.changePage("builds", { build: buildId }); if (build) props.inspect(build, { syncRoute: false, resetTab: true }); }} />;
   if (page === "storage") return <ArtifactStoragePage canManage={can(props.auth, "storage.manage")} />;
   if (page === "secrets") return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
   if (page === "security") return <SecuritySettingsPage canManage={can(props.auth, "security.manage")} />;

@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitLabIntegrationPage } from "./GitLabIntegrationPage";
 import {
   getSourceProviderReadiness,
+  getGitLabProviderSettings,
+  listSecretReferences,
   listGitLabIntegrationEvents,
   listSourceProviderProjects,
   listSourceProviders,
@@ -11,11 +13,15 @@ import {
 } from "../lib/api";
 
 vi.mock("../lib/api", () => ({
+  getGitLabProviderSettings: vi.fn(),
   getSourceProviderReadiness: vi.fn(),
+  listSecretReferences: vi.fn(),
   listGitLabIntegrationEvents: vi.fn(),
   listSourceProviderProjects: vi.fn(),
   listSourceProviders: vi.fn(),
   triggerGitLabPipeline: vi.fn(),
+  testGitLabProviderSettings: vi.fn(),
+  updateGitLabProviderSettings: vi.fn(),
 }));
 
 describe("GitLabIntegrationPage", () => {
@@ -23,6 +29,8 @@ describe("GitLabIntegrationPage", () => {
     vi.clearAllMocks();
     window.matchMedia = vi.fn().mockImplementation((query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false }));
     listSourceProviders.mockResolvedValue([{ id: "corp", name: "公司 GitLab", kind: "gitlab", enabled: true }]);
+    getGitLabProviderSettings.mockResolvedValue({ enabled: true, id: "corp", name: "公司 GitLab", baseUrl: "https://gitlab.test", credentialType: "service-account-pat", secretRef: "secret:gitlab/org", allowedProjects: [], origin: "managed" });
+    listSecretReferences.mockResolvedValue([{ id: "org", name: "GitLab org token", secretRef: "secret:gitlab/org", status: "enabled" }]);
     getSourceProviderReadiness.mockResolvedValue({ providerId: "corp", status: "ready", reachable: true, authenticated: true, authMode: "deploy-token", legacyCredential: false, latencyMillis: 12, circuitState: "closed", requestsTotal: 18, retriesTotal: 2, catalogCacheHits: 7 });
     listSourceProviderProjects.mockResolvedValue({ items: [{ id: 42, pathWithNamespace: "platform/workloads" }] });
     listGitLabIntegrationEvents.mockResolvedValue([{

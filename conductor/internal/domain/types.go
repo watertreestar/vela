@@ -236,6 +236,25 @@ type SourceProvider struct {
 	AllowedProjects  []string `json:"allowedProjects,omitempty"`
 }
 
+// GitLabProviderSettings is the operator-managed, provider-level GitLab
+// connection. Credential values never enter this structure; SecretRef points
+// at a governed Secret Backend entry that is resolved only by Conductor.
+type GitLabProviderSettings struct {
+	Enabled          bool      `json:"enabled"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	BaseURL          string    `json:"baseUrl"`
+	CredentialType   string    `json:"credentialType"`
+	Username         string    `json:"username,omitempty"`
+	SecretRef        string    `json:"secretRef,omitempty"`
+	AllowedProjects  []string  `json:"allowedProjects,omitempty"`
+	ReadinessProject string    `json:"readinessProject,omitempty"`
+	RegistryUsername string    `json:"registryUsername,omitempty"`
+	RegistryScheme   string    `json:"registryScheme,omitempty"`
+	Origin           string    `json:"origin,omitempty"`
+	UpdatedAt        time.Time `json:"updatedAt,omitempty"`
+}
+
 type GitLabProviderReadiness struct {
 	ProviderID         string     `json:"providerId"`
 	Status             string     `json:"status"`

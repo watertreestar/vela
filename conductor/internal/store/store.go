@@ -52,6 +52,8 @@ type Store interface {
 	WriteSecretBackendSettings(settings domain.SecretBackendSettings) error
 	ReadAuthSettings() (domain.AuthSettings, bool, error)
 	WriteAuthSettings(settings domain.AuthSettings) error
+	ReadGitLabProviderSettings() (domain.GitLabProviderSettings, bool, error)
+	WriteGitLabProviderSettings(settings domain.GitLabProviderSettings) error
 }
 
 // SecretReferenceVerification contains only the state a backend resolution is

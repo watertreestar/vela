@@ -309,7 +309,7 @@ python scripts/gitlab_package_check_cli.py check \
 - 保持 GitLab 出站并发、速率、GET/HEAD 重试和熔断配置为已评审值；模拟 `429`/`5xx` 时应出现重试指标，持续失败应打开熔断器并触发 `VelaGitLabProviderCircuitOpen`，POST 不得被自动重放。
 - 连续读取相同 catalog 页面应增加 cache-hit 指标；触发 Pipeline 或写入状态后缓存必须失效，不得长期返回旧候选。
 - 使用 viewer bearer 调用 `GET /api/source-providers`，应只看到安全 Provider 元数据和 `authConfigured` 布尔值，不得出现 token。
-- `GET /api/source-providers/{id}/projects` 只能返回 allowlist 内项目；对 allowlist 外项目调用 Package/文件查询必须在访问具体 Package 前被拒绝。
+- `GET /api/source-providers/{id}/projects` 必须只返回该 Provider 身份有权访问的 membership 项目；配置 allowlist 时只能返回其交集，对 allowlist 外项目调用 Package/文件查询必须在访问具体 Package 前被拒绝。
 - `POST /api/component-sources/resolve` 应返回精确 URI、SHA-256 和 `sourceIdentity`，并在 `/api/audit-events` 中留下 `component_source.resolve`；响应、审计和普通日志中不得出现 token。
-- 生产配置应设置 `GITLAB_PROVIDER_SECRET_REF` 并由已验收的 Secret Backend 解析；`GITLAB_PACKAGE_TOKEN` 仅作为迁移兼容项。
+- 生产配置应在管理后台登记 Service Account PAT 或 Group Access Token 的 Secret Reference（bootstrap 可使用 `GITLAB_PROVIDER_SECRET_REF`），并由已验收的 Secret Backend 解析；`GITLAB_PACKAGE_TOKEN` 仅作为迁移兼容项。
 - 检查真实 Nomad Job `Task.Env` 与 allocation 日志：不得包含 `GITLAB_PACKAGE_TOKEN`、`PRIVATE-TOKEN` 或 token 值。Runner 应通过 build-scoped component download API 获取 GitLab 组件，错误 build/component/capability 必须被拒绝。

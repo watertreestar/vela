@@ -165,10 +165,11 @@ func (s *Store) resolveGitLabContainerImage(source domain.ComponentSource) (doma
 	if providerID == "" {
 		providerID = s.gitlabProviderID
 	}
-	projectID, err := s.allowedGitLabProjectID(providerID, source.Project)
+	projectMetadata, err := s.allowedGitLabProject(providerID, source.Project)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
+	projectID := projectMetadata.ID
 	if source.RegistryRepositoryID <= 0 {
 		return domain.ArtifactResolution{}, true, apperr.Validation("VALIDATION_INVALID_REQUEST", "gitlab-container-image requires registryRepositoryId").WithField("registryRepositoryId")
 	}
@@ -212,13 +213,11 @@ func (s *Store) resolveGitLabContainerImage(source domain.ComponentSource) (doma
 	}
 	identity := &domain.ComponentSourceIdentity{
 		ProviderID: providerID, ProjectID: strconv.FormatInt(projectID, 10), RegistryRepositoryID: repository.ID,
+		ProjectPath:     projectMetadata.PathWithNamespace,
 		ImageRepository: imageRepository, ImageTag: strings.TrimSpace(source.Tag), ImageDigest: resolved.Digest,
 		Platform: platform, MediaType: resolved.MediaType, ImageSize: resolved.Size, DeliveryMode: deliveryMode,
 		SBOMURI: strings.TrimSpace(source.SBOMURI), ProvenanceURI: strings.TrimSpace(source.ProvenanceURI),
 		SignatureStatus: "not-required", VulnerabilityStatus: "not-required", PolicyStatus: "pass", ResolvedAt: time.Now().UTC(),
-	}
-	if _, parseErr := strconv.ParseInt(strings.TrimSpace(source.Project), 10, 64); parseErr != nil {
-		identity.ProjectPath = strings.TrimSpace(source.Project)
 	}
 	return domain.ArtifactResolution{
 		URI:    "docker://" + imageRepository + "@" + resolved.Digest,

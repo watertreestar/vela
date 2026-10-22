@@ -136,7 +136,7 @@ func (s Server) resolveDependencies() resolveDependencies {
 		artifacts: s.artifacts,
 		beforeResolveArtifact: func(source domain.ComponentSource) error {
 			if isGitLabComponentSource(source.Kind) {
-				return s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC())
+				return s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC())
 			}
 			return nil
 		},
@@ -186,6 +186,9 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/settings/auth", s.withAuth(s.getAuthSettings, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/settings/auth/test", s.withAuth(s.testAuthSettings, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/auth", s.withAuth(s.updateAuthSettings, roleAdmin))
+	mux.HandleFunc("GET /api/settings/gitlab-provider", s.withAuth(s.getGitLabProviderSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/settings/gitlab-provider/test", s.withAuth(s.testGitLabProviderSettings, roleAdmin))
+	mux.HandleFunc("PUT /api/settings/gitlab-provider", s.withAuth(s.updateGitLabProviderSettings, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers", s.withAuth(s.listSourceProviders, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/projects", s.withAuth(s.listSourceProviderProjects, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/packages", s.withAuth(s.listSourceProviderPackages, roleViewer, roleOperator, roleAdmin))
@@ -279,7 +282,7 @@ func (s Server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	if provider, ok := s.artifacts.(gitLabReadinessProvider); ok {
 		readiness := provider.GitLabProviderReadiness(r.Context(), false)
-		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, now); err != nil {
+		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), now); err != nil {
 			readiness.Status = "not_ready"
 			readiness.Authenticated = false
 			readiness.ErrorCode = secretGovernanceErrorCode(err)
@@ -1639,7 +1642,7 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if isGitLabComponentSource(locked.Source.Kind) {
-		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderSecretRef, time.Now().UTC()); err != nil {
+		if err := s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC()); err != nil {
 			s.recordRuntimeSecretGovernanceFailure(r, locked.SourceIdentity.ProviderID, "runner_component_download", err)
 			writeError(w, http.StatusConflict, err)
 			return

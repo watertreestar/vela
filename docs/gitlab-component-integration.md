@@ -132,9 +132,9 @@ Vela 必须再次解析和验证来源，不能直接信任回调中的 URL 或�
   "id": "corp-gitlab",
   "name": "公司 GitLab",
   "baseUrl": "https://gitlab.example.com",
-  "authMode": "deploy-token",
-  "secretRef": "secret:gitlab/corp-package-reader",
-  "allowedProjectPrefixes": ["platform/", "products/"],
+  "credentialType": "service-account-pat",
+  "secretRef": "secret:gitlab/corp-project-reader",
+  "allowedProjects": [],
   "enabled": true
 }
 ```
@@ -142,7 +142,9 @@ Vela 必须再次解析和验证来源，不能直接信任回调中的 URL 或�
 约束：
 
 - `secretRef` 只允许服务端读取；API 返回值不得包含解析后的 secret。
-- Provider 必须配置项目 allowlist，避免凭据被用于访问非预期项目。
+- 跨多个 Group 时推荐专用 Service Account PAT；单个 Group 推荐 Group Access Token。两者至少需要 `read_api`，Project Access Token 仅适合单项目。
+- Studio 管理员通过 `GET/POST/PUT /api/settings/gitlab-provider` 读取、测试和热切换 Provider；数据库只保存 `secretRef` 等安全元数据。
+- 项目目录使用 `membership=true`、搜索和分页列出该身份有权访问的项目；空 allowlist 表示以 GitLab 身份权限为边界，非空 allowlist 可进一步收窄到 ID、精确路径或 `group/*`。
 - 生产 Provider 必须使用 HTTPS，并支持自定义 CA 配置但不得跳过 TLS 校验。
 - GitLab API 调用必须设置超时、响应大小上限和结构化审计事件。
 
@@ -361,7 +363,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：消除自由文本路径和“所有组件共用一个版本”的限制。
 
-实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Conductor 已提供安全 Provider 元数据、allowlist 内项目搜索、Generic Package/文件分页查询和来源解析预览 API，并记录目录/解析审计事件。Provider token 可通过统一 Secret Backend 引用解析；GitLab 组件由 Runner 通过 build-scoped Conductor proxy 下载，Nomad task environment 不再注入 GitLab token。Studio 已实现 Provider → Project → Package → Version → File 级联选择、组件独立版本和解析预览，并通过单元测试、桌面/窄屏空态及键盘交互验收。真实私有 GitLab live 验收仍需部署方提供 Provider、项目与 Package 约定后完成。
+实施状态：后端领域模型已加入 `gitlab-package`、`componentVersions` 和 BuildLock `sourceIdentity`，并保留旧 `artifact-repository` 转换路径。Conductor 已提供安全 Provider 元数据、基于 `membership=true` 的凭证可见项目搜索、可选 allowlist、Generic Package/文件分页查询和来源解析预览 API，并记录目录/解析审计事件。Provider 可在 Studio 通过 `GET/POST/PUT /api/settings/gitlab-provider` 使用组织级 Service Account PAT 或 Group Access Token 配置、测试、持久化并热切换，token 只通过统一 Secret Backend 引用解析。Studio 已实现 Provider → Project → Package → Version → File 级联选择；BuildLock 同时保存 GitLab 数字 project ID 和服务端解析的 namespace path 快照。GitLab 组件由 Runner 通过 build-scoped Conductor proxy 下载，Nomad task environment 不注入 GitLab token。真实私有 GitLab live 验收仍需部署方登记 Provider 与 Package 约定后完成。
 
 交付：
 
@@ -461,7 +463,7 @@ CI 上传可使用短期 `CI_JOB_TOKEN`。Vela 在流水线结束后读取私有
 
 目标：把 GitLab 集成提升为可长期运行、可审计和可恢复的生产供应链。
 
-实施状态：密钥引用治理、分场景认证、Provider live readiness、可观测性和 Provider 韧性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。Provider token 与 webhook secret ref 每次请求重新解析并在启动时 fail-fast 校验，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、共享并发/速率限制、GET/HEAD 退避重试、熔断器、短期 Catalog 缓存、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器与真实私有 GitLab live acceptance 仍待完成。
+实施状态：密钥引用治理、分场景认证、Provider live readiness、可观测性和 Provider 韧性批次已完成。Product Manifest 使用厂商无关的 `managed/sourceRef`，部署侧 `COMPONENT_SOURCE_BINDINGS_FILE` 可绑定 S3-compatible、GitLab 或其他受控来源，BuildLock 保存解析后的具体来源和不可变身份。默认 `products/source-bindings.json` 保留 S3 回退；`products/source-bindings.gitlab-canary.json` 仅切换一个组件；`products/source-bindings.gitlab.json` 是全量 GitLab 模板。GitLab Provider 已迁入管理后台：管理员登记一次组织级 token 引用，即可通过搜索下拉选择该身份可见项目；空 allowlist 以 GitLab 权限为边界，非空 allowlist 再做平台侧收窄。Provider token 与 webhook secret ref 每次请求重新解析，支持无重启轮换；`GITLAB_REQUIRE_SECRET_REFS=true` 可禁止原始 token/secret。Vela 提供密钥引用 CRUD、RBAC、在线验证、版本/轮换/到期元数据、共享并发/速率限制、GET/HEAD 退避重试、熔断器、短期 Catalog 缓存、Provider readiness API、低基数 GitLab 指标、Prometheus 告警、Grafana Dashboard、Alertmanager GitLab 专项路由和 Studio 状态页。可信签名/漏洞验证器与真实私有 GitLab live acceptance 仍待完成。
 
 交付：
 

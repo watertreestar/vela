@@ -77,6 +77,13 @@ func main() {
 			log.Fatalf("apply managed artifact storage settings: %v", err)
 		}
 	}
+	if managedGitLab, found, err := st.ReadGitLabProviderSettings(); err != nil {
+		log.Fatalf("read managed GitLab provider settings: %v", err)
+	} else if found {
+		if err := artifacts.ApplyGitLabProviderSettings(managedGitLab); err != nil {
+			log.Fatalf("apply managed GitLab provider settings: %v", err)
+		}
+	}
 
 	authBootstrap := api.AuthConfig{
 		Enabled:              cfg.AuthEnabled,

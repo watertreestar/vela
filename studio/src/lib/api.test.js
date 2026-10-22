@@ -6,6 +6,7 @@ import {
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   getArtifactStorageSettings,
+  getGitLabProviderSettings,
   listAuditEvents,
   listGitLabIntegrationEvents,
   listProducts,
@@ -18,8 +19,10 @@ import {
   roleFromJWT,
   setAuthState,
   testArtifactStorageSettings,
+  testGitLabProviderSettings,
   triggerGitLabPipeline,
   updateArtifactStorageSettings,
+  updateGitLabProviderSettings,
   uploadArtifact,
 } from "./api";
 
@@ -175,6 +178,19 @@ describe("api error contract", () => {
     expect(global.fetch).toHaveBeenNthCalledWith(1, "http://localhost:8080/api/settings/artifact-storage", expect.any(Object));
     expect(global.fetch).toHaveBeenNthCalledWith(2, "http://localhost:8080/api/settings/artifact-storage/test", expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
     expect(global.fetch).toHaveBeenNthCalledWith(3, "http://localhost:8080/api/settings/artifact-storage", expect.objectContaining({ method: "PUT", body: JSON.stringify(input) }));
+  });
+
+  it("reads, tests, and updates managed GitLab provider settings", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "ready" }) });
+    const input = { enabled: true, id: "corp", baseUrl: "https://gitlab.test", credentialType: "service-account-pat", secretRef: "secret:gitlab/org" };
+
+    await getGitLabProviderSettings();
+    await testGitLabProviderSettings(input);
+    await updateGitLabProviderSettings(input);
+
+    expect(global.fetch).toHaveBeenNthCalledWith(1, "http://localhost:8080/api/settings/gitlab-provider", expect.any(Object));
+    expect(global.fetch).toHaveBeenNthCalledWith(2, "http://localhost:8080/api/settings/gitlab-provider/test", expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
+    expect(global.fetch).toHaveBeenNthCalledWith(3, "http://localhost:8080/api/settings/gitlab-provider", expect.objectContaining({ method: "PUT", body: JSON.stringify(input) }));
   });
 
   it("posts logout with the current bearer token", async () => {

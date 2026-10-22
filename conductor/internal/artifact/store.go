@@ -53,6 +53,7 @@ type Store struct {
 	gitlabRequireSHA256            bool
 	gitlabMaxBytes                 int64
 	gitlabProviderID               string
+	gitlabProviderName             string
 	gitlabRegistryUsername         string
 	gitlabRegistryScheme           string
 	gitlabRegistryMaxBytes         int64
@@ -75,6 +76,10 @@ type Store struct {
 }
 
 func NewStore(cfg config.Config) (*Store, error) {
+	return newStore(cfg, nil)
+}
+
+func newStore(cfg config.Config, credentialResolver func(string) (string, error)) (*Store, error) {
 	uploadDir := filepath.Join(cfg.DataDir, "uploads")
 	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
 		return nil, err
@@ -96,11 +101,15 @@ func NewStore(cfg config.Config) (*Store, error) {
 	if secretRef := strings.TrimSpace(cfg.GitLabProviderSecretRef); secretRef != "" {
 		gitlabAuthConfigured = true
 		gitlabCredential = func() (string, error) {
-			resolver, err := secret.NewResolver(cfg)
-			if err != nil {
-				return "", fmt.Errorf("configure GitLab provider secret: %w", err)
+			resolve := credentialResolver
+			if resolve == nil {
+				resolver, err := secret.NewResolver(cfg)
+				if err != nil {
+					return "", fmt.Errorf("configure GitLab provider secret: %w", err)
+				}
+				resolve = resolver.ResolveRef
 			}
-			value, err := resolver.ResolveRef(secretRef)
+			value, err := resolve(secretRef)
 			if err != nil {
 				return "", fmt.Errorf("resolve GitLab provider secret: %w", err)
 			}
@@ -144,6 +153,7 @@ func NewStore(cfg config.Config) (*Store, error) {
 		gitlabRequireSHA256:            cfg.GitLabPackageRequireSHA256,
 		gitlabMaxBytes:                 cfg.GitLabPackageMaxBytes,
 		gitlabProviderID:               strings.TrimSpace(cfg.GitLabProviderID),
+		gitlabProviderName:             strings.TrimSpace(cfg.GitLabProviderName),
 		gitlabRegistryUsername:         strings.TrimSpace(cfg.GitLabRegistryUsername),
 		gitlabRegistryScheme:           strings.TrimSpace(cfg.GitLabRegistryScheme),
 		gitlabRegistryMaxBytes:         cfg.GitLabRegistryMaxBytes,
@@ -195,6 +205,9 @@ func NewStore(cfg config.Config) (*Store, error) {
 		if store.gitlabRegistryUsername == "" {
 			store.gitlabRegistryUsername = "oauth2"
 		}
+	}
+	if store.gitlabProviderName == "" {
+		store.gitlabProviderName = store.gitlabProviderID
 	}
 	if len(store.gitlabRegistryAllowedPlatforms) == 0 {
 		store.gitlabRegistryAllowedPlatforms = []string{"linux/amd64", "linux/arm64"}
@@ -404,10 +417,11 @@ func (s *Store) resolveGitLabJobArtifact(source domain.ComponentSource) (domain.
 	if hasWildcard(artifactPath) {
 		return domain.ArtifactResolution{}, true, apperr.Validation("VALIDATION_INVALID_REQUEST", "gitlab-job-artifact requires an exact artifactPath").WithField("artifactPath")
 	}
-	projectID, err := s.allowedGitLabProjectID(providerID, project)
+	projectMetadata, err := s.allowedGitLabProject(providerID, project)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
+	projectID := projectMetadata.ID
 	pipeline, err := s.gitLabPipeline(projectID, source.PipelineID)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
@@ -439,11 +453,9 @@ func (s *Store) resolveGitLabJobArtifact(source domain.ComponentSource) (domain.
 	}
 	identity := &domain.ComponentSourceIdentity{
 		ProviderID: providerID, ProjectID: strconv.FormatInt(projectID, 10), CommitSHA: pipeline.SHA,
-		PipelineID: source.PipelineID, JobID: source.JobID, File: artifactPath, ArtifactPath: artifactPath,
+		ProjectPath: projectMetadata.PathWithNamespace,
+		PipelineID:  source.PipelineID, JobID: source.JobID, File: artifactPath, ArtifactPath: artifactPath,
 		ExpiresAt: expiresAt, ResolvedAt: time.Now().UTC(),
-	}
-	if _, parseErr := strconv.ParseInt(project, 10, 64); parseErr != nil {
-		identity.ProjectPath = project
 	}
 	return domain.ArtifactResolution{URI: downloadURL, SHA256: digest, SourceIdentity: identity}, true, nil
 }
@@ -479,7 +491,16 @@ func (s *Store) resolveFirstClassGitLabPackage(source domain.ComponentSource, ve
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
-	return s.resolveGitLabPackage("gitlab:"+project, objectPath, providerID)
+	projectMetadata, err := s.allowedGitLabProject(providerID, project)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
+	}
+	resolution, handled, err := s.resolveGitLabPackage("gitlab:"+strconv.FormatInt(projectMetadata.ID, 10), objectPath, providerID)
+	if resolution.SourceIdentity != nil {
+		resolution.SourceIdentity.ProjectID = strconv.FormatInt(projectMetadata.ID, 10)
+		resolution.SourceIdentity.ProjectPath = projectMetadata.PathWithNamespace
+	}
+	return resolution, handled, err
 }
 
 func (s *Store) resolveGitLabPackage(repository string, objectPath string, providerID string) (domain.ArtifactResolution, bool, error) {
