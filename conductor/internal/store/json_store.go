@@ -17,20 +17,22 @@ import (
 )
 
 type JSONStore struct {
-	dataDir              string
-	productsDir          string
-	buildsFile           string
-	uploadsFile          string
-	revisionsFile        string
-	auditFile            string
-	authSessionsFile     string
-	notificationsFile    string
-	secretReferencesFile string
-	artifactStorageFile  string
-	secretBackendFile    string
-	authSettingsFile     string
-	gitLabProviderFile   string
-	mu                   sync.Mutex
+	dataDir                    string
+	productsDir                string
+	buildsFile                 string
+	uploadsFile                string
+	revisionsFile              string
+	auditFile                  string
+	authSessionsFile           string
+	notificationsFile          string
+	notificationDeliveriesFile string
+	secretReferencesFile       string
+	artifactStorageFile        string
+	secretBackendFile          string
+	authSettingsFile           string
+	gitLabProviderFile         string
+	notificationRoutesFile     string
+	mu                         sync.Mutex
 }
 
 func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
@@ -38,20 +40,45 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		return nil, err
 	}
 	return &JSONStore{
-		dataDir:              dataDir,
-		productsDir:          productsDir,
-		buildsFile:           filepath.Join(dataDir, "builds.json"),
-		uploadsFile:          filepath.Join(dataDir, "uploads.json"),
-		revisionsFile:        filepath.Join(dataDir, "manifest_revisions.json"),
-		auditFile:            filepath.Join(dataDir, "audit_events.json"),
-		authSessionsFile:     filepath.Join(dataDir, "auth_sessions.json"),
-		notificationsFile:    filepath.Join(dataDir, "notifications.json"),
-		secretReferencesFile: filepath.Join(dataDir, "secret_references.json"),
-		artifactStorageFile:  filepath.Join(dataDir, "artifact_storage.json"),
-		secretBackendFile:    filepath.Join(dataDir, "secret_backend.json"),
-		authSettingsFile:     filepath.Join(dataDir, "auth_settings.json"),
-		gitLabProviderFile:   filepath.Join(dataDir, "gitlab_provider.json"),
+		dataDir:                    dataDir,
+		productsDir:                productsDir,
+		buildsFile:                 filepath.Join(dataDir, "builds.json"),
+		uploadsFile:                filepath.Join(dataDir, "uploads.json"),
+		revisionsFile:              filepath.Join(dataDir, "manifest_revisions.json"),
+		auditFile:                  filepath.Join(dataDir, "audit_events.json"),
+		authSessionsFile:           filepath.Join(dataDir, "auth_sessions.json"),
+		notificationsFile:          filepath.Join(dataDir, "notifications.json"),
+		notificationDeliveriesFile: filepath.Join(dataDir, "notification_deliveries.json"),
+		secretReferencesFile:       filepath.Join(dataDir, "secret_references.json"),
+		artifactStorageFile:        filepath.Join(dataDir, "artifact_storage.json"),
+		secretBackendFile:          filepath.Join(dataDir, "secret_backend.json"),
+		authSettingsFile:           filepath.Join(dataDir, "auth_settings.json"),
+		gitLabProviderFile:         filepath.Join(dataDir, "gitlab_provider.json"),
+		notificationRoutesFile:     filepath.Join(dataDir, "notification_routing.json"),
 	}, nil
+}
+
+func (s *JSONStore) ReadNotificationRoutingSettings() (domain.NotificationRoutingSettings, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload, err := os.ReadFile(s.notificationRoutesFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.NotificationRoutingSettings{}, false, nil
+	}
+	if err != nil {
+		return domain.NotificationRoutingSettings{}, false, err
+	}
+	var settings domain.NotificationRoutingSettings
+	if err := json.Unmarshal(payload, &settings); err != nil {
+		return domain.NotificationRoutingSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *JSONStore) WriteNotificationRoutingSettings(settings domain.NotificationRoutingSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomic(s.notificationRoutesFile, settings)
 }
 
 func (s *JSONStore) ReadGitLabProviderSettings() (domain.GitLabProviderSettings, bool, error) {

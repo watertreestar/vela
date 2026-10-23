@@ -180,6 +180,20 @@ create index if not exists notifications_resource_idx on notifications(resource_
 create index if not exists notifications_build_idx on notifications(build_id, created_at desc);
 create index if not exists notifications_product_idx on notifications(product_id, created_at desc);
 
+create table if not exists notification_deliveries (
+  id text primary key,
+  notification_id text not null,
+  route_id text not null,
+  status text not null,
+  created_at timestamptz not null,
+  updated_at timestamptz not null,
+  payload jsonb not null
+);
+
+create index if not exists notification_deliveries_notification_idx on notification_deliveries(notification_id, created_at desc);
+create index if not exists notification_deliveries_route_idx on notification_deliveries(route_id, created_at desc);
+create index if not exists notification_deliveries_status_idx on notification_deliveries(status, created_at desc);
+
 create table if not exists secret_references (
   id text primary key,
   name text not null,
@@ -272,6 +286,31 @@ func (s *PostgresStore) WriteAuthSettings(settings domain.AuthSettings) error {
 		return err
 	}
 	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('auth', $1::jsonb, $2)
+on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), settings.UpdatedAt)
+	return err
+}
+
+func (s *PostgresStore) ReadNotificationRoutingSettings() (domain.NotificationRoutingSettings, bool, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'notification-routing'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.NotificationRoutingSettings{}, false, nil
+		}
+		return domain.NotificationRoutingSettings{}, false, err
+	}
+	var settings domain.NotificationRoutingSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return domain.NotificationRoutingSettings{}, false, err
+	}
+	return settings, true, nil
+}
+
+func (s *PostgresStore) WriteNotificationRoutingSettings(settings domain.NotificationRoutingSettings) error {
+	payload, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('notification-routing', $1::jsonb, $2)
 on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), settings.UpdatedAt)
 	return err
 }

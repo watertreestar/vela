@@ -40,6 +40,9 @@ type Store interface {
 	MarkNotificationRead(id string) (domain.Notification, error)
 	MarkAllNotificationsRead() ([]domain.Notification, error)
 	PruneReadNotificationsBefore(before time.Time) (int, error)
+	CreateNotificationDelivery(delivery domain.NotificationDelivery) error
+	UpdateNotificationDelivery(delivery domain.NotificationDelivery) error
+	ListNotificationDeliveries(filter domain.NotificationDeliveryFilter) ([]domain.NotificationDelivery, error)
 	ListSecretReferences() ([]domain.SecretReference, error)
 	ReadSecretReference(id string) (domain.SecretReference, error)
 	CreateSecretReference(reference domain.SecretReference) error
@@ -54,6 +57,8 @@ type Store interface {
 	WriteAuthSettings(settings domain.AuthSettings) error
 	ReadGitLabProviderSettings() (domain.GitLabProviderSettings, bool, error)
 	WriteGitLabProviderSettings(settings domain.GitLabProviderSettings) error
+	ReadNotificationRoutingSettings() (domain.NotificationRoutingSettings, bool, error)
+	WriteNotificationRoutingSettings(settings domain.NotificationRoutingSettings) error
 }
 
 // SecretReferenceVerification contains only the state a backend resolution is

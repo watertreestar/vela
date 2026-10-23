@@ -32,9 +32,11 @@ Vela 的核心链路是受治理的安装包交付，而不是允许任意脚本
 
 验收标准：同一 Build 的 API、日志、Release Gate 和运行图不相互矛盾；失败的 Runner、未校验制品、未验证 Preview 与被阻塞的 Gate 都必须以非成功状态展示。
 
-## Phase B：通知通道与规则
+## Phase B：通知通道与规则（进行中）
 
 目标：把已存在的站内通知扩展为可配置、可投递、可审计的外部通知能力。
+
+第一步已开始：Conductor 现在持久化 `NotificationRoutingSettings`，并提供管理员受保护的 `GET/PUT /api/settings/notification-routing` 控制面接口。初始路由模型支持 `webhook` 与 `dingtalk` 类型、事件/严重级别过滤及 Endpoint/签名 Secret Reference。构建通知写入站内 inbox 后会异步匹配启用路由，投递通用 Webhook 或钉钉 Markdown；钉钉签名使用 `timestamp + HMAC-SHA256`，endpoint 与签名 key 都仅从 Secret Reference 解析。每次投递结果写入 `notification.dispatch` 审计事件。Delivery outbox 已将每次路由投递以 `queued`、`sent` 或 `failed` 状态持久化；Delivery 列表 API、自动重试与邮件连接器在后续 Phase B 小节接入。
 
 领域对象：
 

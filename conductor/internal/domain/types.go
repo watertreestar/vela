@@ -692,6 +692,54 @@ type Notification struct {
 	Metadata     map[string]string `json:"metadata,omitempty"`
 }
 
+// NotificationRoute is a declarative outbound notification rule. Endpoint values
+// are secret references and are never persisted as resolved URLs.
+type NotificationRoute struct {
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	Kind              string    `json:"kind"`
+	Enabled           bool      `json:"enabled"`
+	EndpointSecretRef string    `json:"endpointSecretRef,omitempty"`
+	SigningSecretRef  string    `json:"signingSecretRef,omitempty"`
+	EventTypes        []string  `json:"eventTypes,omitempty"`
+	Severities        []string  `json:"severities,omitempty"`
+	UpdatedAt         time.Time `json:"updatedAt,omitempty"`
+}
+
+// NotificationRoutingSettings keeps the control-plane configuration for
+// outbound routes. Delivery execution is intentionally separate from the
+// persisted in-app Notification inbox.
+type NotificationRoutingSettings struct {
+	Enabled   bool                `json:"enabled"`
+	Routes    []NotificationRoute `json:"routes"`
+	Origin    string              `json:"origin,omitempty"`
+	UpdatedAt time.Time           `json:"updatedAt,omitempty"`
+}
+
+// NotificationDelivery records one immutable external delivery attempt group for a notification route.
+type NotificationDelivery struct {
+	ID             string     `json:"id"`
+	NotificationID string     `json:"notificationId"`
+	RouteID        string     `json:"routeId"`
+	RouteName      string     `json:"routeName"`
+	Kind           string     `json:"kind"`
+	Status         string     `json:"status"`
+	Attempt        int        `json:"attempt"`
+	HTTPStatus     int        `json:"httpStatus,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+	LastAttemptAt  *time.Time `json:"lastAttemptAt,omitempty"`
+	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+}
+
+type NotificationDeliveryFilter struct {
+	NotificationID string
+	RouteID        string
+	Status         string
+	Limit          int
+}
+
 type NotificationFilter struct {
 	Type         string
 	Severity     string

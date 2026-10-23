@@ -444,6 +444,25 @@ export function getSecretReferenceReadiness() {
   return request("/api/secret-references/readiness");
 }
 
+export function getNotificationRoutingSettings() {
+  return request("/api/settings/notification-routing");
+}
+
+export function updateNotificationRoutingSettings(payload) {
+  return request("/api/settings/notification-routing", { method: "PUT", body: JSON.stringify(payload) });
+}
+
+export function testNotificationRoute(id) {
+  return request(`/api/settings/notification-routing/${encodeURIComponent(id)}/test`, { method: "POST" });
+}
+
+export function listNotificationDeliveries(filter = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(filter)) if (value !== undefined && value !== null && value !== "") query.set(key, String(value));
+  const suffix = query.toString();
+  return request(`/api/notification-deliveries${suffix ? `?${suffix}` : ""}`);
+}
+
 export function getArtifactStorageSettings() {
   return request("/api/settings/artifact-storage");
 }

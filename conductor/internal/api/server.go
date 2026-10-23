@@ -183,6 +183,9 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/settings/secret-backend", s.withAuth(s.getSecretBackendSettings, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/settings/secret-backend/test", s.withAuth(s.testSecretBackendSettings, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/secret-backend", s.withAuth(s.updateSecretBackendSettings, roleAdmin))
+	mux.HandleFunc("GET /api/settings/notification-routing", s.withAuth(s.getNotificationRoutingSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("PUT /api/settings/notification-routing", s.withAuth(s.updateNotificationRoutingSettings, roleAdmin))
+	mux.HandleFunc("POST /api/settings/notification-routing/{id}/test", s.withAuth(s.testNotificationRoute, roleAdmin))
 	mux.HandleFunc("GET /api/settings/auth", s.withAuth(s.getAuthSettings, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/settings/auth/discover", s.withAuth(s.discoverAuthSettings, roleAdmin))
 	mux.HandleFunc("POST /api/settings/auth/test", s.withAuth(s.testAuthSettings, roleAdmin))
@@ -253,6 +256,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/audit-events", s.withAuth(s.listAuditEvents, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/audit-events/archive", s.withAuth(s.exportAuditArchive, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/notifications", s.withAuth(s.listNotifications, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/notification-deliveries", s.withAuth(s.listNotificationDeliveries, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.markNotificationRead, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.markAllNotificationsRead, roleViewer, roleOperator, roleAdmin))
 	return requestContext(cors(mux))
@@ -2139,7 +2143,9 @@ func (s Server) recordBuildNotification(notificationType string, severity string
 			"resource_type", notification.ResourceType,
 			"resource_id", notification.ResourceID,
 		)
+		return
 	}
+	go s.dispatchNotification(notification)
 }
 
 func (s Server) recordStorageNotification(operation string, resourceID string, productID string, title string, message string, cause error) {

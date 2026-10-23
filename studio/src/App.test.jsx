@@ -48,6 +48,9 @@ function setupApi() {
     if (method === "POST" && path.endsWith("/notifications/read-all")) return response([]);
     if (method === "GET" && path === "/api/audit-events") return state.auditError ? response({ error: state.auditError }, 503) : response([{ id: "audit-1", time: "2026-05-28T06:00:00Z", action: "build.create", actorId: "operator-7", actorRole: "operator", resourceType: "build", resourceId: "build-pending", status: "success", summary: "创建 Preview 构建", requestId: "req-1", correlationId: "corr-1" }]);
     if (method === "GET" && path === "/api/settings/artifact-storage") return response({ backend: "s3", endpoint: "https://objects.example.test", bucket: "packaging-artifacts", region: "", useSSL: true, forcePathStyle: false, autoCreateBucket: false, credentialMode: "iam", origin: "managed" });
+    if (method === "GET" && path === "/api/settings/notification-routing") return response({ enabled: false, routes: [], origin: "bootstrap" });
+    if (method === "PUT" && path === "/api/settings/notification-routing") return response(JSON.parse(options.body));
+    if (method === "GET" && path === "/api/notification-deliveries") return response([]);
     if (method === "GET" && path === "/api/secret-references") return response([]);
     if (method === "GET" && path.endsWith("/archive")) return response({ events: [] });
     return response({ error: `Unhandled ${method} ${path}` }, 500);

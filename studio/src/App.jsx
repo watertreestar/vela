@@ -34,6 +34,7 @@ import { SecretReferencePage } from "./components/SecretReferencePage";
 import { ArtifactStoragePage } from "./components/ArtifactStoragePage";
 import { SecuritySettingsPage } from "./components/SecuritySettingsPage";
 import { ScrollArea } from "./components/ScrollArea";
+import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
 import { BuildExecutionGraph } from "./components/BuildExecutionGraph";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
@@ -51,13 +52,13 @@ const pages = [
   ["integrations", "GitLab 联动", <LinkOutlined />],
   ["storage", "制品存储", <DatabaseOutlined />],
   ["secrets", "密钥引用", <SafetyCertificateOutlined />],
-  ["security", "安全设置", <SettingOutlined />],
+  ["security", "安全设置", <SettingOutlined />], ["notifications", "通知路由", <BellOutlined />],
   ["logs", "日志与锁定", <CodeOutlined />],
 ];
 const pageGroups = [
   ["构建交付", ["overview", "create", "builds", "logs"]],
   ["配置", ["products", "overlays", "uploads"]],
-  ["平台", ["runners", "integrations", "storage", "secrets", "security", "audit"]],
+  ["平台", ["runners", "integrations", "storage", "secrets", "security", "notifications", "audit"]],
 ];
 const pageKeys = new Set(pages.map(([key]) => key));
 const buildFilterKeys = new Set(["all", "attention", "active", "preview", "validated", "releaseReady", "blocked"]);
@@ -664,6 +665,7 @@ function Page(props) {
   if (page === "storage") return <ArtifactStoragePage canManage={can(props.auth, "storage.manage")} />;
   if (page === "secrets") return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
   if (page === "security") return <SecuritySettingsPage canManage={can(props.auth, "security.manage")} />;
+  if (page === "notifications") return <NotificationRoutingPage canManage={can(props.auth, "security.manage")} />;
   return <LogsWorkspace builds={props.allBuilds || props.builds} selectedBuildId={props.logBuildId} onSelectBuild={props.setLogBuildId} />;
 }
 function Overview({ products, builds, runners, uploads, inspect, setBuildFilter, allBuilds, changePage }) {
