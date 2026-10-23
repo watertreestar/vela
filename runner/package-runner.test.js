@@ -316,6 +316,15 @@ describe("runner bearer delivery", () => {
     }
   });
 
+  test("reports structured API error messages instead of object coercions", async () => {
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      error: { code: "BUILD_STATE_CONFLICT", message: "execution no longer accepts output" },
+    }), { status: 409 });
+    await expect(request("/api/runner/tasks/build-1/artifacts/final", { method: "POST", body: "{}" })).rejects.toThrow(
+      "execution no longer accepts output",
+    );
+  });
+
   test("does not add Authorization without a bearer", async () => {
     let headers;
     globalThis.fetch = async (_url, options = {}) => {

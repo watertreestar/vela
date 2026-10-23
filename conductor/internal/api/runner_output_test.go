@@ -77,6 +77,55 @@ func TestRunnerOutputBindsAndVerifiesCurrentAttempt(t *testing.T) {
 	assertStatus(t, response, http.StatusBadRequest)
 }
 
+func TestRunnerOutputBindsAndVerifiesCurrentAttemptWithoutAuth(t *testing.T) {
+	store, _ := newTestServerStore(t)
+	dataDir := t.TempDir()
+	artifacts, err := artifact.NewStore(config.Config{DataDir: dataDir, APIBaseURL: "http://api.test", ArtifactStore: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	build := domain.Build{
+		ID: "local-output-build", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview", Status: domain.BuildQueued,
+		RunnerID: "unclaimed", BuildLock: domain.BuildLock{BuildID: "local-output-build", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview"},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.SaveBuild(build); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(store, &fakeScheduler{}, artifacts).Routes()
+
+	response := doRequest(t, server, http.MethodPost, "/api/runner/tasks/claim", `{"runnerId":"local-output-runner","target":"linux"}`)
+	assertStatus(t, response, http.StatusOK)
+	var claimed domain.Build
+	decodeJSON(t, response, &claimed)
+	if claimed.Status != domain.BuildRunning || claimed.Attempt != 1 || claimed.RunnerID != "local-output-runner" {
+		t.Fatalf("unexpected local claim: %#v", claimed)
+	}
+
+	finalPayload := []byte("local final artifact\n")
+	response = runnerMultipartRequest(t, server, "/api/runner/tasks/local-output-build/artifacts/final", "package.tar.gz", finalPayload, nil)
+	assertStatus(t, response, http.StatusCreated)
+	var final domain.UploadRecord
+	decodeJSON(t, response, &final)
+	if final.BuildID != build.ID || final.Attempt != claimed.Attempt || final.RunnerID != claimed.RunnerID || final.Kind != "final" {
+		t.Fatalf("unexpected local final ownership: %#v", final)
+	}
+
+	digest := sha256.Sum256(finalPayload)
+	checksumPayload := []byte(hex.EncodeToString(digest[:]) + "  package.tar.gz\n")
+	response = runnerMultipartRequest(t, server, "/api/runner/tasks/local-output-build/artifacts/checksum", "package.tar.gz.sha256", checksumPayload, nil)
+	assertStatus(t, response, http.StatusCreated)
+
+	response = doRequest(t, server, http.MethodPost, "/api/runner/tasks/local-output-build/complete", `{"status":"succeeded"}`)
+	assertStatus(t, response, http.StatusOK)
+	var completed domain.Build
+	decodeJSON(t, response, &completed)
+	if completed.Status != domain.BuildSucceeded || completed.ArtifactUploadID != final.ID || completed.ChecksumUploadID == "" || completed.ArtifactURI != final.URI || completed.ArtifactVerificationStatus != "verified" || completed.ArtifactVerifiedAt == nil {
+		t.Fatalf("unexpected local completion: %#v", completed)
+	}
+}
+
 func TestRunnerOutputRejectsUntrustedAndTamperedArtifacts(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	dataDir := t.TempDir()

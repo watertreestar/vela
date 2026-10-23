@@ -1353,7 +1353,13 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	if build.Status != domain.BuildRunning || build.Attempt != claims.Attempt {
+	attempt := build.Attempt
+	runnerID := build.RunnerID
+	if s.authEnabled() {
+		attempt = claims.Attempt
+		runnerID = claims.RunnerID
+	}
+	if build.Status != domain.BuildRunning || build.Attempt != attempt {
 		writeErrorText(w, http.StatusConflict, "execution no longer accepts output")
 		return
 	}
@@ -1391,7 +1397,7 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 		}
 		s.recordAudit(r, domain.AuditEvent{Action: "runner.output.rejected", ResourceType: "upload", ResourceID: record.ID, BuildID: id, UploadID: record.ID, Status: "failure", Summary: "runner output rejected and object removed", Metadata: map[string]string{"kind": kind, "cause": cause.Error()}})
 	}
-	record.BuildID, record.Attempt, record.RunnerID, record.Kind = id, claims.Attempt, claims.RunnerID, kind
+	record.BuildID, record.Attempt, record.RunnerID, record.Kind = id, attempt, runnerID, kind
 	if kind == "checksum" {
 		content, readErr := s.readArtifactUpload(record.ID)
 		if readErr != nil || !validChecksum(content, final) {
@@ -1408,7 +1414,7 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 		return
 	}
 	_, err = s.store.UpdateBuild(id, func(build *domain.Build) error {
-		if build.Status != domain.BuildRunning || build.Attempt != claims.Attempt {
+		if build.Status != domain.BuildRunning || build.Attempt != attempt {
 			return buildStateConflict("execution no longer accepts output")
 		}
 		if kind == "final" {
@@ -1502,22 +1508,24 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	}
 	var verifiedAt time.Time
 	var verifiedFinal domain.UploadRecord
-	if status == domain.BuildSucceeded && s.authEnabled() {
-		if err := s.verifyRunnerOutputs(id); err != nil {
-			writeErrorText(w, http.StatusConflict, err.Error())
-			return
-		}
+	if status == domain.BuildSucceeded {
 		build, err := s.store.ReadBuild(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err)
 			return
 		}
-		verifiedFinal, err = s.store.ReadUpload(build.ArtifactUploadID)
-		if err != nil {
-			writeError(w, http.StatusConflict, err)
-			return
+		if s.authEnabled() || build.ArtifactUploadID != "" || build.ChecksumUploadID != "" {
+			if err := s.verifyRunnerOutputs(id); err != nil {
+				writeErrorText(w, http.StatusConflict, err.Error())
+				return
+			}
+			verifiedFinal, err = s.store.ReadUpload(build.ArtifactUploadID)
+			if err != nil {
+				writeError(w, http.StatusConflict, err)
+				return
+			}
+			verifiedAt = time.Now().UTC()
 		}
-		verifiedAt = time.Now().UTC()
 	}
 
 	updated, err := s.store.UpdateBuild(id, func(build *domain.Build) error {
@@ -1528,7 +1536,7 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 		build.Error = request.Error
 		build.UpdatedAt = time.Now().UTC()
 		if status == domain.BuildSucceeded {
-			if s.authEnabled() {
+			if verifiedFinal.ID != "" {
 				// verifyRunnerOutputs and the final record were read before this store
 				// update, avoiding nested JSONStore locking in the mutation callback.
 				build.ArtifactURI = verifiedFinal.URI

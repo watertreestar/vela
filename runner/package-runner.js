@@ -78,6 +78,17 @@ function runnerHeaders(headers = {}) {
   return result;
 }
 
+function apiErrorMessage(payload, fallback) {
+  const error = payload?.error;
+  if (typeof error === "string" && error.trim()) return error;
+  if (error && typeof error === "object") {
+    if (typeof error.message === "string" && error.message.trim()) return error.message;
+    if (typeof error.code === "string" && error.code.trim()) return error.code;
+    return JSON.stringify(error);
+  }
+  return fallback;
+}
+
 export async function request(pathname, options = {}) {
   const response = await fetch(`${API_URL}${pathname}`, {
     ...options,
@@ -89,7 +100,7 @@ export async function request(pathname, options = {}) {
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(payload?.error || `request failed: ${response.status}`);
+    throw new Error(apiErrorMessage(payload, `request failed: ${response.status}`));
   }
   return payload;
 }
@@ -110,7 +121,7 @@ export async function upload(filePath, buildID = "", kind = "") {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(payload?.error || `upload failed: ${response.status}`);
+    throw new Error(apiErrorMessage(payload, `upload failed: ${response.status}`));
   }
   return payload;
 }

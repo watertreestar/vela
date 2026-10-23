@@ -458,6 +458,11 @@ func (m *Manager) ServeUpload(w http.ResponseWriter, r *http.Request, id string)
 	defer m.mu.RUnlock()
 	return m.current.ServeUpload(w, r, id)
 }
+func (m *Manager) ReadUpload(id string) ([]byte, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.current.ReadUpload(id)
+}
 func (m *Manager) DeleteUpload(id string) error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

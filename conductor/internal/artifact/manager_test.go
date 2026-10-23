@@ -1,6 +1,10 @@
 package artifact
 
 import (
+	"bytes"
+	"mime/multipart"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"vela/conductor/internal/config"
@@ -21,6 +25,34 @@ func TestManagerAppliesLocalStorageSettings(t *testing.T) {
 	}
 	if current := manager.StorageSettings(); current.Backend != "local" || current.Origin != "managed" {
 		t.Fatalf("unexpected active settings: %#v", current)
+	}
+}
+
+func TestManagerReadUploadDelegatesToCurrentStore(t *testing.T) {
+	manager, err := NewManager(config.Config{DataDir: t.TempDir(), APIBaseURL: "http://api.test", ArtifactStore: "local"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("managed upload readback")
+	input := filepath.Join(t.TempDir(), "artifact.bin")
+	if err := os.WriteFile(input, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	record, err := manager.SaveUpload(file, &multipart.FileHeader{Filename: "artifact.bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readback, err := manager.ReadUpload(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readback, payload) {
+		t.Fatalf("unexpected managed readback: %q", readback)
 	}
 }
 
