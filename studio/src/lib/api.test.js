@@ -9,6 +9,7 @@ import {
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   getArtifactStorageSettings,
+  getBuildExecutionGraph,
   getGitLabProviderSettings,
   getGitLabProjectWebhookStatus,
   listAuditEvents,
@@ -140,6 +141,14 @@ describe("api error contract", () => {
         }),
       }),
     );
+  });
+
+  it("loads the server-derived execution graph for a build", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ buildId: "build-1", nodes: [], edges: [] }) });
+
+    await getBuildExecutionGraph("build 1");
+
+    expect(global.fetch).toHaveBeenCalledWith("http://localhost:8080/api/builds/build 1/execution-graph", expect.any(Object));
   });
 
   it("lists GitLab deliveries and triggers pipelines asynchronously", async () => {

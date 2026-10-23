@@ -17,7 +17,7 @@ import {
   completeOIDCRedirect, createBuild, downloadFile, dryRunProductManifest,
   exportAuditArchive, exportBuildReleaseEvidenceArchive, getAuthState, getBuildLock, getHealth, getPublicAuthConfig, OIDC_CONFIG,
   oidcLoginConfigured, mergeRuntimeOIDCConfig, startOIDCLogin, logoutAuth, clearAuthState, setAuthState,
-  getBuildLogs, getBuildReleaseCheck, getBuildReproducibilityReport,
+  getBuildExecutionGraph, getBuildLogs, getBuildReleaseCheck, getBuildReproducibilityReport,
   getProductManifest, getProductOverlay, listAuditEvents, listBuilds,
   listNotifications, listProductManifestRevisions, listProductOverlays, listProducts,
   listRunners, listUploads, markAllNotificationsRead, markNotificationRead,
@@ -34,6 +34,7 @@ import { SecretReferencePage } from "./components/SecretReferencePage";
 import { ArtifactStoragePage } from "./components/ArtifactStoragePage";
 import { SecuritySettingsPage } from "./components/SecuritySettingsPage";
 import { ScrollArea } from "./components/ScrollArea";
+import { BuildExecutionGraph } from "./components/BuildExecutionGraph";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -305,7 +306,7 @@ function buildActionContext(build, release = {}, releaseReady = false, loading =
     default: return { tone: "neutral", label: "构建上下文", title: "查看构建状态与锁定证据", description: "操作可用性以服务端状态和当前角色权限为准。" };
   }
 }
-function emptyBuildDetail() { return { logs: [], lock: null, release: null, reproducibility: null }; }
+function emptyBuildDetail() { return { graph: null, logs: [], lock: null, release: null, reproducibility: null }; }
 function when(value) { return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—"; }
 function formatBytes(value) { const bytes = Number(value); if (!Number.isFinite(bytes) || bytes < 0) return "—"; if (bytes < 1024) return `${bytes} B`; const units = ["KB", "MB", "GB", "TB"]; let size = bytes / 1024; let index = 0; while (size >= 1024 && index < units.length - 1) { size /= 1024; index += 1; } return `${size.toFixed(size >= 10 ? 1 : 2)} ${units[index]}`; }
 function stripAnsi(value) { return String(value ?? "").replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, ""); }
@@ -527,8 +528,8 @@ export default function App() {
     if (options.resetTab ?? options.syncRoute !== false) setDetailTab("logs");
     setDetail(build); setDetailData(emptyBuildDetail()); setDetailError(""); setDetailLoading(true); setDetailOpen(true);
     try {
-      const [logs, lock, release, reproducibility] = await Promise.all([getBuildLogs(build.id), getBuildLock(build.id), getBuildReleaseCheck(build.id), getBuildReproducibilityReport(build.id)]);
-      if (request === detailRequest.current) setDetailData({ logs, lock, release, reproducibility });
+      const [graph, logs, lock, release, reproducibility] = await Promise.all([getBuildExecutionGraph(build.id), getBuildLogs(build.id), getBuildLock(build.id), getBuildReleaseCheck(build.id), getBuildReproducibilityReport(build.id)]);
+      if (request === detailRequest.current) setDetailData({ graph, logs, lock, release, reproducibility });
     } catch (e) {
       if (request === detailRequest.current) setDetailError(e);
     } finally {
@@ -1002,6 +1003,7 @@ function BuildDrawer({ build, data, open, activeTab, onTabChange, onClose, onDow
     children: <div className="vela-gate-row"><Tag color={item.status === "blocked" ? "error" : "success"}>{item.status === "blocked" ? "阻塞" : "通过"}</Tag><div><Text strong>{item.title}</Text><Text type="secondary">{item.reason || "检查通过"}</Text></div></div>,
   }));
   const tabs = build ? [
+    { key: "graph", label: "运行图", children: <BuildExecutionGraph graph={data.graph} build={build} /> },
     { key: "logs", label: "日志", children: <LogPanel build={build} data={data} logsOnly /> },
     { key: "release", label: releaseReady ? "发布门禁（通过）" : "发布门禁", children: <div><ContextNote title="门禁由服务端裁决">每个 checks[] 项包含稳定 id、stage 与 pass/blocked 状态；前端只解释结果，不自行推导发布权限。</ContextNote>{releaseItems.length ? <div className="vela-gate-list">{releaseItems.map((item) => <div key={item.key}>{item.children}</div>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回门禁检查项" />}</div> },
     { key: "components", label: "组件锁定", children: <Table size="small" rowKey={(item) => item.id} dataSource={data.lock?.components || []} pagination={false} columns={[{ title: "组件", dataIndex: "id" }, { title: "版本", dataIndex: "version" }, { title: "URI", dataIndex: "uri", render: (v) => <code>{v || "—"}</code> }, { title: "SHA256", dataIndex: "sha256", render: (v) => <code>{v || "—"}</code> }]} /> },

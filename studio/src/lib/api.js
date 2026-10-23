@@ -722,6 +722,10 @@ export function getBuildLogs(id) {
   return request(`/api/builds/${id}/logs`);
 }
 
+export function getBuildExecutionGraph(id) {
+  return request(`/api/builds/${id}/execution-graph`);
+}
+
 export function getBuildLock(id) {
   return request(`/api/builds/${id}/lock`);
 }

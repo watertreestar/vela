@@ -1040,6 +1040,19 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Build'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/builds/{id}/execution-graph:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [Builds]
+      operationId: getBuildExecutionGraph
+      summary: Get a server-derived, read-only Build lifecycle graph
+      responses:
+        '200':
+          description: Stable lifecycle nodes and directed edges derived from the Build record and observed execution evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExecutionGraph'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/builds/{id}/lock:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
     get:
@@ -2497,6 +2510,38 @@ components:
         publishedAt: {$ref: '#/components/schemas/DateTime'}
         canceledAt: {$ref: '#/components/schemas/DateTime'}
         releaseCheckSummary: {$ref: '#/components/schemas/ReleaseCheckSummary'}
+    ExecutionGraph:
+      type: object
+      required: [schemaVersion, buildId, updatedAt, nodes, edges]
+      properties:
+        schemaVersion: {type: string, const: vela.execution-graph/v1}
+        buildId: {type: string}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        nodes:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionGraphNode'}
+        edges:
+          type: array
+          items: {$ref: '#/components/schemas/ExecutionGraphEdge'}
+    ExecutionGraphNode:
+      type: object
+      required: [id, kind, title, status, summary]
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        title: {type: string}
+        status: {type: string, enum: [pending, running, succeeded, failed, blocked, skipped, canceled]}
+        summary: {type: string}
+        startedAt: {$ref: '#/components/schemas/DateTime'}
+        completedAt: {$ref: '#/components/schemas/DateTime'}
+        error: {type: string}
+    ExecutionGraphEdge:
+      type: object
+      required: [id, source, target]
+      properties:
+        id: {type: string}
+        source: {type: string}
+        target: {type: string}
     BuildLock:
       type: object
       required: [buildId, productId, target, profile, customer, version, releaseChannel, config, components, workloads]

@@ -362,6 +362,7 @@ Overlay names may contain letters, numbers, dot, underscore, and hyphen.
 GET /api/builds
 POST /api/builds
 GET /api/builds/{id}
+GET /api/builds/{id}/execution-graph
 GET /api/builds/{id}/download
 GET /api/builds/{id}/logs
 GET /api/builds/{id}/logs/stream
@@ -432,6 +433,32 @@ Release publishing is gated:
 - validate the generated preview installer with `POST /api/builds/{id}/validate-preview`
 - publish with `POST /api/builds/{id}/publish`, which promotes the validated preview to `release`
 - release publishing rejects `latest` builds and wildcard component URIs so the release can be reproduced from the build lock
+
+`GET /api/builds/{id}/execution-graph` returns the read-only lifecycle graph used by Studio. It is derived by Conductor from the Build record, observed Runner logs, output binding/readback status, Preview timestamps, and Release Gate. It never schedules work and does not replace the authoritative `BuildLock` or `release-check` response.
+
+```json
+{
+  "schemaVersion": "vela.execution-graph/v1",
+  "buildId": "build-id",
+  "updatedAt": "2026-10-23T04:00:00Z",
+  "nodes": [
+    {
+      "id": "runner",
+      "kind": "runner",
+      "title": "Runner 执行",
+      "status": "succeeded",
+      "summary": "Runner 已报告构建成功。",
+      "startedAt": "2026-10-23T03:50:00Z",
+      "completedAt": "2026-10-23T03:58:00Z"
+    }
+  ],
+  "edges": [
+    {"id": "dispatch-runner", "source": "dispatch", "target": "runner"}
+  ]
+}
+```
+
+Node status is one of `pending`, `running`, `succeeded`, `failed`, `blocked`, `skipped`, or `canceled`. A missing observation must not be rendered as success. The node IDs are stable for the v1 contract: `request`, `approval`, `dispatch`, `runner`, `package`, `artifact`, `checksum`, `verification`, `preview`, `release`, and `publish`.
 
 `GET /api/builds/{id}/release-check` returns the shared gate used by preview validation and release publishing:
 

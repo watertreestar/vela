@@ -827,6 +827,36 @@ type Build struct {
 	ReleaseCheckSummary        *ReleaseCheckSummary `json:"releaseCheckSummary,omitempty"`
 }
 
+// ExecutionGraph is a read-only, server-derived view of the observed build lifecycle.
+// It does not schedule work or replace BuildLock/release-gate authority.
+type ExecutionGraph struct {
+	SchemaVersion string               `json:"schemaVersion"`
+	BuildID       string               `json:"buildId"`
+	UpdatedAt     time.Time            `json:"updatedAt"`
+	Nodes         []ExecutionGraphNode `json:"nodes"`
+	Edges         []ExecutionGraphEdge `json:"edges"`
+}
+
+// ExecutionGraphNode represents a stable lifecycle stage. Status is one of
+// pending, running, succeeded, failed, blocked, skipped, or canceled.
+type ExecutionGraphNode struct {
+	ID          string     `json:"id"`
+	Kind        string     `json:"kind"`
+	Title       string     `json:"title"`
+	Status      string     `json:"status"`
+	Summary     string     `json:"summary"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+	Error       string     `json:"error,omitempty"`
+}
+
+// ExecutionGraphEdge defines the fixed, directed relation between lifecycle stages.
+type ExecutionGraphEdge struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
 type BuildLog struct {
 	Time          time.Time `json:"time"`
 	Source        string    `json:"source"`

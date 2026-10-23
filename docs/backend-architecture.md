@@ -35,7 +35,8 @@ flowchart LR
 - Runner task claim、日志、心跳与完成回调；
 - 制品上传元数据、下载权限/保留期，以及审计/发布证据归档；
 - Nomad job 提交、取消、轮询协调；
-- Bearer/OIDC/session 鉴权、结构化错误、请求关联、指标、通知与审计。
+- Bearer/OIDC/session 鉴权、结构化错误、请求关联、指标、通知与审计；
+- 从 Build、Runner 日志、制品校验和 Release Gate 派生只读 [构建运行图](build-execution-graph.md)。
 
 ### 后端不负责
 

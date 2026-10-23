@@ -1,6 +1,6 @@
 # Vela Plans
 
-Last updated: 2026-10-22
+Last updated: 2026-10-23
 
 This file is the current execution plan and status board. It reflects the repository state after the latest frontend, Manifest management, release gate, API automation, runner, AuthN/AuthZ, storage, and secret-management work.
 
@@ -10,7 +10,7 @@ Implemented automatic auth-enabled runner protocol fixture (`packaging.runner_e2
 
 ## Current Focus
 
-Make the admin console usable for configuring product manifests, creating preview builds, validating preview installers, and promoting validated builds to release without changing build scripts. P1 governance explicitly includes AuthN/AuthZ, access control, auditability, notifications, metrics, and secret handling.
+Make the admin console usable for configuring product manifests, creating preview builds, validating preview installers, and promoting validated builds to release without changing build scripts. P1 governance explicitly includes AuthN/AuthZ, access control, auditability, notifications, metrics, and secret handling. The current UX extension is a server-derived read-only Build Run Graph; external notification channels and editable rule nodes follow after the graph contract is stable.
 
 ## Status Summary
 

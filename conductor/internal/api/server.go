@@ -221,6 +221,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/builds", s.listBuilds)
 	mux.HandleFunc("POST /api/builds", s.withAuth(s.createBuild, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/builds/{id}", s.getBuild)
+	mux.HandleFunc("GET /api/builds/{id}/execution-graph", s.getBuildExecutionGraph)
 	mux.HandleFunc("GET /api/builds/{id}/lock", s.getBuildLock)
 	mux.HandleFunc("GET /api/builds/{id}/release-check", s.getBuildReleaseCheck)
 	mux.HandleFunc("GET /api/builds/{id}/reproducibility-report", s.getBuildReproducibilityReport)
