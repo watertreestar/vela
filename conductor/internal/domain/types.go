@@ -558,22 +558,25 @@ type ReproducibilityReport struct {
 }
 
 type ReleaseEvidenceArchive struct {
-	SchemaVersion        string                `json:"schemaVersion"`
-	GeneratedAt          time.Time             `json:"generatedAt"`
-	ArchiveURI           string                `json:"archiveUri,omitempty"`
-	ArchiveStoredAt      *time.Time            `json:"archiveStoredAt,omitempty"`
-	ArchiveRetentionMode string                `json:"archiveRetentionMode,omitempty"`
-	ArchiveRetainUntil   *time.Time            `json:"archiveRetainUntil,omitempty"`
-	ArchiveLegalHold     string                `json:"archiveLegalHold,omitempty"`
-	BuildID              string                `json:"buildId"`
-	ProductID            string                `json:"productId"`
-	Reproducible         bool                  `json:"reproducible"`
-	Report               ReproducibilityReport `json:"report"`
-	DigestAlgorithm      string                `json:"digestAlgorithm"`
-	Digest               string                `json:"digest"`
-	SignatureAlgorithm   string                `json:"signatureAlgorithm,omitempty"`
-	SignatureKeyID       string                `json:"signatureKeyId,omitempty"`
-	Signature            string                `json:"signature,omitempty"`
+	SchemaVersion          string                 `json:"schemaVersion"`
+	GeneratedAt            time.Time              `json:"generatedAt"`
+	ArchiveURI             string                 `json:"archiveUri,omitempty"`
+	ArchiveStoredAt        *time.Time             `json:"archiveStoredAt,omitempty"`
+	ArchiveRetentionMode   string                 `json:"archiveRetentionMode,omitempty"`
+	ArchiveRetainUntil     *time.Time             `json:"archiveRetainUntil,omitempty"`
+	ArchiveLegalHold       string                 `json:"archiveLegalHold,omitempty"`
+	BuildID                string                 `json:"buildId"`
+	ProductID              string                 `json:"productId"`
+	Reproducible           bool                   `json:"reproducible"`
+	Report                 ReproducibilityReport  `json:"report"`
+	AutomationWorkflow     *AutomationWorkflow    `json:"automationWorkflow,omitempty"`
+	AutomationNodeRuns     []AutomationNodeRun    `json:"automationNodeRuns,omitempty"`
+	NotificationDeliveries []NotificationDelivery `json:"notificationDeliveries,omitempty"`
+	DigestAlgorithm        string                 `json:"digestAlgorithm"`
+	Digest                 string                 `json:"digest"`
+	SignatureAlgorithm     string                 `json:"signatureAlgorithm,omitempty"`
+	SignatureKeyID         string                 `json:"signatureKeyId,omitempty"`
+	Signature              string                 `json:"signature,omitempty"`
 }
 
 type ReproducibilitySourceArtifact struct {
@@ -718,23 +721,26 @@ type NotificationRoutingSettings struct {
 
 // NotificationDelivery records one immutable external delivery attempt group for a notification route.
 type NotificationDelivery struct {
-	ID             string     `json:"id"`
-	NotificationID string     `json:"notificationId"`
-	RouteID        string     `json:"routeId"`
-	RouteName      string     `json:"routeName"`
-	Kind           string     `json:"kind"`
-	Status         string     `json:"status"`
-	Attempt        int        `json:"attempt"`
-	HTTPStatus     int        `json:"httpStatus,omitempty"`
-	Error          string     `json:"error,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
-	LastAttemptAt  *time.Time `json:"lastAttemptAt,omitempty"`
-	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	ID               string     `json:"id"`
+	NotificationID   string     `json:"notificationId"`
+	BuildID          string     `json:"buildId,omitempty"`
+	AutomationNodeID string     `json:"automationNodeId,omitempty"`
+	RouteID          string     `json:"routeId"`
+	RouteName        string     `json:"routeName"`
+	Kind             string     `json:"kind"`
+	Status           string     `json:"status"`
+	Attempt          int        `json:"attempt"`
+	HTTPStatus       int        `json:"httpStatus,omitempty"`
+	Error            string     `json:"error,omitempty"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+	LastAttemptAt    *time.Time `json:"lastAttemptAt,omitempty"`
+	DeliveredAt      *time.Time `json:"deliveredAt,omitempty"`
 }
 
 type NotificationDeliveryFilter struct {
 	NotificationID string
+	BuildID        string
 	RouteID        string
 	Status         string
 	Limit          int
@@ -896,6 +902,9 @@ type Build struct {
 	PublishedAt                *time.Time           `json:"publishedAt,omitempty"`
 	CanceledAt                 *time.Time           `json:"canceledAt,omitempty"`
 	ReleaseCheckSummary        *ReleaseCheckSummary `json:"releaseCheckSummary,omitempty"`
+	AutomationWorkflowVersion  int                  `json:"automationWorkflowVersion,omitempty"`
+	AutomationWorkflowSnapshot *AutomationWorkflow  `json:"automationWorkflowSnapshot,omitempty"`
+	AutomationNodeRuns         []AutomationNodeRun  `json:"automationNodeRuns,omitempty"`
 }
 
 // ExecutionGraph is a read-only, server-derived view of the observed build lifecycle.
@@ -911,14 +920,15 @@ type ExecutionGraph struct {
 // ExecutionGraphNode represents a stable lifecycle stage. Status is one of
 // pending, running, succeeded, failed, blocked, skipped, or canceled.
 type ExecutionGraphNode struct {
-	ID          string     `json:"id"`
-	Kind        string     `json:"kind"`
-	Title       string     `json:"title"`
-	Status      string     `json:"status"`
-	Summary     string     `json:"summary"`
-	StartedAt   *time.Time `json:"startedAt,omitempty"`
-	CompletedAt *time.Time `json:"completedAt,omitempty"`
-	Error       string     `json:"error,omitempty"`
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"`
+	Title       string            `json:"title"`
+	Status      string            `json:"status"`
+	Summary     string            `json:"summary"`
+	StartedAt   *time.Time        `json:"startedAt,omitempty"`
+	CompletedAt *time.Time        `json:"completedAt,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
 }
 
 // ExecutionGraphEdge defines the fixed, directed relation between lifecycle stages.
@@ -926,6 +936,17 @@ type ExecutionGraphEdge struct {
 	ID     string `json:"id"`
 	Source string `json:"source"`
 	Target string `json:"target"`
+}
+
+type AutomationNodeRun struct {
+	NodeID      string            `json:"nodeId"`
+	Kind        string            `json:"kind"`
+	Name        string            `json:"name"`
+	Status      string            `json:"status"`
+	StartedAt   *time.Time        `json:"startedAt,omitempty"`
+	CompletedAt *time.Time        `json:"completedAt,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
 }
 
 type BuildLog struct {

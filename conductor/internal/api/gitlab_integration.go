@@ -170,6 +170,7 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.Project.PathWithNamespace = resolvedProject.PathWithNamespace
+	s.reconcileAutomationGitLabPipeline(providerID, envelope)
 	expectedProductID := ""
 	if envelope.ReleaseManifest != nil {
 		expectedProductID = envelope.ReleaseManifest.ProductID

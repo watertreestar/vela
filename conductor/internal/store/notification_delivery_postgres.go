@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
@@ -14,6 +16,21 @@ func (s *PostgresStore) CreateNotificationDelivery(delivery domain.NotificationD
 	}
 	_, err = s.db.Exec(`insert into notification_deliveries (id, notification_id, route_id, status, created_at, updated_at, payload) values ($1, $2, $3, $4, $5, $6, $7::jsonb)`, delivery.ID, delivery.NotificationID, delivery.RouteID, delivery.Status, delivery.CreatedAt, delivery.UpdatedAt, string(payload))
 	return err
+}
+
+func (s *PostgresStore) ReadNotificationDelivery(id string) (domain.NotificationDelivery, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from notification_deliveries where id = $1`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.NotificationDelivery{}, apperr.NotFound("notification delivery", id)
+		}
+		return domain.NotificationDelivery{}, err
+	}
+	var delivery domain.NotificationDelivery
+	if err := json.Unmarshal(raw, &delivery); err != nil {
+		return domain.NotificationDelivery{}, err
+	}
+	return delivery, nil
 }
 
 func (s *PostgresStore) UpdateNotificationDelivery(delivery domain.NotificationDelivery) error {
@@ -40,7 +57,7 @@ func (s *PostgresStore) ListNotificationDeliveries(filter domain.NotificationDel
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	rows, err := s.db.Query(`select payload from notification_deliveries where ($1 = '' or notification_id = $1) and ($2 = '' or route_id = $2) and ($3 = '' or status = $3) order by created_at desc limit $4`, filter.NotificationID, filter.RouteID, filter.Status, limit)
+	rows, err := s.db.Query(`select payload from notification_deliveries where ($1 = '' or notification_id = $1) and ($2 = '' or payload->>'buildId' = $2) and ($3 = '' or route_id = $3) and ($4 = '' or status = $4) order by created_at desc limit $5`, filter.NotificationID, filter.BuildID, filter.RouteID, filter.Status, limit)
 	if err != nil {
 		return nil, err
 	}

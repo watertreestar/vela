@@ -444,6 +444,14 @@ export function getSecretReferenceReadiness() {
   return request("/api/secret-references/readiness");
 }
 
+export function getAutomationWorkflow() {
+  return request("/api/automation-workflow");
+}
+
+export function updateAutomationWorkflow(payload) {
+  return request("/api/automation-workflow", { method: "PUT", body: JSON.stringify(payload) });
+}
+
 export function getNotificationRoutingSettings() {
   return request("/api/settings/notification-routing");
 }
@@ -454,6 +462,10 @@ export function updateNotificationRoutingSettings(payload) {
 
 export function testNotificationRoute(id) {
   return request(`/api/settings/notification-routing/${encodeURIComponent(id)}/test`, { method: "POST" });
+}
+
+export function retryNotificationDelivery(id) {
+  return request(`/api/notification-deliveries/${encodeURIComponent(id)}/retry`, { method: "POST" });
 }
 
 export function listNotificationDeliveries(filter = {}) {
@@ -739,6 +751,14 @@ export function exportAuditArchive(options = {}) {
 
 export function getBuildLogs(id) {
   return request(`/api/builds/${id}/logs`);
+}
+
+export function executeAutomationNode(buildId, nodeId) {
+  return request(`/api/builds/${buildId}/automation-runs/${encodeURIComponent(nodeId)}/execute`, { method: "POST" });
+}
+
+export function getBuildAutomationRuns(id) {
+  return request(`/api/builds/${id}/automation-runs`);
 }
 
 export function getBuildExecutionGraph(id) {

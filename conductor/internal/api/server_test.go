@@ -1152,7 +1152,7 @@ func TestReleaseEvidenceArchivePersistsDigestSignatureAndAudit(t *testing.T) {
 	if archive.SignatureAlgorithm != "hmac-sha256" || archive.SignatureKeyID != "release-key-2026" || archive.Signature == "" {
 		t.Fatalf("expected signed release evidence archive, got %#v", archive)
 	}
-	expected, err := buildReleaseEvidenceArchive(archive.Report, "archive-secret", "release-key-2026", archive.GeneratedAt)
+	expected, err := buildReleaseEvidenceArchive(archive.Report, archive.AutomationWorkflow, archive.AutomationNodeRuns, archive.NotificationDeliveries, "archive-secret", "release-key-2026", archive.GeneratedAt)
 	if err != nil {
 		t.Fatal(err)
 	}

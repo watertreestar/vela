@@ -33,7 +33,7 @@ func (s Server) updateAutomationWorkflow(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "Invalid automation workflow", nil)
 		return
 	}
-	if err := validateAutomationWorkflow(workflow); err != nil {
+	if err := s.validateAutomationWorkflow(workflow); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "AUTOMATION_WORKFLOW_INVALID", err.Error(), nil)
 		return
 	}
@@ -47,7 +47,7 @@ func (s Server) updateAutomationWorkflow(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, workflow)
 }
 
-func validateAutomationWorkflow(workflow domain.AutomationWorkflow) error {
+func (s Server) validateAutomationWorkflow(workflow domain.AutomationWorkflow) error {
 	ids := map[string]struct{}{}
 	triggers := 0
 	for _, node := range workflow.Nodes {
@@ -63,6 +63,19 @@ func validateAutomationWorkflow(workflow domain.AutomationWorkflow) error {
 		}
 		if node.Kind == "build_trigger" {
 			triggers++
+		}
+		if node.Kind == "gitlab_pipeline_trigger" {
+			providerID, _ := node.Config["providerId"].(string)
+			project, _ := node.Config["project"].(string)
+			ref, _ := node.Config["ref"].(string)
+			if strings.TrimSpace(providerID) == "" || strings.TrimSpace(project) == "" || strings.TrimSpace(ref) == "" {
+				return fmt.Errorf("gitlab_pipeline_trigger node %q requires providerId, project, and ref", node.ID)
+			}
+			if raw, exists := node.Config["variables"]; exists {
+				if _, ok := raw.(map[string]any); !ok {
+					return fmt.Errorf("gitlab_pipeline_trigger node %q variables must be an object", node.ID)
+				}
+			}
 		}
 		ids[node.ID] = struct{}{}
 	}
@@ -104,6 +117,42 @@ func validateAutomationWorkflow(workflow domain.AutomationWorkflow) error {
 	}
 	if visited != len(ids) {
 		return fmt.Errorf("workflow graph must be acyclic")
+	}
+	if err := s.validateAutomationNotificationRoutes(workflow); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s Server) validateAutomationNotificationRoutes(workflow domain.AutomationWorkflow) error {
+	settings, found, err := s.store.ReadNotificationRoutingSettings()
+	if err != nil {
+		return fmt.Errorf("read notification routing settings: %w", err)
+	}
+	routes := map[string]domain.NotificationRoute{}
+	if found && settings.Enabled {
+		for _, route := range settings.Routes {
+			if route.Enabled {
+				routes[route.ID] = route
+			}
+		}
+	}
+	for _, node := range workflow.Nodes {
+		if node.Kind != "notify" && node.Kind != "webhook" && node.Kind != "dingtalk_notify" {
+			continue
+		}
+		routeID, _ := node.Config["routeId"].(string)
+		routeID = strings.TrimSpace(routeID)
+		if routeID == "" {
+			return fmt.Errorf("notification node %q requires an enabled routeId", node.ID)
+		}
+		route, ok := routes[routeID]
+		if !ok {
+			return fmt.Errorf("notification node %q references unavailable route %q", node.ID, routeID)
+		}
+		if node.Kind == "dingtalk_notify" && route.Kind != "dingtalk" {
+			return fmt.Errorf("dingtalk_notify node %q requires a dingtalk route", node.ID)
+		}
 	}
 	return nil
 }

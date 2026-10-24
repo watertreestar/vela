@@ -36,11 +36,13 @@ type Store interface {
 	ReadAuthSession(id string) (domain.AuthSession, error)
 	RevokeAuthSession(id string, revokedAt time.Time) (domain.AuthSession, error)
 	SaveNotification(notification domain.Notification) error
+	ReadNotification(id string) (domain.Notification, error)
 	ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error)
 	MarkNotificationRead(id string) (domain.Notification, error)
 	MarkAllNotificationsRead() ([]domain.Notification, error)
 	PruneReadNotificationsBefore(before time.Time) (int, error)
 	CreateNotificationDelivery(delivery domain.NotificationDelivery) error
+	ReadNotificationDelivery(id string) (domain.NotificationDelivery, error)
 	UpdateNotificationDelivery(delivery domain.NotificationDelivery) error
 	ListNotificationDeliveries(filter domain.NotificationDeliveryFilter) ([]domain.NotificationDelivery, error)
 	ListSecretReferences() ([]domain.SecretReference, error)

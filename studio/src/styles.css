@@ -7,6 +7,14 @@
   --vela-orange: #a96816;
   --vela-orange-hover: #875312;
   --vela-orange-soft: #fff7e8;
+  --vela-success: #27835f;
+  --vela-success-soft: #edf8f2;
+  --vela-danger: #c2413b;
+  --vela-danger-soft: #fdf0ef;
+  --vela-warning: #c56a1a;
+  --vela-warning-soft: #fff6e9;
+  --vela-muted-strong: #4d5b6b;
+  --vela-focus-ring: rgb(0 81 195 / 72%);
   --vela-ink: #24282d;
   --vela-muted: #626a73;
   --vela-line: #e1e3e6;
@@ -42,7 +50,7 @@ textarea,
 select { font: inherit; }
 
 :focus-visible {
-  outline: 2px solid rgb(0 81 195 / 72%);
+  outline: 2px solid var(--vela-focus-ring);
   outline-offset: 2px;
 }
 

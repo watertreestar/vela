@@ -227,6 +227,8 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/builds", s.withAuth(s.createBuild, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/builds/{id}", s.getBuild)
 	mux.HandleFunc("GET /api/builds/{id}/execution-graph", s.getBuildExecutionGraph)
+	mux.HandleFunc("GET /api/builds/{id}/automation-runs", s.getBuildAutomationRuns)
+	mux.HandleFunc("POST /api/builds/{id}/automation-runs/{nodeId}/execute", s.withAuth(s.executeAutomationNode, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/builds/{id}/lock", s.getBuildLock)
 	mux.HandleFunc("GET /api/builds/{id}/release-check", s.getBuildReleaseCheck)
 	mux.HandleFunc("GET /api/builds/{id}/reproducibility-report", s.getBuildReproducibilityReport)
@@ -259,6 +261,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/audit-events/archive", s.withAuth(s.exportAuditArchive, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/notifications", s.withAuth(s.listNotifications, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/notification-deliveries", s.withAuth(s.listNotificationDeliveries, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/notification-deliveries/{id}/retry", s.withAuth(s.retryNotificationDelivery, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.markNotificationRead, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.markAllNotificationsRead, roleViewer, roleOperator, roleAdmin))
 	return requestContext(cors(mux))
@@ -612,6 +615,15 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 		Logs:              []domain.BuildLog{logEntryForRequest(r, "system", "build request created and waiting for approval")},
 	}
 	build.Logs[0].Time = now
+	if workflow, found, workflowErr := s.store.ReadAutomationWorkflow(); workflowErr != nil {
+		writeError(w, http.StatusInternalServerError, workflowErr)
+		return
+	} else if found && len(workflow.Nodes) > 0 {
+		snapshot := cloneAutomationWorkflow(workflow)
+		build.AutomationWorkflowVersion = snapshot.Version
+		build.AutomationWorkflowSnapshot = &snapshot
+		build.AutomationNodeRuns = initialAutomationNodeRuns(snapshot, now)
+	}
 	if build.Profile == "" && len(product.Profiles) > 0 {
 		build.Profile = product.Profiles[0]
 	}
@@ -725,7 +737,12 @@ func (s Server) exportBuildReleaseEvidenceArchive(w http.ResponseWriter, r *http
 	}
 	generatedAt := time.Now().UTC()
 	report := s.reproducibilityReport(build, generatedAt)
-	archive, err := buildReleaseEvidenceArchive(report, s.auditKey, s.auditKeyID, generatedAt)
+	deliveries, err := s.store.ListNotificationDeliveries(domain.NotificationDeliveryFilter{BuildID: build.ID, Limit: 200})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	archive, err := buildReleaseEvidenceArchive(report, build.AutomationWorkflowSnapshot, build.AutomationNodeRuns, deliveries, s.auditKey, s.auditKeyID, generatedAt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -852,6 +869,7 @@ func (s Server) approveBuild(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	s.writeGitLabBuildStatus(r, updated, "pending", "vela/preview", "Vela preview is queued")
+	go s.executeAutoAutomationNodes(updated.ID)
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -916,6 +934,7 @@ func (s Server) validatePreviewBuild(w http.ResponseWriter, r *http.Request) {
 		buildNotificationMessage(updated, "该构建已通过 Preview 验证，可以进入 Release 门禁检查。"),
 		updated, nil)
 	s.writeGitLabBuildStatus(r, updated, "success", "vela/preview", "Vela preview was validated")
+	go s.executeAutoAutomationNodes(updated.ID)
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
@@ -1865,21 +1884,27 @@ func buildAuditArchive(filter domain.AuditEventFilter, events []domain.AuditEven
 	return archive, nil
 }
 
-func buildReleaseEvidenceArchive(report domain.ReproducibilityReport, hmacKey string, hmacKeyID string, generatedAt time.Time) (domain.ReleaseEvidenceArchive, error) {
+func buildReleaseEvidenceArchive(report domain.ReproducibilityReport, workflow *domain.AutomationWorkflow, runs []domain.AutomationNodeRun, deliveries []domain.NotificationDelivery, hmacKey string, hmacKeyID string, generatedAt time.Time) (domain.ReleaseEvidenceArchive, error) {
 	payload := struct {
-		SchemaVersion string                       `json:"schemaVersion"`
-		GeneratedAt   time.Time                    `json:"generatedAt"`
-		BuildID       string                       `json:"buildId"`
-		ProductID     string                       `json:"productId"`
-		Reproducible  bool                         `json:"reproducible"`
-		Report        domain.ReproducibilityReport `json:"report"`
+		SchemaVersion          string                        `json:"schemaVersion"`
+		GeneratedAt            time.Time                     `json:"generatedAt"`
+		BuildID                string                        `json:"buildId"`
+		ProductID              string                        `json:"productId"`
+		Reproducible           bool                          `json:"reproducible"`
+		Report                 domain.ReproducibilityReport  `json:"report"`
+		AutomationWorkflow     *domain.AutomationWorkflow    `json:"automationWorkflow,omitempty"`
+		AutomationNodeRuns     []domain.AutomationNodeRun    `json:"automationNodeRuns,omitempty"`
+		NotificationDeliveries []domain.NotificationDelivery `json:"notificationDeliveries,omitempty"`
 	}{
-		SchemaVersion: "packaging.release.evidence/v1",
-		GeneratedAt:   generatedAt,
-		BuildID:       report.BuildID,
-		ProductID:     report.ProductID,
-		Reproducible:  report.Reproducible,
-		Report:        report,
+		SchemaVersion:          "packaging.release.evidence/v1",
+		GeneratedAt:            generatedAt,
+		BuildID:                report.BuildID,
+		ProductID:              report.ProductID,
+		Reproducible:           report.Reproducible,
+		Report:                 report,
+		AutomationWorkflow:     workflow,
+		AutomationNodeRuns:     runs,
+		NotificationDeliveries: deliveries,
 	}
 	canonical, err := json.Marshal(payload)
 	if err != nil {
@@ -1888,14 +1913,17 @@ func buildReleaseEvidenceArchive(report domain.ReproducibilityReport, hmacKey st
 	sum := sha256.Sum256(canonical)
 	digest := hex.EncodeToString(sum[:])
 	archive := domain.ReleaseEvidenceArchive{
-		SchemaVersion:   payload.SchemaVersion,
-		GeneratedAt:     payload.GeneratedAt,
-		BuildID:         payload.BuildID,
-		ProductID:       payload.ProductID,
-		Reproducible:    payload.Reproducible,
-		Report:          payload.Report,
-		DigestAlgorithm: "sha256",
-		Digest:          digest,
+		SchemaVersion:          payload.SchemaVersion,
+		GeneratedAt:            payload.GeneratedAt,
+		BuildID:                payload.BuildID,
+		ProductID:              payload.ProductID,
+		Reproducible:           payload.Reproducible,
+		Report:                 payload.Report,
+		AutomationWorkflow:     payload.AutomationWorkflow,
+		AutomationNodeRuns:     payload.AutomationNodeRuns,
+		NotificationDeliveries: payload.NotificationDeliveries,
+		DigestAlgorithm:        "sha256",
+		Digest:                 digest,
 	}
 	if hmacKey != "" {
 		mac := hmac.New(sha256.New, []byte(hmacKey))

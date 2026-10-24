@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Card, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { getNotificationRoutingSettings, listNotificationDeliveries, listSecretReferences, testNotificationRoute, updateNotificationRoutingSettings } from "../lib/api";
+import { getNotificationRoutingSettings, listNotificationDeliveries, listSecretReferences, retryNotificationDelivery, testNotificationRoute, updateNotificationRoutingSettings } from "../lib/api";
 
 const { Text, Title } = Typography;
 const empty = { enabled: false, routes: [] };
@@ -11,7 +11,7 @@ const newRoute = () => ({ id: `route-${Date.now().toString(36)}`, name: "新通�
 
 export function NotificationRoutingPage({ canManage }) {
   const [settings, setSettings] = useState(empty), [deliveries, setDeliveries] = useState([]), [references, setReferences] = useState([]);
-  const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [testingId, setTestingId] = useState(""), [error, setError] = useState("");
+  const [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [retryingId, setRetryingId] = useState(""), [testingId, setTestingId] = useState(""), [error, setError] = useState("");
   const [notice, holder] = message.useMessage();
   const secretOptions = useMemo(() => references.filter((item) => item.status === "enabled").map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })), [references]);
   const load = async () => { setLoading(true); setError(""); try { const [current, recent, refs] = await Promise.all([getNotificationRoutingSettings(), listNotificationDeliveries({ limit: 30 }), listSecretReferences()]); setSettings({ ...empty, ...current, routes: current.routes || [] }); setDeliveries(recent || []); setReferences(refs || []); } catch (cause) { setError(cause?.message || String(cause)); } finally { setLoading(false); } };
@@ -19,11 +19,13 @@ export function NotificationRoutingPage({ canManage }) {
   const updateRoute = (index, key, value) => setSettings((current) => ({ ...current, routes: current.routes.map((route, routeIndex) => routeIndex === index ? { ...route, [key]: value } : route) }));
   const save = async () => { setSaving(true); setError(""); try { const result = await updateNotificationRoutingSettings({ enabled: settings.enabled, routes: settings.routes }); setSettings(result); notice.success("通知路由已保存"); await load(); } catch (cause) { setError(cause?.message || String(cause)); } finally { setSaving(false); } };
   const testRoute = async (route) => { setTestingId(route.id); setError(""); try { const delivery = await testNotificationRoute(route.id); notice.success(`测试投递已进入队列：${delivery.id}`); await load(); } catch (cause) { setError(cause?.message || String(cause)); } finally { setTestingId(""); } };
+  const retryDelivery = async (delivery) => { setRetryingId(delivery.id); setError(""); try { await retryNotificationDelivery(delivery.id); notice.success("投递已进入重试队列"); await load(); } catch (cause) { setError(cause?.message || String(cause)); } finally { setRetryingId(""); } };
   const columns = [
     { title: "时间", dataIndex: "updatedAt", render: (v) => v ? new Date(v).toLocaleString("zh-CN", { hour12: false }) : "—" },
     { title: "路由", render: (_, row) => <div><Text strong>{row.routeName || row.routeId}</Text><Text type="secondary">{row.kind}</Text></div> },
     { title: "状态", dataIndex: "status", render: (v) => <Tag color={v === "sent" ? "success" : v === "failed" ? "error" : "processing"}>{v || "queued"}</Tag> },
     { title: "结果", render: (_, row) => row.error || (row.httpStatus ? `HTTP ${row.httpStatus}` : "等待投递") },
+    { title: "操作", render: (_, row) => row.status === "failed" ? <Button size="small" disabled={!canManage} loading={retryingId === row.id} onClick={() => retryDelivery(row)}>重试</Button> : "—" },
   ];
   return <div className="storage-page notification-routing-page">{holder}
     {error && <Alert type="error" showIcon closable onClose={() => setError("")} message="通知路由操作失败" description={error} />}

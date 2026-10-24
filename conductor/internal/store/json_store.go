@@ -822,6 +822,21 @@ func (s *JSONStore) SaveNotification(notification domain.Notification) error {
 	return s.writeNotificationsLocked(notifications)
 }
 
+func (s *JSONStore) ReadNotification(id string) (domain.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	notifications, err := s.readNotificationsLocked()
+	if err != nil {
+		return domain.Notification{}, err
+	}
+	for _, notification := range notifications {
+		if notification.ID == id {
+			return notification, nil
+		}
+	}
+	return domain.Notification{}, apperr.NotFound("notification", id)
+}
+
 func (s *JSONStore) ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

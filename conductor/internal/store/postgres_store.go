@@ -933,6 +933,21 @@ insert into notifications (
 	return err
 }
 
+func (s *PostgresStore) ReadNotification(id string) (domain.Notification, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from notifications where id = $1`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Notification{}, apperr.NotFound("notification", id)
+		}
+		return domain.Notification{}, err
+	}
+	var notification domain.Notification
+	if err := json.Unmarshal(raw, &notification); err != nil {
+		return domain.Notification{}, err
+	}
+	return notification, nil
+}
+
 func (s *PostgresStore) ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error) {
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {

@@ -27,15 +27,15 @@ func (s Server) dispatchNotification(notification domain.Notification) {
 		if !route.Enabled || !notificationRouteMatches(route, notification) {
 			continue
 		}
-		if _, err := s.enqueueNotificationDelivery(route, notification); err != nil {
+		if _, err := s.enqueueNotificationDelivery(route, notification, ""); err != nil {
 			s.recordNotificationDispatchAudit(notification, route, "failure", "notification delivery could not enter outbox", map[string]string{"routeId": route.ID, "kind": route.Kind}, err)
 		}
 	}
 }
 
-func (s Server) enqueueNotificationDelivery(route domain.NotificationRoute, notification domain.Notification) (domain.NotificationDelivery, error) {
+func (s Server) enqueueNotificationDelivery(route domain.NotificationRoute, notification domain.Notification, automationNodeID string) (domain.NotificationDelivery, error) {
 	now := time.Now().UTC()
-	delivery := domain.NotificationDelivery{ID: "ntd_" + randomID(), NotificationID: notification.ID, RouteID: route.ID, RouteName: route.Name, Kind: route.Kind, Status: "queued", CreatedAt: now, UpdatedAt: now}
+	delivery := domain.NotificationDelivery{ID: "ntd_" + randomID(), NotificationID: notification.ID, BuildID: notification.BuildID, AutomationNodeID: automationNodeID, RouteID: route.ID, RouteName: route.Name, Kind: route.Kind, Status: "queued", CreatedAt: now, UpdatedAt: now}
 	if err := s.store.CreateNotificationDelivery(delivery); err != nil {
 		return domain.NotificationDelivery{}, err
 	}
@@ -121,6 +121,20 @@ func (s Server) finishNotificationDelivery(delivery *domain.NotificationDelivery
 		delivery.Error = cause.Error()
 	}
 	_ = s.store.UpdateNotificationDelivery(*delivery)
+	if delivery.BuildID != "" && delivery.AutomationNodeID != "" {
+		_, _ = s.store.UpdateBuild(delivery.BuildID, func(build *domain.Build) error {
+			for index := range build.AutomationNodeRuns {
+				if build.AutomationNodeRuns[index].NodeID != delivery.AutomationNodeID {
+					continue
+				}
+				build.AutomationNodeRuns[index].Status = status
+				build.AutomationNodeRuns[index].CompletedAt = &now
+				build.AutomationNodeRuns[index].Error = delivery.Error
+			}
+			build.UpdatedAt = now
+			return nil
+		})
+	}
 }
 
 func notificationRoutePayload(route domain.NotificationRoute, notification domain.Notification) (any, error) {

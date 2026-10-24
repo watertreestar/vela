@@ -143,7 +143,7 @@ func (s Server) testNotificationRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		now := time.Now().UTC()
 		notification := domain.Notification{ID: "ntf_test_" + randomID(), CreatedAt: now, Type: "notification.test", Severity: "info", Title: "Vela 通知路由测试", Message: "这是一条由管理员手动发起的测试通知，不代表实际构建状态。", ResourceType: "notification_route", ResourceID: route.ID, Metadata: map[string]string{"test": "true"}}
-		delivery, err := s.enqueueNotificationDelivery(route, notification)
+		delivery, err := s.enqueueNotificationDelivery(route, notification, "")
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err)
 			return

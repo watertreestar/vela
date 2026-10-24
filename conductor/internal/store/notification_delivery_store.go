@@ -21,6 +21,21 @@ func (s *JSONStore) CreateNotificationDelivery(delivery domain.NotificationDeliv
 	return writeJSONAtomic(s.notificationDeliveriesFile, deliveries)
 }
 
+func (s *JSONStore) ReadNotificationDelivery(id string) (domain.NotificationDelivery, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deliveries, err := s.readNotificationDeliveriesLocked()
+	if err != nil {
+		return domain.NotificationDelivery{}, err
+	}
+	for _, delivery := range deliveries {
+		if delivery.ID == id {
+			return delivery, nil
+		}
+	}
+	return domain.NotificationDelivery{}, apperr.NotFound("notification delivery", id)
+}
+
 func (s *JSONStore) UpdateNotificationDelivery(delivery domain.NotificationDelivery) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -46,7 +61,7 @@ func (s *JSONStore) ListNotificationDeliveries(filter domain.NotificationDeliver
 	}
 	filtered := make([]domain.NotificationDelivery, 0, len(deliveries))
 	for _, delivery := range deliveries {
-		if (filter.NotificationID != "" && delivery.NotificationID != filter.NotificationID) || (filter.RouteID != "" && delivery.RouteID != filter.RouteID) || (filter.Status != "" && delivery.Status != filter.Status) {
+		if (filter.NotificationID != "" && delivery.NotificationID != filter.NotificationID) || (filter.BuildID != "" && delivery.BuildID != filter.BuildID) || (filter.RouteID != "" && delivery.RouteID != filter.RouteID) || (filter.Status != "" && delivery.Status != filter.Status) {
 			continue
 		}
 		filtered = append(filtered, delivery)
