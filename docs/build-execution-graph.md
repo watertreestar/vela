@@ -56,9 +56,11 @@ NotificationDelivery 投递：queued / sent / retrying / failed，以及投递�
 
 验收标准：不能泄漏 secret；规则变更受 RBAC 保护；每次外部投递都可从 Build 或通知记录回溯。
 
-## Phase C：受限的流程节点编排
+## Phase C：受限的流程节点编排（已开始）
 
 目标：在 Phase A/B 稳定后，允许管理者组合受限、可审计的自动化步骤。
+
+第一步已开始：Conductor 提供版本化的 `AutomationWorkflow` 控制面，支持受限节点、显式边、唯一 `build_trigger` 根节点和 DAG 环检测。该定义当前只保存并审计，尚未替代现有 Build 状态机或自动执行路径。
 
 首期可编排节点：
 

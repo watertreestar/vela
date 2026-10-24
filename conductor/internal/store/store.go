@@ -59,6 +59,8 @@ type Store interface {
 	WriteGitLabProviderSettings(settings domain.GitLabProviderSettings) error
 	ReadNotificationRoutingSettings() (domain.NotificationRoutingSettings, bool, error)
 	WriteNotificationRoutingSettings(settings domain.NotificationRoutingSettings) error
+	ReadAutomationWorkflow() (domain.AutomationWorkflow, bool, error)
+	WriteAutomationWorkflow(workflow domain.AutomationWorkflow) error
 }
 
 // SecretReferenceVerification contains only the state a backend resolution is

@@ -740,6 +740,29 @@ type NotificationDeliveryFilter struct {
 	Limit          int
 }
 
+// AutomationWorkflow is a versioned, declarative Phase C workflow definition.
+// It is intentionally limited to Vela-governed node kinds and cannot carry scripts.
+type AutomationWorkflow struct {
+	Version   int                      `json:"version"`
+	Nodes     []AutomationWorkflowNode `json:"nodes"`
+	Edges     []AutomationWorkflowEdge `json:"edges"`
+	Origin    string                   `json:"origin,omitempty"`
+	UpdatedAt time.Time                `json:"updatedAt,omitempty"`
+}
+
+type AutomationWorkflowNode struct {
+	ID     string         `json:"id"`
+	Kind   string         `json:"kind"`
+	Name   string         `json:"name"`
+	Config map[string]any `json:"config,omitempty"`
+}
+
+type AutomationWorkflowEdge struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+}
+
 type NotificationFilter struct {
 	Type         string
 	Severity     string

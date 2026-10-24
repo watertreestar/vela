@@ -290,6 +290,30 @@ on conflict (key) do update set payload = excluded.payload, updated_at = exclude
 	return err
 }
 
+func (s *PostgresStore) ReadAutomationWorkflow() (domain.AutomationWorkflow, bool, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'automation-workflow'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.AutomationWorkflow{}, false, nil
+		}
+		return domain.AutomationWorkflow{}, false, err
+	}
+	var workflow domain.AutomationWorkflow
+	if err := json.Unmarshal(raw, &workflow); err != nil {
+		return domain.AutomationWorkflow{}, false, err
+	}
+	return workflow, true, nil
+}
+
+func (s *PostgresStore) WriteAutomationWorkflow(workflow domain.AutomationWorkflow) error {
+	payload, err := json.Marshal(workflow)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`insert into system_settings (key, payload, updated_at) values ('automation-workflow', $1::jsonb, $2) on conflict (key) do update set payload = excluded.payload, updated_at = excluded.updated_at`, string(payload), workflow.UpdatedAt)
+	return err
+}
+
 func (s *PostgresStore) ReadNotificationRoutingSettings() (domain.NotificationRoutingSettings, bool, error) {
 	var raw []byte
 	if err := s.db.QueryRow(`select payload from system_settings where key = 'notification-routing'`).Scan(&raw); err != nil {

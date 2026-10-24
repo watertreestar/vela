@@ -183,6 +183,8 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/settings/secret-backend", s.withAuth(s.getSecretBackendSettings, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/settings/secret-backend/test", s.withAuth(s.testSecretBackendSettings, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/secret-backend", s.withAuth(s.updateSecretBackendSettings, roleAdmin))
+	mux.HandleFunc("GET /api/automation-workflow", s.withAuth(s.getAutomationWorkflow, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("PUT /api/automation-workflow", s.withAuth(s.updateAutomationWorkflow, roleAdmin))
 	mux.HandleFunc("GET /api/settings/notification-routing", s.withAuth(s.getNotificationRoutingSettings, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/notification-routing", s.withAuth(s.updateNotificationRoutingSettings, roleAdmin))
 	mux.HandleFunc("POST /api/settings/notification-routing/{id}/test", s.withAuth(s.testNotificationRoute, roleAdmin))

@@ -32,6 +32,7 @@ type JSONStore struct {
 	authSettingsFile           string
 	gitLabProviderFile         string
 	notificationRoutesFile     string
+	automationWorkflowFile     string
 	mu                         sync.Mutex
 }
 
@@ -55,7 +56,31 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		authSettingsFile:           filepath.Join(dataDir, "auth_settings.json"),
 		gitLabProviderFile:         filepath.Join(dataDir, "gitlab_provider.json"),
 		notificationRoutesFile:     filepath.Join(dataDir, "notification_routing.json"),
+		automationWorkflowFile:     filepath.Join(dataDir, "automation_workflow.json"),
 	}, nil
+}
+
+func (s *JSONStore) ReadAutomationWorkflow() (domain.AutomationWorkflow, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	payload, err := os.ReadFile(s.automationWorkflowFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.AutomationWorkflow{}, false, nil
+	}
+	if err != nil {
+		return domain.AutomationWorkflow{}, false, err
+	}
+	var workflow domain.AutomationWorkflow
+	if err := json.Unmarshal(payload, &workflow); err != nil {
+		return domain.AutomationWorkflow{}, false, err
+	}
+	return workflow, true, nil
+}
+
+func (s *JSONStore) WriteAutomationWorkflow(workflow domain.AutomationWorkflow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomic(s.automationWorkflowFile, workflow)
 }
 
 func (s *JSONStore) ReadNotificationRoutingSettings() (domain.NotificationRoutingSettings, bool, error) {
