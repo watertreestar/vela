@@ -1,6 +1,6 @@
 # Vela Plans
 
-Last updated: 2026-10-23
+Last updated: 2026-10-28
 
 This file is the current execution plan and status board. It reflects the repository state after the latest frontend, Manifest management, release gate, API automation, runner, AuthN/AuthZ, storage, and secret-management work.
 
@@ -9,6 +9,10 @@ This file is the current execution plan and status board. It reflects the reposi
 Implemented automatic auth-enabled runner protocol fixture (`packaging.runner_e2e.report/v1`), aggregate readiness skipped/require live gate, and Windows raw_exec secret-directory/readiness diagnostics. Fixture evidence is deliberately a warning rather than deployed Nomad success; real Linux/Windows Nomad allocation validation remains an external live gate and must use the documented human operator/admin-token command. Reports redact bearer/capability/header/query-secret material.
 
 ## Current Focus
+
+## Phase C workflow and notification evidence
+
+Implemented an internal governed workflow control plane with Build snapshots, node runs, manual/auto notification execution, Delivery Outbox, retry, GitLab pipeline trigger status reconciliation, Studio editors, and Release Evidence inclusion. DingTalk IdP, recipient directory selection, interactive cards, and external live acceptance remain explicitly external work.
 
 Make the admin console usable for configuring product manifests, creating preview builds, validating preview installers, and promoting validated builds to release without changing build scripts. P1 governance explicitly includes AuthN/AuthZ, access control, auditability, notifications, metrics, and secret handling. The current UX extension is a server-derived read-only Build Run Graph; external notification channels and editable rule nodes follow after the graph contract is stable.
 

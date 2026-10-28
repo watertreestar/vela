@@ -21,12 +21,16 @@ async function mockApi(page) {
     if (method === "POST" && path === "/api/uploads") return json({ id: "upload-component-1", uri: "artifact://uploads/upload-component-1" }, 201);
     if (method === "GET" && path === "/api/runners") return json([]);
     if (method === "GET" && path === "/api/notifications") return json([]);
+    if (method === "GET" && path === "/api/settings/notification-routing") return json({ enabled: true, routes: [{ id: "ops", name: "Ops DingTalk", kind: "dingtalk", enabled: true, endpointSecretRef: "secret://ops/webhook", eventTypes: [], severities: [] }] });
+    if (method === "GET" && path === "/api/notification-deliveries") return json([]);
+    if (method === "GET" && path === "/api/automation-workflow") return json({ version: 1, origin: "managed", nodes: [{ id: "start", kind: "build_trigger", name: "Build Trigger", config: {} }, { id: "approval", kind: "approval", name: "Approval Gate", config: {} }, { id: "notify", kind: "dingtalk_notify", name: "Notify Ops", config: { routeId: "ops", executionMode: "manual" } }], edges: [{ id: "start-approval", source: "start", target: "approval" }, { id: "approval-notify", source: "approval", target: "notify" }] });
+    if (method === "GET" && path === "/api/secret-references") return json([{ id: "secret-ops", name: "Ops webhook", secretRef: "secret://ops/webhook", status: "enabled" }]);
     if (method === "GET" && path === "/api/audit-events") return json([{ id: "audit-1", time: "2026-05-28T06:00:00Z", action: "build.create", resourceType: "build", resourceId: "build-pending", actorId: "operator", status: "success", summary: "创建 Preview 构建", requestId: "req-1" }]);
     if (method === "GET" && path === "/api/products/lsap/manifest") return json(product);
     if (method === "GET" && path === "/api/products/single-target/manifest") return json(singleTargetProduct);
     if (method === "GET" && /\/(manifest\/revisions|overlays\/profiles|overlays\/customers)$/.test(path)) return json([]);
     if (method === "POST" && path === "/api/builds") { const payload = JSON.parse(request.postData() || "{}"); state.creates.push(payload); const created = { ...state.builds[0], id: "build-created", customer: payload.customer, finalConfig: payload.configOverrides, buildLock: { ...lock, buildId: "build-created", config: payload.configOverrides } }; state.builds.unshift(created); return json(withRelease(created), 202); }
-    const match = path.match(/^\/api\/builds\/([^/]+)\/(logs|lock|release-check|reproducibility-report)$/); if (match) { const [, id, part] = match; const build = state.builds.find((b) => b.id === id); if (part === "logs") return json([{ message: `logs for ${id}` }]); if (part === "lock") return json(build.buildLock); if (part === "release-check") { const ready = withRelease(build).releaseCheckSummary.releaseReady; return json({ releaseReady: ready, checks: ready ? [] : [{ id: "fixed-version", stage: "release", status: "blocked", title: "版本必须固定", reason: build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。" }] }); } return json({ reproducible: true }); }
+    const match = path.match(/^\/api\/builds\/([^/]+)\/(logs|lock|execution-graph|automation-runs|release-check|reproducibility-report)$/); if (match) { const [, id, part] = match; const build = state.builds.find((b) => b.id === id); if (part === "logs") return json([{ message: `logs for ${id}` }]); if (part === "lock") return json(build.buildLock); if (part === "execution-graph") return json({ buildId: id, nodes: [], edges: [] }); if (part === "automation-runs") return json({ buildId: id, workflowVersion: 1, nodes: [] }); if (part === "release-check") { const ready = withRelease(build).releaseCheckSummary.releaseReady; return json({ releaseReady: ready, checks: ready ? [] : [{ id: "fixed-version", stage: "release", status: "blocked", title: "版本必须固定", reason: build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。" }] }); } return json({ reproducible: true }); }
     const actionMatch = path.match(/^\/api\/builds\/([^/]+)\/(approve|reject|cancel|validate-preview|publish)$/); if (method === "POST" && actionMatch) { const [, id, action] = actionMatch; const build = state.builds.find((b) => b.id === id); build.status = { approve: "queued", reject: "rejected", cancel: "canceled", "validate-preview": "preview_validated", publish: "published" }[action]; return json(withRelease(build)); }
     return json({ error: `Unhandled ${method} ${path}` }, 500);
   });
@@ -378,4 +382,20 @@ test("移动端所有工作区保持在视口内", async ({ page }, testInfo) =>
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
+});
+
+
+test("自动化、通知与高级工作负载页面保持可视回归覆盖", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "desktop visual coverage");
+  await mockApi(page); await page.goto("/");
+  await nav(page, "交付工作流", testInfo.project.name);
+  await expect(page.locator("h1", { hasText: "交付工作流" })).toBeVisible();
+  await expect(page.locator("h2", { hasText: "节点与连接" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("automation-workflow.png"), fullPage: true });
+  await nav(page, "通知路由", testInfo.project.name);
+  await expect(page.locator("h1", { hasText: "通知路由" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("notification-routing.png"), fullPage: true });
+  await nav(page, "产品配置", testInfo.project.name);
+  await expect(page.getByText("结构化高级字段", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("advanced-workloads.png"), fullPage: true });
 });

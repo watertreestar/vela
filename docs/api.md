@@ -657,6 +657,25 @@ Notification payload:
 }
 ```
 
+
+## Automation Workflow and Notification Delivery
+
+```http
+GET /api/automation-workflow
+PUT /api/automation-workflow
+GET /api/builds/{id}/automation-runs
+POST /api/builds/{id}/automation-runs/{nodeId}/execute
+GET /api/notification-deliveries?buildId={id}
+POST /api/notification-deliveries/{id}/retry
+GET /api/settings/notification-routing
+PUT /api/settings/notification-routing
+POST /api/settings/notification-routing/{id}/test
+```
+
+Automation workflow definitions use a restricted node allowlist and a directed acyclic graph. Builds snapshot the workflow version and definition at creation time; the snapshot, node runs, and related notification deliveries are included in Release Evidence. Notification route endpoints and signing values must be Secret References.
+
+`POST /api/builds/{id}/automation-runs/{nodeId}/execute` is limited to governed notification nodes and GitLab pipeline trigger nodes whose upstream workflow dependencies have succeeded. Failed notification deliveries can be retried with the delivery retry endpoint.
+
 ## Uploads
 
 ```http

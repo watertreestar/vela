@@ -991,6 +991,62 @@ paths:
                     type: array
                     items: {type: string}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/automation-workflow:
+    get:
+      tags: [Automation]
+      operationId: getAutomationWorkflow
+      summary: Get the governed workflow definition
+      responses:
+        '200': {description: Workflow definition, content: {application/json: {schema: {type: object}}}}
+    put:
+      tags: [Automation]
+      operationId: updateAutomationWorkflow
+      summary: Save a validated governed workflow definition
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Saved workflow definition, content: {application/json: {schema: {type: object}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/notification-deliveries:
+    get:
+      tags: [Notifications]
+      operationId: listNotificationDeliveries
+      summary: List notification delivery evidence
+      responses:
+        '200': {description: Delivery records, content: {application/json: {schema: {type: array, items: {type: object}}}}}
+  /api/notification-deliveries/{id}/retry:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [Notifications]
+      operationId: retryNotificationDelivery
+      summary: Retry a failed notification delivery
+      security: [{bearerAuth: []}]
+      responses:
+        '202': {description: Retry accepted, content: {application/json: {schema: {type: object}}}}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/settings/notification-routing:
+    get:
+      tags: [Notifications]
+      operationId: getNotificationRoutingSettings
+      summary: Get notification routing settings
+      responses:
+        '200': {description: Notification routing settings, content: {application/json: {schema: {type: object}}}}
+    put:
+      tags: [Notifications]
+      operationId: updateNotificationRoutingSettings
+      summary: Save notification routing settings
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Saved notification routing settings, content: {application/json: {schema: {type: object}}}}
+  /api/settings/notification-routing/{id}/test:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [Notifications]
+      operationId: testNotificationRoute
+      summary: Queue a safe test notification for a route
+      security: [{bearerAuth: []}]
+      responses:
+        '202': {description: Test delivery queued, content: {application/json: {schema: {type: object}}}}
   /api/builds:
     get:
       tags: [Builds]
@@ -1053,6 +1109,27 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ExecutionGraph'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/builds/{id}/automation-runs:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [Builds]
+      operationId: getBuildAutomationRuns
+      summary: Get the workflow snapshot and node runs fixed to a Build
+      responses:
+        '200': {description: Build automation run evidence, content: {application/json: {schema: {type: object}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/builds/{id}/automation-runs/{nodeId}/execute:
+    parameters: [{$ref: '#/components/parameters/BuildId'}, {name: nodeId, in: path, required: true, schema: {type: string}}]
+    post:
+      tags: [Builds]
+      operationId: executeBuildAutomationNode
+      summary: Execute a governed workflow notification or GitLab trigger node
+      security: [{bearerAuth: []}]
+      responses:
+        '202': {description: Node execution accepted, content: {application/json: {schema: {type: object}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/builds/{id}/lock:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
     get:
