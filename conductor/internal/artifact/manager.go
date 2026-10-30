@@ -21,6 +21,7 @@ type Manager struct {
 	base           config.Config
 	resolve        func(string) (string, error)
 	current        *Store
+	uploadStores   map[string]*Store
 	settings       domain.ArtifactStorageSettings
 	gitLabSettings domain.GitLabProviderSettings
 }
@@ -32,7 +33,8 @@ func NewManager(base config.Config, resolve func(string) (string, error)) (*Mana
 	}
 	return &Manager{
 		base: base, resolve: resolve, current: current,
-		settings: BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
+		uploadStores: map[string]*Store{current.uploadProviderID(): current},
+		settings:     BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
 	}, nil
 }
 
@@ -205,6 +207,7 @@ func (m *Manager) ApplyStorageSettings(settings domain.ArtifactStorageSettings) 
 		settings.Origin = "managed"
 	}
 	m.mu.Lock()
+	m.uploadStores[next.uploadProviderID()] = next
 	m.current, m.settings = next, settings
 	m.mu.Unlock()
 	return nil
@@ -344,6 +347,7 @@ func (m *Manager) ApplyGitLabProviderSettings(settings domain.GitLabProviderSett
 		settings.Origin = "managed"
 	}
 	m.mu.Lock()
+	m.uploadStores[next.uploadProviderID()] = next
 	m.current, m.gitLabSettings = next, settings
 	m.mu.Unlock()
 	return nil

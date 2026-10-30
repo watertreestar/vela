@@ -1044,7 +1044,17 @@ type BuildLogRequest struct {
 	Message string `json:"message"`
 }
 
+// UploadLocation is a non-secret physical locator. ProviderID identifies the
+// configured storage location, not its credentials or public download URL.
+type UploadLocation struct {
+	ProviderID string `json:"providerId"`
+	Backend    string `json:"backend"`
+	ObjectKey  string `json:"objectKey"`
+	VersionID  string `json:"versionId,omitempty"`
+}
+
 type UploadRecord struct {
+	Location        *UploadLocation   `json:"location,omitempty"`
 	ID              string            `json:"id"`
 	BuildID         string            `json:"buildId,omitempty"`
 	Attempt         int               `json:"attempt,omitempty"`

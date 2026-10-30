@@ -1050,7 +1050,8 @@ func (s *Store) saveLocalUpload(file multipart.File, header *multipart.FileHeade
 
 	return domain.UploadRecord{
 		ID:             id,
-		FileName:       header.Filename,
+		FileName:       filepath.Base(header.Filename),
+		Location:       s.uploadLocation(id, filepath.Base(header.Filename), ""),
 		URI:            fmt.Sprintf("local-upload://%s/%s", id, header.Filename),
 		DownloadURL:    fmt.Sprintf("%s/api/uploads/%s/download", s.baseURL, id),
 		SHA256:         hex.EncodeToString(hash.Sum(nil)),
@@ -1083,7 +1084,7 @@ func (s *Store) saveMinIOUpload(file multipart.File, header *multipart.FileHeade
 
 	digest := hex.EncodeToString(hash.Sum(nil))
 	objectName := minioObjectName(id, filename)
-	_, err = s.minioClient.PutObject(
+	info, err := s.minioClient.PutObject(
 		context.Background(),
 		s.bucket,
 		objectName,
@@ -1101,6 +1102,7 @@ func (s *Store) saveMinIOUpload(file multipart.File, header *multipart.FileHeade
 	return domain.UploadRecord{
 		ID:             id,
 		FileName:       filename,
+		Location:       s.uploadLocation(id, filename, info.VersionID),
 		URI:            fmt.Sprintf("s3://%s/%s", s.bucket, objectName),
 		DownloadURL:    fmt.Sprintf("%s/api/uploads/%s/download", s.baseURL, id),
 		SHA256:         digest,

@@ -29,3 +29,15 @@
 - 成本：解析新增完整对象读取，增加 S3 带宽/耗时；尚未实现后台目录验证缓存、大小/时长上限及 versionId 固定，不应在大规模生产直接承诺性能。
 - 验证：相关制品测试、Conductor `go test ./...`、`go vet ./...` 通过；没有运行真实 S3 live。
 - 下一工作包：Provider/位置持久化与输入输出配置隔离。权限策略、Manifest 权威和外部环境信息仍按方案列为待确认，不擅自扩大本次改动范围。
+
+## 检查点 4：Phase 1 / 上传位置契约和按记录路由
+
+- 新 UploadRecord 增加可选 `location`（Provider ID、backend、精确 object key、可用时 S3 versionId）；不保存 endpoint 或凭据到上传 API 返回值。Provider ID 为位置坐标摘要，不包含凭据，凭据轮换不改变 ID。
+- 新记录在下载、Runner 输入下载、回读校验、拒绝输出清理时按 location 路由；S3 不再为这些新记录枚举前缀选对象，清理只删除精确 key/version；本地清理不删除同目录其它文件。
+- Manager 进程内保留旧位置 Store，切换只影响后续默认写入；新增按记录的 I/O 路径在拿到 Store 后释放 Manager 读锁。
+- 同配置重启可恢复相同位置 ID；切换位置后重启，未重新配置的历史 Provider 显式失败，不回退当前默认位置。**历史 Provider 配置尚未持久化，因此该子阶段仍未完成。**
+- 旧记录继续旧 ID-only 兼容读取，不猜测或自动补写 location；旧记录仍有原默认路由局限，需后续 dry-run 校验迁移。新增 Location 的版本不可任意回退到不理解该字段的旧服务。
+- 数据持久化沿用 JSON/PG UploadRecord payload，不新增独立可变对象真相或 SQL 列。测试覆盖 JSON 序列化与本地重启，尚无真实 PG/S3 重启验证。
+- 回归发现 checksum 上传在记录入库前就需回读：新增按记录读取入口，避免提前查找未入库 UploadRecord。
+- 测试：默认切换（同 ID/key 的诱饵对象）、同位置重启、未知 Provider、路径越界、精确清理保留邻接文件、S3 精确 key/version HTTP fixture；Conductor `go test ./...`、`go vet ./...` 通过。
+- 待继续：Provider 配置持久化/恢复与凭据引用生命周期、legacy dry-run 映射、单 attempt 输出目标固定、独立输入配置。新上传的 location 固定不等于 final/checksum 已固定同一输出目标。

@@ -2774,10 +2774,20 @@ components:
         sequence: {type: integer, minimum: 1}
         requestId: {type: string}
         correlationId: {type: string}
+    UploadLocation:
+      type: object
+      description: Non-secret physical locator. Unknown providers fail closed; changing defaults does not migrate objects.
+      required: [providerId, backend, objectKey]
+      properties:
+        providerId: {type: string}
+        backend: {type: string, enum: [local, s3]}
+        objectKey: {type: string}
+        versionId: {type: string}
     UploadRecord:
       type: object
       required: [id, fileName, uri, downloadUrl, sha256, size, downloadPolicy, retentionDays, retentionStatus, createdAt]
       properties:
+        location: {$ref: '#/components/schemas/UploadLocation'}
         id: {type: string}
         fileName: {type: string}
         uri: {type: string}

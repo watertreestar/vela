@@ -1418,7 +1418,7 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 				return
 			}
 		}
-		if deleteErr := s.artifacts.DeleteUpload(record.ID); deleteErr != nil {
+		if deleteErr := s.deleteArtifactUpload(record); deleteErr != nil {
 			s.recordAudit(r, domain.AuditEvent{Action: "runner.output.orphaned", ResourceType: "upload", ResourceID: record.ID, BuildID: id, UploadID: record.ID, Status: "failure", Summary: "runner output rejected and object cleanup failed", Metadata: map[string]string{"kind": kind, "cause": cause.Error(), "cleanupError": deleteErr.Error()}})
 			return
 		}
@@ -1426,7 +1426,7 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 	}
 	record.BuildID, record.Attempt, record.RunnerID, record.Kind = id, attempt, runnerID, kind
 	if kind == "checksum" {
-		content, readErr := s.readArtifactUpload(record.ID)
+		content, readErr := s.readArtifactUploadRecord(record)
 		if readErr != nil || !validChecksum(content, final) {
 			cause := errors.New("checksum must exactly match final artifact sha256 and filename")
 			cleanup(cause, false)
@@ -1473,8 +1473,25 @@ func validChecksum(content []byte, final domain.UploadRecord) bool {
 }
 
 func (s Server) readArtifactUpload(id string) ([]byte, error) {
+	record, err := s.store.ReadUpload(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.readArtifactUploadRecord(record)
+}
+
+func (s Server) readArtifactUploadRecord(record domain.UploadRecord) ([]byte, error) {
+	if record.Location != nil {
+		reader, ok := s.artifacts.(interface {
+			ReadUploadRecord(domain.UploadRecord) ([]byte, error)
+		})
+		if !ok {
+			return nil, errors.New("artifact store does not support explicit upload locations")
+		}
+		return reader.ReadUploadRecord(record)
+	}
 	if reader, ok := s.artifacts.(interface{ ReadUpload(string) ([]byte, error) }); ok {
-		return reader.ReadUpload(id)
+		return reader.ReadUpload(record.ID)
 	}
 	return nil, errors.New("artifact store does not support readback verification")
 }
@@ -1640,7 +1657,7 @@ func (s Server) downloadRunnerInput(w http.ResponseWriter, r *http.Request) {
 		writeErrorText(w, http.StatusNotFound, "artifact store unavailable")
 		return
 	}
-	if err := s.artifacts.ServeUpload(w, r, uploadID); err != nil {
+	if err := s.serveArtifactUpload(w, r, upload); err != nil {
 		writeError(w, http.StatusNotFound, err)
 	}
 }
@@ -2056,7 +2073,7 @@ func (s Server) downloadUpload(w http.ResponseWriter, r *http.Request) {
 			"retention":      record.RetentionStatus,
 		},
 	})
-	if err := s.artifacts.ServeUpload(w, r, r.PathValue("id")); err != nil {
+	if err := s.serveArtifactUpload(w, r, record); err != nil {
 		s.recordStorageNotification("download", r.PathValue("id"), record.Metadata["productId"], "制品下载失败", "制品无法从存储读取，需要检查本地磁盘或对象存储。", err)
 		writeError(w, http.StatusNotFound, err)
 	}
