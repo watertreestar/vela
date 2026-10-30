@@ -1244,19 +1244,20 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 }
 
 func (s *Store) minioObjectSHA256(bucket string, objectName string, metadata map[string]string) (string, error) {
-	if sha := metadataSHA256(metadata); sha != "" {
-		return sha, nil
-	}
-	object, err := s.minioClient.GetObject(context.Background(), bucket, objectName+".sha256", minio.GetObjectOptions{})
-	if err != nil {
-		return "", nil
-	}
-	defer object.Close()
-	payload, err := io.ReadAll(object)
+	object, err := s.minioClient.GetObject(context.Background(), bucket, objectName, minio.GetObjectOptions{})
 	if err != nil {
 		return "", err
 	}
-	return parseSHA256Sidecar(string(payload)), nil
+	defer object.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, object); err != nil {
+		return "", err
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if declared := metadataSHA256(metadata); declared != "" && !strings.EqualFold(declared, digest) {
+		return "", fmt.Errorf("S3 component sha256 metadata does not match object content")
+	}
+	return digest, nil
 }
 
 func (s *Store) minioBucketObject(repository string, objectPath string) (string, string) {
