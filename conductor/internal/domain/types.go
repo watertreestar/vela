@@ -157,6 +157,13 @@ type ArtifactResolution struct {
 
 // ArtifactStorageSettings is the operator-managed storage configuration. It
 // deliberately stores only secret references, never credential values.
+// StorageProviderSnapshot contains references, never resolved credentials.
+type StorageProviderSnapshot struct {
+	ID       string                  `json:"id"`
+	DataDir  string                  `json:"dataDir,omitempty"`
+	Settings ArtifactStorageSettings `json:"settings"`
+}
+
 type ArtifactStorageSettings struct {
 	Backend               string    `json:"backend"`
 	Endpoint              string    `json:"endpoint,omitempty"`

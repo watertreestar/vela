@@ -51,6 +51,8 @@ type Store interface {
 	UpdateSecretReference(reference domain.SecretReference, expectedUpdatedAt time.Time) error
 	UpdateSecretReferenceVerification(id string, expectedUpdatedAt time.Time, result SecretReferenceVerification) (domain.SecretReference, error)
 	DeleteSecretReference(id string, expectedUpdatedAt time.Time) error
+	ReadStorageProviders() ([]domain.StorageProviderSnapshot, error)
+	WriteStorageProviders([]domain.StorageProviderSnapshot) error
 	ReadArtifactStorageSettings() (domain.ArtifactStorageSettings, bool, error)
 	WriteArtifactStorageSettings(settings domain.ArtifactStorageSettings) error
 	ReadSecretBackendSettings() (domain.SecretBackendSettings, bool, error)

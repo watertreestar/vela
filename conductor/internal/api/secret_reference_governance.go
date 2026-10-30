@@ -77,6 +77,14 @@ func (s Server) gitLabWebhookCredentialRef() string {
 
 func (s Server) activeConfiguredSecretRefs() []string {
 	configured := append([]string(nil), s.configuredSecretRefs...)
+	if registry, ok := s.artifacts.(interface {
+		StorageProviders() []domain.StorageProviderSnapshot
+	}); ok {
+		for _, provider := range registry.StorageProviders() {
+			settings := provider.Settings
+			configured = append(configured, settings.AccessKeySecretRef, settings.SecretKeySecretRef, settings.SessionTokenSecretRef)
+		}
+	}
 	managementRef := ""
 	if manager, ok := s.artifacts.(gitLabProviderSettingsManager); ok {
 		settings := manager.GitLabProviderSettings()

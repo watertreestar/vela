@@ -14,28 +14,20 @@ func (m *Manager) OutputProviderID() string {
 }
 
 func (m *Manager) SaveUploadToProvider(providerID string, file multipart.File, header *multipart.FileHeader) (domain.UploadRecord, error) {
-	m.mu.RLock()
-	store := m.uploadStores[providerID]
-	m.mu.RUnlock()
-	if store == nil {
-		return domain.UploadRecord{}, fmt.Errorf("output storage provider unavailable")
+	store, err := m.loadUploadProvider(providerID)
+	if err != nil {
+		return domain.UploadRecord{}, err
 	}
 	return store.SaveUpload(file, header)
 }
 
 // Retained stores permit in-process reconfiguration without redirecting history.
-// After restart unknown locations fail closed; they are never guessed from URI.
+// After restart restored metadata loads lazily; unknown locations fail closed.
 func (m *Manager) storeForUpload(record domain.UploadRecord) (*Store, error) {
 	if record.Location == nil {
 		return nil, fmt.Errorf("legacy upload requires explicit location migration")
 	}
-	m.mu.RLock()
-	store := m.uploadStores[record.Location.ProviderID]
-	m.mu.RUnlock()
-	if store == nil {
-		return nil, fmt.Errorf("upload storage provider unavailable")
-	}
-	return store, nil
+	return m.loadUploadProvider(record.Location.ProviderID)
 }
 func (m *Manager) ReadUploadRecord(record domain.UploadRecord) ([]byte, error) {
 	store, err := m.storeForUpload(record)

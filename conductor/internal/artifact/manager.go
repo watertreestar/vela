@@ -16,14 +16,15 @@ import (
 // Manager keeps artifact storage hot-reconfigurable while presenting the same
 // interfaces as Store. A read lock pins one configuration for each operation.
 type Manager struct {
-	mu             sync.RWMutex
-	reconfigureMu  sync.Mutex
-	base           config.Config
-	resolve        func(string) (string, error)
-	current        *Store
-	uploadStores   map[string]*Store
-	settings       domain.ArtifactStorageSettings
-	gitLabSettings domain.GitLabProviderSettings
+	mu                sync.RWMutex
+	reconfigureMu     sync.Mutex
+	base              config.Config
+	resolve           func(string) (string, error)
+	current           *Store
+	uploadStores      map[string]*Store
+	providerSnapshots map[string]domain.StorageProviderSnapshot
+	settings          domain.ArtifactStorageSettings
+	gitLabSettings    domain.GitLabProviderSettings
 }
 
 func NewManager(base config.Config, resolve func(string) (string, error)) (*Manager, error) {
@@ -33,8 +34,9 @@ func NewManager(base config.Config, resolve func(string) (string, error)) (*Mana
 	}
 	return &Manager{
 		base: base, resolve: resolve, current: current,
-		uploadStores: map[string]*Store{current.uploadProviderID(): current},
-		settings:     BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
+		uploadStores:      map[string]*Store{current.uploadProviderID(): current},
+		providerSnapshots: map[string]domain.StorageProviderSnapshot{current.uploadProviderID(): {ID: current.uploadProviderID(), DataDir: base.DataDir, Settings: BootstrapStorageSettings(base)}},
+		settings:          BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
 	}, nil
 }
 
@@ -208,6 +210,7 @@ func (m *Manager) ApplyStorageSettings(settings domain.ArtifactStorageSettings) 
 	}
 	m.mu.Lock()
 	m.uploadStores[next.uploadProviderID()] = next
+	m.providerSnapshots[next.uploadProviderID()] = domain.StorageProviderSnapshot{ID: next.uploadProviderID(), DataDir: cfg.DataDir, Settings: settings}
 	m.current, m.settings = next, settings
 	m.mu.Unlock()
 	return nil

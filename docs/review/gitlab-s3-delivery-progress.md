@@ -51,3 +51,14 @@
 - 新增 API 测试：派发后、首个上传前切换默认；final/checksum 仍绑定原目标并成功完成；未知目标拒绝；重试选择新目标同时归档旧目标。采用双本地 Store fixture，不是 S3 live。
 - 验证：针对性 API 测试、Conductor `go test ./...` 和 `go vet ./...` 通过；OpenAPI 同步新增可选 outputProviderId。
 - 待继续：历史 Provider 配置持久化及恢复、legacy dry-run 映射、输入输出配置隔离；Phase 1 尚未完成。
+
+## 检查点 6：Phase 1 / 历史 Provider 元数据持久化与懒恢复
+
+- 新增 StorageProviderSnapshot：位置 ID、历史本地绝对根目录、原存储设置与 Secret Reference；不持久化解析后密钥。沿用 JSON 原子设置文件与 PostgreSQL system_settings payload，未新增 SQL 表。
+- 启动恢复 Provider 清单；历史位置首次读写时按配置懒加载并核对位置摘要 ID，未知或不匹配位置拒绝，不改变默认输出目标。旧 S3 不可用时不会仅因恢复元数据而触发连接；当前默认存储仍沿用既有启动连接检查。
+- 历史懒加载禁用 bucket 自动创建和 archive retention 配置，不对历史仓库执行这些管理动作。
+- 管理 API 切换前先保存旧清单，应用新配置后先保存完整清单再保存默认设置；写失败尝试回滚默认，已保存的附加 Provider 元数据保留。不是跨 DB/对象存储事务，也未引入多实例 CAS；并发设置更新仍需后续串行/CAS 改造。
+- 历史 Provider 的 Secret References 纳入配置引用清单，避免仅因默认已切换而允许直接删除旧引用。没有实现 Provider 删除/退役后台或自动凭据轮换刷新；bootstrap/IAM 仍依赖部署环境提供相应认证，不保存静态密钥快照。
+- 测试：JSON 清单跨实例持久化、默认变化后历史本地 Provider 恢复、恢复不改变默认、位置 ID 不匹配/重复/相对历史路径拒绝。Conductor `go test ./...`、`go vet ./...` 通过。
+- 未覆盖：真实 PostgreSQL/S3 重启和故障恢复、S3 凭据轮换、并发配置写入。仅测试夹具与本地恢复，不是生产灾备验收。
+- 待继续：legacy dry-run 映射、独立输入配置、Provider 生命周期/配置写入一致性；Phase 1 尚未完成。

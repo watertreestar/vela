@@ -58,6 +58,16 @@ func (s Server) updateArtifactStorageSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	previous := manager.StorageSettings()
+	if registry, ok := manager.(interface {
+		StorageProviders() []domain.StorageProviderSnapshot
+	}); ok {
+		// Save the old/bootstrap location before switching so a crash cannot
+		// discard the only configuration for already-pinned attempts.
+		if err := s.store.WriteStorageProviders(registry.StorageProviders()); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
 	if err := manager.TestStorageSettings(settings); err != nil {
 		if !(settings.Backend == "s3" && settings.AutoCreateBucket && errors.Is(err, artifact.ErrS3BucketMissing)) {
 			writeAPIErrorWithCause(w, http.StatusBadGateway, "ARTIFACT_STORAGE_TEST_FAILED", "Artifact storage connection test failed", nil, err)
@@ -69,6 +79,15 @@ func (s Server) updateArtifactStorageSettings(w http.ResponseWriter, r *http.Req
 	if err := manager.ApplyStorageSettings(settings); err != nil {
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "ARTIFACT_STORAGE_APPLY_FAILED", "Artifact storage configuration could not be applied", nil, err)
 		return
+	}
+	if registry, ok := manager.(interface {
+		StorageProviders() []domain.StorageProviderSnapshot
+	}); ok {
+		if err := s.store.WriteStorageProviders(registry.StorageProviders()); err != nil {
+			_ = manager.ApplyStorageSettings(previous)
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	if err := s.store.WriteArtifactStorageSettings(settings); err != nil {
 		_ = manager.ApplyStorageSettings(previous)

@@ -75,6 +75,14 @@ func main() {
 			log.Fatalf("apply managed artifact storage settings: %v", err)
 		}
 	}
+	if providers, err := st.ReadStorageProviders(); err != nil {
+		log.Fatalf("read historical storage providers: %v", err)
+	} else if err := artifacts.RestoreStorageProviders(providers); err != nil {
+		log.Fatalf("restore historical storage providers: %v", err)
+	}
+	if err := st.WriteStorageProviders(artifacts.StorageProviders()); err != nil {
+		log.Fatalf("persist storage provider inventory: %v", err)
+	}
 	if managedGitLab, found, err := st.ReadGitLabProviderSettings(); err != nil {
 		log.Fatalf("read managed GitLab provider settings: %v", err)
 	} else if found {
