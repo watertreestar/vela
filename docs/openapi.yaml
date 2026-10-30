@@ -2517,6 +2517,27 @@ components:
       properties:
         artifactUri: {type: string}
         downloadUrl: {type: string}
+    BuildAttempt:
+      type: object
+      description: Archived previous packaging attempt; not current release authority. Upload records remain addressable.
+      required: [attempt, status, runnerId, nomadJobId, archivedAt]
+      properties:
+        attempt: {type: integer, minimum: 0}
+        status: {type: string}
+        runnerId: {type: string}
+        nomadJobId: {type: string}
+        artifactUri: {type: string}
+        downloadUrl: {type: string}
+        artifactUploadId: {type: string}
+        checksumUploadId: {type: string}
+        artifactSha256: {type: string}
+        artifactSize: {type: integer, format: int64}
+        artifactVerifiedAt: {$ref: '#/components/schemas/DateTime'}
+        artifactVerificationStatus: {type: string}
+        validatedAt: {$ref: '#/components/schemas/DateTime'}
+        canceledAt: {$ref: '#/components/schemas/DateTime'}
+        error: {type: string}
+        archivedAt: {$ref: '#/components/schemas/DateTime'}
     Build:
       type: object
       required:
@@ -2555,6 +2576,9 @@ components:
           type: string
           enum: [pending_approval, queued, running, succeeded, preview_validated, failed, rejected, published, canceled]
         attempt: {type: integer, minimum: 0}
+        attemptHistory:
+          type: array
+          items: {$ref: '#/components/schemas/BuildAttempt'}
         runnerId: {type: string}
         nomadJobId: {type: string}
         artifactUri: {type: string}

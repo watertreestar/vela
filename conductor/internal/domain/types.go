@@ -862,6 +862,27 @@ type SecretReferenceReadiness struct {
 	InventoryComplete bool   `json:"inventoryComplete"`
 }
 
+// BuildAttempt preserves the terminal identity and output evidence of a previous
+// packaging attempt. Upload records remain independently addressable.
+type BuildAttempt struct {
+	Attempt                    int        `json:"attempt"`
+	Status                     string     `json:"status"`
+	RunnerID                   string     `json:"runnerId"`
+	NomadJobID                 string     `json:"nomadJobId"`
+	ArtifactURI                string     `json:"artifactUri,omitempty"`
+	DownloadURL                string     `json:"downloadUrl,omitempty"`
+	ArtifactUploadID           string     `json:"artifactUploadId,omitempty"`
+	ChecksumUploadID           string     `json:"checksumUploadId,omitempty"`
+	ArtifactSHA256             string     `json:"artifactSha256,omitempty"`
+	ArtifactSize               int64      `json:"artifactSize,omitempty"`
+	ArtifactVerifiedAt         *time.Time `json:"artifactVerifiedAt,omitempty"`
+	ArtifactVerificationStatus string     `json:"artifactVerificationStatus,omitempty"`
+	ValidatedAt                *time.Time `json:"validatedAt,omitempty"`
+	CanceledAt                 *time.Time `json:"canceledAt,omitempty"`
+	Error                      string     `json:"error,omitempty"`
+	ArchivedAt                 time.Time  `json:"archivedAt"`
+}
+
 type Build struct {
 	ID                         string               `json:"id"`
 	ProductID                  string               `json:"productId"`
@@ -872,6 +893,7 @@ type Build struct {
 	ReleaseChannel             string               `json:"releaseChannel"`
 	Status                     string               `json:"status"`
 	Attempt                    int                  `json:"attempt"`
+	AttemptHistory             []BuildAttempt       `json:"attemptHistory,omitempty"`
 	RunnerID                   string               `json:"runnerId"`
 	NomadJobID                 string               `json:"nomadJobId"`
 	ExecutionJTI               string               `json:"executionJti,omitempty"`

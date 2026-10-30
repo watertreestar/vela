@@ -1226,6 +1226,7 @@ func (s Server) prepareDispatch(id, expectedState string) (domain.Build, string,
 		if build.Status != expectedState {
 			return buildStateConflict("build is no longer dispatchable")
 		}
+		resetAttemptOutput(build, now)
 		build.Attempt++
 		build.Status = domain.BuildDispatching
 		build.RunnerID = fmt.Sprintf("nomad-%s-a%d", build.ID, build.Attempt)
