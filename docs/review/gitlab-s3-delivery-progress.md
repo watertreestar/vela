@@ -11,3 +11,12 @@
 - OpenAPI 增加 BuildAttempt/attemptHistory。
 - 验证：针对性 API 测试、Conductor `go test ./...`、`go vet ./...` 通过。
 - 尚未完成：Phase 0 的权限政策、凭证生命周期及 Phase 1 存储路由；不代表全方案完成。历史自动化执行状态仍按现有策略保留，此检查点不自动重放外部副作用。
+
+## 检查点 2：Phase 1 / S3 通配符确定性
+
+- S3 组件通配符由“选择最后修改对象”改为“只允许唯一匹配”；多个候选显式报 ambiguous，要求精确 key。
+- 提取唯一匹配逻辑；保留 listing 错误，提前返回时取消 S3 listing context，避免后台遍历遗留。
+- 新增 S3 HTTP 协议 fixture 测试与单一/零/多个匹配、取消测试；更新 RustFS 可选集成测试为先验证歧义拒绝，再用精确 key 解析。
+- 兼容影响：此前依赖多个对象自动选最新的 S3 来源会失败，需要清理歧义或改精确路径；本次未改变本地 artifact root 的选择策略。
+- 验证：针对性测试、Conductor `go test ./...`、`go vet ./...` 通过。真实 RustFS 集成测试仍需显式环境开关，未在本轮运行。
+- 待继续：输入/输出配置隔离、Provider 历史定位、S3 versionId 和流式内容校验；本检查点不代表 Phase 1 完成。

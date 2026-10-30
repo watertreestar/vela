@@ -716,11 +716,14 @@ func TestResolveArtifactSourceWithRustFSIntegration(t *testing.T) {
 		Repository: bucket,
 		Path:       "Publish/engine/{{version}}/engine-*.tar.gz",
 	}, "1.2.3")
-	if err != nil {
-		t.Fatalf("ResolveArtifactSource returned error: %v", err)
+	if !resolved || err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected ambiguous RustFS wildcard rejection, resolved=%v err=%v", resolved, err)
 	}
-	if !resolved {
-		t.Fatal("expected RustFS artifact source to resolve")
+	resolution, resolved, err = store.ResolveArtifactSource(domain.ComponentSource{
+		Kind: "artifact-repository", Repository: bucket, Path: newKey,
+	}, "1.2.3")
+	if err != nil || !resolved {
+		t.Fatalf("exact RustFS artifact failed, resolved=%v err=%v", resolved, err)
 	}
 	if resolution.URI != "s3://"+bucket+"/"+newKey {
 		t.Fatalf("unexpected RustFS resolved uri: %s", resolution.URI)

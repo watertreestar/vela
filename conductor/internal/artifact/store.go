@@ -1223,26 +1223,11 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 	} else {
 		prefix = ""
 	}
-	var best minio.ObjectInfo
-	found := false
-	for item := range s.minioClient.ListObjects(context.Background(), bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-		if item.Err != nil {
-			return domain.ArtifactResolution{}, true, item.Err
-		}
-		matched, err := pathpkg.Match(objectName, item.Key)
-		if err != nil {
-			return domain.ArtifactResolution{}, true, err
-		}
-		if !matched {
-			continue
-		}
-		if !found || item.LastModified.After(best.LastModified) || (item.LastModified.Equal(best.LastModified) && item.Key > best.Key) {
-			best = item
-			found = true
-		}
-	}
-	if !found {
-		return domain.ArtifactResolution{}, true, fmt.Errorf("artifact wildcard did not match: %s", objectPath)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	best, err := uniqueS3Match(s.minioClient.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}), objectName)
+	if err != nil {
+		return domain.ArtifactResolution{}, true, err
 	}
 	info, err := s.minioClient.StatObject(context.Background(), bucket, best.Key, minio.StatObjectOptions{})
 	if err != nil {
