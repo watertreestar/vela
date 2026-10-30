@@ -865,6 +865,7 @@ type SecretReferenceReadiness struct {
 // BuildAttempt preserves the terminal identity and output evidence of a previous
 // packaging attempt. Upload records remain independently addressable.
 type BuildAttempt struct {
+	OutputProviderID           string     `json:"outputProviderId,omitempty"`
 	Attempt                    int        `json:"attempt"`
 	Status                     string     `json:"status"`
 	RunnerID                   string     `json:"runnerId"`
@@ -884,6 +885,7 @@ type BuildAttempt struct {
 }
 
 type Build struct {
+	OutputProviderID           string               `json:"outputProviderId,omitempty"`
 	ID                         string               `json:"id"`
 	ProductID                  string               `json:"productId"`
 	Target                     string               `json:"target"`

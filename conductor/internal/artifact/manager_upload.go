@@ -2,9 +2,26 @@ package artifact
 
 import (
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"vela/conductor/internal/domain"
 )
+
+func (m *Manager) OutputProviderID() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.current.uploadProviderID()
+}
+
+func (m *Manager) SaveUploadToProvider(providerID string, file multipart.File, header *multipart.FileHeader) (domain.UploadRecord, error) {
+	m.mu.RLock()
+	store := m.uploadStores[providerID]
+	m.mu.RUnlock()
+	if store == nil {
+		return domain.UploadRecord{}, fmt.Errorf("output storage provider unavailable")
+	}
+	return store.SaveUpload(file, header)
+}
 
 // Retained stores permit in-process reconfiguration without redirecting history.
 // After restart unknown locations fail closed; they are never guessed from URI.

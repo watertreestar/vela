@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,15 @@ import (
 	"github.com/minio/minio-go/v7"
 	"vela/conductor/internal/domain"
 )
+
+func (s *Store) OutputProviderID() string { return s.uploadProviderID() }
+
+func (s *Store) SaveUploadToProvider(providerID string, file multipart.File, header *multipart.FileHeader) (domain.UploadRecord, error) {
+	if providerID != s.uploadProviderID() {
+		return domain.UploadRecord{}, fmt.Errorf("output storage provider unavailable")
+	}
+	return s.SaveUpload(file, header)
+}
 
 // Storage identity excludes credentials: rotations must not relocate uploads.
 func (s *Store) uploadProviderID() string {

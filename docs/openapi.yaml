@@ -2522,6 +2522,7 @@ components:
       description: Archived previous packaging attempt; not current release authority. Upload records remain addressable.
       required: [attempt, status, runnerId, nomadJobId, archivedAt]
       properties:
+        outputProviderId: {type: string}
         attempt: {type: integer, minimum: 0}
         status: {type: string}
         runnerId: {type: string}
@@ -2576,6 +2577,9 @@ components:
           type: string
           enum: [pending_approval, queued, running, succeeded, preview_validated, failed, rejected, published, canceled]
         attempt: {type: integer, minimum: 0}
+        outputProviderId:
+          type: string
+          description: Output storage location pinned at dispatch for this attempt. Unknown locations must not fall back to the current default.
         attemptHistory:
           type: array
           items: {$ref: '#/components/schemas/BuildAttempt'}

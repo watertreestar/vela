@@ -40,4 +40,14 @@
 - 数据持久化沿用 JSON/PG UploadRecord payload，不新增独立可变对象真相或 SQL 列。测试覆盖 JSON 序列化与本地重启，尚无真实 PG/S3 重启验证。
 - 回归发现 checksum 上传在记录入库前就需回读：新增按记录读取入口，避免提前查找未入库 UploadRecord。
 - 测试：默认切换（同 ID/key 的诱饵对象）、同位置重启、未知 Provider、路径越界、精确清理保留邻接文件、S3 精确 key/version HTTP fixture；Conductor `go test ./...`、`go vet ./...` 通过。
-- 待继续：Provider 配置持久化/恢复与凭据引用生命周期、legacy dry-run 映射、单 attempt 输出目标固定、独立输入配置。新上传的 location 固定不等于 final/checksum 已固定同一输出目标。
+- 待继续：Provider 配置持久化/恢复与凭据引用生命周期、legacy dry-run 映射、单 attempt 输出目标固定、独立输入配置。新上传的 location 固定不等于 final/checksum 已固定同一输出目标（后续检查点 5 补齐新派发 attempt）。
+
+## 检查点 5：Phase 1 / 单 attempt 输出目标固定
+
+- 派发前获取默认输出 Provider ID，并与 attempt 递增一起保存到 Build；历史 attempt 归档保留该 ID。默认切换不改变已派发 attempt 的输出目标，重试新 attempt 才重新选择默认目标。
+- Runner final/checksum 均按固定 Provider 写入；完成回读时额外验证两份记录属于固定 Provider。未知目标明确失败，不能回退默认。
+- 对此前已派发且无 outputProviderId 的 legacy attempt 保留兼容；如已有 final 显式 location，checksum 跟随该 location。无固定目标且尚无 final 的旧 attempt 仍会用当前默认，不宣称追溯恢复过去目标。
+- Manager 按 Provider 写入时拿到 Store 即释放读锁。Provider 配置持久化和退役/凭据轮换恢复仍未完成，切换后重启可能因旧 Provider 未恢复而明确失败。
+- 新增 API 测试：派发后、首个上传前切换默认；final/checksum 仍绑定原目标并成功完成；未知目标拒绝；重试选择新目标同时归档旧目标。采用双本地 Store fixture，不是 S3 live。
+- 验证：针对性 API 测试、Conductor `go test ./...` 和 `go vet ./...` 通过；OpenAPI 同步新增可选 outputProviderId。
+- 待继续：历史 Provider 配置持久化及恢复、legacy dry-run 映射、输入输出配置隔离；Phase 1 尚未完成。

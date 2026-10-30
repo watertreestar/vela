@@ -1212,6 +1212,10 @@ func (s Server) prepareDispatch(id, expectedState string) (domain.Build, string,
 	if s.authEnabled() && strings.TrimSpace(s.executionHMACKey) == "" {
 		return domain.Build{}, "", errors.New("RUNNER_EXECUTION_HMAC_KEY is required when AUTH_ENABLED=true")
 	}
+	outputProviderID := ""
+	if provider, ok := s.artifacts.(interface{ OutputProviderID() string }); ok {
+		outputProviderID = provider.OutputProviderID()
+	}
 	var prepared domain.Build
 	now := time.Now().UTC()
 	ttl := s.executionCapabilityTTL
@@ -1227,6 +1231,7 @@ func (s Server) prepareDispatch(id, expectedState string) (domain.Build, string,
 			return buildStateConflict("build is no longer dispatchable")
 		}
 		resetAttemptOutput(build, now)
+		build.OutputProviderID = outputProviderID
 		build.Attempt++
 		build.Status = domain.BuildDispatching
 		build.RunnerID = fmt.Sprintf("nomad-%s-a%d", build.ID, build.Attempt)
@@ -1406,7 +1411,7 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 			return
 		}
 	}
-	record, err := s.artifacts.SaveUpload(file, header)
+	record, err := s.saveRunnerOutput(build, file, header)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1514,6 +1519,9 @@ func (s Server) verifyRunnerOutputs(buildID string) error {
 	}
 	if final.BuildID != build.ID || final.Attempt != build.Attempt || final.RunnerID != build.RunnerID || final.Kind != "final" || checksum.BuildID != build.ID || checksum.Attempt != build.Attempt || checksum.RunnerID != build.RunnerID || checksum.Kind != "checksum" || checksum.ParentUploadID != final.ID {
 		return errors.New("output ownership does not match current build attempt")
+	}
+	if build.OutputProviderID != "" && (final.Location == nil || checksum.Location == nil || final.Location.ProviderID != build.OutputProviderID || checksum.Location.ProviderID != build.OutputProviderID) {
+		return errors.New("output storage does not match pinned attempt provider")
 	}
 	payload, err := s.readArtifactUpload(final.ID)
 	if err != nil {
