@@ -154,6 +154,8 @@ func (m *Manager) configFor(settings domain.ArtifactStorageSettings, testOnly bo
 		return cfg, fmt.Errorf("S3 endpoint and bucket are required")
 	}
 	cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3SessionToken = "", "", ""
+	cfg.S3AccessKeySecretRef, cfg.S3SecretKeySecretRef, cfg.S3SessionTokenSecretRef = "", "", ""
+	cfg.S3UseIAM = false
 	switch strings.ToLower(strings.TrimSpace(settings.CredentialMode)) {
 	case "iam":
 		cfg.S3UseIAM = true
@@ -164,18 +166,7 @@ func (m *Manager) configFor(settings domain.ArtifactStorageSettings, testOnly bo
 		if strings.TrimSpace(settings.AccessKeySecretRef) == "" || strings.TrimSpace(settings.SecretKeySecretRef) == "" {
 			return cfg, fmt.Errorf("S3 secret-reference mode requires access-key and secret-key references")
 		}
-		var err error
-		if cfg.S3AccessKey, err = m.resolve(settings.AccessKeySecretRef); err != nil {
-			return cfg, fmt.Errorf("resolve S3 access-key reference: %w", err)
-		}
-		if cfg.S3SecretKey, err = m.resolve(settings.SecretKeySecretRef); err != nil {
-			return cfg, fmt.Errorf("resolve S3 secret-key reference: %w", err)
-		}
-		if strings.TrimSpace(settings.SessionTokenSecretRef) != "" {
-			if cfg.S3SessionToken, err = m.resolve(settings.SessionTokenSecretRef); err != nil {
-				return cfg, fmt.Errorf("resolve S3 session-token reference: %w", err)
-			}
-		}
+		cfg.S3AccessKeySecretRef, cfg.S3SecretKeySecretRef, cfg.S3SessionTokenSecretRef = settings.AccessKeySecretRef, settings.SecretKeySecretRef, settings.SessionTokenSecretRef
 	case "", "bootstrap":
 		cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3SessionToken = m.base.EffectiveS3AccessKey(), m.base.EffectiveS3SecretKey(), m.base.S3SessionToken
 		cfg.S3UseIAM = m.base.S3UseIAM

@@ -236,6 +236,14 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 		accessKey, secretKey := cfg.EffectiveS3AccessKey(), cfg.EffectiveS3SecretKey()
 		var providerCredentials *credentials.Credentials
 		switch {
+		case cfg.S3AccessKeySecretRef != "" || cfg.S3SecretKeySecretRef != "" || cfg.S3SessionTokenSecretRef != "":
+			if cfg.S3UseIAM || accessKey != "" || secretKey != "" {
+				return nil, fmt.Errorf("S3 credential modes are mutually exclusive")
+			}
+			providerCredentials, err = newS3ReferenceCredentials(credentialResolver, cfg.S3AccessKeySecretRef, cfg.S3SecretKeySecretRef, cfg.S3SessionTokenSecretRef)
+			if err != nil {
+				return nil, err
+			}
 		case accessKey != "" || secretKey != "":
 			if accessKey == "" || secretKey == "" {
 				return nil, fmt.Errorf("ARTIFACT_STORE=s3 requires both S3_ACCESS_KEY and S3_SECRET_KEY when static credentials are used")

@@ -104,3 +104,12 @@
 - 未实现跨进程 CAS、跨实例缓存刷新、凭据退役或数据库故障协调，不可据此宣称多实例配置一致性完成。
 - 测试：持久化 callback 失败不发布、并发提交的持久化顺序与运行态顺序一致、API 的清单/默认写失败注入。Conductor `go test ./...`、`go vet ./...` 通过；针对提交串行化的 `go test -race ./internal/artifact -run 'TestStorageCommit|TestConcurrentStorage' -count=1` 通过。
 - 待继续：Provider 凭据轮换生命周期（同位置 Store 缓存更新及历史恢复）、容量和授权 live 验收。
+
+## 检查点 11：Phase 1 / S3 Secret Reference 值轮换
+
+- 新增 SDK credentials Provider，每次签名重新解析 access/key/token 引用，用于独立输入、托管输出及历史懒恢复；不将解析值存入中间配置或 Provider 快照，位置 ID 保持不变。
+- 引用解析失败或空值拒绝签名，不回退上次凭据，屏蔽底层错误文本以免泄露 Secret Backend 细节。IAM 继续使用 SDK 原实现；bootstrap 静态配置不自动刷新。
+- 修复从 IAM 配置切换到 Secret References 时残留 S3UseIAM 标记；引用名称变化通过既有输出设置发布或输入部署重启生效，不新增历史 Provider 编辑/退役接口。
+- 实际更新速度受 Secret Backend 自身缓存约束；三个引用独立读取非原子快照，需新旧凭据重叠窗口。每次签名增加 resolver 开销/可用性依赖，本批未引入隐式缓存或承诺无中断轮换。
+- HTTP fixture 分别验证输入、输出、历史缓存客户端的 access/token 更新、解析失败不发请求/不泄露底层错误、恢复解析后可继续读取。Conductor `go test ./...`、`go vet ./...` 与针对性 `go test -race ./internal/artifact -run TestS3ReferenceRotation -count=1` 通过。
+- 未验收真实 S3 凭据失效/权限切换、吞吐和跨实例刷新。Provider 退役/删除政策、容量限制和隔离环境 live 仍待后续处理。

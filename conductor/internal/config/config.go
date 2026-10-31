@@ -22,6 +22,9 @@ type Config struct {
 	APIBaseURL                string
 	ComponentInputS3          ComponentInputS3Config
 	S3Endpoint                string
+	S3AccessKeySecretRef      string
+	S3SecretKeySecretRef      string
+	S3SessionTokenSecretRef   string
 	S3AccessKey               string
 	S3SecretKey               string
 	S3SessionToken            string

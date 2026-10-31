@@ -51,26 +51,10 @@ func newComponentInputStore(cfg config.Config, resolve func(string) (string, err
 		if input.AccessKeySecretRef == "" || input.SecretKeySecretRef == "" || resolve == nil {
 			return nil, fmt.Errorf("component input S3 requires IAM or independent access/secret key references")
 		}
-		// Do not interpolate credentials into BuildLock, logs, or output settings.
-		access, err := resolve(input.AccessKeySecretRef)
+		creds, err = newS3ReferenceCredentials(resolve, input.AccessKeySecretRef, input.SecretKeySecretRef, input.SessionTokenSecretRef)
 		if err != nil {
-			return nil, fmt.Errorf("resolve component input S3 access key failed")
+			return nil, err
 		}
-		key, err := resolve(input.SecretKeySecretRef)
-		if err != nil {
-			return nil, fmt.Errorf("resolve component input S3 secret key failed")
-		}
-		token := ""
-		if input.SessionTokenSecretRef != "" {
-			token, err = resolve(input.SessionTokenSecretRef)
-			if err != nil {
-				return nil, fmt.Errorf("resolve component input S3 session token failed")
-			}
-		}
-		if access == "" || key == "" {
-			return nil, fmt.Errorf("component input S3 credentials are empty")
-		}
-		creds = credentials.NewStaticV4(access, key, token)
 	}
 	lookup := minio.BucketLookupAuto
 	if input.ForcePathStyle {

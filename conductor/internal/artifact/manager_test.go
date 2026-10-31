@@ -72,7 +72,7 @@ func TestManagerResolvesS3CredentialReferencesWithoutPersistingValues(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.S3AccessKey != "access" || cfg.S3SecretKey != "secret" || !cfg.S3DisableAutoCreateBucket {
+	if cfg.S3AccessKey != "" || cfg.S3SecretKey != "" || cfg.S3AccessKeySecretRef != settings.AccessKeySecretRef || cfg.S3SecretKeySecretRef != settings.SecretKeySecretRef || !cfg.S3DisableAutoCreateBucket {
 		t.Fatalf("unexpected resolved S3 config: %#v", cfg)
 	}
 	if cfg.AuditArchiveRetentionMode != "GOVERNANCE" || cfg.AuditArchiveRetentionDays != 30 || !cfg.AuditArchiveLegalHold {

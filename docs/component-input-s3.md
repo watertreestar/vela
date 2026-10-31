@@ -21,7 +21,8 @@ COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF=secret:component-reader-key
 
 也可设置 `COMPONENT_INPUT_S3_USE_IAM=true`，此时不允许同时指定上述凭据引用。IAM 的实际读写权限由部署身份策略决定；应用分离客户端不等于自动隔离云身份。
 
-- `secret:*` 必须指向部署已配置的 Secret Backend 中可解析的引用；新建引用后需重启服务加载本配置。
+- `secret:*` 必须指向部署已配置的 Secret Backend 中可解析的引用。客户端每次签名重新解析相同引用的值，支持值轮换，无需重建 Store；引用名称或输入部署配置改变仍需重启服务。Secret Backend 自身的缓存/刷新语义决定实际生效时点。
+- 引用解析失败或返回空值时拒绝签名，不使用上次密钥兜底。IAM 继续由 SDK 刷新；bootstrap 静态环境密钥不自动刷新。多字段读取不是原子凭据快照，轮换 access/key/token 应保留短期重叠有效窗口，避免新旧值混用导致临时失败。
 - 未指定 `USE_SSL` 时根据 endpoint 的 `https://` 前缀推导；不要在明文 HTTP endpoint 上发送生产凭据。
 - 输入客户端只用于 HEAD/GET/LIST，不检查/创建 bucket，不写对象或配置 Object Lock。输入 bucket 必须由运维预先创建。
 - IAM/bucket policy 应只授予所需 bucket/prefix 的 ListBucket/GetObject；CI 上传身份与 Vela 读取身份分开。当前仅支持一个独立输入 bucket，没有可配置 prefix allowlist。
