@@ -113,3 +113,11 @@
 - 实际更新速度受 Secret Backend 自身缓存约束；三个引用独立读取非原子快照，需新旧凭据重叠窗口。每次签名增加 resolver 开销/可用性依赖，本批未引入隐式缓存或承诺无中断轮换。
 - HTTP fixture 分别验证输入、输出、历史缓存客户端的 access/token 更新、解析失败不发请求/不泄露底层错误、恢复解析后可继续读取。Conductor `go test ./...`、`go vet ./...` 与针对性 `go test -race ./internal/artifact -run TestS3ReferenceRotation -count=1` 通过。
 - 未验收真实 S3 凭据失效/权限切换、吞吐和跨实例刷新。Provider 退役/删除政策、容量限制和隔离环境 live 仍待后续处理。
+
+## 检查点 12：Phase 1 / S3 读取并发与临时文件预算
+
+- 新增 COMPONENT_INPUT_S3_MAX_CONCURRENT（默认 4）、COMPONENT_INPUT_S3_TEMP_MAX_BYTES（默认 16 GiB）。解析/下载共用 fail-fast 并发额度；下载在创建临时文件前预留 MAX_BYTES+1 字节，响应结束并清理文件后释放。
+- Manager 的当前/历史 Store 与独立输入客户端共用预算，配置热切换不重置；预算不足直接拒绝，不建立无界等待队列。下载预留为最坏上限而非真实大小，保守但会降低小文件并发；默认参数同时只容纳一个最坏下载。
+- 测试：磁盘/并发准入、幂等并发释放、热切换共用额度、超大/超时下载释放预算且不输出未验证包体。Conductor `go test ./...`、`go vet ./...` 和针对性 `go test -race ./internal/artifact -run 'TestS3Budget|TestS3InputLimits' -count=1` 通过。
+- 不覆盖其它协议、输出路径、跨进程用量、崩溃遗留临时文件和文件系统额外开销，不宣称为硬磁盘配额；需部署层独立卷/容量监控。真实大包吞吐及隔离环境 live 未执行。
+- 后续优先复核 Phase 1 剩余验收和失败恢复边界，再推进组件版本目录；Provider 退役政策仍待确认。

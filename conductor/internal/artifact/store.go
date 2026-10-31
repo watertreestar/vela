@@ -72,6 +72,7 @@ type Store struct {
 	disableAutoCreateBucket        bool
 	minioClient                    *minio.Client
 	componentInput                 *Store
+	inputBudget                    *s3InputBudget
 	s3InputMaxBytes                int64
 	s3InputTimeout                 time.Duration
 	httpClient                     *http.Client
@@ -282,6 +283,11 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 		return nil, err
 	}
 	store.componentInput = input
+	budget, err := newS3InputBudget(cfg.ComponentInputS3)
+	if err != nil {
+		return nil, err
+	}
+	store.attachInputBudget(budget)
 	return store, nil
 }
 
@@ -741,6 +747,15 @@ func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, compone
 	bucket, objectName, err := parseS3URI(component.URI)
 	if err != nil {
 		return err
+	}
+	if s.inputBudget != nil {
+		// Reserve worst-case temporary bytes before creating a file. This is
+		// intentionally conservative and independent of untrusted Content-Length.
+		release, err := s.inputBudget.acquire(s.inputMaxBytes() + 1)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.inputTimeout())
 	defer cancel()
@@ -1253,6 +1268,13 @@ func (s *Store) resolveLocalArtifact(repository string, objectPath string) (doma
 }
 
 func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (domain.ArtifactResolution, bool, error) {
+	if s.inputBudget != nil {
+		release, err := s.inputBudget.acquire(0)
+		if err != nil {
+			return domain.ArtifactResolution{}, true, err
+		}
+		defer release()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.inputTimeout())
 	defer cancel()
 	bucket, objectName := s.minioBucketObject(repository, objectPath)

@@ -86,6 +86,7 @@ func (m *Manager) loadUploadProvider(id string) (*Store, error) {
 	if store.uploadProviderID() != id {
 		return nil, fmt.Errorf("historical storage provider identity mismatch")
 	}
+	store.attachInputBudget(m.inputBudget)
 	m.mu.Lock()
 	m.uploadStores[id] = store
 	m.mu.Unlock()

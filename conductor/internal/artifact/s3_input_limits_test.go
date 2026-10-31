@@ -12,6 +12,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
 )
 
@@ -72,6 +73,10 @@ func TestS3InputLimitsRejectOversizeAndSlowRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := &Store{backend: "s3", bucket: "components", minioClient: client, dataDir: t.TempDir(), s3InputMaxBytes: 4, s3InputTimeout: 50 * time.Millisecond}
+			store.inputBudget, err = newS3InputBudget(config.ComponentInputS3Config{TempMaxBytes: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err = store.minioObjectSHA256("components", "engine", nil); err == nil {
 				t.Fatal("hash bypassed limit")
 			}
@@ -79,6 +84,9 @@ func TestS3InputLimitsRejectOversizeAndSlowRead(t *testing.T) {
 			response := httptest.NewRecorder()
 			if err = store.serveS3Component(response, httptest.NewRequest("GET", "/", nil), domain.ResolvedComponent{URI: "s3://components/engine", SHA256: hex.EncodeToString(digest[:])}); err == nil {
 				t.Fatal("download bypassed limit")
+			}
+			if store.inputBudget.used != 0 || store.inputBudget.active != 0 {
+				t.Fatal("failed download leaked quota")
 			}
 			if response.Body.Len() != 0 {
 				t.Fatal("unverified bytes sent")

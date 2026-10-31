@@ -19,6 +19,7 @@ import (
 type Manager struct {
 	mu                sync.RWMutex
 	reconfigureMu     sync.Mutex
+	inputBudget       *s3InputBudget
 	base              config.Config
 	resolve           func(string) (string, error)
 	current           *Store
@@ -34,7 +35,7 @@ func NewManager(base config.Config, resolve func(string) (string, error)) (*Mana
 		return nil, err
 	}
 	manager := &Manager{
-		base: base, resolve: resolve, current: current,
+		base: base, resolve: resolve, current: current, inputBudget: current.inputBudget,
 		uploadStores:      map[string]*Store{current.uploadProviderID(): current},
 		providerSnapshots: map[string]domain.StorageProviderSnapshot{current.uploadProviderID(): {ID: current.uploadProviderID(), DataDir: base.DataDir, Settings: BootstrapStorageSettings(base)}},
 		settings:          BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
@@ -248,6 +249,7 @@ func (m *Manager) CommitStorageSettings(settings domain.ArtifactStorageSettings,
 	m.mu.Lock()
 	m.uploadStores[next.uploadProviderID()] = next
 	m.providerSnapshots[next.uploadProviderID()] = snapshot
+	next.attachInputBudget(m.inputBudget)
 	m.current, m.settings = next, settings
 	m.mu.Unlock()
 	return nil
@@ -388,6 +390,7 @@ func (m *Manager) ApplyGitLabProviderSettings(settings domain.GitLabProviderSett
 	}
 	m.mu.Lock()
 	m.uploadStores[next.uploadProviderID()] = next
+	next.attachInputBudget(m.inputBudget)
 	m.current, m.gitLabSettings = next, settings
 	m.mu.Unlock()
 	return nil
@@ -545,6 +548,7 @@ func (m *Manager) ServeResolvedComponent(w http.ResponseWriter, r *http.Request,
 		}
 		// Route only to this Store's endpoint, never its nested default input.
 		input := &Store{backend: store.backend, bucket: store.bucket, minioClient: store.minioClient, dataDir: store.dataDir, s3InputMaxBytes: m.base.ComponentInputS3.MaxBytes, s3InputTimeout: time.Duration(m.base.ComponentInputS3.TimeoutSeconds) * time.Second}
+		input.attachInputBudget(m.inputBudget)
 		return input.serveS3Component(w, r, c)
 	}
 	m.mu.RLock()
