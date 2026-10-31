@@ -71,6 +71,7 @@ type Store struct {
 	auditArchiveLegalHold          bool
 	disableAutoCreateBucket        bool
 	minioClient                    *minio.Client
+	componentInput                 *Store
 	httpClient                     *http.Client
 	registryClient                 *http.Client
 }
@@ -264,6 +265,11 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 			}
 		}
 	}
+	input, err := newComponentInputStore(cfg, credentialResolver)
+	if err != nil {
+		return nil, err
+	}
+	store.componentInput = input
 	return store, nil
 }
 
@@ -313,6 +319,12 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 			return domain.ArtifactResolution{}, false, nil
 		}
 		return s.resolveGitLabPackage(repository, objectPath, s.gitlabProviderID)
+	}
+	if s.componentInput != nil {
+		if repository != "s3" && repository != "minio" && repository != s.componentInput.bucket {
+			return domain.ArtifactResolution{}, true, fmt.Errorf("component input S3 bucket is not allowed")
+		}
+		return s.componentInput.resolveMinIOArtifact(s.componentInput.bucket, objectPath)
 	}
 	if s.artifactRoot != "" {
 		return s.resolveLocalArtifact(repository, objectPath)
@@ -692,6 +704,13 @@ func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error {
+	if s.componentInput != nil {
+		bucket, _, err := parseS3URI(component.URI)
+		if err != nil || bucket != s.componentInput.bucket {
+			return fmt.Errorf("component input S3 bucket is not allowed")
+		}
+		return s.componentInput.serveS3Component(w, r, component)
+	}
 	if s.backend != "s3" || s.minioClient == nil {
 		return fmt.Errorf("S3 component store is not configured")
 	}

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
 )
 
@@ -77,6 +78,7 @@ func (m *Manager) loadUploadProvider(id string) (*Store, error) {
 	cfg.AuditArchiveRetentionDays = 0
 	cfg.AuditArchiveLegalHold = false
 	cfg.ComponentSourceBindingsFile = ""
+	cfg.ComponentInputS3 = config.ComponentInputS3Config{}
 	store, err := newStore(cfg, m.resolve)
 	if err != nil {
 		return nil, err

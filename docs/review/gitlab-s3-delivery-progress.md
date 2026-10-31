@@ -69,3 +69,12 @@
 - 此决定不授权删除已有数据或对象，不自动清库、清 bucket，也不在此步骤移除已有兼容读取代码。
 - 新制品仍必须保存明确位置；未来默认存储切换仍需保留新制品的历史 Provider 配置，不能因此移除已实现的历史路由和恢复能力。
 - 下一工作包：组件输入 S3 配置与最终输出存储配置隔离。
+
+## 检查点 7：Phase 1 / 独立组件输入 S3
+
+- 新增 COMPONENT_INPUT_S3_* 部署配置，endpoint/bucket/region/TLS/path-style 与认证独立于输出；静态凭据仅通过 Secret References，或显式 IAM，拒绝认证混用与缺失时回退输出密钥。
+- 组件解析和 Runner 代理读取通过独立输入客户端；只允许配置的 bucket，只执行 HEAD/GET/LIST，不创建 bucket。最终本地/S3 输出和后台输出设置继续使用原有路径。
+- 输入 Secret References 纳入启动配置引用保护；历史输出 Provider 懒恢复清空输入配置，避免输出历史读取依赖输入认证。
+- 未配置独立输入时保持旧行为。当前仅一个输入 bucket，无 prefix allowlist；输入配置切换的历史锁路由、versionId 固定、大小/时长限制待实现，不能称为 Phase 1 全部完成。
+- 新增文档：[独立组件输入配置](../component-input-s3.md)。测试覆盖输入 S3 + 本地输出、独立签名、只读方法、真实内容摘要、下载、跨 bucket 拒绝及无凭据回退；配置加载测试覆盖独立 endpoint/TLS/ref。
+- 验证：Conductor `go test ./...`、`go vet ./...` 通过；无真实 S3/IAM live 验收。

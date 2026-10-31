@@ -158,6 +158,9 @@ func main() {
 		ConfiguredSecretRefs: []string{
 			cfg.GitLabProviderSecretRef,
 			cfg.GitLabWebhookSecretRef,
+			cfg.ComponentInputS3.AccessKeySecretRef,
+			cfg.ComponentInputS3.SecretKeySecretRef,
+			cfg.ComponentInputS3.SessionTokenSecretRef,
 		},
 		GitLabProviderSecretRef: cfg.GitLabProviderSecretRef,
 		GitLabWebhookSecretRef:  cfg.GitLabWebhookSecretRef,

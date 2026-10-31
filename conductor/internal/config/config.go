@@ -20,6 +20,7 @@ type Config struct {
 	NomadNamespace            string
 	NomadToken                string
 	APIBaseURL                string
+	ComponentInputS3          ComponentInputS3Config
 	S3Endpoint                string
 	S3AccessKey               string
 	S3SecretKey               string
@@ -158,17 +159,27 @@ func Load() Config {
 	s3Region := envFirst("S3_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
 	s3UseSSL := envBoolFirst(strings.HasPrefix(strings.ToLower(s3Endpoint), "https://"), "S3_USE_SSL", "MINIO_USE_SSL")
 	return Config{
-		Port:                      env("PORT", "8080"),
-		DataDir:                   env("DATA_DIR", "./data"),
-		ProductsDir:               env("PRODUCTS_DIR", "../products"),
-		StoreDriver:               env("STORE_DRIVER", "postgres"),
-		DatabaseURL:               env("DATABASE_URL", "postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable"),
-		DryRun:                    env("DRY_RUN", "true") != "false",
-		NomadAddr:                 env("NOMAD_ADDR", "http://127.0.0.1:4646"),
-		NomadRegion:               env("NOMAD_REGION", "global"),
-		NomadNamespace:            env("NOMAD_NAMESPACE", "default"),
-		NomadToken:                os.Getenv("NOMAD_TOKEN"),
-		APIBaseURL:                env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
+		Port:           env("PORT", "8080"),
+		DataDir:        env("DATA_DIR", "./data"),
+		ProductsDir:    env("PRODUCTS_DIR", "../products"),
+		StoreDriver:    env("STORE_DRIVER", "postgres"),
+		DatabaseURL:    env("DATABASE_URL", "postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable"),
+		DryRun:         env("DRY_RUN", "true") != "false",
+		NomadAddr:      env("NOMAD_ADDR", "http://127.0.0.1:4646"),
+		NomadRegion:    env("NOMAD_REGION", "global"),
+		NomadNamespace: env("NOMAD_NAMESPACE", "default"),
+		NomadToken:     os.Getenv("NOMAD_TOKEN"),
+		APIBaseURL:     env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
+		ComponentInputS3: ComponentInputS3Config{
+			Endpoint: os.Getenv("COMPONENT_INPUT_S3_ENDPOINT"), Bucket: os.Getenv("COMPONENT_INPUT_S3_BUCKET"),
+			Region:                os.Getenv("COMPONENT_INPUT_S3_REGION"),
+			UseSSL:                envBoolFirst(strings.HasPrefix(strings.ToLower(os.Getenv("COMPONENT_INPUT_S3_ENDPOINT")), "https://"), "COMPONENT_INPUT_S3_USE_SSL"),
+			ForcePathStyle:        env("COMPONENT_INPUT_S3_FORCE_PATH_STYLE", "false") == "true",
+			UseIAM:                env("COMPONENT_INPUT_S3_USE_IAM", "false") == "true",
+			AccessKeySecretRef:    os.Getenv("COMPONENT_INPUT_S3_ACCESS_KEY_SECRET_REF"),
+			SecretKeySecretRef:    os.Getenv("COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF"),
+			SessionTokenSecretRef: os.Getenv("COMPONENT_INPUT_S3_SESSION_TOKEN_SECRET_REF"),
+		},
 		S3Endpoint:                s3Endpoint,
 		S3AccessKey:               s3AccessKey,
 		S3SecretKey:               s3SecretKey,

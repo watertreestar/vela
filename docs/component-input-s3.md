@@ -1,0 +1,48 @@
+# 独立组件输入 S3 配置
+
+组件输入和最终输出独立：GitLab CI 将组件上传到输入 bucket，Vela 读取并组装；最终输出仍由 `ARTIFACT_STORE`、`S3_*` 或后台输出存储设置控制。输入配置不改变输出 Provider。
+
+## 部署配置
+
+```dotenv
+COMPONENT_INPUT_S3_ENDPOINT=https://input-s3.example.com
+COMPONENT_INPUT_S3_BUCKET=components
+COMPONENT_INPUT_S3_REGION=us-east-1
+COMPONENT_INPUT_S3_USE_SSL=true
+COMPONENT_INPUT_S3_FORCE_PATH_STYLE=true
+COMPONENT_INPUT_S3_ACCESS_KEY_SECRET_REF=secret:component-reader-access
+COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF=secret:component-reader-key
+# 可选临时凭据引用
+# COMPONENT_INPUT_S3_SESSION_TOKEN_SECRET_REF=secret:component-reader-session
+```
+
+也可设置 `COMPONENT_INPUT_S3_USE_IAM=true`，此时不允许同时指定上述凭据引用。IAM 的实际读写权限由部署身份策略决定；应用分离客户端不等于自动隔离云身份。
+
+- `secret:*` 必须指向部署已配置的 Secret Backend 中可解析的引用；新建引用后需重启服务加载本配置。
+- 未指定 `USE_SSL` 时根据 endpoint 的 `https://` 前缀推导；不要在明文 HTTP endpoint 上发送生产凭据。
+- 输入客户端只用于 HEAD/GET/LIST，不检查/创建 bucket，不写对象或配置 Object Lock。输入 bucket 必须由运维预先创建。
+- IAM/bucket policy 应只授予所需 bucket/prefix 的 ListBucket/GetObject；CI 上传身份与 Vela 读取身份分开。当前仅支持一个独立输入 bucket，没有可配置 prefix allowlist。
+- 独立输入不使用输出的静态密钥或 Secret References。错误/不完整配置直接报错，不回退输出凭据。
+
+## 来源绑定
+
+`products/source-bindings.json` 中使用 `artifact-repository`：
+
+```json
+{
+  "kind": "artifact-repository",
+  "repository": "s3",
+  "path": "Publish/engine/{{version}}/engine.tar.gz"
+}
+```
+
+`path` 为 bucket 内相对 key，不包含 bucket 名。`repository` 可为 `s3`、`minio` 或配置的输入 bucket；其它 bucket 被拒绝。配置独立输入后，该路径优先于旧 `ARTIFACT_ROOT` 与输出 S3 的组件解析路径。GitLab 原生来源不受影响。
+
+未配置独立输入 endpoint 时保留原有组件来源行为，不自动重写来源绑定。该兼容模式不代表输入输出已做凭据隔离。
+
+## 边界与验收
+
+- 当前输入配置通过部署环境加载，无管理后台；改 endpoint/bucket 后，已有输入锁的历史位置恢复尚未实现，不能在活跃任务期间无协调切换。
+- 输入仍以精确 URI + 内容 SHA-256 校验；S3 输入 versionId 固定、大小/耗时限制和验证缓存待实现。
+- 历史输出 Provider 懒恢复不加载组件输入客户端，避免输出下载依赖输入仓库认证。
+- 当前测试为 S3 HTTP fixture：独立凭据签名、只读请求、本地输出不受影响、跨 bucket 拒绝、缺失输入凭据拒绝。真实 S3 IAM、TLS、region、权限和大包验收需要授权隔离环境，不以 fixture 代替。
