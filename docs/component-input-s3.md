@@ -45,7 +45,8 @@ COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF=secret:component-reader-key
 
 ## 边界与验收
 
-- 当前输入配置通过部署环境加载，无管理后台；改 endpoint/bucket 后，已有输入锁的历史位置恢复尚未实现，不能在活跃任务期间无协调切换。
+- 当前输入配置通过部署环境加载，无管理后台；新 S3 锁记录 `s3ProviderId`，Manager 按持久化 Provider 清单恢复旧 endpoint 和认证引用，不跟随新默认输入。必须保留 Provider 清单和 Secret References；迁移到新实例时需一并恢复设置数据。
+- 旧锁缺少 `s3ProviderId` 时仍走原兼容路径，不推断历史 endpoint；本环境已确认不实施旧制品迁移。直接 Store 调用不能恢复旧 Provider，只会拒绝不匹配的显式锁。
 - 输入以精确 URI + 内容 SHA-256 校验；解析时保存可用的 S3 versionId，摘要读取和后续下载指定该版本。无版本控制时仅靠摘要检测覆盖，不能保证旧内容仍可取得。
 - 解析（含通配符列举）与下载分别有读取超时；流式读取超过 MAX_BYTES 即拒绝，下载校验完成前不向 Runner 发送对象内容。限额也覆盖兼容的输出 S3 组件来源路径。验证缓存与跨请求并发/总磁盘配额仍待实现。
 - 历史输出 Provider 懒恢复不加载组件输入客户端，避免输出下载依赖输入仓库认证。

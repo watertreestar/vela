@@ -110,6 +110,7 @@ type ComponentSource struct {
 }
 
 type ComponentSourceIdentity struct {
+	S3ProviderID         string     `json:"s3ProviderId,omitempty"`
 	S3VersionID          string     `json:"s3VersionId,omitempty"`
 	ProviderID           string     `json:"providerId,omitempty"`
 	ProjectID            string     `json:"projectId,omitempty"`

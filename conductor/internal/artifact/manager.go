@@ -32,12 +32,27 @@ func NewManager(base config.Config, resolve func(string) (string, error)) (*Mana
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{
+	manager := &Manager{
 		base: base, resolve: resolve, current: current,
 		uploadStores:      map[string]*Store{current.uploadProviderID(): current},
 		providerSnapshots: map[string]domain.StorageProviderSnapshot{current.uploadProviderID(): {ID: current.uploadProviderID(), DataDir: base.DataDir, Settings: BootstrapStorageSettings(base)}},
 		settings:          BootstrapStorageSettings(base), gitLabSettings: BootstrapGitLabProviderSettings(base),
-	}, nil
+	}
+	if current.componentInput != nil {
+		input := base.ComponentInputS3
+		mode := "secret-refs"
+		if input.UseIAM {
+			mode = "iam"
+		}
+		id := current.componentInput.uploadProviderID()
+		manager.uploadStores[id] = current.componentInput
+		manager.providerSnapshots[id] = domain.StorageProviderSnapshot{ID: id, Settings: domain.ArtifactStorageSettings{
+			Backend: "s3", Endpoint: input.Endpoint, Bucket: input.Bucket, Region: input.Region,
+			UseSSL: input.UseSSL, ForcePathStyle: input.ForcePathStyle, CredentialMode: mode,
+			AccessKeySecretRef: input.AccessKeySecretRef, SecretKeySecretRef: input.SecretKeySecretRef, SessionTokenSecretRef: input.SessionTokenSecretRef,
+		}}
+	}
+	return manager, nil
 }
 
 func BootstrapGitLabProviderSettings(cfg config.Config) domain.GitLabProviderSettings {
@@ -501,9 +516,19 @@ func (m *Manager) SaveReleaseEvidenceArchive(d string, p []byte, policy domain.A
 	return m.current.SaveReleaseEvidenceArchive(d, p, policy)
 }
 func (m *Manager) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, c domain.ResolvedComponent) error {
+	if strings.HasPrefix(c.URI, "s3://") && c.SourceIdentity != nil && c.SourceIdentity.S3ProviderID != "" {
+		store, err := m.loadUploadProvider(c.SourceIdentity.S3ProviderID)
+		if err != nil {
+			return err
+		}
+		// Route only to this Store's endpoint, never its nested default input.
+		input := &Store{backend: store.backend, bucket: store.bucket, minioClient: store.minioClient, dataDir: store.dataDir, s3InputMaxBytes: m.base.ComponentInputS3.MaxBytes, s3InputTimeout: time.Duration(m.base.ComponentInputS3.TimeoutSeconds) * time.Second}
+		return input.serveS3Component(w, r, c)
+	}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.current.ServeResolvedComponent(w, r, c)
+	store := m.current
+	m.mu.RUnlock()
+	return store.ServeResolvedComponent(w, r, c)
 }
 func (m *Manager) GitLabProviderReadiness(ctx context.Context, refresh bool) domain.GitLabProviderReadiness {
 	m.mu.RLock()

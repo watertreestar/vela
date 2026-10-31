@@ -86,3 +86,12 @@
 - 摘要流与下载临时文件均通过限长读取检测超限；元数据已声明超大时解析提前拒绝。下载内容校验完成前不向 Runner 发送包体；跨请求并发/临时磁盘总配额仍未实现。
 - 新增 HTTP fixture 测试验证版本进入解析结果、摘要/下载请求带 versionId、超大/慢响应在摘要与下载路径拒绝且未发出未验证包体。Conductor `go test ./...`、`go vet ./...` 通过；OpenAPI 与配置文档同步。
 - 未执行真实 S3 versioning/大包 live；历史输入 Provider 路由、配置更新一致性与生产容量验收仍待完成。
+
+## 检查点 9：Phase 1 / 历史输入 Provider 路由
+
+- 新 S3 组件 SourceIdentity 记录 s3ProviderId；独立输入 endpoint/bucket/认证引用加入既有 Provider 清单，沿用启动持久化和历史懒恢复。
+- Manager 代理下载依据锁定 Provider 选择 Store，不跟随当前默认输入；显式未知 Provider 和直接 Store 的身份不匹配均拒绝。
+- 历史源读取采用当前部署的大小/耗时限制，认证与 endpoint 来自恢复配置；输入 Secret References 沿用历史配置引用保护，不持久化解析密钥。
+- 测试：双 S3 HTTP endpoint 夹具，在配置切换/新 Manager 实例恢复清单后读取原 endpoint，诱饵 endpoint 零请求；验证缺少路由时拒绝和未知 Provider 拒绝。测试包含历史 bucket 存在性只读检查，不创建对象。
+- 验证：针对性路由测试、Conductor `go test ./...`、`go vet ./...` 通过，OpenAPI 与输入文档同步。没有执行真实外部 S3 live。
+- 待继续：配置更新并发/失败一致性、Provider 凭据轮换/退役生命周期、容量及授权隔离环境的 Phase 1 live 验收；不将当前夹具视为生产验收。

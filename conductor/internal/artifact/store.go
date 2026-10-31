@@ -708,6 +708,15 @@ func (s *Store) ServeResolvedComponent(w http.ResponseWriter, r *http.Request, c
 }
 
 func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, component domain.ResolvedComponent) error {
+	if component.SourceIdentity != nil && component.SourceIdentity.S3ProviderID != "" {
+		active := s
+		if s.componentInput != nil {
+			active = s.componentInput
+		}
+		if active.minioClient == nil || component.SourceIdentity.S3ProviderID != active.uploadProviderID() {
+			return fmt.Errorf("locked S3 input provider unavailable")
+		}
+	}
 	if s.componentInput != nil {
 		bucket, _, err := parseS3URI(component.URI)
 		if err != nil || bucket != s.componentInput.bucket {
@@ -1251,7 +1260,7 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 		return domain.ArtifactResolution{
 			URI:            fmt.Sprintf("s3://%s/%s", bucket, objectName),
 			SHA256:         sha,
-			SourceIdentity: &domain.ComponentSourceIdentity{S3VersionID: info.VersionID},
+			SourceIdentity: &domain.ComponentSourceIdentity{S3VersionID: info.VersionID, S3ProviderID: s.uploadProviderID()},
 		}, true, nil
 	}
 
@@ -1276,7 +1285,7 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 	return domain.ArtifactResolution{
 		URI:            fmt.Sprintf("s3://%s/%s", bucket, best.Key),
 		SHA256:         sha,
-		SourceIdentity: &domain.ComponentSourceIdentity{S3VersionID: info.VersionID},
+		SourceIdentity: &domain.ComponentSourceIdentity{S3VersionID: info.VersionID, S3ProviderID: s.uploadProviderID()},
 	}, true, nil
 }
 
