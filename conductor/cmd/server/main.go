@@ -149,6 +149,7 @@ func main() {
 		AuditArchiveHMACKeyID:  cfg.AuditArchiveHMACKeyID,
 		RunnerExecutionHMACKey: cfg.RunnerExecutionHMACKey,
 		RunnerCapabilityTTL:    cfg.RunnerCapabilityTTL,
+		UploadMaxBytes:         cfg.UploadMaxBytes,
 		GitLabWebhookSecret:    gitLabWebhookSecret,
 		GitLabWebhookResolver:  gitLabWebhookResolver,
 		GitLabAutomationRules:  gitLabRules,

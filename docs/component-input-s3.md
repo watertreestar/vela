@@ -47,6 +47,12 @@ COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF=secret:component-reader-key
 
 未配置独立输入 endpoint 时保留原有组件来源行为，不自动重写来源绑定。该兼容模式不代表输入输出已做凭据隔离。
 
+## 上传请求限制
+
+Conductor 的通用上传与 Runner final/checksum 上传使用 `UPLOAD_MAX_BYTES`（默认 8 GiB）限制完整 HTTP 请求体，包含 multipart 边界和字段，不是单文件净大小。超限返回 HTTP 413，未知 Content-Length 同样受限。恰好 8 GiB 的包需要提高此上限以容纳 multipart 开销。
+
+multipart 内存阈值为 8 MiB，成功解析后的临时文件在 handler 退出时移除；解析失败也清理可取得的表单资源。不覆盖进程崩溃遗留、上传并发总磁盘预算、总上传时长或存储写入后的孤儿协调，部署仍需代理超时/速率限制与独立临时卷。
+
 ## 边界与验收
 
 - 当前输入配置通过部署环境加载，无管理后台；新 S3 锁记录 `s3ProviderId`，Manager 按持久化 Provider 清单恢复旧 endpoint 和认证引用，不跟随新默认输入。必须保留 Provider 清单和 Secret References；迁移到新实例时需一并恢复设置数据。

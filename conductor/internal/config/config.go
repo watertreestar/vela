@@ -20,6 +20,7 @@ type Config struct {
 	NomadNamespace            string
 	NomadToken                string
 	APIBaseURL                string
+	UploadMaxBytes            int64
 	ComponentInputS3          ComponentInputS3Config
 	S3Endpoint                string
 	S3AccessKeySecretRef      string
@@ -173,6 +174,7 @@ func Load() Config {
 		NomadNamespace: env("NOMAD_NAMESPACE", "default"),
 		NomadToken:     os.Getenv("NOMAD_TOKEN"),
 		APIBaseURL:     env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
+		UploadMaxBytes: envInt64("UPLOAD_MAX_BYTES", 8<<30),
 		ComponentInputS3: ComponentInputS3Config{
 			MaxConcurrent:  envInt("COMPONENT_INPUT_S3_MAX_CONCURRENT", 4),
 			TempMaxBytes:   envInt64("COMPONENT_INPUT_S3_TEMP_MAX_BYTES", 16<<30),

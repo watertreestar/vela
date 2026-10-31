@@ -35,6 +35,7 @@ type Server struct {
 	auditKeyID              string
 	executionHMACKey        string
 	executionCapabilityTTL  time.Duration
+	uploadMaxBytes          int64
 	gitLabWebhookSecret     string
 	gitLabWebhookResolver   func() (string, error)
 	gitLabAutomationRules   []GitLabAutomationRule
@@ -75,6 +76,7 @@ type ServerOptions struct {
 	AuditArchiveHMACKeyID  string
 	RunnerExecutionHMACKey string
 	RunnerCapabilityTTL    time.Duration
+	UploadMaxBytes         int64
 	GitLabWebhookSecret    string
 	GitLabWebhookResolver  func() (string, error)
 	GitLabAutomationRules  []GitLabAutomationRule
@@ -118,6 +120,7 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		auditKeyID:              options.AuditArchiveHMACKeyID,
 		executionHMACKey:        options.RunnerExecutionHMACKey,
 		executionCapabilityTTL:  options.RunnerCapabilityTTL,
+		uploadMaxBytes:          options.UploadMaxBytes,
 		gitLabWebhookSecret:     options.GitLabWebhookSecret,
 		gitLabWebhookResolver:   options.GitLabWebhookResolver,
 		gitLabAutomationRules:   append([]GitLabAutomationRule(nil), options.GitLabAutomationRules...),
@@ -1362,10 +1365,10 @@ func (s Server) uploadRunnerOutput(w http.ResponseWriter, r *http.Request, kind 
 		writeErrorText(w, http.StatusForbidden, err.Error())
 		return
 	}
-	if err := r.ParseMultipartForm(512 << 20); err != nil {
-		writeError(w, http.StatusBadRequest, err)
+	if !s.parseBoundedUpload(w, r) {
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -2001,10 +2004,10 @@ func (s Server) markAllNotificationsRead(w http.ResponseWriter, r *http.Request)
 }
 
 func (s Server) uploadArtifact(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(512 << 20); err != nil {
-		writeError(w, http.StatusBadRequest, err)
+	if !s.parseBoundedUpload(w, r) {
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)

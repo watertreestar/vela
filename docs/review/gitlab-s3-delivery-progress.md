@@ -121,3 +121,11 @@
 - 测试：磁盘/并发准入、幂等并发释放、热切换共用额度、超大/超时下载释放预算且不输出未验证包体。Conductor `go test ./...`、`go vet ./...` 和针对性 `go test -race ./internal/artifact -run 'TestS3Budget|TestS3InputLimits' -count=1` 通过。
 - 不覆盖其它协议、输出路径、跨进程用量、崩溃遗留临时文件和文件系统额外开销，不宣称为硬磁盘配额；需部署层独立卷/容量监控。真实大包吞吐及隔离环境 live 未执行。
 - 后续优先复核 Phase 1 剩余验收和失败恢复边界，再推进组件版本目录；Provider 退役政策仍待确认。
+
+## 检查点 13：Phase 1 / 上传请求总量与 multipart 清理
+
+- 复核方案发现原 ParseMultipartForm 的 512 MiB 只是内存阈值而非请求上限。两处上传入口（通用、Runner final/checksum）接入 MaxBytesReader，UPLOAD_MAX_BYTES 默认 8 GiB，包含 multipart 开销，超限 413；未知 Content-Length 仍有限额。
+- multipart 内存阈值降至 8 MiB，成功解析后 handler defer RemoveAll，解析失败清理可取得的 multipart 资源；checksum 原 4 KiB 文件限制保留。
+- 新增测试覆盖声明/未知长度超限、磁盘 spill 清理、handler 后续失败清理、非法 multipart 拒绝。Conductor `go test ./...`、`go vet ./...` 通过。
+- 未实现上传并发总预算、总时长、崩溃遗留清理及存储/数据库孤儿协调；最终输出验证仍有全量内存回读，不能声称端到端大包流式闭环完成。
+- Phase 1 仍未完成：Studio 精确位置/状态展示、失败协调和真实隔离 S3 验收等需继续；本批仅为上传入口资源边界修复，不进入 Phase 2。
