@@ -122,6 +122,12 @@
 - 不覆盖其它协议、输出路径、跨进程用量、崩溃遗留临时文件和文件系统额外开销，不宣称为硬磁盘配额；需部署层独立卷/容量监控。真实大包吞吐及隔离环境 live 未执行。
 - 后续优先复核 Phase 1 剩余验收和失败恢复边界，再推进组件版本目录；Provider 退役政策仍待确认。
 
+## 范围收敛：先评审设计，暂停新增实现
+
+- 用户确认首期为单实例 Conductor，且必须包含由 Vela 触发 GitLab 构建；原 Phase 1–3 为内部切片，不可仅完成已有组件路径就宣称首期交付。
+- 新增[架构评审稿](gitlab-s3-delivery-architecture.md)，明确职责、核心对象、状态/恢复、产出协议建议、非目标和端到端验收。S3 清单拉取回收等新方案尚未批准。
+- 现有代码保留为内部基础，不继续扩展存储平台；下一动作是评审设计和未决协议，不自动继续业务实现。
+
 ## 检查点 13：Phase 1 / 上传请求总量与 multipart 清理
 
 - 复核方案发现原 ParseMultipartForm 的 512 MiB 只是内存阈值而非请求上限。两处上传入口（通用、Runner final/checksum）接入 MaxBytesReader，UPLOAD_MAX_BYTES 默认 8 GiB，包含 multipart 开销，超限 413；未知 Content-Length 仍有限额。
