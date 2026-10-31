@@ -171,7 +171,9 @@ func Load() Config {
 		NomadToken:     os.Getenv("NOMAD_TOKEN"),
 		APIBaseURL:     env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
 		ComponentInputS3: ComponentInputS3Config{
-			Endpoint: os.Getenv("COMPONENT_INPUT_S3_ENDPOINT"), Bucket: os.Getenv("COMPONENT_INPUT_S3_BUCKET"),
+			MaxBytes:       envInt64("COMPONENT_INPUT_S3_MAX_BYTES", 8<<30),
+			TimeoutSeconds: envInt("COMPONENT_INPUT_S3_TIMEOUT_SECONDS", 300),
+			Endpoint:       os.Getenv("COMPONENT_INPUT_S3_ENDPOINT"), Bucket: os.Getenv("COMPONENT_INPUT_S3_BUCKET"),
 			Region:                os.Getenv("COMPONENT_INPUT_S3_REGION"),
 			UseSSL:                envBoolFirst(strings.HasPrefix(strings.ToLower(os.Getenv("COMPONENT_INPUT_S3_ENDPOINT")), "https://"), "COMPONENT_INPUT_S3_USE_SSL"),
 			ForcePathStyle:        env("COMPONENT_INPUT_S3_FORCE_PATH_STYLE", "false") == "true",

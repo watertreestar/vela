@@ -78,3 +78,11 @@
 - 未配置独立输入时保持旧行为。当前仅一个输入 bucket，无 prefix allowlist；输入配置切换的历史锁路由、versionId 固定、大小/时长限制待实现，不能称为 Phase 1 全部完成。
 - 新增文档：[独立组件输入配置](../component-input-s3.md)。测试覆盖输入 S3 + 本地输出、独立签名、只读方法、真实内容摘要、下载、跨 bucket 拒绝及无凭据回退；配置加载测试覆盖独立 endpoint/TLS/ref。
 - 验证：Conductor `go test ./...`、`go vet ./...` 通过；无真实 S3/IAM live 验收。
+
+## 检查点 8：Phase 1 / S3 输入版本锁定与读取限额
+
+- 解析 StatObject 的 versionId 写入 ComponentSourceIdentity（随 BuildLock 持久化），计算摘要和后续代理下载显式使用该版本；未启用版本控制时仍以 SHA-256 检测内容覆盖，不保证旧字节可取回。
+- 新增 COMPONENT_INPUT_S3_MAX_BYTES（默认 8 GiB）和 COMPONENT_INPUT_S3_TIMEOUT_SECONDS（默认 300 秒）；解析含 LIST/HEAD/GET 共用期限，下载从请求 context 派生期限；限制也用于兼容 S3 组件来源。
+- 摘要流与下载临时文件均通过限长读取检测超限；元数据已声明超大时解析提前拒绝。下载内容校验完成前不向 Runner 发送包体；跨请求并发/临时磁盘总配额仍未实现。
+- 新增 HTTP fixture 测试验证版本进入解析结果、摘要/下载请求带 versionId、超大/慢响应在摘要与下载路径拒绝且未发出未验证包体。Conductor `go test ./...`、`go vet ./...` 通过；OpenAPI 与配置文档同步。
+- 未执行真实 S3 versioning/大包 live；历史输入 Provider 路由、配置更新一致性与生产容量验收仍待完成。

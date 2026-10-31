@@ -72,6 +72,8 @@ type Store struct {
 	disableAutoCreateBucket        bool
 	minioClient                    *minio.Client
 	componentInput                 *Store
+	s3InputMaxBytes                int64
+	s3InputTimeout                 time.Duration
 	httpClient                     *http.Client
 	registryClient                 *http.Client
 }
@@ -140,6 +142,8 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 		dataDir:                        cfg.DataDir,
 		baseURL:                        cfg.APIBaseURL,
 		backend:                        artifactBackend,
+		s3InputMaxBytes:                cfg.ComponentInputS3.MaxBytes,
+		s3InputTimeout:                 time.Duration(cfg.ComponentInputS3.TimeoutSeconds) * time.Second,
 		bucket:                         cfg.EffectiveS3Bucket(),
 		publicURL:                      cfg.EffectiveS3PublicURL(),
 		artifactRoot:                   cfg.ArtifactRoot,
@@ -721,7 +725,13 @@ func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, compone
 	if err != nil {
 		return err
 	}
-	object, err := s.minioClient.GetObject(r.Context(), bucket, objectName, minio.GetObjectOptions{})
+	ctx, cancel := context.WithTimeout(r.Context(), s.inputTimeout())
+	defer cancel()
+	versionID := ""
+	if component.SourceIdentity != nil {
+		versionID = component.SourceIdentity.S3VersionID
+	}
+	object, err := s.minioClient.GetObject(ctx, bucket, objectName, minio.GetObjectOptions{VersionID: versionID})
 	if err != nil {
 		return err
 	}
@@ -734,8 +744,12 @@ func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, compone
 	defer os.Remove(temporaryName)
 	defer temporary.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(temporary, hash), object); err != nil {
+	written, err := io.Copy(io.MultiWriter(temporary, hash), io.LimitReader(object, s.inputMaxBytes()+1))
+	if err != nil {
 		return err
+	}
+	if written > s.inputMaxBytes() {
+		return fmt.Errorf("S3 component exceeds maximum size of %d bytes", s.inputMaxBytes())
 	}
 	if digest := hex.EncodeToString(hash.Sum(nil)); !strings.EqualFold(digest, component.SHA256) {
 		return fmt.Errorf("S3 component sha256 mismatch")
@@ -1222,19 +1236,22 @@ func (s *Store) resolveLocalArtifact(repository string, objectPath string) (doma
 }
 
 func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (domain.ArtifactResolution, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.inputTimeout())
+	defer cancel()
 	bucket, objectName := s.minioBucketObject(repository, objectPath)
 	if !hasWildcard(objectPath) {
-		info, err := s.minioClient.StatObject(context.Background(), bucket, objectName, minio.StatObjectOptions{})
+		info, err := s.minioClient.StatObject(ctx, bucket, objectName, minio.StatObjectOptions{})
 		if err != nil {
 			return domain.ArtifactResolution{}, true, err
 		}
-		sha, err := s.minioObjectSHA256(bucket, objectName, info.UserMetadata)
+		sha, err := s.minioVersionSHA256(ctx, bucket, objectName, info)
 		if err != nil {
 			return domain.ArtifactResolution{}, true, err
 		}
 		return domain.ArtifactResolution{
-			URI:    fmt.Sprintf("s3://%s/%s", bucket, objectName),
-			SHA256: sha,
+			URI:            fmt.Sprintf("s3://%s/%s", bucket, objectName),
+			SHA256:         sha,
+			SourceIdentity: &domain.ComponentSourceIdentity{S3VersionID: info.VersionID},
 		}, true, nil
 	}
 
@@ -1244,38 +1261,50 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 	} else {
 		prefix = ""
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	best, err := uniqueS3Match(s.minioClient.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}), objectName)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
-	info, err := s.minioClient.StatObject(context.Background(), bucket, best.Key, minio.StatObjectOptions{})
+	info, err := s.minioClient.StatObject(ctx, bucket, best.Key, minio.StatObjectOptions{})
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
-	sha, err := s.minioObjectSHA256(bucket, best.Key, info.UserMetadata)
+	sha, err := s.minioVersionSHA256(ctx, bucket, best.Key, info)
 	if err != nil {
 		return domain.ArtifactResolution{}, true, err
 	}
 	return domain.ArtifactResolution{
-		URI:    fmt.Sprintf("s3://%s/%s", bucket, best.Key),
-		SHA256: sha,
+		URI:            fmt.Sprintf("s3://%s/%s", bucket, best.Key),
+		SHA256:         sha,
+		SourceIdentity: &domain.ComponentSourceIdentity{S3VersionID: info.VersionID},
 	}, true, nil
 }
 
 func (s *Store) minioObjectSHA256(bucket string, objectName string, metadata map[string]string) (string, error) {
-	object, err := s.minioClient.GetObject(context.Background(), bucket, objectName, minio.GetObjectOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), s.inputTimeout())
+	defer cancel()
+	return s.minioVersionSHA256(ctx, bucket, objectName, minio.ObjectInfo{UserMetadata: metadata})
+}
+
+func (s *Store) minioVersionSHA256(ctx context.Context, bucket, objectName string, info minio.ObjectInfo) (string, error) {
+	if info.Size > s.inputMaxBytes() {
+		return "", fmt.Errorf("S3 component exceeds maximum size of %d bytes", s.inputMaxBytes())
+	}
+	object, err := s.minioClient.GetObject(ctx, bucket, objectName, minio.GetObjectOptions{VersionID: info.VersionID})
 	if err != nil {
 		return "", err
 	}
 	defer object.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, object); err != nil {
+	written, err := io.Copy(hash, io.LimitReader(object, s.inputMaxBytes()+1))
+	if err != nil {
 		return "", err
 	}
+	if written > s.inputMaxBytes() {
+		return "", fmt.Errorf("S3 component exceeds maximum size of %d bytes", s.inputMaxBytes())
+	}
 	digest := hex.EncodeToString(hash.Sum(nil))
-	if declared := metadataSHA256(metadata); declared != "" && !strings.EqualFold(declared, digest) {
+	if declared := metadataSHA256(info.UserMetadata); declared != "" && !strings.EqualFold(declared, digest) {
 		return "", fmt.Errorf("S3 component sha256 metadata does not match object content")
 	}
 	return digest, nil

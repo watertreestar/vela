@@ -3,14 +3,31 @@ package artifact
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"vela/conductor/internal/config"
 )
 
+func (s *Store) inputMaxBytes() int64 {
+	if s.s3InputMaxBytes <= 0 {
+		return 8 << 30
+	}
+	return s.s3InputMaxBytes
+}
+func (s *Store) inputTimeout() time.Duration {
+	if s.s3InputTimeout <= 0 {
+		return 300 * time.Second
+	}
+	return s.s3InputTimeout
+}
+
 func newComponentInputStore(cfg config.Config, resolve func(string) (string, error)) (*Store, error) {
 	input := cfg.ComponentInputS3
+	if input.MaxBytes < 0 || input.MaxBytes == 1<<63-1 || input.TimeoutSeconds < 0 {
+		return nil, fmt.Errorf("component input S3 limits must be positive")
+	}
 	if strings.TrimSpace(input.Endpoint) == "" {
 		if input.Bucket != "" || input.UseIAM || input.AccessKeySecretRef != "" || input.SecretKeySecretRef != "" || input.SessionTokenSecretRef != "" {
 			return nil, fmt.Errorf("component input S3 endpoint is required")
@@ -64,5 +81,5 @@ func newComponentInputStore(cfg config.Config, resolve func(string) (string, err
 		return nil, err
 	}
 	// Deliberately no ensureBucket/MakeBucket/ObjectLock call on an input source.
-	return &Store{backend: "s3", bucket: input.Bucket, minioClient: client, dataDir: cfg.DataDir}, nil
+	return &Store{backend: "s3", bucket: input.Bucket, minioClient: client, dataDir: cfg.DataDir, s3InputMaxBytes: input.MaxBytes, s3InputTimeout: time.Duration(input.TimeoutSeconds) * time.Second}, nil
 }

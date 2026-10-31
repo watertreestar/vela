@@ -2696,6 +2696,7 @@ components:
     ComponentSourceIdentity:
       type: object
       properties:
+        s3VersionId: {type: string}
         providerId: {type: string}
         projectId: {type: string}
         projectPath: {type: string}

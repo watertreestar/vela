@@ -10,6 +10,9 @@ COMPONENT_INPUT_S3_BUCKET=components
 COMPONENT_INPUT_S3_REGION=us-east-1
 COMPONENT_INPUT_S3_USE_SSL=true
 COMPONENT_INPUT_S3_FORCE_PATH_STYLE=true
+# 单组件读取上限，默认 8 GiB；解析与下载各自超时默认 300 秒
+COMPONENT_INPUT_S3_MAX_BYTES=8589934592
+COMPONENT_INPUT_S3_TIMEOUT_SECONDS=300
 COMPONENT_INPUT_S3_ACCESS_KEY_SECRET_REF=secret:component-reader-access
 COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF=secret:component-reader-key
 # 可选临时凭据引用
@@ -43,6 +46,7 @@ COMPONENT_INPUT_S3_SECRET_KEY_SECRET_REF=secret:component-reader-key
 ## 边界与验收
 
 - 当前输入配置通过部署环境加载，无管理后台；改 endpoint/bucket 后，已有输入锁的历史位置恢复尚未实现，不能在活跃任务期间无协调切换。
-- 输入仍以精确 URI + 内容 SHA-256 校验；S3 输入 versionId 固定、大小/耗时限制和验证缓存待实现。
+- 输入以精确 URI + 内容 SHA-256 校验；解析时保存可用的 S3 versionId，摘要读取和后续下载指定该版本。无版本控制时仅靠摘要检测覆盖，不能保证旧内容仍可取得。
+- 解析（含通配符列举）与下载分别有读取超时；流式读取超过 MAX_BYTES 即拒绝，下载校验完成前不向 Runner 发送对象内容。限额也覆盖兼容的输出 S3 组件来源路径。验证缓存与跨请求并发/总磁盘配额仍待实现。
 - 历史输出 Provider 懒恢复不加载组件输入客户端，避免输出下载依赖输入仓库认证。
 - 当前测试为 S3 HTTP fixture：独立凭据签名、只读请求、本地输出不受影响、跨 bucket 拒绝、缺失输入凭据拒绝。真实 S3 IAM、TLS、region、权限和大包验收需要授权隔离环境，不以 fixture 代替。
