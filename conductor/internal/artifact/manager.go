@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -201,6 +202,13 @@ func (m *Manager) TestStorageSettings(settings domain.ArtifactStorageSettings) e
 }
 
 func (m *Manager) ApplyStorageSettings(settings domain.ArtifactStorageSettings) error {
+	return m.CommitStorageSettings(settings, nil)
+}
+
+// CommitStorageSettings serializes preparation and durable publication with other
+// reconfiguration. The callback must persist inventory before the default.
+// On failure the active Store remains untouched; created external buckets are not rolled back.
+func (m *Manager) CommitStorageSettings(settings domain.ArtifactStorageSettings, persist func([]domain.StorageProviderSnapshot, domain.ArtifactStorageSettings) error) error {
 	m.reconfigureMu.Lock()
 	defer m.reconfigureMu.Unlock()
 	cfg, err := m.configFor(settings, false)
@@ -223,9 +231,32 @@ func (m *Manager) ApplyStorageSettings(settings domain.ArtifactStorageSettings) 
 	if strings.TrimSpace(settings.Origin) == "" {
 		settings.Origin = "managed"
 	}
+	snapshot := domain.StorageProviderSnapshot{ID: next.uploadProviderID(), Settings: settings}
+	if settings.Backend == "local" {
+		snapshot.DataDir, err = filepath.Abs(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+	}
+	if persist != nil {
+		inventory := m.StorageProviders()
+		found := false
+		for i := range inventory {
+			if inventory[i].ID == snapshot.ID {
+				inventory[i] = snapshot
+				found = true
+			}
+		}
+		if !found {
+			inventory = append(inventory, snapshot)
+		}
+		if err := persist(inventory, settings); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	m.uploadStores[next.uploadProviderID()] = next
-	m.providerSnapshots[next.uploadProviderID()] = domain.StorageProviderSnapshot{ID: next.uploadProviderID(), DataDir: cfg.DataDir, Settings: settings}
+	m.providerSnapshots[next.uploadProviderID()] = snapshot
 	m.current, m.settings = next, settings
 	m.mu.Unlock()
 	return nil

@@ -57,6 +57,35 @@ func (s Server) updateArtifactStorageSettings(w http.ResponseWriter, r *http.Req
 		writeAPIError(w, http.StatusServiceUnavailable, "ARTIFACT_STORAGE_SETTINGS_UNAVAILABLE", "Artifact storage settings are unavailable", nil)
 		return
 	}
+	if committer, ok := manager.(interface {
+		CommitStorageSettings(domain.ArtifactStorageSettings, func([]domain.StorageProviderSnapshot, domain.ArtifactStorageSettings) error) error
+	}); ok {
+		settings.Origin = "managed"
+		settings.UpdatedAt = time.Now().UTC()
+		persistenceFailed := false
+		err := committer.CommitStorageSettings(settings, func(providers []domain.StorageProviderSnapshot, next domain.ArtifactStorageSettings) error {
+			if err := s.store.WriteStorageProviders(providers); err != nil {
+				persistenceFailed = true
+				return err
+			}
+			if err := s.store.WriteArtifactStorageSettings(next); err != nil {
+				persistenceFailed = true
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			if persistenceFailed {
+				writeError(w, http.StatusInternalServerError, err)
+			} else {
+				writeAPIErrorWithCause(w, http.StatusBadGateway, "ARTIFACT_STORAGE_APPLY_FAILED", "Artifact storage configuration could not be applied", nil, err)
+			}
+			return
+		}
+		s.recordAudit(r, domain.AuditEvent{Action: "settings.artifact_storage.update", ResourceType: "system_setting", ResourceID: "artifact-storage", Status: "success", Summary: "artifact storage settings updated", Metadata: map[string]string{"backend": settings.Backend, "credentialMode": settings.CredentialMode}})
+		writeJSON(w, http.StatusOK, manager.StorageSettings())
+		return
+	}
 	previous := manager.StorageSettings()
 	if registry, ok := manager.(interface {
 		StorageProviders() []domain.StorageProviderSnapshot

@@ -95,3 +95,12 @@
 - 测试：双 S3 HTTP endpoint 夹具，在配置切换/新 Manager 实例恢复清单后读取原 endpoint，诱饵 endpoint 零请求；验证缺少路由时拒绝和未知 Provider 拒绝。测试包含历史 bucket 存在性只读检查，不创建对象。
 - 验证：针对性路由测试、Conductor `go test ./...`、`go vet ./...` 通过，OpenAPI 与输入文档同步。没有执行真实外部 S3 live。
 - 待继续：配置更新并发/失败一致性、Provider 凭据轮换/退役生命周期、容量及授权隔离环境的 Phase 1 live 验收；不将当前夹具视为生产验收。
+
+## 检查点 10：Phase 1 / 单进程存储设置持久化后发布
+
+- 新增 Manager.CommitStorageSettings：在 reconfigureMu 内准备 Store，先持久化含候选 Provider 的完整清单、再保存默认设置，最后发布运行态；与其它 Manager 重配置串行。持久化失败保留原 Store，不再依赖重新连接旧仓库来回滚。
+- 管理 API 对真实 Manager 使用此路径；兼容不支持该接口的旧适配器仍沿用原逻辑。候选本地路径持久化前转为绝对路径，避免重启恢复拒绝相对路径。
+- 清单保存成功但默认保存失败时，可保留未启用的 Provider 元数据，不改变默认。两个持久化写入不是跨键事务；若落盘后返回错误存在结果不明的存储故障，仍需重启/人工核对。运行态发布前已创建的外部 bucket/配置不自动撤销。
+- 未实现跨进程 CAS、跨实例缓存刷新、凭据退役或数据库故障协调，不可据此宣称多实例配置一致性完成。
+- 测试：持久化 callback 失败不发布、并发提交的持久化顺序与运行态顺序一致、API 的清单/默认写失败注入。Conductor `go test ./...`、`go vet ./...` 通过；针对提交串行化的 `go test -race ./internal/artifact -run 'TestStorageCommit|TestConcurrentStorage' -count=1` 通过。
+- 待继续：Provider 凭据轮换生命周期（同位置 Store 缓存更新及历史恢复）、容量和授权 live 验收。
