@@ -128,6 +128,14 @@
 - 新增[架构评审稿](gitlab-s3-delivery-architecture.md)，明确职责、核心对象、状态/恢复、产出协议建议、非目标和端到端验收。S3 清单拉取回收等新方案尚未批准。
 - 现有代码保留为内部基础，不继续扩展存储平台；下一动作是评审设计和未决协议，不自动继续业务实现。
 
+## 检查点 14：组件清单与目录数据契约
+
+- 用户授权恢复实现并确认 S3 清单拉取回收，先实现共同数据基础，不扩展存储平台。
+- 新增版本化 CI 产出声明、JSON Schema 和语义校验；目录登记独立于验证，不能将 CI 自报来源或成功登记当作可信/ready。
+- 新增 JSON 原子文件及 PostgreSQL system_settings 事务目录，支持稳定列表、完全重放幂等、同组件/版本/平台的内容/位置/来源冲突拒绝。单文档存储为小型单实例首切片取舍，尚无分页和独立索引。
+- 测试：精确 key/commit/重复产出拒绝、目录幂等/冲突、JSON 重启与并发重放。测试发现并修复 `.` key 未被拒绝的问题。Conductor `go test ./...`、`go vet ./...` 与目录针对性 race 通过。
+- 本批无新外部 API/权限面，不触发 GitLab、不读取 S3；PG 未 live。后续实现受控拉取验证与计划/构建请求切片，不能据此宣称用户闭环已交付。
+
 ## 检查点 13：Phase 1 / 上传请求总量与 multipart 清理
 
 - 复核方案发现原 ParseMultipartForm 的 512 MiB 只是内存阈值而非请求上限。两处上传入口（通用、Runner final/checksum）接入 MaxBytesReader，UPLOAD_MAX_BYTES 默认 8 GiB，包含 multipart 开销，超限 413；未知 Content-Length 仍有限额。

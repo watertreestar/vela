@@ -26,6 +26,8 @@ type Store interface {
 	ClaimBuild(target string, runnerID string, requestID string, correlationID string) (domain.Build, bool, error)
 	RetryBuild(id string) (domain.Build, error)
 	CancelBuild(id string) (domain.Build, error)
+	ListComponentVersions() ([]domain.ComponentVersion, error)
+	RegisterComponentVersion(domain.ComponentVersion) (bool, error)
 	SaveUploadRecord(record domain.UploadRecord) error
 	DeleteUploadRecord(id string) error
 	ListUploads() ([]domain.UploadRecord, error)

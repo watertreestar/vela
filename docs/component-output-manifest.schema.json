@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vela.local/schemas/component-output-manifest-v1.json",
+  "title": "Vela CI component output declaration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "requestId", "gitlab", "outputs"],
+  "properties": {
+    "schemaVersion": {"const": "vela.component-outputs/v1"},
+    "requestId": {"type": "string", "minLength": 1},
+    "gitlab": {
+      "type": "object", "additionalProperties": false,
+      "required": ["projectId", "commit", "pipelineId", "jobId"],
+      "properties": {
+        "projectId": {"type": "integer", "minimum": 1},
+        "commit": {"type": "string", "pattern": "^([a-fA-F0-9]{40}|[a-fA-F0-9]{64})$"},
+        "pipelineId": {"type": "integer", "minimum": 1},
+        "jobId": {"type": "integer", "minimum": 1}
+      }
+    },
+    "outputs": {
+      "type": "array", "minItems": 1, "maxItems": 100,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["componentId", "version", "platform", "objectKey", "sha256", "size"],
+        "properties": {
+          "componentId": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "minLength": 1},
+          "platform": {"type": "string", "minLength": 1},
+          "objectKey": {"type": "string", "minLength": 1},
+          "versionId": {"type": "string"},
+          "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "size": {"type": "integer", "minimum": 1}
+        }
+      }
+    }
+  },
+  "$comment": "Semantic validation also rejects duplicate component/version/platform identities and non-canonical, absolute, traversal or wildcard object keys. This schema expresses declarations, not verified provenance."
+}
