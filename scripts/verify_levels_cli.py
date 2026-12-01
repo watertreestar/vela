@@ -154,7 +154,17 @@ def check_ts_ratchet(root: Path, baseline_path: Path | None = None) -> GateResul
 def check_runner_bundle(root: Path, runner_exec: Callable[..., subprocess.CompletedProcess[str]] = run_cmd) -> GateResult:
     started = time.monotonic()
     runner_dir = root / "runner"
-    entries = ["package-runner.js", "dagger/linux-package.mjs"]
+    entries = ["package-runner.ts", "dagger/linux-package.ts"]
+    typecheck_proc = runner_exec(["bun", "run", "typecheck"], runner_dir, timeout=120)
+    if typecheck_proc.returncode != 0:
+        return GateResult(
+            level="l0",
+            id="l0.runner-bundle-check",
+            name="Runner TypeScript & Bun bundle check",
+            status="fail",
+            durationMs=int((time.monotonic() - started) * 1000),
+            detail=f"typecheck: {summarize_output(typecheck_proc)}",
+        )
     with tempfile.TemporaryDirectory(prefix="vela-runner-check-") as out_dir:
         for entry in entries:
             proc = runner_exec(
@@ -166,7 +176,7 @@ def check_runner_bundle(root: Path, runner_exec: Callable[..., subprocess.Comple
                 return GateResult(
                     level="l0",
                     id="l0.runner-bundle-check",
-                    name="Runner Bun bundle check",
+                    name="Runner TypeScript & Bun bundle check",
                     status="fail",
                     durationMs=int((time.monotonic() - started) * 1000),
                     detail=f"{entry}: {summarize_output(proc)}",
@@ -174,10 +184,10 @@ def check_runner_bundle(root: Path, runner_exec: Callable[..., subprocess.Comple
     return GateResult(
         level="l0",
         id="l0.runner-bundle-check",
-        name="Runner Bun bundle check",
+        name="Runner TypeScript & Bun bundle check",
         status="ok",
         durationMs=int((time.monotonic() - started) * 1000),
-        detail=f"bundled {len(entries)} entrypoints cleanly",
+        detail=f"typechecked & bundled {len(entries)} TS entrypoints cleanly",
     )
 
 

@@ -7,7 +7,7 @@ RUN apt-get update \
   && curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=0.21.3 BIN_DIR=/usr/local/bin sh \
   && rm -rf /var/lib/apt/lists/*
 
-COPY package-runner.js package.json ./
+COPY package-runner.ts package.json tsconfig.json ./
 COPY dagger ./dagger
 RUN bun install --production
 RUN apt-get update \
@@ -16,4 +16,4 @@ RUN apt-get update \
 COPY fixtures ./fixtures
 
 ENV PACKAGING_API_URL=http://host.docker.internal:8080
-CMD ["bun", "/app/package-runner.js"]
+CMD ["bun", "/app/package-runner.ts"]

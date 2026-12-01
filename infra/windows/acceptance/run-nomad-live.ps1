@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
-$runnerPath = Join-Path $repoRoot "runner\package-runner.js"
+$runnerPath = Join-Path $repoRoot "runner\package-runner.ts"
 $readinessPath = Join-Path $repoRoot "scripts\windows_runner_check_cli.py"
 $operatorTokenFile = $env:VAR_WINDOWS_LIVE_OPERATOR_TOKEN_FILE
 $nomadTokenFile = $env:VAR_WINDOWS_LIVE_NOMAD_TOKEN_FILE
@@ -56,7 +56,7 @@ try {
         --live `
         --api-url $env:PACKAGING_API_URL `
         --node-class windows-packager `
-        --runner-command "bun runner\package-runner.js" `
+        --runner-command "bun runner\package-runner.ts" `
         --packager-kind inno `
         --packager-command "ISCC.exe setup.iss" `
         --signing-command "signtool.exe sign /fd SHA256 %OUTPUT%" `

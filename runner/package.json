@@ -1,9 +1,10 @@
 {
   "type": "module",
   "scripts": {
-    "check": "bun build package-runner.js --target=bun --outfile=/tmp/package-runner-check.js && bun build dagger/linux-package.mjs --target=bun --outfile=/tmp/linux-package-check.js",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun build package-runner.ts --target=bun --outdir=.tmp-check && bun build dagger/linux-package.ts --target=bun --outdir=.tmp-check",
     "test": "bun test",
-    "start": "bun package-runner.js"
+    "start": "bun package-runner.ts"
   },
   "dependencies": {
     "@dagger.io/dagger": "0.21.3"

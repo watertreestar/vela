@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,14 +14,18 @@ import {
   setRunnerBearerForTest,
   upload,
   verifyOCIArchive,
-} from "./package-runner.js";
+} from "./package-runner.ts";
 
 const originalFetch = globalThis.fetch;
 const originalAPIURL = process.env.PACKAGING_API_URL;
 const originalS3PublicURL = process.env.S3_PUBLIC_URL;
 const originalMinIOPublicURL = process.env.MINIO_PUBLIC_URL;
 
-function tarEntry(name, payload) {
+function setMockFetch(handler: (url: string | URL | Request, options?: RequestInit) => Promise<Response>): void {
+  globalThis.fetch = handler as unknown as typeof fetch;
+}
+
+function tarEntry(name: string, payload: string | Uint8Array): Buffer {
   const body = Buffer.from(payload);
   const header = Buffer.alloc(512);
   header.write(name, 0, 100, "utf8");
@@ -38,7 +42,7 @@ function tarEntry(name, payload) {
   return Buffer.concat([header, body, Buffer.alloc((512 - (body.length % 512)) % 512)]);
 }
 
-function ociArchive() {
+function ociArchive(): { digest: string; payload: Buffer } {
   const manifest = Buffer.from(JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json" }));
   const digest = `sha256:${new Bun.CryptoHasher("sha256").update(manifest).digest("hex")}`;
   const index = Buffer.from(JSON.stringify({ schemaVersion: 2, manifests: [{ digest }] }));
@@ -68,7 +72,7 @@ describe("component integrity", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "runner-components-"));
     const payload = "gitlab component";
     const digest = new Bun.CryptoHasher("sha256").update(payload).digest("hex");
-    globalThis.fetch = async () => new Response(payload, { status: 200 });
+    setMockFetch(async () => new Response(payload, { status: 200 }));
     try {
       await mkdir(path.join(directory, "context", "components"), { recursive: true });
       await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
@@ -97,13 +101,13 @@ describe("component integrity", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "runner-provider-component-"));
     const payload = "proxied component";
     const digest = new Bun.CryptoHasher("sha256").update(payload).digest("hex");
-    const calls = [];
+    const calls: Array<{ url: string; headers: Headers }> = [];
     setRunnerBearerForTest("runner-test-token");
     setExecutionCapabilityForTest("execution-test-token");
-    globalThis.fetch = async (url, options = {}) => {
+    setMockFetch(async (url, options = {}) => {
       calls.push({ url: String(url), headers: new Headers(options.headers) });
       return new Response(payload, { status: 200 });
-    };
+    });
     try {
       await mkdir(path.join(directory, "context", "components"), { recursive: true });
       await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
@@ -117,10 +121,11 @@ describe("component integrity", () => {
         buildLock: { components: [{ ...component, sha256: digest, sourceIdentity: { providerId: "corp-gitlab" } }] },
       }, directory);
       const componentCall = calls.find((call) => call.url.includes("/components/engine/download"));
-      expect(componentCall.url).toBe("http://localhost:8080/api/runner/tasks/build-provider/components/engine/download");
-      expect(componentCall.headers.get("Authorization")).toBe("Bearer runner-test-token");
-      expect(componentCall.headers.get("X-Runner-Execution")).toBe("execution-test-token");
-      expect(componentCall.headers.get("PRIVATE-TOKEN")).toBeNull();
+      expect(componentCall).toBeDefined();
+      expect(componentCall?.url).toBe("http://localhost:8080/api/runner/tasks/build-provider/components/engine/download");
+      expect(componentCall?.headers.get("Authorization")).toBe("Bearer runner-test-token");
+      expect(componentCall?.headers.get("X-Runner-Execution")).toBe("execution-test-token");
+      expect(componentCall?.headers.get("PRIVATE-TOKEN")).toBeNull();
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
@@ -130,14 +135,14 @@ describe("component integrity", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "runner-s3-component-"));
     const payload = "private s3 component";
     const digest = new Bun.CryptoHasher("sha256").update(payload).digest("hex");
-    const calls = [];
+    const calls: Array<{ url: string; headers: Headers }> = [];
     process.env.S3_PUBLIC_URL = "https://public-objects.example.test";
     setRunnerBearerForTest("runner-test-token");
     setExecutionCapabilityForTest("execution-test-token");
-    globalThis.fetch = async (url, options = {}) => {
+    setMockFetch(async (url, options = {}) => {
       calls.push({ url: String(url), headers: new Headers(options.headers) });
       return new Response(payload, { status: 200 });
-    };
+    });
     try {
       await mkdir(path.join(directory, "context", "components"), { recursive: true });
       await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
@@ -148,8 +153,8 @@ describe("component integrity", () => {
         buildLock: { components: [{ ...component, sha256: digest }] },
       }, directory);
       const componentCall = calls.find((call) => call.url.includes("/components/engine/download"));
-      expect(componentCall.url).toBe("http://localhost:8080/api/runner/tasks/build-s3/components/engine/download");
-      expect(componentCall.headers.get("Authorization")).toBe("Bearer runner-test-token");
+      expect(componentCall?.url).toBe("http://localhost:8080/api/runner/tasks/build-s3/components/engine/download");
+      expect(componentCall?.headers.get("Authorization")).toBe("Bearer runner-test-token");
       expect(calls.some((call) => call.url.startsWith("https://public-objects.example.test"))).toBe(false);
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -158,12 +163,12 @@ describe("component integrity", () => {
 
   test("keeps legacy minio URI and public URL compatibility for unlocked inputs", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "runner-minio-compat-"));
-    const calls = [];
+    const calls: string[] = [];
     process.env.MINIO_PUBLIC_URL = "http://legacy-objects.example.test";
-    globalThis.fetch = async (url) => {
+    setMockFetch(async (url) => {
       calls.push(String(url));
       return new Response("legacy component", { status: 200 });
-    };
+    });
     try {
       await mkdir(path.join(directory, "context", "components"), { recursive: true });
       await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
@@ -181,11 +186,11 @@ describe("component integrity", () => {
   test("keeps online images digest-pinned and verifies offline OCI archives", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "runner-oci-image-"));
     const archive = ociArchive();
-    const calls = [];
-    globalThis.fetch = async (url) => {
+    const calls: string[] = [];
+    setMockFetch(async (url) => {
       calls.push(String(url));
-      return new Response(archive.payload, { status: 200 });
-    };
+      return new Response(new Uint8Array(archive.payload), { status: 200 });
+    });
     try {
       await mkdir(path.join(directory, "context", "components"), { recursive: true });
       await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
@@ -286,11 +291,11 @@ describe("runner bearer delivery", () => {
   });
 
   test("attaches bearer and execution capability to JSON and multipart API requests", async () => {
-    const calls = [];
-    globalThis.fetch = async (url, options = {}) => {
+    const calls: Array<{ url: string; options: RequestInit }> = [];
+    setMockFetch(async (url, options = {}) => {
       calls.push({ url: String(url), options });
       return new Response(JSON.stringify({ uri: "local-upload://output" }), { status: 200 });
-    };
+    });
     setRunnerBearerForTest("runner-test-token");
     setExecutionCapabilityForTest("execution-test-token");
     await request("/api/runner/tasks/claim", { method: "POST", body: "{}" });
@@ -317,22 +322,22 @@ describe("runner bearer delivery", () => {
   });
 
   test("reports structured API error messages instead of object coercions", async () => {
-    globalThis.fetch = async () => new Response(JSON.stringify({
+    setMockFetch(async () => new Response(JSON.stringify({
       error: { code: "BUILD_STATE_CONFLICT", message: "execution no longer accepts output" },
-    }), { status: 409 });
+    }), { status: 409 }));
     await expect(request("/api/runner/tasks/build-1/artifacts/final", { method: "POST", body: "{}" })).rejects.toThrow(
       "execution no longer accepts output",
     );
   });
 
   test("does not add Authorization without a bearer", async () => {
-    let headers;
-    globalThis.fetch = async (_url, options = {}) => {
+    let headers: Headers | undefined;
+    setMockFetch(async (_url, options = {}) => {
       headers = new Headers(options.headers);
       return new Response(JSON.stringify({}), { status: 200 });
-    };
+    });
     await request("/api/runner/tasks/claim", { method: "POST", body: "{}" });
-    expect(headers.get("Authorization")).toBeNull();
-    expect(headers.get("X-Runner-Execution")).toBeNull();
+    expect(headers?.get("Authorization")).toBeNull();
+    expect(headers?.get("X-Runner-Execution")).toBeNull();
   });
 });

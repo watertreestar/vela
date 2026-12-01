@@ -15,7 +15,7 @@ def args(**overrides):
         "live": False,
         "packager_command": r"iscc C:\packaging-runner\context\rendered\setup.iss",
         "signing_command": r"signtool sign /fd SHA256 /tr http://timestamp.example.test /td SHA256 %OUTPUT%",
-        "runner_command": r"bun C:\packaging-runner\package-runner.js",
+        "runner_command": r"bun C:\packaging-runner\package-runner.ts",
         "api_url": "http://api.test:8080",
         "node_class": "windows-packager",
         "bun_cache_dir": "",

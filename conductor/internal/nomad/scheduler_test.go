@@ -26,7 +26,7 @@ func TestNomadJobRunsPackagingRunner(t *testing.T) {
 		APIBaseURL:    "http://packaging-api:8080",
 		MinIOBucket:   "packaging-artifacts",
 		RunnerImage:   "packaging-runner:test",
-		RunnerCommand: "bun /app/package-runner.js",
+		RunnerCommand: "bun /app/package-runner.ts",
 	}}
 
 	job := scheduler.buildJob(domain.Build{
@@ -42,7 +42,7 @@ func TestNomadJobRunsPackagingRunner(t *testing.T) {
 		t.Fatalf("runner image not configured: %#v", task.Config["image"])
 	}
 	args := task.Config["args"].([]string)
-	if !strings.Contains(args[1], "package-runner.js") {
+	if !strings.Contains(args[1], "package-runner.ts") {
 		t.Fatalf("runner command not configured: %#v", args)
 	}
 	if task.Env["PACKAGING_API_URL"] != "http://packaging-api:8080" {
@@ -65,7 +65,7 @@ func TestNomadJobDoesNotPassGitLabCredentialsToRunner(t *testing.T) {
 		S3SecretKey:          "conductor-only-secret-key",
 		S3SessionToken:       "conductor-only-session-token",
 		RunnerImage:          "packaging-runner:test",
-		RunnerCommand:        "bun /app/package-runner.js",
+		RunnerCommand:        "bun /app/package-runner.ts",
 		GitLabPackageBaseURL: "https://gitlab.example.test",
 		GitLabPackageToken:   "gitlab-token",
 	}}
@@ -100,7 +100,7 @@ func TestNomadJobAppliesProductionPolicyDefaults(t *testing.T) {
 		APIBaseURL:    "http://packaging-api:8080",
 		MinIOBucket:   "packaging-artifacts",
 		RunnerImage:   "packaging-runner:test",
-		RunnerCommand: "bun /app/package-runner.js",
+		RunnerCommand: "bun /app/package-runner.ts",
 	}}
 
 	job := scheduler.buildJob(domain.Build{
@@ -135,7 +135,7 @@ func TestNomadJobAppliesConfiguredProductionPolicy(t *testing.T) {
 		APIBaseURL:               "http://packaging-api:8080",
 		MinIOBucket:              "packaging-artifacts",
 		RunnerImage:              "packaging-runner:test",
-		RunnerCommand:            "bun /app/package-runner.js",
+		RunnerCommand:            "bun /app/package-runner.ts",
 		RunnerCPU:                3500,
 		RunnerMemoryMB:           6144,
 		RunnerMemoryMaxMB:        8192,
@@ -184,7 +184,7 @@ func TestNomadJobUsesRawExecForWindowsRunner(t *testing.T) {
 		APIBaseURL:           "http://packaging-api:8080",
 		MinIOBucket:          "packaging-artifacts",
 		WindowsNodeClass:     "windows-packager",
-		WindowsRunnerCommand: "bun C:\\packaging-runner\\package-runner.js",
+		WindowsRunnerCommand: "bun C:\\packaging-runner\\package-runner.ts",
 		WindowsPackagerCmd:   "iscc C:\\packaging\\setup.iss",
 		WindowsSigningCmd:    "signtool sign /fd SHA256 C:\\packaging\\setup.exe",
 	}}
@@ -225,7 +225,7 @@ func TestNomadJobInjectsResolvedSecretEnvironment(t *testing.T) {
 		APIBaseURL:      "http://packaging-api:8080",
 		MinIOBucket:     "packaging-artifacts",
 		RunnerImage:     "packaging-runner:test",
-		RunnerCommand:   "bun /app/package-runner.js",
+		RunnerCommand:   "bun /app/package-runner.ts",
 		SecretBackend:   "env",
 		SecretEnvPrefix: "PACKAGING_SECRET_",
 	}}
@@ -309,7 +309,7 @@ func TestNomadJobInjectsCustomSecretPrefixForRunner(t *testing.T) {
 		APIBaseURL:      "http://packaging-api:8080",
 		MinIOBucket:     "packaging-artifacts",
 		RunnerImage:     "packaging-runner:test",
-		RunnerCommand:   "bun /app/package-runner.js",
+		RunnerCommand:   "bun /app/package-runner.ts",
 		SecretBackend:   "env",
 		SecretEnvPrefix: "CUSTOM_SECRET_",
 	}}

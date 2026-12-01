@@ -121,7 +121,7 @@ try {
     & python $readinessScript check `
         --api-url $ApiUrl `
         --node-class windows-packager `
-        --runner-command "bun runner\package-runner.js" `
+        --runner-command "bun runner\package-runner.ts" `
         --packager-kind inno `
         --packager-command $packagerCommand `
         --signing-command $signingCommand `

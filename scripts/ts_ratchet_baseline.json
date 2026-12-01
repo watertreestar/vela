@@ -2,9 +2,6 @@
   "schemaVersion": "vela.ts_ratchet/v1",
   "policy": "No new .js/.jsx/.mjs files are allowed under studio/src or runner. Legacy files listed here may only be removed as they migrate to .ts/.tsx.",
   "allowedLegacyFiles": [
-    "runner/dagger/linux-package.mjs",
-    "runner/package-runner.js",
-    "runner/package-runner.test.js",
     "studio/src/App.jsx",
     "studio/src/App.test.jsx",
     "studio/src/components/AdvancedWorkloadEditor.jsx",

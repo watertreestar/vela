@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 New-Item -ItemType Directory -Force -Path $RunnerDir | Out-Null
-Copy-Item -Force -Path "$PSScriptRoot\..\..\runner\package-runner.js" -Destination "$RunnerDir\package-runner.js"
+Copy-Item -Force -Path "$PSScriptRoot\..\..\runner\package-runner.ts" -Destination "$RunnerDir\package-runner.ts"
 Copy-Item -Force -Path "$PSScriptRoot\..\..\runner\package.json" -Destination "$RunnerDir\package.json"
 
 @"
@@ -32,7 +32,7 @@ Get-Content `$envFile | ForEach-Object {
     [Environment]::SetEnvironmentVariable(`$name, `$value, "Process")
   }
 }
-bun "$RunnerDir\package-runner.js"
+bun "$RunnerDir\package-runner.ts"
 "@ | Set-Content -Encoding ASCII -Path "$RunnerDir\run-once.ps1"
 
 Write-Host "Windows runner prepared at $RunnerDir"

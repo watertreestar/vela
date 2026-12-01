@@ -65,7 +65,7 @@ class VerifyLevelsCLITest(unittest.TestCase):
             self.assertEqual(report["exitCode"], 0)
 
             def failing_runner(command: list[str], cwd: Path, timeout: int = 300, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-                if "typecheck" in command:
+                if command[:3] == ["npm", "run", "typecheck"]:
                     return subprocess.CompletedProcess(command, 2, stdout="", stderr="TS2322: Type error")
                 return fake_ok_runner(command, cwd, timeout, env)
 

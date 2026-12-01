@@ -319,7 +319,7 @@ def live_input_checks(allocation_id: str, build_id: str, nomad_job_id: str, runn
 def validate_readiness(args: argparse.Namespace, which: Callable[[str], str | None] = shutil.which, acl_inspector: Callable[[list[Path]], list[dict[str, Any]]] = inspect_windows_acls) -> list[CheckResult]:
     packager_command = env_or(args.packager_command, "WINDOWS_PACKAGER_CMD")
     signing_command = env_or(args.signing_command, "WINDOWS_SIGNING_CMD")
-    runner_command = env_or(args.runner_command, "WINDOWS_RUNNER_COMMAND", "bun C:\\packaging-runner\\package-runner.js")
+    runner_command = env_or(args.runner_command, "WINDOWS_RUNNER_COMMAND", "bun C:\\packaging-runner\\package-runner.ts")
     api_url = env_or(args.api_url, "PACKAGING_API_URL")
     node_class = env_or(args.node_class, "NOMAD_WINDOWS_NODE_CLASS", "windows-packager")
     bun_cache = env_or(args.bun_cache_dir, "BUN_INSTALL_CACHE_DIR")
