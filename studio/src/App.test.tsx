@@ -1,0 +1,669 @@
+import { render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App, { apiEnvironmentLabel } from "./App";
+import type { BuildRecord, Product, RunnerStatus } from "./types/vela";
+
+type UserEventInstance = ReturnType<typeof userEvent.setup>;
+
+interface MockBuild extends BuildRecord {
+  buildLock: NonNullable<BuildRecord["buildLock"]> & {
+    components: Array<{ id: string; version: string; uri: string; sha256?: string }>;
+  };
+}
+
+interface MockCall {
+  path: string;
+  method: string;
+  body: BodyInit | null | undefined;
+}
+
+interface MockApiState {
+  builds: MockBuild[];
+  calls: MockCall[];
+  detailDelays: Record<string, Promise<void> | undefined>;
+  dryRunResult: { valid: boolean; errors: string[]; buildLock?: MockBuild["buildLock"] };
+  auditError: Record<string, unknown> | null;
+  runners: RunnerStatus[];
+  notifications: Array<{ id: string; title: string; buildId: string }>;
+  overlays: {
+    profiles: Array<{ name: string; kind: string; data: Record<string, unknown> }>;
+    customers: Array<{ name: string; kind: string; data: Record<string, unknown> }>;
+  };
+  fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+}
+
+const product: Product = {
+  id: "lsap",
+  name: "智能定位平台",
+  targets: ["linux", "windows"],
+  targetConfig: { linux: { installDir: "/opt/lsap" }, windows: { installDir: "C:\\Program Files\\LSAP" } },
+  profiles: ["qa", "prod"],
+  versions: ["latest", "1.0.0"],
+  components: [{ id: "guard", required: true, source: { kind: "artifact-repository", repository: "s3", path: "guard/{{version}}/guard.tar.gz" } }],
+  workloads: [{ id: "location-guard", component: "guard", module: "map", runtime: "docker", docker: { image: "registry.local/guard:{{version}}", ports: ["{{ports.web}}:8080"] } }],
+  config: { ports: { web: 48000 }, customer: { name: "默认客户", license: "community" }, database: { passwordPolicy: "strong" }, modules: { map: true } },
+};
+
+const lock: MockBuild["buildLock"] = {
+  buildId: "build-pending",
+  productId: "lsap",
+  target: "linux",
+  profile: "qa",
+  version: "latest",
+  config: product.config,
+  components: [{ id: "guard", version: "1.0.0", uri: "s3://guard/1.0.0.tar.gz", sha256: "abc" }],
+  workloads: product.workloads,
+};
+
+const initialBuilds: MockBuild[] = [
+  { ...lock, id: "build-pending", productId: "lsap", target: "linux", profile: "qa", version: "latest", status: "pending_approval", finalConfig: product.config, buildLock: lock, updatedAt: "2026-05-28T06:00:00Z", logs: [] },
+  { ...lock, id: "build-success", productId: "lsap", target: "windows", profile: "prod", version: "1.0.0", status: "succeeded", artifactUri: "s3://artifacts/setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success", version: "1.0.0" }, updatedAt: "2026-05-28T06:10:00Z", logs: [] },
+  { ...lock, id: "build-gated", productId: "lsap", target: "linux", profile: "qa", version: "latest", status: "preview_validated", artifactUri: "s3://artifacts/latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", version: "latest", components: [{ id: "guard", version: "latest", uri: "s3://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z", logs: [] },
+];
+
+const response = (body: unknown, status = 200): Promise<Response> =>
+  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+
+function release(build: MockBuild) {
+  const ready =
+    build.status === "preview_validated" &&
+    build.version !== "latest" &&
+    !build.buildLock.components.some((c) => c.version === "latest" || Boolean(c.uri?.includes("*")));
+  return {
+    ...build,
+    releaseCheckSummary: {
+      releaseReady: ready,
+      blockingCount: ready ? 0 : 1,
+      firstBlockedTitle: ready ? "" : "版本必须固定",
+      firstBlockedReason: ready
+        ? ""
+        : build.status === "preview_validated"
+          ? "版本仍为 latest，不能发布 Release。"
+          : "尚未进入 Release 阶段。",
+    },
+  };
+}
+
+function setupApi(): MockApiState {
+  const fetchMock = vi.fn<typeof fetch>(async (url, options = {}) => {
+    const parsed = new URL(String(url), "http://localhost:8080");
+    const path = parsed.pathname;
+    const method = options.method || "GET";
+    state.calls.push({ path, method, body: options.body });
+    if (method === "GET" && path === "/api/health") return response({ status: "ok" });
+    if (method === "GET" && path === "/api/products") return response([product]);
+    if (method === "GET" && path === "/api/builds") return response(state.builds.map(release));
+    if (method === "GET" && path === "/api/uploads") return response([{ id: "expired", fileName: "expired.tar.gz", retentionStatus: "expired", downloadPolicy: "platform" }]);
+    if (method === "GET" && path === "/api/runners") return response(state.runners);
+    if (method === "GET" && path === "/api/notifications") return response(state.notifications);
+    if (method === "GET" && path === "/api/products/lsap/manifest") return response(product);
+    if (method === "GET" && path.endsWith("/manifest/revisions")) return response([]);
+    if (method === "GET" && path.endsWith("/overlays/profiles")) return response(state.overlays.profiles);
+    if (method === "GET" && path.endsWith("/overlays/customers")) return response([]);
+    if (method === "GET" && /\/overlays\/profiles\/qa$/.test(path)) return response(state.overlays.profiles[0]);
+    if (method === "PUT" && path === "/api/products/lsap/manifest") return response(product);
+    if (method === "POST" && path.endsWith("/manifest/dry-run")) return response(state.dryRunResult);
+    if (method === "PUT" && path.includes("/overlays/")) return response({});
+    if (method === "POST" && path === "/api/builds") {
+      const payload = JSON.parse(String(options.body || "{}")) as { customer?: string; configOverrides?: Record<string, unknown> };
+      const created: MockBuild = {
+        ...initialBuilds[0],
+        id: "build-created",
+        customer: payload.customer,
+        finalConfig: payload.configOverrides,
+        buildLock: { ...lock, buildId: "build-created", config: payload.configOverrides },
+      };
+      state.builds.unshift(created);
+      return response(release(created), 202);
+    }
+    const match = path.match(/^\/api\/builds\/([^/]+)\/(approve|reject|cancel|validate-preview|publish|logs|lock|execution-graph|release-check|reproducibility-report)$/);
+    if (match) {
+      const [, id, action] = match;
+      const build = state.builds.find((b) => b.id === id);
+      if (!build) return response({ error: `Unknown build ${id}` }, 404);
+      if (["logs", "lock", "execution-graph", "release-check", "reproducibility-report"].includes(action) && state.detailDelays[id]) {
+        await state.detailDelays[id];
+      }
+      if (action === "logs") return response([{ message: `log ${id}` }]);
+      if (action === "lock") return response(build.buildLock);
+      if (action === "execution-graph") {
+        return response({
+          schemaVersion: "vela.execution-graph/v1",
+          buildId: id,
+          nodes: [{ id: "request", title: "创建构建", status: "succeeded", summary: "BuildLock 已生成。" }],
+          edges: [],
+        });
+      }
+      if (action === "reproducibility-report") return response({ reproducible: true });
+      if (action === "release-check") {
+        const ready = release(build).releaseCheckSummary.releaseReady;
+        return response({
+          releaseReady: ready,
+          checks: ready
+            ? []
+            : [
+                {
+                  id: "fixed-version",
+                  stage: "release",
+                  status: "blocked",
+                  title: "版本必须固定",
+                  reason: build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。",
+                },
+              ],
+        });
+      }
+      const statusMap: Record<string, string> = {
+        approve: "queued",
+        reject: "rejected",
+        cancel: "canceled",
+        "validate-preview": "preview_validated",
+        publish: "published",
+      };
+      Object.assign(build, { status: statusMap[action] });
+      return response(release(build));
+    }
+    if (method === "POST" && path.includes("/notifications/") && path.endsWith("/read")) return response({});
+    if (method === "POST" && path.endsWith("/notifications/read-all")) return response([]);
+    if (method === "GET" && path === "/api/audit-events") {
+      return state.auditError
+        ? response({ error: state.auditError }, 503)
+        : response([
+            {
+              id: "audit-1",
+              time: "2026-05-28T06:00:00Z",
+              action: "build.create",
+              actorId: "operator-7",
+              actorRole: "operator",
+              resourceType: "build",
+              resourceId: "build-pending",
+              status: "success",
+              summary: "创建 Preview 构建",
+              requestId: "req-1",
+              correlationId: "corr-1",
+            },
+          ]);
+    }
+    if (method === "GET" && path === "/api/settings/artifact-storage") {
+      return response({
+        backend: "s3",
+        endpoint: "https://objects.example.test",
+        bucket: "packaging-artifacts",
+        region: "",
+        useSSL: true,
+        forcePathStyle: false,
+        autoCreateBucket: false,
+        credentialMode: "iam",
+        origin: "managed",
+      });
+    }
+    if (method === "GET" && path === "/api/settings/notification-routing") return response({ enabled: false, routes: [], origin: "bootstrap" });
+    if (method === "GET" && /\/api\/builds\/[^/]+\/automation-runs$/.test(path)) return response({ buildId: "build-test", workflowVersion: 0, nodes: [] });
+    if (method === "POST" && /\/api\/builds\/[^/]+\/automation-runs\/[^/]+\/execute$/.test(path)) return response({ id: "delivery-test", status: "queued" }, 202);
+    if (method === "GET" && path === "/api/automation-workflow") return response({ version: 1, nodes: [], edges: [], origin: "bootstrap" });
+    if (method === "PUT" && path === "/api/automation-workflow") return response({ ...JSON.parse(String(options.body || "{}")), version: 1, origin: "managed" });
+    if (method === "PUT" && path === "/api/settings/notification-routing") return response(JSON.parse(String(options.body || "{}")));
+    if (method === "GET" && path === "/api/notification-deliveries") return response([]);
+    if (method === "POST" && /\/api\/notification-deliveries\/[^/]+\/retry$/.test(path)) return response({ id: "delivery-test", status: "retrying" }, 202);
+    if (method === "GET" && path === "/api/secret-references") return response([]);
+    if (method === "GET" && path.endsWith("/archive")) return response({ events: [] });
+    return response({ error: `Unhandled ${method} ${path}` }, 500);
+  });
+
+  const state: MockApiState = {
+    builds: initialBuilds.map((b) => structuredClone(b)),
+    calls: [],
+    detailDelays: {},
+    dryRunResult: { valid: true, errors: [], buildLock: lock },
+    auditError: null,
+    runners: [],
+    notifications: [{ id: "notice-1", title: "Preview 已生成", buildId: "build-success" }],
+    overlays: { profiles: [{ name: "qa", kind: "profiles", data: { enabled: true } }], customers: [] },
+    fetchMock,
+  };
+  globalThis.fetch = fetchMock;
+  return state;
+}
+
+async function open(user: UserEventInstance, name: string): Promise<void> {
+  await user.click(await screen.findByRole("menuitem", { name: `导航：${name}` }));
+}
+
+async function action(user: UserEventInstance, buildId: string, label: string): Promise<void> {
+  const row = screen.getByRole("row", { name: new RegExp(buildId) });
+  await user.click(within(row).getByRole("button", { name: /操\s*作/ }));
+  await user.click(await screen.findByRole("menuitem", { name: label }));
+}
+
+async function continueBuild(user: UserEventInstance, count = 1): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await user.click(screen.getByRole("button", { name: "保存并继续" }));
+  }
+}
+
+beforeEach(() => {
+  window.history.replaceState({}, "", "/overview");
+  localStorage.clear();
+  window.matchMedia = vi.fn().mockReturnValue({
+    matches: false,
+    media: "",
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent: () => false,
+  }) as unknown as typeof window.matchMedia;
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  setupApi();
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("AntD 控制台业务合约", () => {
+  it("使用 mock API 渲染初始总览和核心指标", async () => {
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
+    expect(screen.getByText("产品定义")).toBeInTheDocument();
+    expect(screen.getByText("待验证 Preview")).toBeInTheDocument();
+    expect(screen.getAllByText(/发布阻塞/).length).toBeGreaterThan(0);
+  });
+
+  it("折叠侧栏仍通过状态提示说明 API 可达范围", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    const footer = document.querySelector(".vela-sider-footer");
+    expect(footer).not.toBeNull();
+    if (footer) await user.hover(footer);
+    expect(await screen.findByText(/仅表示 \/api\/health HTTP handler 可达/)).toBeInTheDocument();
+  });
+
+  it("桌面侧栏默认使用窄轨道并记住展开选择", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    const expand = screen.getByRole("button", { name: "展开导航" });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    await user.click(expand);
+    expect(screen.getByRole("button", { name: "折叠导航" })).toHaveAttribute("aria-expanded", "true");
+    expect(localStorage.getItem("packaging.sidebarCollapsed")).toBe("false");
+  });
+
+  it("通过 AntD menuitem 导航到构建记录", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    expect(screen.getByRole("heading", { name: "构建记录" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /build-pending/ })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/builds");
+  });
+
+  it("从 URL 恢复搜索、构建筛选、详情 ID 和标签页", async () => {
+    window.history.replaceState({}, "", "/builds?q=gated&filter=blocked&build=build-gated&tab=release");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "构建记录" })).toBeInTheDocument();
+    expect(screen.getByLabelText("搜索构建 ID、产品、状态")).toHaveValue("gated");
+    expect(screen.getByRole("button", { name: /发布阻塞 1/ })).toHaveAttribute("aria-pressed", "true");
+    const drawer = await screen.findByRole("dialog", { name: "构建详情" });
+    expect(within(drawer).getByRole("tab", { name: "发布门禁" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("创建构建提交完整 configOverrides payload", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "创建构建");
+    await user.type(screen.getByPlaceholderText("可选，例如 city-bank"), "city-bank");
+    await continueBuild(user, 3);
+    const port = screen.getByRole("spinbutton");
+    await user.clear(port);
+    await user.type(port, "49100");
+    await continueBuild(user);
+    await user.click(screen.getByRole("button", { name: "发起 Preview 构建" }));
+    await waitFor(() => expect(state.calls.find((c) => c.path === "/api/builds" && c.method === "POST")).toBeTruthy());
+    const call = state.calls.find((c) => c.path === "/api/builds" && c.method === "POST");
+    const body = JSON.parse(String(call?.body || "{}")) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      customer: "city-bank",
+      componentOverrides: {},
+      configOverrides: { ports: { web: 49100 }, installDir: "/opt/lsap", modules: { map: true } },
+    });
+  }, 15000);
+
+  it("拒绝非法端口且不创建构建", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "创建构建");
+    await continueBuild(user, 3);
+    const port = screen.getByRole("spinbutton");
+    await user.clear(port);
+    await user.type(port, "70000");
+    await user.click(screen.getByRole("button", { name: "保存并继续" }));
+    expect(await screen.findByText(/1–65535 范围内的 Web 端口/)).toBeInTheDocument();
+    expect(state.calls.filter((c) => c.path === "/api/builds" && c.method === "POST")).toHaveLength(0);
+  });
+
+  it("固定链接组件覆盖与 Windows 目标保持在主表单中", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "创建构建");
+    expect(screen.queryByLabelText("BuildLock 实时蓝图")).not.toBeInTheDocument();
+    const windowsLabel = screen.getByText("Windows Installer").closest("label");
+    expect(windowsLabel).not.toBeNull();
+    if (windowsLabel) await user.click(windowsLabel);
+    await continueBuild(user);
+    await user.click(screen.getByRole("combobox", { name: "guard 来源" }));
+    await user.click(await screen.findByText("固定链接", { selector: ".ant-select-item-option-content" }));
+    const url = screen.getByPlaceholderText("https://downloads.example.com/component.tar.gz");
+    await user.type(url, "https://downloads.example.com/guard.zip");
+    expect(url).toHaveValue("https://downloads.example.com/guard.zip");
+    await continueBuild(user, 2);
+    expect(screen.getByDisplayValue("C:\\Program Files\\LSAP")).toBeInTheDocument();
+  });
+
+  it("待审批构建可通过，成功构建可验证", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    await action(user, "build-pending", "审批通过");
+    expect(await screen.findByText("排队中")).toBeInTheDocument();
+    await action(user, "build-success", "验证 Preview");
+    expect((await screen.findAllByText("Preview 已验证")).length).toBeGreaterThan(0);
+  });
+
+  it("在构建详情内完成主操作并保持当前上下文", async () => {
+    localStorage.setItem("packaging.sidebarCollapsed", "false");
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    const row = await screen.findByRole("row", { name: /build-pending/ });
+    await user.click(within(row).getByRole("button", { name: "build-pending" }));
+    const drawer = await screen.findByRole("dialog", { name: "构建详情" });
+    expect(await within(drawer).findByText("核对锁定输入并决定是否进入队列")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "审批通过" }));
+    expect(await within(drawer).findByText("构建已进入执行队列")).toBeInTheDocument();
+    expect(within(drawer).getByText("排队中")).toBeInTheDocument();
+  });
+
+  it("详情中就地解释 Release 阻塞并禁用发布", async () => {
+    localStorage.setItem("packaging.sidebarCollapsed", "false");
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    const row = await screen.findByRole("row", { name: /build-gated/ });
+    await user.click(within(row).getByRole("button", { name: "build-gated" }));
+    const drawer = await screen.findByRole("dialog", { name: "构建详情" });
+    expect(await within(drawer).findByText("版本仍为 latest，不能发布 Release。")).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "发布 Release" })).toBeDisabled();
+  });
+
+  it("切换详情时清空上一构建数据并展示加载状态", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    await user.click(screen.getByRole("button", { name: "build-success" }));
+    expect(await screen.findByText("log build-success")).toBeInTheDocument();
+    let releaseDelay: (() => void) | undefined;
+    state.detailDelays["build-pending"] = new Promise<void>((resolve) => {
+      releaseDelay = resolve;
+    });
+    await user.click(screen.getByRole("button", { name: "build-pending" }));
+    expect(screen.getByRole("status", { name: "加载构建上下文" })).toBeInTheDocument();
+    expect(screen.queryByText("log build-success")).not.toBeInTheDocument();
+    releaseDelay?.();
+    expect(await screen.findByText("log build-pending")).toBeInTheDocument();
+  });
+
+  it("取消操作要求确认且会调用取消端点", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    await action(user, "build-pending", "取消");
+    const dialog = await screen.findByRole("dialog");
+    const confirmButton = within(dialog).getAllByRole("button").at(-1);
+    expect(confirmButton).toBeDefined();
+    if (confirmButton) await user.click(confirmButton);
+    await waitFor(() => expect(state.calls.some((c) => c.path.endsWith("/build-pending/cancel"))).toBe(true));
+  });
+
+  it("发布门禁阻塞时发布操作被禁用", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "构建记录");
+    const row = screen.getByRole("row", { name: /build-gated/ });
+    await user.click(within(row).getByRole("button", { name: /操\s*作/ }));
+    expect(await screen.findByRole("menuitem", { name: "发布 Release" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("viewer 令牌禁用受保护的创建和审批操作", async () => {
+    localStorage.setItem("packaging.auth", JSON.stringify({ token: "viewer-test", role: "viewer" }));
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "创建构建");
+    await continueBuild(user, 4);
+    expect(screen.getByRole("button", { name: "发起 Preview 构建" })).toBeDisabled();
+    await open(user, "构建记录");
+    const row = screen.getByRole("row", { name: /build-pending/ });
+    await user.click(within(row).getByRole("button", { name: /操\s*作/ }));
+    expect(await screen.findByRole("menuitem", { name: "审批通过" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("通知可标为已读并打开关联构建详情", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await user.click(await screen.findByRole("button", { name: /通知，1 条未读/ }));
+    await user.click(await screen.findByRole("button", { name: "查 看" }));
+    expect(await screen.findByText("构建 ID")).toBeInTheDocument();
+    expect(screen.getAllByText("build-success").length).toBeGreaterThan(0);
+  });
+
+  it("Manifest 可保存和试运行", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "产品配置");
+    const editor = await screen.findByLabelText("Manifest JSON");
+    await user.clear(editor);
+    await user.paste(JSON.stringify(product));
+    await user.click(screen.getByRole("button", { name: "试运行" }));
+    expect(await screen.findByText("试运行通过")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "保存 Manifest" }));
+    await waitFor(() => expect(state.calls.some((c) => c.path.endsWith("/manifest") && c.method === "PUT")).toBe(true));
+  });
+
+  it("Manifest valid false 作为校验结果展示 errors", async () => {
+    const state = setupApi();
+    state.dryRunResult = { valid: false, errors: ["targetConfig.linux 缺少 installDir"] };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "产品配置");
+    await user.click(screen.getByRole("button", { name: "试运行" }));
+    expect(await screen.findByText(/试运行未通过（1 项）/)).toBeInTheDocument();
+    expect(screen.getByText("targetConfig.linux 缺少 installDir")).toBeInTheDocument();
+  });
+
+  it("覆盖名称校验阻止无效保存", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "覆盖配置");
+    await user.click(screen.getByRole("button", { name: "新建覆盖" }));
+    await user.type(screen.getByLabelText("覆盖名称"), "bad name");
+    await user.click(screen.getByRole("button", { name: "保存覆盖" }));
+    expect(await screen.findByText("覆盖名称只能包含字母、数字、点、下划线或连字符")).toBeInTheDocument();
+    expect(state.calls.some((c) => c.method === "PUT" && c.path.includes("/overlays/"))).toBe(false);
+  });
+
+  it("Manifest 编辑器即时标记 JSON 语法错误并阻止保存", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "产品配置");
+    const editor = await screen.findByLabelText("Manifest JSON");
+    await user.clear(editor);
+    await user.paste('{"id":}');
+    expect(await screen.findByText("JSON 语法错误")).toBeInTheDocument();
+    expect(editor).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "试运行" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存 Manifest" })).toBeDisabled();
+  });
+
+  it("JSON 编辑器支持格式化并恢复有效状态", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "覆盖配置");
+    const editor = await screen.findByLabelText("覆盖配置 JSON");
+    await user.clear(editor);
+    await user.paste('{"enabled":true,"retries":2}');
+    await user.click(screen.getByRole("button", { name: "格式化" }));
+    expect(editor).toHaveValue('{\n  "enabled": true,\n  "retries": 2\n}');
+    expect(screen.getByText("JSON 语法有效")).toBeInTheDocument();
+  });
+
+  it("上传页暴露策略与过期下载禁用", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "制品上传");
+    expect(screen.getByLabelText("保留天数")).toBeInTheDocument();
+    expect(screen.getByLabelText("用途")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /下\s*载/ })).toBeDisabled();
+  });
+
+  it("从平台导航进入可视化制品存储配置", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "制品存储");
+    expect(await screen.findByRole("heading", { name: "制品存储", level: 1 })).toBeInTheDocument();
+    expect(screen.getByDisplayValue("https://objects.example.test")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/storage");
+  });
+
+  it("审计页加载事件并支持组合筛选", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "审计");
+    expect(await screen.findByRole("heading", { name: "定位审计事件" })).toBeInTheDocument();
+    expect(await screen.findByText("build.create")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("例如 build.download"), "build.download");
+    await user.click(screen.getByRole("button", { name: "查询事件" }));
+    expect(await screen.findByText("build-pending")).toBeInTheDocument();
+  });
+
+  it("审计页使用 OpenAPI actorId、status 和追踪字段", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "审计");
+    expect(await screen.findByText("operator-7")).toBeInTheDocument();
+    expect(screen.getByText("创建 Preview 构建")).toBeInTheDocument();
+    expect(screen.getByText("req-1")).toBeInTheDocument();
+    expect(screen.getByText("corr-1")).toBeInTheDocument();
+  });
+
+  it("结构化错误展示代码、重试性和请求标识", async () => {
+    const state = setupApi();
+    state.auditError = { code: "UPSTREAM_UNAVAILABLE", message: "audit store unavailable", retryable: true, userAction: "稍后重试", requestId: "req-error" };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "审计");
+    expect(await screen.findByText("上游依赖不可用")).toBeInTheDocument();
+    expect(screen.getByText("UPSTREAM_UNAVAILABLE")).toBeInTheDocument();
+    expect(screen.getByText("可重试")).toBeInTheDocument();
+    expect(screen.getByText("Request req-error")).toBeInTheDocument();
+  });
+
+  it("Runner 页展示 OpenAPI 派生状态和当前构建", async () => {
+    const state = setupApi();
+    state.runners = [
+      {
+        runnerId: "runner-linux-1",
+        target: "linux",
+        status: "busy",
+        currentBuildId: "build-pending",
+        runningBuilds: 1,
+        completedBuilds: 8,
+        failedBuilds: 1,
+        lastHeartbeatAt: "2026-05-28T06:30:00Z",
+      },
+    ];
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "Runner");
+    expect(await screen.findByText("runner-linux-1")).toBeInTheDocument();
+    expect(screen.getAllByText("忙碌")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "build-pending" })).toBeInTheDocument();
+  });
+
+  it("日志页选择构建并加载日志、构建锁与门禁", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "日志与锁定");
+    expect(await screen.findByRole("heading", { name: "build-pending" })).toBeInTheDocument();
+    expect(await screen.findByText("log build-pending")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "构建锁" }));
+    expect(screen.getByLabelText("构建锁 JSON")).toHaveTextContent("build-pending");
+  });
+
+  it("Agent 未配置时只显示本地说明且不发 fetch", async () => {
+    const state = setupApi();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    const count = state.fetchMock.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "打开构建助手" }));
+    expect(await screen.findByText("Agent 服务未配置；不会发起 API 请求。", { exact: false })).toBeInTheDocument();
+    expect(state.fetchMock.mock.calls).toHaveLength(count);
+  });
+
+  it("页面级 Agent 入口携带上下文和建议问题", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await user.click(screen.getByRole("button", { name: "检查本页" }));
+    expect(await screen.findByLabelText("当前 Agent 上下文")).toHaveTextContent("总览工作区");
+    expect(screen.getByLabelText("Agent 消息输入")).toHaveValue("检查当前工作台的首要风险");
+    expect(screen.getByText("1 项需要处理")).toBeInTheDocument();
+  });
+
+  it("创建页不展示 BuildLock 蓝图或主动诊断", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "创建构建");
+    expect(screen.queryByText("Agent 配置诊断")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("BuildLock 实时蓝图")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "选择交付目标" })).toBeInTheDocument();
+  });
+
+  it("区分 API 环境标签", () => {
+    expect(apiEnvironmentLabel("/api")).toBe("同源环境");
+    expect(apiEnvironmentLabel("http://localhost:8080/api")).toBe("本地环境");
+    expect(apiEnvironmentLabel("https://api.example.com")).toBe("远程环境");
+  });
+});

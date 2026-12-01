@@ -1,0 +1,4320 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type KeyboardEvent,
+  type ReactNode,
+  type SetStateAction,
+  type UIEvent,
+} from "react";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Descriptions,
+  Drawer,
+  Dropdown,
+  Empty,
+  Form,
+  Input,
+  Layout,
+  List,
+  Menu,
+  Modal,
+  Popconfirm,
+  Radio,
+  Select,
+  Space,
+  Spin,
+  Switch,
+  Table,
+  Tabs,
+  Tag,
+  Tooltip,
+  Typography,
+  Upload,
+  Steps,
+  message,
+  type BadgeProps,
+  type ButtonProps,
+  type MenuProps,
+} from "antd";
+import type { ColumnsType } from "antd/es/table";
+import {
+  AuditOutlined,
+  BellOutlined,
+  BuildOutlined,
+  CheckCircleOutlined,
+  CloudUploadOutlined,
+  CodeOutlined,
+  DatabaseOutlined,
+  DashboardOutlined,
+  DownloadOutlined,
+  FileTextOutlined,
+  HistoryOutlined,
+  InboxOutlined,
+  LinkOutlined,
+  CopyOutlined,
+  QuestionCircleOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+  SettingOutlined,
+  UploadOutlined,
+  WarningOutlined,
+} from "@ant-design/icons";
+import {
+  API_URL,
+  approveBuild,
+  buildDownloadUrl,
+  buildLogStreamUrl,
+  cancelBuild,
+  completeOIDCRedirect,
+  createBuild,
+  downloadFile,
+  dryRunProductManifest,
+  exportAuditArchive,
+  exportBuildReleaseEvidenceArchive,
+  getAuthState,
+  getBuildLock,
+  getHealth,
+  getPublicAuthConfig,
+  OIDC_CONFIG,
+  oidcLoginConfigured,
+  mergeRuntimeOIDCConfig,
+  startOIDCLogin,
+  logoutAuth,
+  clearAuthState,
+  setAuthState,
+  executeAutomationNode,
+  getBuildAutomationRuns,
+  getBuildExecutionGraph,
+  listNotificationDeliveries,
+  getBuildLogs,
+  getBuildReleaseCheck,
+  getBuildReproducibilityReport,
+  getProductManifest,
+  getProductOverlay,
+  listAuditEvents,
+  listBuilds,
+  listNotifications,
+  listProductManifestRevisions,
+  listProductOverlays,
+  listProducts,
+  listRunners,
+  listUploads,
+  markAllNotificationsRead,
+  markNotificationRead,
+  publishBuild,
+  rejectBuild,
+  restoreProductManifestRevision,
+  retryBuild,
+  updateProductManifest,
+  updateProductOverlay,
+  uploadArtifact,
+  validatePreviewBuild,
+} from "./lib/api";
+import { translateError, translateErrorDetail, translateUserAction, type ErrorLike } from "./lib/i18n";
+import type {
+  AuditEvent,
+  AuthState,
+  AutomationNodeRun,
+  BuildAutomationRuns,
+  BuildLock,
+  BuildLogEntry,
+  BuildRecord,
+  ComponentSource,
+  ExecutionGraph,
+  JSONObject,
+  ManifestDryRunResult,
+  ManifestRevision,
+  NotificationDelivery,
+  NotificationItem,
+  OIDCConfig,
+  OverlayRecord,
+  Product,
+  ProductComponent,
+  ReleaseCheckResult,
+  ResolvedComponent,
+  RunnerStatus,
+  UploadRecord,
+} from "./types/vela";
+import { AgentCopilotPanel } from "./features/agent/AgentCopilot";
+import { GitLabPackageSourceEditor } from "./components/GitLabPackageSourceEditor";
+import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSourceEditor";
+import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
+import { GitLabIntegrationPage } from "./components/GitLabIntegrationPage";
+import { SecretReferencePage } from "./components/SecretReferencePage";
+import { ArtifactStoragePage } from "./components/ArtifactStoragePage";
+import { SecuritySettingsPage } from "./components/SecuritySettingsPage";
+import { ScrollArea } from "./components/ScrollArea";
+import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
+import { AutomationWorkflowPage } from "./components/AutomationWorkflowPage";
+import { AdvancedWorkloadEditor } from "./components/AdvancedWorkloadEditor";
+import { BuildExecutionGraph } from "./components/BuildExecutionGraph";
+
+// JSDOM and older embedded webviews do not provide this browser API required by AntD.
+if (typeof window !== "undefined" && !window.matchMedia) {
+  window.matchMedia = (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  });
+}
+
+type PageKey =
+  | "overview"
+  | "create"
+  | "builds"
+  | "runners"
+  | "uploads"
+  | "products"
+  | "overlays"
+  | "audit"
+  | "integrations"
+  | "storage"
+  | "secrets"
+  | "security"
+  | "notifications"
+  | "automation"
+  | "logs";
+
+type BuildFilterKey = "all" | "attention" | "active" | "preview" | "validated" | "releaseReady" | "blocked";
+type DetailTabKey = "logs" | "graph" | "automation" | "release" | "components" | "workloads" | "config" | "lock" | "repro" | "evidence";
+type OverlayKind = "profiles" | "customers";
+type ErrorValue = ErrorLike | string | null | undefined;
+
+interface AuditFilterState {
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  buildId: string;
+  productId: string;
+  uploadId: string;
+}
+
+interface BrowserRouteState {
+  page: PageKey;
+  search: string;
+  buildFilter: BuildFilterKey;
+  buildId: string;
+  detailTab: DetailTabKey;
+  productId: string;
+  logBuildId: string;
+  auditFilter: AuditFilterState;
+}
+
+interface BuildFormState {
+  productId: string;
+  target: string;
+  profile: string;
+  customer: string;
+  version: string;
+  releaseChannel: string;
+  installDir: string;
+  webPort: string;
+  serviceVersion: string;
+  customerName: string;
+  license: string;
+  passwordPolicy: string;
+  modules: Record<string, boolean>;
+  variablesText: string;
+  componentOverridesText: string;
+  componentVersionsText: string;
+}
+
+type LogsData = BuildLogEntry[] | { items?: Array<BuildLogEntry | string> };
+
+interface BuildDetailData {
+  automationRuns: BuildAutomationRuns | null;
+  deliveries: NotificationDelivery[];
+  graph: ExecutionGraph | null;
+  logs: LogsData;
+  lock: BuildLock | null;
+  release: ReleaseCheckResult | null;
+  reproducibility: JSONObject | null;
+}
+
+interface HealthState {
+  state: "checking" | "reachable" | "unreachable";
+  data?: { status: string };
+  error?: unknown;
+  checkedAt: string;
+}
+
+interface AgentMessagePart {
+  type: "text" | "reasoning-summary" | "tool" | "source";
+  text?: string;
+}
+
+interface AgentMessage {
+  id: number;
+  role: "user" | "assistant" | "system";
+  parts: AgentMessagePart[];
+}
+
+interface AgentDraftSeed {
+  id: number;
+  text: string;
+}
+
+interface UploadOptions {
+  downloadPolicy?: string;
+  retentionDays?: number | string;
+  purpose?: string;
+}
+
+interface RouteSyncOptions {
+  sync?: boolean;
+  replace?: boolean;
+}
+
+interface SelectProductOptions {
+  syncRoute?: boolean;
+  confirmDirty?: boolean;
+}
+
+interface InspectOptions {
+  syncRoute?: boolean;
+  resetTab?: boolean;
+}
+
+type BuildActionFn = (id: string) => Promise<BuildRecord>;
+type RunActionFn = (
+  build: BuildRecord,
+  label: string,
+  fn: BuildActionFn,
+  permission: string,
+  dangerous?: boolean,
+) => Promise<void>;
+
+interface BuildActionItem {
+  key: string;
+  label: string;
+  permission: string;
+  danger: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}
+
+interface BuildActionContextInfo {
+  tone: string;
+  label: string;
+  title: string;
+  description: string;
+  blocker?: string;
+}
+
+const { Header, Sider, Content } = Layout;
+const { Title, Text } = Typography;
+
+const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
+  ["overview", "总览", <DashboardOutlined />],
+  ["create", "创建构建", <PlusOutlined />],
+  ["builds", "构建记录", <HistoryOutlined />],
+  ["runners", "Runner", <BuildOutlined />],
+  ["uploads", "制品上传", <CloudUploadOutlined />],
+  ["products", "产品配置", <FileTextOutlined />],
+  ["overlays", "覆盖配置", <SettingOutlined />],
+  ["audit", "审计", <AuditOutlined />],
+  ["integrations", "GitLab 联动", <LinkOutlined />],
+  ["storage", "制品存储", <DatabaseOutlined />],
+  ["secrets", "密钥引用", <SafetyCertificateOutlined />],
+  ["security", "安全设置", <SettingOutlined />],
+  ["notifications", "通知路由", <BellOutlined />],
+  ["automation", "交付工作流", <BuildOutlined />],
+  ["logs", "日志与锁定", <CodeOutlined />],
+];
+
+const pageGroups: ReadonlyArray<readonly [string, ReadonlyArray<PageKey>]> = [
+  ["构建交付", ["overview", "create", "builds", "logs"]],
+  ["配置", ["products", "overlays", "uploads"]],
+  ["平台", ["runners", "integrations", "storage", "secrets", "security", "notifications", "automation", "audit"]],
+];
+
+const pageKeys = new Set<string>(pages.map(([key]) => key));
+const buildFilterKeys = new Set<string>(["all", "attention", "active", "preview", "validated", "releaseReady", "blocked"]);
+const detailTabKeys = new Set<string>(["logs", "graph", "automation", "release", "components", "workloads", "config", "lock", "repro", "evidence"]);
+
+function toPageKey(value: string): PageKey {
+  return pageKeys.has(value) ? (value as PageKey) : "overview";
+}
+
+function toBuildFilterKey(value: string): BuildFilterKey {
+  return buildFilterKeys.has(value) ? (value as BuildFilterKey) : "all";
+}
+
+function toDetailTabKey(value: string): DetailTabKey {
+  return detailTabKeys.has(value) ? (value as DetailTabKey) : "logs";
+}
+
+function readBrowserRoute(): BrowserRouteState {
+  if (typeof window === "undefined") {
+    return {
+      page: "overview",
+      search: "",
+      buildFilter: "all",
+      buildId: "",
+      detailTab: "logs",
+      productId: "",
+      logBuildId: "",
+      auditFilter: { action: "", resourceType: "", resourceId: "", buildId: "", productId: "", uploadId: "" },
+    };
+  }
+  const segment = window.location.pathname.split("/").filter(Boolean).pop() || "overview";
+  const params = new URLSearchParams(window.location.search);
+  const filter = params.get("filter") || "all";
+  const tab = params.get("tab") || "logs";
+  return {
+    page: toPageKey(segment),
+    search: params.get("q") || "",
+    buildFilter: toBuildFilterKey(filter),
+    buildId: params.get("build") || "",
+    detailTab: toDetailTabKey(tab),
+    productId: params.get("product") || "",
+    logBuildId: params.get("logBuild") || "",
+    auditFilter: {
+      action: params.get("action") || "",
+      resourceType: params.get("resourceType") || "",
+      resourceId: params.get("resourceId") || "",
+      buildId: params.get("buildId") || "",
+      productId: params.get("productId") || "",
+      uploadId: params.get("uploadId") || "",
+    },
+  };
+}
+
+function routePath(page: string): string {
+  return `/${pageKeys.has(page) ? page : "overview"}`;
+}
+
+const agentPrompts: Record<PageKey, string[]> = {
+  overview: ["检查当前工作台的首要风险", "解释下一步为什么优先", "给出今天的构建处理顺序"],
+  create: ["检查当前构建输入", "找出构建输入中的风险", "解释这些 Workload 会如何运行"],
+  builds: ["分析当前构建队列", "找出最值得先处理的失败", "总结发布门禁状态"],
+  runners: ["检查 Runner 容量与异常", "解释当前调度状态", "给出扩容前检查清单"],
+  uploads: ["检查制品保留与下载风险", "找出即将过期的制品", "解释上传策略"],
+  products: ["检查 Manifest 的结构风险", "解释当前产品定义", "给出发布前配置检查项"],
+  overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
+  audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
+  integrations: ["检查 GitLab Pipeline 联动失败", "解释候选与 Preview 的区别", "追踪 commit 到 Vela 构建"],
+  storage: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
+  secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
+  security: ["检查 Secret Backend 配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
+  notifications: ["检查当前通知路由配置", "找出失败的通知投递", "解释路由与密钥引用边界"],
+  automation: ["检查交付工作流结构", "解释节点执行边界", "找出可能阻塞交付的连接"],
+  logs: ["定位当前日志中的失败线索", "解释 BuildLock 与最终配置差异", "总结发布证据"],
+};
+
+const statusMeta: Record<string, [string, string]> = {
+  pending_approval: ["待审批", "orange"],
+  queued: ["排队中", "blue"],
+  running: ["构建中", "processing"],
+  succeeded: ["Preview 已生成", "cyan"],
+  preview_validated: ["Preview 已验证", "green"],
+  published: ["Release 已发布", "success"],
+  rejected: ["已拒绝", "default"],
+  failed: ["失败", "error"],
+  canceled: ["已取消", "warning"],
+};
+
+const statusDescriptions: Record<string, string> = {
+  pending_approval: "构建输入已解析并生成 BuildLock，等待操作员审批。",
+  queued: "后端已接受审批并提交调度，正在等待 Runner 领取任务。",
+  running: "Runner 已领取任务并持续回传日志与心跳。",
+  succeeded: "Preview 制品已生成，下一步需要验证安装与运行结果。",
+  preview_validated: "Preview 已验证；是否能够发布仍以 Release 门禁结果为准。",
+  published: "服务端已将经过验证的 Preview 提升为 Release。",
+  rejected: "审批已拒绝；服务端允许重新审批后再次进入队列。",
+  failed: "构建、调度或 Runner 执行失败；查看日志后可重试。",
+  canceled: "构建已取消；服务端允许重新排队。",
+};
+
+const permissions: Record<string, string[]> = {
+  admin: ["*"],
+  operator: [
+    "build.create",
+    "build.approve",
+    "build.reject",
+    "build.validate",
+    "build.cancel",
+    "build.retry",
+    "manifest.write",
+    "overlay.write",
+    "upload.write",
+    "download.platform",
+    "download.restricted",
+    "audit.read",
+    "pipeline.trigger",
+    "secret.verify",
+  ],
+  viewer: ["download.platform", "audit.read"],
+};
+
+function toErrorValue(cause: unknown): ErrorLike | string {
+  if (typeof cause === "string") return cause;
+  if (cause && typeof cause === "object") return cause as ErrorLike;
+  return String(cause ?? "操作失败");
+}
+
+export function apiEnvironmentLabel(url: string): string {
+  try {
+    if (String(url).startsWith("/")) return "同源环境";
+    const host = new URL(url).hostname;
+    return ["localhost", "127.0.0.1"].includes(host) ? "本地环境" : "远程环境";
+  } catch {
+    return "自定义环境";
+  }
+}
+
+function can(auth: AuthState | null | undefined, permission: string): boolean {
+  if (!auth?.token) return true;
+  return Boolean(permissions[auth.role]?.includes("*") || permissions[auth.role]?.includes(permission));
+}
+
+function errorText(error: ErrorLike | null | undefined): string {
+  return translateError(error) || error?.message || "操作失败";
+}
+
+function Hint({ title, label = "查看说明" }: { title: string; label?: string }) {
+  return (
+    <Tooltip title={title}>
+      <span className="vela-hint" role="img" tabIndex={0} aria-label={label}>
+        <QuestionCircleOutlined />
+      </span>
+    </Tooltip>
+  );
+}
+
+function FieldLabel({ children, tip }: { children: ReactNode; tip?: string }) {
+  return (
+    <span className="vela-field-label">
+      {children}
+      {tip && <Hint title={tip} label="查看字段说明" />}
+    </span>
+  );
+}
+
+function ContextNote(_props: { title?: string; tone?: string; children?: ReactNode }) {
+  return null;
+}
+
+function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => void }) {
+  if (!error) return null;
+  const isStructured = typeof error === "object";
+  const structuredError = isStructured ? error : null;
+  const messageText = structuredError ? errorText(structuredError) : String(error);
+  const action = structuredError ? translateUserAction(structuredError) : "";
+  const details = structuredError && Array.isArray(structuredError.details) ? structuredError.details.map(translateErrorDetail) : [];
+  const metadata = structuredError
+    ? [
+        structuredError.code,
+        structuredError.retryable ? "可重试" : "不可自动重试",
+        structuredError.requestId && `Request ${structuredError.requestId}`,
+        structuredError.correlationId && `Correlation ${structuredError.correlationId}`,
+      ].filter((item): item is string => Boolean(item))
+    : [];
+  return (
+    <Alert
+      className="vela-alert vela-error-banner"
+      type={structuredError?.severity === "warning" ? "warning" : "error"}
+      showIcon
+      closable
+      onClose={onClose}
+      message={messageText}
+      description={
+        <div className="vela-error-detail">
+          {action && <Text strong>{action}</Text>}
+          {details.length > 0 && (
+            <ul>
+              {details.map((detail, index) => (
+                <li key={`${detail.code || detail.field || index}`}>
+                  <strong>{detail.title || detail.field || "检查项"}</strong>
+                  {detail.message ? `：${detail.message}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+          {metadata.length > 0 && (
+            <div className="vela-error-meta">
+              {metadata.map((item) => (
+                <code key={item}>{item}</code>
+              ))}
+            </div>
+          )}
+        </div>
+      }
+    />
+  );
+}
+
+function asJson(value: unknown): string {
+  return JSON.stringify(value ?? {}, null, 2);
+}
+
+type JsonInspectionResult =
+  | { valid: true; value: unknown }
+  | { valid: false; message: string; line: number; column: number };
+
+function inspectJson(text: string, requireObject = true): JsonInspectionResult {
+  try {
+    const value: unknown = JSON.parse(text || "");
+    if (requireObject && (!value || Array.isArray(value) || typeof value !== "object")) {
+      return { valid: false, message: "顶层必须是 JSON 对象", line: 1, column: 1 };
+    }
+    return { valid: true, value };
+  } catch (error) {
+    const source = String(text || "");
+    const messageText = error instanceof Error ? error.message : String(error);
+    const lineMatch = messageText.match(/line\s+(\d+)/i);
+    const columnMatch = messageText.match(/column\s+(\d+)/i);
+    const positionMatch = messageText.match(/position\s+(\d+)/i);
+    const position = positionMatch ? Number(positionMatch[1]) : source.length;
+    const before = source.slice(0, Math.max(0, position));
+    const line = lineMatch ? Number(lineMatch[1]) : before.split("\n").length;
+    const column = columnMatch ? Number(columnMatch[1]) : before.length - before.lastIndexOf("\n");
+    return { valid: false, message: `第 ${line} 行，第 ${column} 列附近无法解析`, line, column };
+  }
+}
+
+function highlightJson(text: string): ReactNode[] {
+  const source = String(text || "");
+  const tokenPattern = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tokenPattern.exec(source))) {
+    if (match.index > cursor) nodes.push(source.slice(cursor, match.index));
+    const token = match[0];
+    const className = match[1]
+      ? match[2]
+        ? "token-key"
+        : "token-string"
+      : /^(true|false)$/.test(token)
+        ? "token-boolean"
+        : token === "null"
+          ? "token-null"
+          : "token-number";
+    nodes.push(
+      <span className={className} key={`${match.index}-${token}`}>
+        {token}
+      </span>,
+    );
+    cursor = match.index + token.length;
+  }
+  if (cursor < source.length) nodes.push(source.slice(cursor));
+  return nodes;
+}
+
+function JsonEditor({
+  label,
+  value,
+  onChange,
+  rows = 16,
+  requireObject = true,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  rows?: number;
+  requireObject?: boolean;
+}) {
+  const inspection = useMemo(() => inspectJson(value, requireObject), [value, requireObject]);
+  const highlightRef = useRef<HTMLPreElement | null>(null);
+  const gutterRef = useRef<HTMLDivElement | null>(null);
+  const lineCount = Math.max(1, String(value || "").split("\n").length);
+  const height = Math.max(150, Math.min(560, rows * 21 + 30));
+  const syncScroll = (event: UIEvent<HTMLTextAreaElement>) => {
+    if (highlightRef.current) {
+      highlightRef.current.style.transform = `translate(${-event.currentTarget.scrollLeft}px, ${-event.currentTarget.scrollTop}px)`;
+    }
+    if (gutterRef.current) {
+      gutterRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+    }
+  };
+  const insertIndent = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Tab") return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    const next = `${value.slice(0, input.selectionStart)}  ${value.slice(input.selectionEnd)}`;
+    const cursor = input.selectionStart + 2;
+    onChange(next);
+    window.requestAnimationFrame(() => {
+      input.selectionStart = cursor;
+      input.selectionEnd = cursor;
+    });
+  };
+  const format = () => {
+    if (inspection.valid) onChange(JSON.stringify(inspection.value, null, 2));
+  };
+  return (
+    <div
+      className={`vela-json-workbench ${inspection.valid ? "is-valid" : "is-invalid"}`}
+      style={{ "--editor-height": `${height}px` } as CSSProperties}
+    >
+      <div className="vela-json-toolbar">
+        <div className="vela-json-status" role={inspection.valid ? "status" : "alert"}>
+          <span aria-hidden="true" /> <strong>{inspection.valid ? "JSON 语法有效" : "JSON 语法错误"}</strong>
+          <small>{inspection.valid ? `${lineCount} 行 · 本地即时检查` : inspection.message}</small>
+        </div>
+        <Button size="small" disabled={!inspection.valid} onClick={format}>
+          格式化
+        </Button>
+      </div>
+      <div className="vela-json-editor-shell">
+        <div className="vela-json-gutter" aria-hidden="true">
+          <div ref={gutterRef}>
+            {Array.from({ length: lineCount }, (_, index) => (
+              <span key={index}>{index + 1}</span>
+            ))}
+          </div>
+        </div>
+        <div className="vela-json-input">
+          <pre ref={highlightRef} aria-hidden="true">
+            <code>
+              {highlightJson(value)}
+              {"\n"}
+            </code>
+          </pre>
+          <textarea
+            aria-label={label}
+            aria-invalid={!inspection.valid}
+            spellCheck={false}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onScroll={syncScroll}
+            onKeyDown={insertIndent}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function JsonCodeBlock({ value, label }: { value: unknown; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const text = asJson(value);
+  const copy = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const input = document.createElement("textarea");
+      input.value = text;
+      input.style.position = "fixed";
+      input.style.opacity = "0";
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand?.("copy");
+      input.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 5000);
+  };
+  return (
+    <div className="vela-code-block">
+      <div className="vela-code-toolbar">
+        <span>只读 JSON</span>
+        <Button type="text" size="small" icon={<CopyOutlined />} className={copied ? "is-copied" : ""} onClick={copy}>
+          {copied ? "已复制" : "复制"}
+        </Button>
+      </div>
+      <pre className="vela-code vela-json-code" aria-label={label}>
+        <code>{highlightJson(text)}</code>
+      </pre>
+    </div>
+  );
+}
+
+function parseObject(text: string, label: string): JSONObject {
+  let value: unknown;
+  try {
+    value = JSON.parse(text || "{}");
+  } catch {
+    throw new Error(`${label} JSON 解析错误`);
+  }
+  if (!value || Array.isArray(value) || typeof value !== "object") throw new Error(`${label} 必须是 JSON 对象`);
+  return value as JSONObject;
+}
+
+function buildStatus(build: BuildRecord | null | undefined) {
+  const status = build?.status || "";
+  const [label, color] = statusMeta[status] || [status || "未知", "default"];
+  return (
+    <Tooltip title={statusDescriptions[status] || "服务端返回的当前构建状态。"}>
+      <Tag color={color}>{label}</Tag>
+    </Tooltip>
+  );
+}
+
+function BuildLifecycle({ build }: { build: BuildRecord }) {
+  const stages: ReadonlyArray<readonly [string, string, string]> = [
+    ["pending_approval", "待审批", "BuildLock 已生成"],
+    ["queued", "排队", "等待 Runner 领取"],
+    ["running", "执行", "持续回传状态与日志"],
+    ["succeeded", "Preview", "制品已生成"],
+    ["preview_validated", "已验证", "Release 门禁检查"],
+    ["published", "已发布", "Release 可分发"],
+  ];
+  const indexByStatus = Object.fromEntries(stages.map((stage, index) => [stage[0], index]));
+  const exceptional = ["failed", "rejected", "canceled"].includes(build.status);
+  let current = indexByStatus[build.status] ?? 0;
+  if (exceptional) {
+    if (build.status === "rejected") current = 0;
+    else if (build.runnerId || build.status === "failed") current = 2;
+    else current = 1;
+  }
+  return (
+    <ol className="vela-build-lifecycle" aria-label="构建生命周期">
+      {stages.map(([key, label, detail], index) => {
+        const state = exceptional && index === current ? "error" : index < current ? "done" : index === current ? "current" : "future";
+        return (
+          <li className={`is-${state}`} key={key}>
+            <span>{state === "done" ? <CheckCircleOutlined /> : index + 1}</span>
+            <div>
+              <strong>{label}</strong>
+              <small>{state === "error" ? statusMeta[build.status]?.[0] || build.status : detail}</small>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function releaseGateStatus(build: BuildRecord | null | undefined) {
+  const summary = build?.releaseCheckSummary || {};
+  if (summary.releaseReady || build?.releaseReady) {
+    return (
+      <Tooltip title="服务端 Release 门禁已通过；发布操作仍需要管理员权限。">
+        <Tag color="success">可发布</Tag>
+      </Tooltip>
+    );
+  }
+  if (build?.status !== "preview_validated") return <Text type="secondary">尚未进入 Release 检查</Text>;
+  const reason = summary.firstBlockedReason || summary.firstBlockedTitle || "打开详情查看服务端 checks[] 返回的阻塞项。";
+  return (
+    <Tooltip title={reason}>
+      <Tag color="warning">{summary.blockingCount || 1} 项阻塞</Tag>
+    </Tooltip>
+  );
+}
+
+function buildActionItems(
+  build: BuildRecord | null | undefined,
+  runAction: RunActionFn,
+  busy: boolean,
+  releaseReady = false,
+): BuildActionItem[] {
+  if (!build) return [];
+  const running = Boolean(busy);
+  const action = (
+    key: string,
+    label: string,
+    fn: BuildActionFn,
+    permission: string,
+    danger = false,
+    disabled = false,
+  ): BuildActionItem => ({
+    key,
+    label,
+    permission,
+    danger,
+    disabled: running || disabled,
+    onClick: () => {
+      void runAction(build, label, fn, permission, danger);
+    },
+  });
+  switch (build.status) {
+    case "pending_approval":
+      return [
+        action("approve", "审批通过", approveBuild, "build.approve"),
+        action("reject", "拒绝", rejectBuild, "build.reject", true),
+        action("cancel", "取消", cancelBuild, "build.cancel", true),
+      ];
+    case "queued":
+    case "running":
+      return [action("cancel", "取消", cancelBuild, "build.cancel", true)];
+    case "succeeded":
+      return [action("validate", "验证 Preview", validatePreviewBuild, "build.validate")];
+    case "preview_validated":
+      return [action("publish", "发布 Release", publishBuild, "build.publish", true, !releaseReady)];
+    case "failed":
+    case "canceled":
+      return [action("retry", "重试", retryBuild, "build.retry")];
+    default:
+      return [];
+  }
+}
+
+function buildActionContext(
+  build: BuildRecord | null | undefined,
+  release: Partial<ReleaseCheckResult> = {},
+  releaseReady = false,
+  loading = false,
+): BuildActionContextInfo {
+  const blocked = (release.checks || []).find((item) => item.status === "blocked");
+  const blocker =
+    blocked?.reason ||
+    blocked?.title ||
+    build?.releaseCheckSummary?.firstBlockedReason ||
+    build?.releaseCheckSummary?.firstBlockedTitle ||
+    "服务端尚未返回具体阻塞原因。";
+  switch (build?.status) {
+    case "pending_approval":
+      return {
+        tone: "attention",
+        label: "下一步：审批",
+        title: "核对锁定输入并决定是否进入队列",
+        description: "审批通过后，构建会提交给调度器；拒绝与取消会保留当前 BuildLock 和审计记录。",
+      };
+    case "queued":
+      return {
+        tone: "active",
+        label: "正在等待 Runner",
+        title: "构建已进入执行队列",
+        description: "当前无需人工推进。可以继续查看锁定输入，必要时取消本次构建。",
+      };
+    case "running":
+      return {
+        tone: "active",
+        label: "正在执行",
+        title: "Runner 正在生成 Preview",
+        description: "日志与状态由 Runner 持续回传。只有确认无需继续时才取消构建。",
+      };
+    case "succeeded":
+      return {
+        tone: "attention",
+        label: "下一步：验证",
+        title: "验证 Preview 的安装与运行结果",
+        description: "验证通过后才会进入 Release 门禁；此操作不会直接发布生产制品。",
+      };
+    case "preview_validated":
+      return releaseReady
+        ? {
+            tone: "ready",
+            label: "下一步：发布",
+            title: "Release 门禁已通过",
+            description: "确认固定版本、构建证据和下载策略后，可将当前 Preview 提升为 Release。",
+          }
+        : {
+            tone: "blocked",
+            label: "发布受阻",
+            title: "先解除 Release 门禁阻塞",
+            description: "Preview 已验证，但服务端仍拒绝发布。处理阻塞项后重新打开或刷新详情。",
+            blocker: loading ? "正在读取服务端门禁结果…" : blocker,
+          };
+    case "failed":
+      return {
+        tone: "blocked",
+        label: "下一步：恢复",
+        title: "查看失败日志后重试",
+        description: "重试会创建新的执行尝试，并继续沿用当前构建的锁定输入。",
+      };
+    case "canceled":
+      return {
+        tone: "attention",
+        label: "下一步：恢复",
+        title: "确认取消原因后重新排队",
+        description: "重试会保留当前 BuildLock，并开始新的执行尝试。",
+      };
+    case "published":
+      return {
+        tone: "ready",
+        label: "流程完成",
+        title: "Release 已发布",
+        description: "当前构建已完成交付，可下载制品或导出 Release 证据。",
+      };
+    case "rejected":
+      return {
+        tone: "blocked",
+        label: "审批已结束",
+        title: "构建未进入执行队列",
+        description: "查看锁定输入与审计记录；如需调整配置，请创建新的构建请求。",
+      };
+    default:
+      return {
+        tone: "neutral",
+        label: "构建上下文",
+        title: "查看构建状态与锁定证据",
+        description: "操作可用性以服务端状态和当前角色权限为准。",
+      };
+  }
+}
+
+function emptyBuildDetail(): BuildDetailData {
+  return {
+    automationRuns: null,
+    deliveries: [],
+    graph: null,
+    logs: [],
+    lock: null,
+    release: null,
+    reproducibility: null,
+  };
+}
+
+function when(value?: string): string {
+  return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+}
+
+function formatBytes(value: number | string | undefined): string {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = bytes / 1024;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  return `${size.toFixed(size >= 10 ? 1 : 2)} ${units[index]}`;
+}
+
+function stripAnsi(value: unknown): string {
+  return String(value ?? "").replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "");
+}
+
+function downloadJson(value: unknown, filename: string): void {
+  const url = URL.createObjectURL(new Blob([asJson(value)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function notificationStatus(severity?: string): BadgeProps["status"] {
+  const map: Record<string, BadgeProps["status"]> = {
+    critical: "error",
+    error: "error",
+    warning: "warning",
+    info: "processing",
+    success: "success",
+  };
+  return (severity && map[severity]) || "default";
+}
+
+export default function App() {
+  const initialRoute = useRef<BrowserRouteState>(readBrowserRoute()).current;
+  const [screens, setScreens] = useState(() => ({
+    lg: typeof window === "undefined" || window.innerWidth >= 992,
+    xs: typeof window !== "undefined" && window.innerWidth < 576,
+  }));
+  useEffect(() => {
+    const resize = () => setScreens({ lg: window.innerWidth >= 992, xs: window.innerWidth < 576 });
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const [buildFilter, setBuildFilterState] = useState<BuildFilterKey>(initialRoute.buildFilter);
+  const [notice, holder] = message.useMessage();
+  const [page, setPageState] = useState<PageKey>(initialRoute.page);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("packaging.sidebarCollapsed") !== "false");
+  const [mobileNav, setMobileNav] = useState(false);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [builds, setBuilds] = useState<BuildRecord[]>([]);
+  const [uploads, setUploads] = useState<UploadRecord[]>([]);
+  const [runners, setRunners] = useState<RunnerStatus[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
+  const [auditFilter, setAuditFilterState] = useState<AuditFilterState>(initialRoute.auditFilter);
+  const [auth, setAuth] = useState<AuthState>(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
+  const [oidcConfig, setOIDCConfig] = useState<OIDCConfig>(OIDC_CONFIG);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<ErrorValue>("");
+  const [health, setHealth] = useState<HealthState>({ state: "checking", checkedAt: "" });
+  const [form, setForm] = useState<BuildFormState>({
+    productId: initialRoute.productId,
+    target: "linux",
+    profile: "qa",
+    customer: "",
+    version: "latest",
+    releaseChannel: "preview",
+    installDir: "",
+    webPort: "48000",
+    serviceVersion: "latest",
+    customerName: "",
+    license: "community",
+    passwordPolicy: "strong",
+    modules: {},
+    variablesText: "{}",
+    componentOverridesText: "{}",
+    componentVersionsText: "{}",
+  });
+  const [manifest, setManifest] = useState("{}");
+  const [savedManifest, setSavedManifest] = useState("{}");
+  const [revisions, setRevisions] = useState<ManifestRevision[]>([]);
+  const [dryRun, setDryRun] = useState<ManifestDryRunResult | null>(null);
+  const [overlayKind, setOverlayKind] = useState<OverlayKind>("profiles");
+  const [overlayName, setOverlayName] = useState("");
+  const [overlayText, setOverlayText] = useState("{}");
+  const [savedOverlay, setSavedOverlay] = useState("{}");
+  const [overlays, setOverlays] = useState<Record<OverlayKind, OverlayRecord[]>>({ profiles: [], customers: [] });
+  const [detail, setDetail] = useState<BuildRecord | null>(null);
+  const [detailData, setDetailData] = useState<BuildDetailData>(emptyBuildDetail);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<ErrorValue>("");
+  const detailRequest = useRef(0);
+  const [routeBuildId, setRouteBuildId] = useState(initialRoute.buildId);
+  const [detailTab, setDetailTab] = useState<DetailTabKey>(initialRoute.detailTab);
+  const [routeProductId, setRouteProductId] = useState(initialRoute.productId);
+  const [logBuildId, setLogBuildId] = useState(initialRoute.logBuildId);
+  const [busy, setBusy] = useState("");
+  const [search, setSearch] = useState(initialRoute.search);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentMessages, setAgentMessages] = useState<AgentMessage[]>([]);
+  const [agentDraftSeed, setAgentDraftSeed] = useState<AgentDraftSeed | null>(null);
+  const product = products.find((p) => p.id === form.productId);
+  const permitted = (permission: string) => can(auth, permission);
+
+  const updateBrowserRoute = (
+    nextPage: PageKey = page,
+    updates: Record<string, string | number | null | undefined> = {},
+    replace = false,
+  ) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.pathname = routePath(nextPage);
+    Object.entries(updates).forEach(([key, value]) => {
+      const empty =
+        value === undefined ||
+        value === null ||
+        value === "" ||
+        (key === "filter" && value === "all") ||
+        (key === "tab" && value === "logs");
+      if (empty) url.searchParams.delete(key);
+      else url.searchParams.set(key, String(value));
+    });
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl === currentUrl) return;
+    window.history[replace ? "replaceState" : "pushState"]({}, "", nextUrl);
+  };
+
+  const changeBuildFilter = (next: string, options: RouteSyncOptions = {}) => {
+    const value = toBuildFilterKey(next);
+    setBuildFilterState(value);
+    if (options.sync !== false) updateBrowserRoute(page, { filter: value }, Boolean(options.replace));
+  };
+
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    updateBrowserRoute(page, { q: value }, true);
+  };
+
+  const changeAuditFilter = (updater: AuditFilterState | ((current: AuditFilterState) => AuditFilterState)) => {
+    const next = typeof updater === "function" ? updater(auditFilter) : updater;
+    setAuditFilterState(next);
+    updateBrowserRoute(
+      page,
+      {
+        action: next.action,
+        resourceType: next.resourceType,
+        resourceId: next.resourceId,
+        buildId: next.buildId,
+        productId: next.productId,
+        uploadId: next.uploadId,
+      },
+      true,
+    );
+  };
+
+  const changePage = (next: string, routeUpdates: Record<string, string | number | null | undefined> = {}) => {
+    const value = toPageKey(next);
+    setPageState(value);
+    setMobileNav(false);
+    const productScoped = ["create", "products", "overlays"].includes(value);
+    updateBrowserRoute(value, {
+      build: null,
+      tab: null,
+      filter: value === "builds" ? buildFilter : null,
+      product: productScoped ? form.productId || routeProductId || null : null,
+      logBuild: value === "logs" ? logBuildId || null : null,
+      action: value === "audit" ? auditFilter.action : null,
+      resourceType: value === "audit" ? auditFilter.resourceType : null,
+      resourceId: value === "audit" ? auditFilter.resourceId : null,
+      buildId: value === "audit" ? auditFilter.buildId : null,
+      productId: value === "audit" ? auditFilter.productId : null,
+      uploadId: value === "audit" ? auditFilter.uploadId : null,
+      ...routeUpdates,
+    });
+  };
+
+  const changeLogBuild = (id: string, options: RouteSyncOptions = {}) => {
+    setLogBuildId(id || "");
+    if (options.sync !== false) updateBrowserRoute("logs", { logBuild: id || null }, Boolean(options.replace));
+  };
+
+  const changeDetailTab = (tab: string) => {
+    const value = toDetailTabKey(tab);
+    setDetailTab(value);
+    updateBrowserRoute(page, { tab: value });
+  };
+
+  const refresh = async (manual = false) => {
+    setLoading(!manual);
+    setError("");
+    try {
+      const [p, b, u, r, n] = await Promise.all([
+        listProducts(),
+        listBuilds(),
+        listUploads(),
+        listRunners(),
+        listNotifications({ limit: 50 }),
+      ]);
+      setProducts(p);
+      setBuilds(b);
+      setUploads(u);
+      setRunners(r);
+      setNotifications(n);
+      const selectedProduct = p.find((item) => item.id === routeProductId) || p.find((item) => item.id === form.productId) || p[0];
+      if (selectedProduct && selectedProduct.id !== product?.id) {
+        await selectProduct(selectedProduct, true, { syncRoute: false, confirmDirty: false });
+      }
+      if (manual) notice.success("数据已刷新");
+    } catch (e) {
+      setError(toErrorValue(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const check = async () => {
+      try {
+        const value = await getHealth();
+        if (active) setHealth({ state: "reachable", data: value, checkedAt: new Date().toISOString() });
+      } catch (healthError) {
+        if (active) setHealth({ state: "unreachable", error: healthError, checkedAt: new Date().toISOString() });
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    Promise.resolve()
+      .then(async () => {
+        let effective = OIDC_CONFIG;
+        try {
+          const dynamic = await getPublicAuthConfig();
+          effective = mergeRuntimeOIDCConfig(dynamic, OIDC_CONFIG);
+          setOIDCConfig(effective);
+        } catch {
+          /* build-time configuration remains the disaster-recovery fallback */
+        }
+        return completeOIDCRedirect(effective);
+      })
+      .then((result) => {
+        if (!result) return;
+        if (!result.ok) throw new Error(result.error || "OIDC 登录失败");
+        setAuth({ ...getAuthState(), role: result.role || "viewer" });
+        notice.success("OIDC 登录成功");
+      })
+      .catch((e) => setError(toErrorValue(e)));
+  }, []);
+
+  useEffect(() => {
+    const applyRoute = () => {
+      const route = readBrowserRoute();
+      setPageState(route.page);
+      setSearch(route.search);
+      setBuildFilterState(route.buildFilter);
+      setAuditFilterState(route.auditFilter);
+      setRouteBuildId(route.buildId);
+      setDetailTab(route.detailTab);
+      setRouteProductId(route.productId);
+      setLogBuildId(route.logBuildId);
+      if (!route.buildId) {
+        detailRequest.current += 1;
+        setDetailOpen(false);
+        setDetailLoading(false);
+      }
+    };
+    const canonicalPath = routePath(initialRoute.page);
+    if (window.location.pathname !== canonicalPath) {
+      window.history.replaceState({}, "", `${canonicalPath}${window.location.search}${window.location.hash}`);
+    }
+    window.addEventListener("popstate", applyRoute);
+    return () => window.removeEventListener("popstate", applyRoute);
+  }, []);
+
+  useEffect(() => {
+    if (!routeBuildId) return;
+    const build = builds.find((item) => item.id === routeBuildId);
+    if (build && detail?.id !== routeBuildId) void inspect(build, { syncRoute: false });
+  }, [builds, routeBuildId]);
+
+  useEffect(() => {
+    if (!products.length || !routeProductId || form.productId === routeProductId) return;
+    const next = products.find((item) => item.id === routeProductId);
+    if (next) void selectProduct(next, true, { syncRoute: false, confirmDirty: false });
+  }, [products, routeProductId]);
+
+  useEffect(() => {
+    if (page === "audit") void loadAudit();
+  }, [page]);
+
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        document.getElementById("global-build-search")?.focus();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  async function selectProduct(next: Product | undefined, load = true, options: SelectProductOptions = {}) {
+    if (!next) return;
+    if (load && options.confirmDirty !== false && manifest !== savedManifest && !window.confirm("Manifest 有未保存修改，确认丢弃草稿？")) {
+      return;
+    }
+    const target = next.targets?.[0] || "linux";
+    const config = next.targetConfig?.[target] || {};
+    setRouteProductId(next.id);
+    if (options.syncRoute !== false) updateBrowserRoute(page, { product: next.id });
+    setForm((old) => ({
+      ...old,
+      productId: next.id,
+      target,
+      profile: next.profiles?.[0] || "qa",
+      version: next.versions?.[0] || "latest",
+      installDir: config.installDir || "",
+      webPort: String(next.config?.ports?.web || 48000),
+      serviceVersion: next.versions?.[0] || "latest",
+      customerName: next.config?.customer?.name || "",
+      license: next.config?.customer?.license || "community",
+      passwordPolicy: next.config?.database?.passwordPolicy || "strong",
+      modules: next.config?.modules || {},
+      componentOverridesText: "{}",
+      componentVersionsText: "{}",
+    }));
+    if (!load) return;
+    try {
+      const [m, h, profiles, customers] = await Promise.all([
+        getProductManifest(next.id),
+        listProductManifestRevisions(next.id),
+        listProductOverlays(next.id, "profiles"),
+        listProductOverlays(next.id, "customers"),
+      ]);
+      const text = asJson(m);
+      setManifest(text);
+      setSavedManifest(text);
+      setRevisions(h);
+      setOverlays({ profiles, customers });
+      if (!overlayName && profiles[0]) {
+        const firstOverlay = await getProductOverlay(next.id, "profiles", profiles[0].name);
+        const overlayValue = asJson(firstOverlay.data);
+        setOverlayKind("profiles");
+        setOverlayName(profiles[0].name);
+        setOverlayText(overlayValue);
+        setSavedOverlay(overlayValue);
+      }
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+  }
+
+  async function downloadBuild(build: BuildRecord) {
+    const permission = build.downloadPolicy === "restricted" ? "download.restricted" : "download.platform";
+    if (!permitted(permission)) return;
+    try {
+      const url = build.downloadUrl || buildDownloadUrl(build.id);
+      const filename = String(build.artifactUri || build.downloadUrl || `${build.id}.zip`).split(/[/?#]/).pop() || `${build.id}.zip`;
+      await downloadFile(url, filename);
+      notice.success("下载已开始");
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+  }
+
+  function payload(): JSONObject {
+    const port = Number(form.webPort);
+    if (!form.productId) throw new Error("请选择产品");
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Web 端口必须在 1 到 65535 之间");
+    return {
+      productId: form.productId,
+      target: form.target,
+      profile: form.profile,
+      customer: form.customer,
+      version: form.version,
+      releaseChannel: form.releaseChannel,
+      variables: parseObject(form.variablesText, "构建变量"),
+      componentOverrides: parseObject(form.componentOverridesText, "组件覆盖"),
+      componentVersions: parseObject(form.componentVersionsText, "组件版本"),
+      configOverrides: {
+        installDir: form.installDir,
+        serviceVersion: form.serviceVersion,
+        ports: { web: port },
+        customer: { name: form.customerName, license: form.license },
+        database: { passwordPolicy: form.passwordPolicy },
+        modules: form.modules,
+      },
+    };
+  }
+
+  async function create() {
+    if (!permitted("build.create")) return;
+    setBusy("create");
+    try {
+      const created = await createBuild(payload());
+      await refresh();
+      changePage("builds", { build: created.id });
+      await inspect(created, { syncRoute: false, resetTab: true });
+      notice.success("构建请求已创建，等待审批");
+    } catch (e) {
+      setError(toErrorValue(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function inspect(build: BuildRecord, options: InspectOptions = {}) {
+    if (!build?.id) return;
+    const requestId = ++detailRequest.current;
+    setRouteBuildId(build.id);
+    if (options.syncRoute !== false) updateBrowserRoute(page, { build: build.id, tab: null });
+    if (options.resetTab ?? options.syncRoute !== false) setDetailTab("logs");
+    setDetail(build);
+    setDetailData(emptyBuildDetail());
+    setDetailError("");
+    setDetailLoading(true);
+    setDetailOpen(true);
+    try {
+      const [automationRuns, deliveries, graph, logs, lock, release, reproducibility] = await Promise.all([
+        getBuildAutomationRuns(build.id),
+        listNotificationDeliveries({ buildId: build.id, limit: 50 }),
+        getBuildExecutionGraph(build.id),
+        getBuildLogs(build.id),
+        getBuildLock(build.id),
+        getBuildReleaseCheck(build.id),
+        getBuildReproducibilityReport(build.id),
+      ]);
+      if (requestId === detailRequest.current) {
+        setDetailData({ automationRuns, deliveries, graph, logs, lock, release, reproducibility });
+      }
+    } catch (e) {
+      if (requestId === detailRequest.current) setDetailError(toErrorValue(e));
+    } finally {
+      if (requestId === detailRequest.current) setDetailLoading(false);
+    }
+  }
+
+  function closeDetail(options: { syncRoute?: boolean } = {}) {
+    detailRequest.current += 1;
+    setRouteBuildId("");
+    setDetailOpen(false);
+    setDetailLoading(false);
+    if (options.syncRoute !== false) updateBrowserRoute(page, { build: null, tab: null });
+  }
+
+  async function executeAutomation(build: BuildRecord, node: AutomationNodeRun) {
+    if (!permitted("build.approve") || busy) return;
+    setBusy(`automation-${build.id}-${node.nodeId}`);
+    try {
+      const delivery = await executeAutomationNode(build.id, node.nodeId);
+      await refresh();
+      if (detail?.id === build.id) await inspect(build, { syncRoute: false, resetTab: false });
+      notice.success(`通知节点已进入投递队列：${delivery.id}`);
+    } catch (cause) {
+      setError(toErrorValue(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function runAction(
+    build: BuildRecord,
+    label: string,
+    fn: BuildActionFn,
+    permission: string,
+    dangerous = false,
+  ) {
+    if (!permitted(permission) || busy) return;
+    const execute = async () => {
+      const activeDetailRequest = detail?.id === build.id ? detailRequest.current : null;
+      setBusy(`${label}-${build.id}`);
+      try {
+        const current = await fn(build.id);
+        await refresh();
+        if (activeDetailRequest !== null && activeDetailRequest === detailRequest.current) {
+          await inspect(current || build, { syncRoute: false, resetTab: false });
+        }
+        notice.success(`已${label}`);
+      } catch (e) {
+        setError(toErrorValue(e));
+      } finally {
+        setBusy("");
+      }
+    };
+    if (dangerous) {
+      const consequences: Record<string, string> = {
+        拒绝: "构建不会进入 Runner 队列；BuildLock 与审计记录会保留。",
+        取消: "当前排队或执行会停止；之后可基于同一 BuildLock 重试。",
+        "发布 Release": "当前已验证的 Preview 将提升为可分发 Release。",
+      };
+      Modal.confirm({
+        title: `确认${label} ${build.id}`,
+        content: consequences[label] || `此操作将影响构建 ${build.id}。`,
+        okText: label,
+        cancelText: "返回检查",
+        okType: "danger",
+        onOk: execute,
+      });
+      return;
+    }
+    await execute();
+  }
+
+  async function saveManifest() {
+    if (!permitted("manifest.write")) return;
+    setBusy("manifest");
+    try {
+      const parsed = validateManifest(parseObject(manifest, "Manifest"));
+      await updateProductManifest(form.productId, parsed);
+      const text = asJson(parsed);
+      setManifest(text);
+      setSavedManifest(text);
+      setRevisions(await listProductManifestRevisions(form.productId));
+      notice.success("Manifest 已保存");
+    } catch (e) {
+      setError(toErrorValue(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function manifestDryRun() {
+    setBusy("dryrun");
+    try {
+      const output = await dryRunProductManifest(form.productId, {
+        manifest: validateManifest(parseObject(manifest, "Manifest")),
+        ...payload(),
+      });
+      setDryRun(output);
+    } catch (e) {
+      setError(toErrorValue(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function loadOverlay(kind: OverlayKind, name: string) {
+    if (!name) return;
+    if (overlayText !== savedOverlay && !window.confirm("覆盖配置有未保存修改，确认丢弃草稿？")) return;
+    try {
+      const value = await getProductOverlay(form.productId, kind, name);
+      const text = asJson(value.data);
+      setOverlayKind(kind);
+      setOverlayName(name);
+      setOverlayText(text);
+      setSavedOverlay(text);
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+  }
+
+  async function saveOverlay() {
+    if (!permitted("overlay.write")) return;
+    if (!/^[A-Za-z0-9._-]+$/.test(overlayName)) {
+      setError("覆盖名称只能包含字母、数字、点、下划线或连字符");
+      return;
+    }
+    const same = (overlays[overlayKind]?.filter((x) => x.name === overlayName).length || 0) > 1;
+    if (same) {
+      setError("覆盖名称重复");
+      return;
+    }
+    try {
+      const data = parseObject(overlayText, "覆盖配置");
+      await updateProductOverlay(form.productId, overlayKind, overlayName, data);
+      const text = asJson(data);
+      setOverlayText(text);
+      setSavedOverlay(text);
+      const records = await listProductOverlays(form.productId, overlayKind);
+      setOverlays((old) => ({ ...old, [overlayKind]: records }));
+      notice.success("覆盖配置已保存");
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+  }
+
+  async function upload(file: File, componentId = "", options: UploadOptions = {}): Promise<boolean> {
+    if (!file || !permitted("upload.write")) return false;
+    try {
+      const result = await uploadArtifact(file, {
+        downloadPolicy: options.downloadPolicy || "platform",
+        retentionDays: Number(options.retentionDays || 30),
+        metadata: {
+          productId: form.productId,
+          purpose: options.purpose || (componentId ? "component-override" : "manual-upload"),
+        },
+      });
+      if (componentId) {
+        const current = parseObject(form.componentOverridesText, "组件覆盖");
+        current[componentId] = { kind: "manual-upload", uploadId: result.id, uri: result.uri };
+        setForm((x) => ({ ...x, componentOverridesText: asJson(current) }));
+      }
+      setUploads((current) => [
+        { ...result, fileName: result.fileName || file.name },
+        ...current.filter((item) => item.id !== result.id),
+      ]);
+      notice.success("文件已上传");
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+    return false;
+  }
+
+  async function loadAudit() {
+    if (!permitted("audit.read")) return;
+    try {
+      setAudit(await listAuditEvents({ ...auditFilter, limit: 100 }));
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+  }
+
+  async function readNotification(n: NotificationItem) {
+    try {
+      await markNotificationRead(n.id);
+      setNotifications((old) => old.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
+      if (n.buildId) {
+        changePage("builds", { build: n.buildId });
+        const build = builds.find((b) => b.id === n.buildId);
+        if (build) await inspect(build, { syncRoute: false, resetTab: true });
+      }
+    } catch (e) {
+      setError(toErrorValue(e));
+    }
+  }
+
+  const shownBuilds = useMemo(
+    () =>
+      builds.filter((b) => {
+        const matchesSearch =
+          !search ||
+          [b.id, b.productId, b.status, b.version, b.target, b.profile, b.customer, b.runnerId]
+            .join(" ")
+            .toLowerCase()
+            .includes(search.toLowerCase());
+        const ready = Boolean(b.releaseCheckSummary?.releaseReady || b.releaseReady);
+        const matchesFilter =
+          buildFilter === "all" ||
+          (buildFilter === "attention" && ["pending_approval", "failed", "canceled"].includes(b.status)) ||
+          (buildFilter === "active" && ["queued", "running"].includes(b.status)) ||
+          (buildFilter === "preview" && b.status === "succeeded") ||
+          (buildFilter === "validated" && b.status === "preview_validated") ||
+          (buildFilter === "releaseReady" && ready) ||
+          (buildFilter === "blocked" && b.status === "preview_validated" && !ready);
+        return matchesSearch && matchesFilter;
+      }),
+    [builds, search, buildFilter],
+  );
+
+  const pageItem = (key: PageKey) => {
+    const found = pages.find((item) => item[0] === key);
+    const label = found ? found[1] : key;
+    const icon = found ? found[2] : null;
+    return { key, label, icon, "aria-label": `导航：${label}` };
+  };
+
+  const menuItems: MenuProps["items"] = pageGroups.map(([label, keys]) => ({
+    type: "group",
+    label,
+    children: keys.map(pageItem),
+  }));
+
+  const menu = (
+    <Menu
+      className="vela-nav"
+      id="admin-sidebar"
+      mode="inline"
+      selectedKeys={[page]}
+      items={menuItems}
+      onClick={({ key }) => changePage(key)}
+    />
+  );
+
+  const saveAuth = (values: { token?: string; role: string }) => {
+    const token = String(values.token || "").trim();
+    if (!token) {
+      setError("请输入访问令牌");
+      return;
+    }
+    setAuthState({ token, role: values.role, source: "manual" });
+    setAuth({ token, role: values.role, source: "manual" });
+    setAuthOpen(false);
+    notice.success("访问令牌已保存");
+  };
+
+  const clearAuth = async () => {
+    try {
+      await logoutAuth(auth.token);
+    } catch {
+      /* local credentials must still be cleared */
+    }
+    clearAuthState();
+    setAuth({ token: "", role: "operator", source: "" });
+    setAuthOpen(false);
+    notice.success("本地认证已清除");
+  };
+
+  const openAgent = (prompt = "") => {
+    if (prompt) setAgentDraftSeed({ id: Date.now(), text: prompt });
+    setAgentOpen(true);
+  };
+
+  const agentContext = {
+    label: detail ? `构建 ${detail.id}` : `${pages.find((item) => item[0] === page)?.[1] || ""}工作区`,
+    details: [
+      `${builds.filter((build) => ["pending_approval", "failed", "canceled"].includes(build.status)).length} 项需要处理`,
+      `${builds.filter((build) => ["queued", "running"].includes(build.status)).length} 项正在执行`,
+      detail ? `${detail.target || "—"} / ${detail.profile || "—"} / ${detail.version || "—"}` : `${products.length} 个产品定义`,
+    ],
+  };
+
+  const healthStatus: BadgeProps["status"] =
+    health.state === "reachable" ? "success" : health.state === "unreachable" ? "error" : "processing";
+  const healthLabel = health.state === "reachable" ? "API 可达" : health.state === "unreachable" ? "API 不可达" : "检查 API";
+  const healthTip =
+    health.state === "reachable"
+      ? "仅表示 /api/health HTTP handler 可达，不代表 PostgreSQL、Nomad、对象存储或 OIDC 正常。"
+      : health.state === "unreachable"
+        ? "无法访问 /api/health；业务请求可能失败。"
+        : "正在检查 API handler 存活状态。";
+  const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
+  const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(page))?.[0];
+
+  return (
+    <Layout className={`vela-shell admin-shell ${collapsed ? "is-sidebar-collapsed" : ""}`}>
+      {holder}
+      {screens.lg && (
+        <Sider width={236} collapsedWidth={64} collapsed={collapsed} className="vela-sider">
+          <div className="vela-brand">
+            <span className="vela-brand-mark" aria-hidden="true">
+              V
+            </span>
+            <div className="vela-brand-copy">
+              <span>Vela</span>
+              <small>打包控制台</small>
+            </div>
+          </div>
+          {menu}
+          <Tooltip title={healthTip} placement="right">
+            <div className="vela-sider-footer">
+              <Badge status={healthStatus} />
+              <Text type="secondary">{collapsed ? "" : `${apiEnvironmentLabel(API_URL)} · ${healthLabel}`}</Text>
+              {!collapsed && <div className="vela-footer-caption">打包与发布控制平面</div>}
+            </div>
+          </Tooltip>
+        </Sider>
+      )}
+      <Drawer
+        className="vela-nav-drawer"
+        title="Vela Studio"
+        placement="left"
+        width={screens.xs ? "88vw" : 280}
+        open={mobileNav}
+        onClose={() => setMobileNav(false)}
+      >
+        {!screens.lg && menu}
+      </Drawer>
+      <Layout className="vela-main">
+        <Header className="vela-header">
+          <Space className="vela-header-search">
+            <Button
+              aria-label={!screens.lg ? "展开导航" : collapsed ? "展开导航" : "折叠导航"}
+              aria-expanded={screens.lg ? !collapsed : mobileNav}
+              type="text"
+              icon={screens.lg && !collapsed ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+              onClick={() => {
+                if (!screens.lg) {
+                  setMobileNav(true);
+                  return;
+                }
+                const next = !collapsed;
+                setCollapsed(next);
+                localStorage.setItem("packaging.sidebarCollapsed", String(next));
+              }}
+            />
+            <Input
+              id="global-build-search"
+              aria-label="搜索构建 ID、产品、状态"
+              placeholder="搜索构建 ID、产品、状态"
+              value={search}
+              onChange={(e) => changeSearch(e.target.value)}
+              onPressEnter={() => changePage("builds")}
+              suffix={
+                <span className="vela-search-suffix">
+                  {search ? (
+                    <Button type="link" size="small" aria-label="清空全局搜索" onClick={() => changeSearch("")}>
+                      清空
+                    </Button>
+                  ) : (
+                    !screens.xs && <kbd>Ctrl K</kbd>
+                  )}
+                </span>
+              }
+            />
+          </Space>
+          <Space className="vela-header-tools">
+            <Tooltip title="界面角色用于提前禁用操作，服务端仍会再次鉴权。">
+              <Button aria-label="认证与角色" icon={<SettingOutlined />} onClick={() => setAuthOpen(true)}>
+                {!screens.xs && (auth.token ? `${auth.role || "viewer"} 角色` : "本地开发访问")}
+              </Button>
+            </Tooltip>
+            <Tooltip title="助手会携带当前页面与构建状态；生产操作仍需明确确认和服务端授权。">
+              <Button className="vela-agent-trigger" type="text" aria-label="打开构建助手" onClick={() => openAgent()}>
+                助手
+              </Button>
+            </Tooltip>
+            <Dropdown
+              trigger={["click"]}
+              popupRender={() => (
+                <Card
+                  className="vela-notification-card"
+                  title="通知中心"
+                  size="small"
+                  style={{ width: "min(380px, calc(100vw - 24px))" }}
+                  extra={
+                    <Button
+                      type="link"
+                      onClick={async () => {
+                        try {
+                          await markAllNotificationsRead();
+                          setNotifications((x) => x.map((n) => ({ ...n, readAt: new Date().toISOString() })));
+                        } catch (e) {
+                          setError(toErrorValue(e));
+                        }
+                      }}
+                    >
+                      全部已读
+                    </Button>
+                  }
+                >
+                  <Text type="secondary">
+                    {notifications.filter((n) => !n.readAt).length
+                      ? `${notifications.filter((n) => !n.readAt).length} 条未读`
+                      : "没有未读通知"}
+                  </Text>
+                  <List
+                    dataSource={notifications}
+                    locale={{ emptyText: "暂无平台通知" }}
+                    renderItem={(n) => (
+                      <List.Item
+                        className={!n.readAt ? "is-unread" : ""}
+                        actions={[
+                          ...(!n.readAt
+                            ? [
+                                <Button key="read" size="small" onClick={() => void readNotification(n)}>
+                                  已读
+                                </Button>,
+                              ]
+                            : []),
+                          ...(n.buildId
+                            ? [
+                                <Button
+                                  key="view"
+                                  size="small"
+                                  onClick={() => {
+                                    const b = builds.find((x) => x.id === n.buildId);
+                                    if (b) void inspect(b);
+                                  }}
+                                >
+                                  查看
+                                </Button>,
+                              ]
+                            : []),
+                        ]}
+                      >
+                        <List.Item.Meta
+                          avatar={<Badge status={notificationStatus(n.severity)} />}
+                          title={n.title || n.type || "平台通知"}
+                          description={
+                            <div className="vela-notification-copy">
+                              <span>{n.message || "没有详细说明"}</span>
+                              <time>{when(n.createdAt)}</time>
+                            </div>
+                          }
+                        />
+                      </List.Item>
+                    )}
+                  />
+                </Card>
+              )}
+            >
+              <Badge count={notifications.filter((n) => !n.readAt).length}>
+                <Button aria-label={`通知，${notifications.filter((n) => !n.readAt).length} 条未读`} icon={<BellOutlined />} />
+              </Badge>
+            </Dropdown>
+          </Space>
+        </Header>
+        <Content className="vela-content">
+          <div className="vela-content-inner">
+            <ErrorBanner error={error} onClose={() => setError("")} />
+            <div className="vela-page-heading">
+              <div className="vela-page-trail">
+                <Title level={1}>{currentPageLabel}</Title>
+                <Text type="secondary">{currentPageGroup}</Text>
+              </div>
+              <Space>
+                <Button type="text" size="small" onClick={() => openAgent(agentPrompts[page][0])}>
+                  检查本页
+                </Button>
+                {["overview", "builds"].includes(page) && (
+                  <GuardedButton auth={auth} permission="build.create" type="primary" icon={<PlusOutlined />} onClick={() => changePage("create")}>
+                    创建构建
+                  </GuardedButton>
+                )}
+              </Space>
+            </div>
+            {loading ? (
+              <div className="vela-loading" role="status" aria-label="正在加载工作台">
+                <Space direction="vertical" align="center">
+                  <Spin />
+                  <Text type="secondary">加载工作台</Text>
+                </Space>
+              </div>
+            ) : (
+              <Page
+                page={page}
+                products={products}
+                product={product}
+                builds={shownBuilds}
+                allBuilds={builds}
+                buildFilter={buildFilter}
+                setBuildFilter={changeBuildFilter}
+                runners={runners}
+                uploads={uploads}
+                form={form}
+                setForm={setForm}
+                selectProduct={selectProduct}
+                create={create}
+                inspect={inspect}
+                runAction={runAction}
+                busy={busy}
+                upload={upload}
+                manifest={manifest}
+                setManifest={setManifest}
+                savedManifest={savedManifest}
+                revisions={revisions}
+                saveManifest={saveManifest}
+                manifestDryRun={manifestDryRun}
+                dryRun={dryRun}
+                overlay={{
+                  overlayKind,
+                  setOverlayKind,
+                  overlayName,
+                  setOverlayName,
+                  overlayText,
+                  setOverlayText,
+                  savedOverlay,
+                  overlays,
+                  loadOverlay,
+                  saveOverlay,
+                }}
+                audit={{ audit, auditFilter, setAuditFilter: changeAuditFilter, loadAudit }}
+                auth={auth}
+                download={downloadBuild}
+                changePage={changePage}
+                askAgent={openAgent}
+                logBuildId={logBuildId}
+                setLogBuildId={changeLogBuild}
+              />
+            )}
+          </div>
+        </Content>
+      </Layout>
+      <BuildDrawer
+        build={detail}
+        data={detailData}
+        open={detailOpen}
+        activeTab={detailTab}
+        onTabChange={changeDetailTab}
+        onClose={closeDetail}
+        onDownload={downloadBuild}
+        runAction={runAction}
+        auth={auth}
+        busy={busy}
+        loading={detailLoading}
+        error={detailError}
+        onRetry={() => detail && void inspect(detail, { syncRoute: false, resetTab: false })}
+        onDismissError={() => setDetailError("")}
+        onExecuteAutomationNode={executeAutomation}
+      />
+      <Modal title="访问令牌与认证" open={authOpen} onCancel={() => setAuthOpen(false)} footer={null} destroyOnHidden>
+        <Alert
+          type="warning"
+          showIcon
+          message="Bearer Token 属于敏感凭据"
+          description="令牌只保存在当前浏览器本地存储，不会写入产品、BuildLock、日志或审计样例。界面角色只用于预判按钮权限，服务端仍是最终授权方。"
+          style={{ marginBottom: 16 }}
+        />
+        <Form layout="vertical" initialValues={{ role: auth.role || "operator" }} onFinish={saveAuth}>
+          <Form.Item
+            name="role"
+            label={<FieldLabel tip="管理员可发布 Release；操作员可创建、审批、重试和编辑配置；只读角色可查看审计并下载平台内制品。">界面角色</FieldLabel>}
+            rules={[{ required: true }]}
+          >
+            <Select
+              options={[
+                { value: "admin", label: "管理员" },
+                { value: "operator", label: "操作员" },
+                { value: "viewer", label: "只读" },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="token" label="Bearer Token" rules={[{ required: true, message: "请输入访问令牌" }]}>
+            <Input.Password autoComplete="off" aria-label="Bearer Token" placeholder="仅用于 API Bearer 认证" />
+          </Form.Item>
+          <Space>
+            <Button type="primary" htmlType="submit">
+              保存令牌
+            </Button>
+            <Button danger disabled={!auth.token} onClick={() => void clearAuth()}>
+              清除认证
+            </Button>
+            {oidcLoginConfigured(oidcConfig) && (
+              <Button onClick={() => void startOIDCLogin(oidcConfig).catch((e) => setError(toErrorValue(e)))}>
+                使用 OIDC 登录
+              </Button>
+            )}
+          </Space>
+        </Form>
+        {!oidcLoginConfigured(oidcConfig) && <Text type="secondary">OIDC 未配置；可使用本地访问令牌。</Text>}
+      </Modal>
+      <AgentCopilotPanel
+        open={agentOpen}
+        onClose={() => setAgentOpen(false)}
+        context={agentContext}
+        messages={agentMessages}
+        draftSeed={agentDraftSeed}
+        starterPrompts={agentPrompts[page]}
+        onSend={(text: string) => {
+          const userMessage: AgentMessage = { id: Date.now(), role: "user", parts: [{ type: "text", text }] };
+          if (!import.meta.env.VITE_AGENT_API_URL) {
+            setAgentMessages((x) => [
+              ...x,
+              userMessage,
+              {
+                id: Date.now() + 1,
+                role: "system",
+                parts: [{ type: "text", text: "Agent 服务未配置；已保留问题和当前页面上下文，但不会发起 API 请求或执行操作。" }],
+              },
+            ]);
+            return;
+          }
+          setAgentMessages((x) => [
+            ...x,
+            userMessage,
+            {
+              id: Date.now() + 1,
+              role: "system",
+              parts: [{ type: "text", text: "Agent BFF 集成等待服务端实现；不会模拟或执行特权操作。" }],
+            },
+          ]);
+        }}
+        status="ready"
+        notice={
+          import.meta.env.VITE_AGENT_API_URL
+            ? "Agent BFF 传输层尚未接入；当前不会发送模型请求或执行工具。"
+            : "Agent 服务未配置；不会发起 API 请求。"
+        }
+      />
+    </Layout>
+  );
+}
+
+interface GuardedButtonProps extends ButtonProps {
+  auth: AuthState;
+  permission: string;
+}
+
+function GuardedButton({ auth, permission, title, children, ...props }: GuardedButtonProps) {
+  const allowed = can(auth, permission);
+  const tip = allowed ? title : "需要操作员或管理员才能执行此操作";
+  return (
+    <Button {...props} disabled={!allowed || props.disabled} title={tip}>
+      {children}
+    </Button>
+  );
+}
+
+interface OverlaySectionProps {
+  overlayKind: OverlayKind;
+  setOverlayKind: Dispatch<SetStateAction<OverlayKind>>;
+  overlayName: string;
+  setOverlayName: Dispatch<SetStateAction<string>>;
+  overlayText: string;
+  setOverlayText: Dispatch<SetStateAction<string>>;
+  savedOverlay: string;
+  overlays: Record<OverlayKind, OverlayRecord[]>;
+  loadOverlay: (kind: OverlayKind, name: string) => Promise<void>;
+  saveOverlay: () => Promise<void>;
+}
+
+interface AuditSectionProps {
+  audit: AuditEvent[];
+  auditFilter: AuditFilterState;
+  setAuditFilter: (updater: AuditFilterState | ((current: AuditFilterState) => AuditFilterState)) => void;
+  loadAudit: () => Promise<void>;
+}
+
+interface PageProps {
+  page: PageKey;
+  products: Product[];
+  product: Product | undefined;
+  builds: BuildRecord[];
+  allBuilds: BuildRecord[];
+  buildFilter: BuildFilterKey;
+  setBuildFilter: (next: string, options?: RouteSyncOptions) => void;
+  runners: RunnerStatus[];
+  uploads: UploadRecord[];
+  form: BuildFormState;
+  setForm: Dispatch<SetStateAction<BuildFormState>>;
+  selectProduct: (next: Product | undefined, load?: boolean, options?: SelectProductOptions) => Promise<void>;
+  create: () => Promise<void>;
+  inspect: (build: BuildRecord, options?: InspectOptions) => Promise<void>;
+  runAction: RunActionFn;
+  busy: string;
+  upload: (file: File, componentId?: string, options?: UploadOptions) => Promise<boolean>;
+  manifest: string;
+  setManifest: Dispatch<SetStateAction<string>>;
+  savedManifest: string;
+  revisions: ManifestRevision[];
+  saveManifest: () => Promise<void>;
+  manifestDryRun: () => Promise<void>;
+  dryRun: ManifestDryRunResult | null;
+  overlay: OverlaySectionProps;
+  audit: AuditSectionProps;
+  auth: AuthState;
+  download: (build: BuildRecord) => Promise<void>;
+  changePage: (next: string, routeUpdates?: Record<string, string | number | null | undefined>) => void;
+  askAgent: (prompt?: string) => void;
+  logBuildId: string;
+  setLogBuildId: (id: string, options?: RouteSyncOptions) => void;
+}
+
+function Page(props: PageProps) {
+  const { page } = props;
+  if (page === "overview") return <Overview {...props} />;
+  if (page === "create") return <CreateForm {...props} />;
+  if (page === "builds") return <BuildTable {...props} />;
+  if (page === "runners") return <RunnerTable runners={props.runners} builds={props.allBuilds || props.builds} inspect={props.inspect} />;
+  if (page === "uploads") return <Uploads {...props} />;
+  if (page === "products") return <Manifest {...props} />;
+  if (page === "overlays") return <Overlays {...props} />;
+  if (page === "audit") return <Audit {...props.audit} />;
+  if (page === "integrations") {
+    return (
+      <GitLabIntegrationPage
+        builds={props.allBuilds || props.builds}
+        canTrigger={can(props.auth, "pipeline.trigger")}
+        canManage={can(props.auth, "integration.manage")}
+        onOpenBuild={(build: BuildRecord | undefined, buildId: string) => {
+          props.changePage("builds", { build: buildId });
+          if (build) void props.inspect(build, { syncRoute: false, resetTab: true });
+        }}
+      />
+    );
+  }
+  if (page === "storage") return <ArtifactStoragePage canManage={can(props.auth, "storage.manage")} />;
+  if (page === "secrets") {
+    return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
+  }
+  if (page === "security") return <SecuritySettingsPage canManage={can(props.auth, "security.manage")} />;
+  if (page === "notifications") return <NotificationRoutingPage canManage={can(props.auth, "security.manage")} />;
+  if (page === "automation") return <AutomationWorkflowPage canManage={can(props.auth, "security.manage")} />;
+  return <LogsWorkspace builds={props.allBuilds || props.builds} selectedBuildId={props.logBuildId} onSelectBuild={props.setLogBuildId} />;
+}
+
+function Overview({
+  products,
+  builds,
+  runners,
+  uploads,
+  inspect,
+  setBuildFilter,
+  allBuilds,
+  changePage,
+}: Pick<PageProps, "products" | "builds" | "runners" | "uploads" | "inspect" | "setBuildFilter" | "allBuilds" | "changePage">) {
+  const records = allBuilds || builds;
+  const pending = records.filter((b) => b.status === "pending_approval");
+  const failed = records.filter((b) => ["failed", "canceled"].includes(b.status));
+  const attention = [...pending, ...failed];
+  const active = records.filter((b) => ["queued", "running"].includes(b.status));
+  const preview = records.filter((b) => b.status === "succeeded");
+  const releaseReady = records.filter((b) => b.releaseCheckSummary?.releaseReady || b.releaseReady);
+  const blocked = records.filter((b) => b.status === "preview_validated" && !(b.releaseCheckSummary?.releaseReady || b.releaseReady));
+  const metrics: ReadonlyArray<readonly [string, number, BuildFilterKey]> = [
+    ["需要处理", attention.length, "attention"],
+    ["执行中", active.length, "active"],
+    ["待验证 Preview", preview.length, "preview"],
+    ["可发布 Release", releaseReady.length, "releaseReady"],
+    ["发布阻塞", blocked.length, "blocked"],
+  ];
+  const recent = [...records].sort((a, b) => (Date.parse(b.updatedAt || "") || 0) - (Date.parse(a.updatedAt || "") || 0)).slice(0, 8);
+  const queue = (filter: BuildFilterKey) => {
+    setBuildFilter(filter, { sync: false });
+    changePage("builds", { filter });
+  };
+  const columns: ColumnsType<BuildRecord> = [
+    {
+      title: "构建 / 产品",
+      render: (_value, build) => (
+        <div className="vela-build-identity">
+          <Button type="link" onClick={() => void inspect(build)} aria-label={`查看构建 ${build.id}`}>
+            {build.id}
+          </Button>
+          <Text type="secondary">{products.find((item) => item.id === build.productId)?.name || build.productId}</Text>
+        </div>
+      ),
+    },
+    { title: "状态", render: (_value, build) => buildStatus(build) },
+    { title: "版本", dataIndex: "version", render: (value: string) => value || "—" },
+    { title: "目标 / 环境", render: (_value, build) => `${build.target || "—"} / ${build.profile || "—"}` },
+    { title: "发布门禁", render: (_value, build) => releaseGateStatus(build) },
+    { title: "更新时间", dataIndex: "updatedAt", render: (value?: string) => <time dateTime={value || undefined}>{when(value)}</time> },
+  ];
+  return (
+    <div className="vela-overview">
+      <section className="vela-queue-summary" aria-label="发布流水线概览">
+        {metrics.map(([title, value, filter]) => (
+          <button type="button" key={filter} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}>
+            <span>{title}</span>
+            <strong>{value}</strong>
+          </button>
+        ))}
+      </section>
+      <section className="vela-recent" aria-labelledby="recent-title">
+        <div className="vela-panel-bar">
+          <Title level={2} id="recent-title">
+            最近构建
+          </Title>
+          <div>
+            <Text type="secondary">最近更新的 {recent.length} 条</Text>
+            <Button type="link" onClick={() => queue("all")}>
+              全部构建
+            </Button>
+          </div>
+        </div>
+        <div className="vela-table-surface">
+          <Table<BuildRecord>
+            size="small"
+            rowKey="id"
+            scroll={{ x: 850 }}
+            dataSource={recent}
+            columns={columns}
+            pagination={false}
+            locale={{
+              emptyText: (
+                <Empty description="还没有构建记录，选择产品后发起第一次 Preview 构建。" image={Empty.PRESENTED_IMAGE_SIMPLE}>
+                  <Button onClick={() => changePage("create")}>创建构建</Button>
+                </Empty>
+              ),
+            }}
+          />
+        </div>
+      </section>
+      <nav className="vela-resource-links" aria-label="平台资源">
+        <span>平台资源</span>
+        <button type="button" onClick={() => changePage("products")}>
+          产品定义 <strong>{products.length}</strong>
+        </button>
+        <button type="button" onClick={() => changePage("runners")}>
+          Runner <strong>{runners.length}</strong>
+        </button>
+        <button type="button" onClick={() => changePage("uploads")}>
+          上传制品 <strong>{uploads.length}</strong>
+        </button>
+        <button type="button" onClick={() => queue("all")}>
+          构建记录 <strong>{records.length}</strong>
+        </button>
+      </nav>
+    </div>
+  );
+}
+
+function parseDraftObject<T = Record<string, unknown>>(text: string): T {
+  try {
+    const value: unknown = JSON.parse(text || "{}");
+    return (value && !Array.isArray(value) && typeof value === "object" ? value : {}) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
+function resolveWorkloadText(value: string | undefined, form: BuildFormState): string {
+  return String(value || "")
+    .replaceAll("{{installDir}}", form.installDir || "{installDir}")
+    .replaceAll("{{version}}", form.version || "{version}")
+    .replaceAll("{{profile}}", form.profile || "{profile}")
+    .replaceAll("{{customer.name}}", form.customerName || form.customer || "{customer}")
+    .replaceAll("{{ports.web}}", form.webPort || "{port}");
+}
+
+function componentSourceLabel(source?: ComponentSource): string {
+  const labels: Record<string, string> = {
+    managed: "平台托管来源",
+    "artifact-repository": "制品仓库",
+    "gitlab-package": "GitLab Package",
+    "gitlab-job-artifact": "GitLab Job Artifact",
+    "gitlab-container-image": "GitLab Container Image",
+    "manual-upload": "上传文件",
+    "fixed-url": "固定链接",
+    "previous-build": "历史构建",
+  };
+  return (source?.kind && labels[source.kind]) || "产品默认";
+}
+
+function CreateForm({
+  form,
+  setForm,
+  products,
+  product,
+  selectProduct,
+  upload,
+  create,
+  auth,
+  busy,
+}: Pick<PageProps, "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy">) {
+  const [step, setStep] = useState(0);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [stepError, setStepError] = useState("");
+  const patch = <K extends keyof BuildFormState>(key: K, value: BuildFormState[K]) =>
+    setForm((current) => ({ ...current, [key]: value }));
+  const components = product?.components || [];
+  const workloads = product?.workloads || [];
+  const overrides = useMemo(() => parseDraftObject<Record<string, ComponentSource>>(form.componentOverridesText), [form.componentOverridesText]);
+  const componentVersions = useMemo(() => parseDraftObject<Record<string, string>>(form.componentVersionsText), [form.componentVersionsText]);
+  const variablesInspection = useMemo(() => inspectJson(form.variablesText), [form.variablesText]);
+  const overridesInspection = useMemo(() => inspectJson(form.componentOverridesText), [form.componentOverridesText]);
+  const componentVersionsInspection = useMemo(() => inspectJson(form.componentVersionsText), [form.componentVersionsText]);
+  const advancedReady = variablesInspection.valid && overridesInspection.valid && componentVersionsInspection.valid;
+  const enabledWorkloads = workloads.filter(
+    (workload) => workload.enabled !== false && (!workload.module || form.modules?.[workload.module] !== false),
+  );
+  const overrideCount = Object.keys(overrides).length;
+  const targetReady = Boolean(form.productId && form.target && form.profile && form.version);
+  const sourceReady = (component: ProductComponent) => {
+    const source: ComponentSource = overrides[component.id] || component.source || {};
+    if (!component.required) return true;
+    if (source.kind === "manual-upload") return Boolean(source.uploadId || source.uri);
+    if (source.kind === "fixed-url") return Boolean(source.url || source.uri);
+    if (source.kind === "previous-build") return Boolean(source.uri);
+    if (source.kind === "managed") return Boolean(source.sourceRef);
+    if (source.kind === "artifact-repository") return Boolean(source.path || source.uri);
+    if (source.kind === "gitlab-package") {
+      return Boolean(source.providerId && source.project && source.packageName && source.packageVersion && source.file);
+    }
+    if (source.kind === "gitlab-job-artifact") {
+      return Boolean(source.providerId && source.project && source.commitSha && source.pipelineId && source.jobId && source.artifactPath);
+    }
+    if (source.kind === "gitlab-container-image") {
+      return Boolean(
+        source.providerId &&
+          source.project &&
+          source.registryRepositoryId &&
+          source.imageRepository &&
+          (source.tag || source.digest) &&
+          source.platform &&
+          source.deliveryMode,
+      );
+    }
+    return false;
+  };
+  const componentsReady = components.every(sourceReady);
+  const workloadsReady = workloads.length === 0 || enabledWorkloads.length > 0;
+  const port = Number(form.webPort);
+  const runtimeReady = Boolean(form.installDir && Number.isInteger(port) && port > 0 && port <= 65535);
+  const stepReady = [targetReady, componentsReady, workloadsReady, runtimeReady, targetReady && componentsReady && workloadsReady && runtimeReady && advancedReady][step];
+  const sourceModes = [
+    { label: "产品默认", value: "manifest" },
+    { label: "上传文件", value: "manual-upload" },
+    { label: "固定链接", value: "fixed-url" },
+    { label: "GitLab Package", value: "gitlab-package" },
+    { label: "GitLab Job Artifact", value: "gitlab-job-artifact" },
+    { label: "GitLab Image", value: "gitlab-container-image" },
+    { label: "仓库路径", value: "artifact-repository" },
+    { label: "历史构建", value: "previous-build" },
+  ];
+  const updateOverride = (id: string, next: ComponentSource | null) => {
+    const value = { ...overrides };
+    if (!next) delete value[id];
+    else value[id] = next;
+    patch("componentOverridesText", asJson(value));
+  };
+  const updateComponentVersion = (id: string, version: string) => {
+    const value = { ...componentVersions };
+    if (!version) delete value[id];
+    else value[id] = version;
+    patch("componentVersionsText", asJson(value));
+  };
+  const changeSourceMode = (component: ProductComponent, kind: string) => {
+    if (kind === "manifest") {
+      updateOverride(component.id, null);
+      return;
+    }
+    const previous = overrides[component.id];
+    if (previous?.kind === kind) return;
+    const base = component.source?.kind === kind ? component.source : {};
+    updateOverride(component.id, { ...base, kind });
+  };
+  const changeTarget = (target: string) => {
+    const targetConfig = product?.targetConfig?.[target] || {};
+    setForm((current) => ({ ...current, target, installDir: targetConfig.installDir || current.installDir }));
+  };
+  const toggleModule = (module: string, enabled: boolean) => patch("modules", { ...form.modules, [module]: enabled });
+  const nextStep = () => {
+    if (!stepReady) {
+      setStepError(
+        [
+          "请选择完整的产品、目标、Profile 和版本。",
+          "必需组件还没有可解析的来源。",
+          "至少需要启用一个可执行 Workload。",
+          "请填写安装目录，并使用 1–65535 范围内的 Web 端口。",
+          "构建配置还不完整。",
+        ][step] || "构建配置还不完整。",
+      );
+      return;
+    }
+    setStepError("");
+    setStep((current) => Math.min(current + 1, 4));
+  };
+  const sourceEditor = (component: ProductComponent) => {
+    const override = overrides[component.id];
+    const source: ComponentSource = override || component.source || {};
+    const mode = override ? override.kind : "manifest";
+    const setSource = (next: ComponentSource) => updateOverride(component.id, { ...source, ...next });
+    let editor: ReactNode = (
+      <div className="vela-source-default">
+        <CheckCircleOutlined />
+        <div>
+          <Text strong>{componentSourceLabel(component.source)}</Text>
+          <Text type="secondary">
+            {component.source?.sourceRef ||
+              component.source?.path ||
+              component.source?.url ||
+              component.source?.uri ||
+              "由产品 Manifest 在服务端解析"}
+          </Text>
+        </div>
+      </div>
+    );
+    if (mode === "manual-upload") {
+      editor = (
+        <Upload.Dragger
+          className="vela-component-upload"
+          accept={(source.accept || component.source?.accept || []).join(",")}
+          showUploadList={false}
+          beforeUpload={async (file) => {
+            updateOverride(component.id, { kind: "manual-upload" });
+            return upload(file, component.id);
+          }}
+        >
+          <InboxOutlined />
+          <p>拖入文件或点击上传</p>
+          <Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text>
+        </Upload.Dragger>
+      );
+    }
+    if (mode === "fixed-url") {
+      editor = (
+        <Form.Item label={<FieldLabel tip="后端会下载该 URL、计算 SHA256 并写入 BuildLock。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}>
+          <Input
+            prefix={<LinkOutlined />}
+            placeholder="https://downloads.example.com/component.tar.gz"
+            value={source.url || ""}
+            onChange={(event) => setSource({ kind: "fixed-url", url: event.target.value })}
+          />
+        </Form.Item>
+      );
+    }
+    if (mode === "artifact-repository") {
+      editor = (
+        <div className="vela-source-grid">
+          <Form.Item label="仓库">
+            <Input
+              prefix={<DatabaseOutlined />}
+              placeholder="s3、具体 bucket 或兼容的 gitlab 路径"
+              value={source.repository || ""}
+              onChange={(event) => setSource({ kind: "artifact-repository", repository: event.target.value })}
+            />
+          </Form.Item>
+          <Form.Item label="精确包路径">
+            <Input
+              placeholder="artifact/Publish/app/main/{{version}}/app.tar.gz"
+              value={source.path || ""}
+              onChange={(event) => setSource({ kind: "artifact-repository", path: event.target.value })}
+            />
+          </Form.Item>
+        </div>
+      );
+    }
+    if (mode === "gitlab-package") {
+      editor = (
+        <GitLabPackageSourceEditor
+          value={source}
+          version={componentVersions[component.id] || component.version || form.version}
+          onChange={setSource}
+        />
+      );
+    }
+    if (mode === "gitlab-job-artifact") {
+      editor = (
+        <GitLabJobArtifactSourceEditor
+          value={source}
+          version={componentVersions[component.id] || component.version || form.version}
+          onChange={setSource}
+        />
+      );
+    }
+    if (mode === "gitlab-container-image") {
+      editor = (
+        <GitLabContainerImageSourceEditor
+          value={source}
+          version={componentVersions[component.id] || component.version || form.version}
+          onChange={setSource}
+        />
+      );
+    }
+    if (mode === "previous-build") {
+      editor = (
+        <Form.Item label={<FieldLabel tip="填写已批准的历史构建制品 URI；服务端仍会重新解析和校验。">历史制品 URI</FieldLabel>}>
+          <Input
+            prefix={<HistoryOutlined />}
+            placeholder="artifact://builds/build-123/output"
+            value={source.uri || ""}
+            onChange={(event) => setSource({ kind: "previous-build", uri: event.target.value })}
+          />
+        </Form.Item>
+      );
+    }
+    return (
+      <>
+        <Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按 Manifest 默认和产品版本回退。">组件版本</FieldLabel>}>
+          <Input
+            aria-label={`${component.id} 组件版本`}
+            placeholder={component.version || form.version || "例如 1.8.0"}
+            value={componentVersions[component.id] || ""}
+            onChange={(event) => updateComponentVersion(component.id, event.target.value)}
+          />
+        </Form.Item>
+        {editor}
+      </>
+    );
+  };
+
+  const targetPanel = (
+    <section className="vela-create-panel">
+      <div className="vela-panel-heading">
+        <div>
+          <Title level={2}>选择交付目标</Title>
+          <Text type="secondary">产品定义决定平台、Profile、组件目录与打包模板。</Text>
+        </div>
+        <Tag color="blue">Preview</Tag>
+      </div>
+      <Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载 Manifest 默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}>
+        <Select
+          id="vela-product-select"
+          size="large"
+          value={form.productId || undefined}
+          placeholder="选择产品定义"
+          options={products.map((item) => ({ value: item.id, label: item.name || item.id, title: item.description }))}
+          onChange={(id) => void selectProduct(products.find((item) => item.id === id))}
+        />
+      </Form.Item>
+      {product && (
+        <div className="vela-product-choice">
+          <div>
+            <Text strong>{product.name || product.id}</Text>
+            <Text type="secondary">{product.description || `${components.length} 个组件，${workloads.length} 个 Workload`}</Text>
+          </div>
+          <span>
+            {components.length} 组件 / {workloads.length} Workload
+          </span>
+        </div>
+      )}
+      <div className="vela-form-grid">
+        <Form.Item className="is-wide" label={<FieldLabel tip="目标平台会改变安装目录、模板和 Runner 调度约束。">目标平台</FieldLabel>}>
+          <Radio.Group
+            className="vela-target-choice"
+            optionType="button"
+            buttonStyle="solid"
+            value={form.target}
+            onChange={(event) => changeTarget(String(event.target.value))}
+            options={(product?.targets || []).map((value) => ({
+              value,
+              label: value === "windows" ? "Windows Installer" : "Linux Package",
+            }))}
+          />
+        </Form.Item>
+        <Form.Item htmlFor="vela-profile-select" label={<FieldLabel tip="Profile overlay 在 target 之后合并，本次请求参数仍拥有更高优先级。">Profile</FieldLabel>}>
+          <Select
+            id="vela-profile-select"
+            value={form.profile}
+            options={(product?.profiles || []).map((value) => ({ value }))}
+            onChange={(value) => patch("profile", value)}
+          />
+        </Form.Item>
+        <Form.Item label={<FieldLabel tip="填写后会合并同名客户 overlay；留空表示不应用客户覆盖。">客户标识</FieldLabel>}>
+          <Input placeholder="可选，例如 city-bank" value={form.customer} onChange={(event) => patch("customer", event.target.value)} />
+        </Form.Item>
+        <Form.Item className="is-wide" label={<FieldLabel tip="latest 可用于 Preview，但 Release 门禁要求固定版本。">构建版本</FieldLabel>}>
+          <Input
+            list="vela-version-options"
+            value={form.version}
+            onChange={(event) => patch("version", event.target.value)}
+            placeholder="例如 1.4.2 或 latest"
+          />
+          <datalist id="vela-version-options">
+            {(product?.versions || []).map((value) => (
+              <option key={value} value={value} />
+            ))}
+          </datalist>
+        </Form.Item>
+      </div>
+    </section>
+  );
+
+  const componentsPanel = (
+    <section className="vela-create-panel">
+      <div className="vela-panel-heading">
+        <div>
+          <Title level={2}>选择组件来源</Title>
+          <Text type="secondary">默认来源不产生 override；只为本次构建替换的组件写入 ComponentSource。</Text>
+        </div>
+        <Tag>{overrideCount} 个覆盖</Tag>
+      </div>
+      {components.length ? (
+        <div className="vela-component-studio">
+          {components.map((component) => {
+            const source = overrides[component.id] || component.source || {};
+            const mode = overrides[component.id] ? source.kind || "manifest" : "manifest";
+            return (
+              <article
+                className={`vela-component-editor ${sourceReady(component) ? "is-ready" : "has-error"} ${mode === "manifest" ? "is-default-source" : "has-override"}`}
+                key={component.id}
+              >
+                <div className="vela-component-heading">
+                  <div className="vela-component-identity">
+                    <div>
+                      <div className="vela-component-title">
+                        <Text strong>{component.id}</Text>
+                        <span className={component.required ? "is-required" : "is-optional"}>{component.required ? "必需" : "可选"}</span>
+                      </div>
+                      <Text type="secondary">{component.type || "artifact"}</Text>
+                    </div>
+                  </div>
+                  <div className="vela-component-mode">
+                    <Text type="secondary">来源</Text>
+                    <Select
+                      className="vela-component-mode-select"
+                      size="small"
+                      aria-label={`${component.id} 来源`}
+                      value={mode}
+                      onChange={(value) => changeSourceMode(component, value)}
+                      options={sourceModes}
+                    />
+                  </div>
+                </div>
+                <div className="vela-component-source">{sourceEditor(component)}</div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该产品没有外部组件；可直接进入 Workload 配置" />
+      )}
+    </section>
+  );
+
+  const workloadsPanel = (
+    <section className="vela-create-panel">
+      <div className="vela-panel-heading">
+        <div>
+          <Title level={2}>编排 Workload</Title>
+          <Text type="secondary">Workload 结构来自 Manifest；模块开关决定哪些服务进入最终 BuildLock。</Text>
+        </div>
+        <Tag color={workloadsReady ? "success" : "warning"}>
+          {enabledWorkloads.length} / {workloads.length} 启用
+        </Tag>
+      </div>
+      <ContextNote title="这里配置的是解析结果">
+        创建接口没有 workloadOverrides。页面通过模块、变量和运行配置预览服务端将解析出的 docker/systemd 工作负载。
+      </ContextNote>
+      {workloads.length ? (
+        <div className="vela-workload-map">
+          {workloads.map((workload) => {
+            const moduleName = workload.module || "";
+            const enabled = workload.enabled !== false && (!moduleName || form.modules?.[moduleName] !== false);
+            const isSystemd = workload.runtime === "systemd";
+            const primary = isSystemd
+              ? resolveWorkloadText(workload.systemd?.execStart, form)
+              : resolveWorkloadText(workload.docker?.image, form);
+            const secondary = isSystemd
+              ? workload.systemd?.unitName
+              : (workload.docker?.ports || []).map((value) => resolveWorkloadText(value, form)).join(", ");
+            return (
+              <article className={`vela-workload-node ${enabled ? "is-enabled" : "is-disabled"}`} key={workload.id}>
+                <div className="vela-workload-copy">
+                  <div>
+                    <Space size={7}>
+                      <Text strong>{workload.id}</Text>
+                      <Tag>{workload.runtime}</Tag>
+                    </Space>
+                    <Text type="secondary">
+                      组件 {workload.component} / 模块 {workload.module}
+                    </Text>
+                  </div>
+                  <code>{primary || "运行入口由服务端模板生成"}</code>
+                  {secondary && <Text type="secondary">{secondary}</Text>}
+                </div>
+                <div className="vela-workload-switch">
+                  <Switch
+                    checked={enabled}
+                    onChange={(checked) => moduleName && toggleModule(moduleName, checked)}
+                    aria-label={`${enabled ? "停用" : "启用"} ${workload.id}`}
+                  />
+                  <Text type="secondary">{enabled ? "进入 BuildLock" : "本次不部署"}</Text>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Manifest 没有 Workload；构建只生成安装制品" />
+      )}
+    </section>
+  );
+
+  const runtimePanel = (
+    <section className="vela-create-panel">
+      <div className="vela-panel-heading">
+        <div>
+          <Title level={2}>运行与安装参数</Title>
+          <Text type="secondary">这些值进入 configOverrides，并参与 Workload 模板渲染。</Text>
+        </div>
+        <Button onClick={() => setAdvancedOpen(true)}>高级变量</Button>
+      </div>
+      <div className="vela-form-grid">
+        <Form.Item label={<FieldLabel tip="随目标平台自动切换，可在本次构建覆盖。">安装目录</FieldLabel>}>
+          <Input value={form.installDir} onChange={(event) => patch("installDir", event.target.value)} />
+        </Form.Item>
+        <Form.Item label={<FieldLabel tip="进入 ports.web，并替换 Workload 中的 {{ports.web}}。">Web 端口</FieldLabel>}>
+          <Input type="number" min={1} max={65535} value={form.webPort} onChange={(event) => patch("webPort", event.target.value)} />
+        </Form.Item>
+        <Form.Item label="服务版本">
+          <Input value={form.serviceVersion} onChange={(event) => patch("serviceVersion", event.target.value)} />
+        </Form.Item>
+        <Form.Item label="客户显示名称">
+          <Input value={form.customerName} onChange={(event) => patch("customerName", event.target.value)} />
+        </Form.Item>
+        <Form.Item label="许可类型">
+          <Select
+            value={form.license}
+            onChange={(value) => patch("license", value)}
+            options={[{ value: "community" }, { value: "enterprise" }, { value: "trial" }]}
+          />
+        </Form.Item>
+        <Form.Item label={<FieldLabel tip="这里只提交策略名称，密码和 secret value 不得进入构建请求。">密码策略</FieldLabel>}>
+          <Select
+            value={form.passwordPolicy}
+            onChange={(value) => patch("passwordPolicy", value)}
+            options={[{ value: "strong" }, { value: "generated" }, { value: "external-secret" }]}
+          />
+        </Form.Item>
+      </div>
+      <div className="vela-runtime-preview">
+        <div>
+          <Text type="secondary">安装根目录</Text>
+          <code>{form.installDir || "未设置"}</code>
+        </div>
+        <div>
+          <Text type="secondary">启用服务</Text>
+          <strong>{enabledWorkloads.length}</strong>
+        </div>
+        <div>
+          <Text type="secondary">对外端口</Text>
+          <strong>{form.webPort || "—"}</strong>
+        </div>
+      </div>
+    </section>
+  );
+
+  const preflightChecks: ReadonlyArray<readonly [boolean, string]> = [
+    [targetReady, "目标与版本完整"],
+    [componentsReady, "必需组件来源可解析"],
+    [workloadsReady, "Workload 编排有效"],
+    [runtimeReady, "运行参数有效"],
+    [advancedReady, "高级 JSON 语法有效"],
+  ];
+
+  const confirmPanel = (
+    <section className="vela-create-panel">
+      <div className="vela-panel-heading">
+        <div>
+          <Title level={2}>检查并发起构建</Title>
+          <Text type="secondary">服务端会重新解析全部来源，生成不可变 BuildLock，再保存为待审批构建。</Text>
+        </div>
+        <Tag color="gold">pending_approval</Tag>
+      </div>
+      <div className="vela-review-grid">
+        <div>
+          <Text type="secondary">交付目标</Text>
+          <strong>{product?.name || form.productId}</strong>
+          <span>
+            {form.target} / {form.profile} / {form.version}
+          </span>
+        </div>
+        <div>
+          <Text type="secondary">组件来源</Text>
+          <strong>{components.length} 个组件</strong>
+          <span>{overrideCount ? `${overrideCount} 个使用本次覆盖` : "全部使用 Manifest 默认来源"}</span>
+        </div>
+        <div>
+          <Text type="secondary">Workload</Text>
+          <strong>{enabledWorkloads.length} 个启用</strong>
+          <span>{enabledWorkloads.map((item) => item.id).join("、") || "无运行服务"}</span>
+        </div>
+        <div>
+          <Text type="secondary">运行参数</Text>
+          <strong>{form.installDir}</strong>
+          <span>
+            Web {form.webPort} / {form.license}
+          </span>
+        </div>
+      </div>
+      <div className="vela-preflight-list">
+        {preflightChecks.map(([ok, label]) => (
+          <div className={ok ? "is-pass" : "is-blocked"} key={label}>
+            {ok ? <CheckCircleOutlined /> : <WarningOutlined />}
+            <span>{label}</span>
+            <Tag color={ok ? "success" : "warning"}>{ok ? "通过" : "需处理"}</Tag>
+          </div>
+        ))}
+      </div>
+      <Alert
+        className="vela-inline-alert"
+        type="info"
+        showIcon
+        message="提交不会立即执行"
+        description="构建先进入 pending_approval。审批后才会调度 Runner；成功后仍需验证 Preview，Release 发布由服务端门禁裁决。"
+      />
+    </section>
+  );
+
+  const panels = [targetPanel, componentsPanel, workloadsPanel, runtimePanel, confirmPanel];
+  const stepItems = [{ title: "目标" }, { title: "组件" }, { title: "Workload" }, { title: "运行参数" }, { title: "发起" }];
+
+  return (
+    <div className="vela-create-workspace">
+      <Form layout="vertical" className="vela-create-form">
+        <Steps
+          className="vela-create-steps"
+          size="small"
+          responsive={false}
+          current={step}
+          items={stepItems}
+          onChange={(next) => {
+            if (next < step) {
+              setStepError("");
+              setStep(next);
+            }
+          }}
+        />
+        <div className="vela-form-step">{panels[step]}</div>
+        {stepError && <Alert className="vela-inline-alert" type="warning" showIcon message={stepError} />}
+        <div className="vela-step-tools">
+          <Space wrap>
+            <Button
+              disabled={step === 0}
+              onClick={() => {
+                setStepError("");
+                setStep(step - 1);
+              }}
+            >
+              上一步
+            </Button>
+            <Button onClick={() => setAdvancedOpen(true)}>查看高级 JSON</Button>
+          </Space>
+          <Space wrap>
+            {step < 4 && (
+              <Button type="primary" onClick={nextStep}>
+                保存并继续
+              </Button>
+            )}
+            {step === 4 && (
+              <GuardedButton
+                auth={auth}
+                permission="build.create"
+                title="发起 Preview 构建"
+                type="primary"
+                loading={busy === "create"}
+                disabled={!stepReady}
+                onClick={() => void create()}
+              >
+                发起 Preview 构建
+              </GuardedButton>
+            )}
+          </Space>
+        </div>
+        <Drawer title="高级构建输入" open={advancedOpen} onClose={() => setAdvancedOpen(false)} width="min(680px, 100vw)">
+          <Alert type="warning" showIcon message="高级输入会参与服务端合并，请勿填写凭据" style={{ marginBottom: 16 }} />
+          <Form.Item label={<FieldLabel tip="必须是 JSON 对象。">构建变量 JSON</FieldLabel>}>
+            <JsonEditor label="构建变量 JSON" rows={9} value={form.variablesText} onChange={(value) => patch("variablesText", value)} />
+          </Form.Item>
+          <Form.Item label={<FieldLabel tip="键为组件 ID，值须符合 ComponentSource。">组件覆盖 JSON</FieldLabel>}>
+            <JsonEditor
+              label="组件覆盖 JSON"
+              rows={13}
+              value={form.componentOverridesText}
+              onChange={(value) => patch("componentOverridesText", value)}
+            />
+          </Form.Item>
+          <Form.Item label={<FieldLabel tip="键为组件 ID，值为独立组件版本。">组件版本 JSON</FieldLabel>}>
+            <JsonEditor
+              label="组件版本 JSON"
+              rows={8}
+              value={form.componentVersionsText}
+              onChange={(value) => patch("componentVersionsText", value)}
+            />
+          </Form.Item>
+        </Drawer>
+      </Form>
+    </div>
+  );
+}
+
+interface BuildTableProps
+  extends Pick<PageProps, "builds" | "inspect" | "runAction" | "download" | "auth" | "allBuilds" | "buildFilter" | "setBuildFilter" | "busy"> {
+  compact?: boolean;
+}
+
+function BuildTable({
+  builds,
+  inspect,
+  runAction,
+  download,
+  auth,
+  allBuilds,
+  buildFilter,
+  setBuildFilter,
+  busy,
+  compact = false,
+}: BuildTableProps) {
+  const tableRoot = useRef<HTMLDivElement | null>(null);
+  const [pageSize, setPageSize] = useState(8);
+  useEffect(() => {
+    const resize = () => {
+      const table = tableRoot.current?.querySelector(".ant-table");
+      if (!table) return;
+      const rowHeight = Math.max(56, ...Array.from(table.querySelectorAll("tbody tr.ant-table-row"), (row) => row.getBoundingClientRect().height));
+      const available = window.innerHeight - table.getBoundingClientRect().top - 144;
+      setPageSize(Math.max(1, Math.min(12, Math.floor(available / rowHeight))));
+    };
+    resize();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
+    if (tableRoot.current) observer?.observe(tableRoot.current);
+    window.addEventListener("resize", resize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", resize);
+    };
+  }, [builds, compact]);
+
+  const filterOptions: ReadonlyArray<readonly [BuildFilterKey, string]> = [
+    ["all", "全部"],
+    ["attention", "待处理"],
+    ["active", "执行中"],
+    ["preview", "待验证"],
+    ["validated", "已验证"],
+    ["releaseReady", "可发布"],
+    ["blocked", "发布阻塞"],
+  ];
+
+  const count = (key: BuildFilterKey) =>
+    (allBuilds || builds).filter((b) => {
+      const ready = Boolean(b.releaseCheckSummary?.releaseReady || b.releaseReady);
+      return (
+        key === "all" ||
+        (key === "attention" && ["pending_approval", "failed", "canceled"].includes(b.status)) ||
+        (key === "active" && ["queued", "running"].includes(b.status)) ||
+        (key === "preview" && b.status === "succeeded") ||
+        (key === "validated" && b.status === "preview_validated") ||
+        (key === "releaseReady" && ready) ||
+        (key === "blocked" && b.status === "preview_validated" && !ready)
+      );
+    }).length;
+
+  const columns: ColumnsType<BuildRecord> = [
+    {
+      title: "构建",
+      dataIndex: "id",
+      width: "22%",
+      render: (v: string, r) => (
+        <Button className="vela-build-id" type="link" title={v} onClick={() => void inspect(r)}>
+          {v}
+        </Button>
+      ),
+    },
+    {
+      title: "产品 / 版本",
+      responsive: ["sm"],
+      render: (_value, r) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{r.productId}</Text>
+          <Text type="secondary">{r.version}</Text>
+        </Space>
+      ),
+    },
+    { title: "目标", responsive: ["md"], render: (_value, r) => `${r.target || "—"} / ${r.profile || "—"}` },
+    { title: "状态", render: (_value, r) => buildStatus(r) },
+    {
+      title: <FieldLabel tip="列表只展示服务端计算的 releaseCheckSummary；打开详情查看 checks[] 的具体检查项。">发布门禁</FieldLabel>,
+      responsive: ["md"],
+      render: (_value, r) => releaseGateStatus(r),
+    },
+    { title: "Runner", dataIndex: "runnerId", ellipsis: true, responsive: ["xl"], render: (v?: string) => v || "—" },
+    { title: "更新时间", dataIndex: "updatedAt", responsive: ["lg"], render: (v?: string) => when(v) },
+    {
+      title: "操作",
+      width: 160,
+      render: (_value, r) => {
+        const items: MenuProps["items"] = buildActionItems(
+          r,
+          runAction,
+          Boolean(busy),
+          Boolean(r.releaseCheckSummary?.releaseReady || r.releaseReady),
+        ).map((item) => ({
+          key: item.key,
+          label: item.label,
+          danger: item.danger,
+          disabled: item.disabled || !can(auth, item.permission),
+          onClick: item.onClick,
+        }));
+        return (
+          <Space size={4} wrap>
+            <Button size="small" onClick={() => void inspect(r)}>
+              详情
+            </Button>
+            {items.length > 0 && (
+              <Dropdown menu={{ items }}>
+                <Button size="small">操作</Button>
+              </Dropdown>
+            )}
+            {(r.downloadUrl || r.artifactUri) && (
+              <Button size="small" onClick={() => void download(r)}>
+                下载
+              </Button>
+            )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const activeLabel = filterOptions.find(([key]) => key === buildFilter)?.[1] || "全部";
+  return (
+    <div ref={tableRoot} className="vela-build-table">
+      {setBuildFilter && (
+        <div className="vela-data-toolbar">
+          <div>
+            <Text strong>构建队列</Text>
+            <Text type="secondary">
+              当前显示 {builds.length} 个构建，筛选：{activeLabel}
+            </Text>
+          </div>
+          <Space wrap className="vela-build-filters" role="group" aria-label="构建状态筛选">
+            {filterOptions.map(([key, label]) => (
+              <Button
+                key={key}
+                aria-pressed={buildFilter === key}
+                type={buildFilter === key ? "primary" : "text"}
+                size="small"
+                onClick={() => setBuildFilter(key)}
+              >
+                {label} <span>{count(key)}</span>
+              </Button>
+            ))}
+          </Space>
+        </div>
+      )}
+      <div className="vela-table-surface">
+        <Table<BuildRecord>
+          size="small"
+          rowKey="id"
+          tableLayout="fixed"
+          dataSource={builds}
+          columns={columns}
+          locale={{
+            emptyText: (
+              <Empty description="当前筛选下没有构建；可切换状态或清除搜索条件" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            ),
+          }}
+          pagination={compact ? false : { pageSize, showSizeChanger: false, showTotal: (total) => `共 ${total} 个构建` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function RunnerTable({
+  runners,
+  builds,
+  inspect,
+}: {
+  runners: RunnerStatus[];
+  builds: BuildRecord[];
+  inspect: (build: BuildRecord, options?: InspectOptions) => Promise<void>;
+}) {
+  const runnerMeta: Record<string, [BadgeProps["status"], string, string]> = {
+    busy: ["processing", "忙碌", "Runner 正在执行构建。"],
+    online: ["success", "在线", "Runner 最近有活动，但未明确声明为空闲。"],
+    idle: ["success", "空闲", "Runner 在线且当前没有运行构建。"],
+    stale: ["warning", "心跳过期", "Runner 最近有记录，但心跳已超过服务端新鲜度阈值。"],
+    offline: ["error", "离线", "Runner 已被服务端判定为离线。"],
+    unknown: ["default", "未知", "服务端尚不能确认 Runner 当前状态。"],
+  };
+  const idOf = (runner: RunnerStatus) => runner.runnerId || runner.id || "unknown-runner";
+  const available = runners.filter((runner) => ["online", "idle"].includes(runner.status)).length;
+  const busyCount = runners.filter((runner) => runner.status === "busy" || Number(runner.runningBuilds) > 0).length;
+  const attentionCount = runners.filter((runner) => ["stale", "offline", "unknown"].includes(runner.status)).length;
+  const columns: ColumnsType<RunnerStatus> = [
+    {
+      title: "Runner",
+      render: (_value, runner) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{idOf(runner)}</Text>
+          <Text type="secondary">{runner.target || runner.name || runner.hostname || "未声明目标"}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: <FieldLabel tip="状态由后端根据 Build、日志和心跳派生；浏览器不会直接调用内部 Runner 协议。">状态</FieldLabel>,
+      dataIndex: "status",
+      render: (value = "unknown") => {
+        const [status, label, tip] = runnerMeta[value] || runnerMeta.unknown;
+        return (
+          <Tooltip title={tip}>
+            <span>
+              <Badge status={status} text={label} />
+            </span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: "当前构建",
+      render: (_value, runner) => {
+        const runnerId = idOf(runner);
+        const buildId =
+          runner.currentBuildId || builds.find((item) => item.runnerId === runnerId && ["queued", "running"].includes(item.status))?.id;
+        const build = builds.find((item) => item.id === buildId);
+        return buildId ? (
+          <Button type="link" onClick={() => build && void inspect(build)}>
+            {buildId}
+          </Button>
+        ) : (
+          <Text type="secondary">无运行任务</Text>
+        );
+      },
+    },
+    {
+      title: "运行统计",
+      render: (_value, runner) => (
+        <Space size={12}>
+          <Tooltip title="当前运行构建">
+            <span>运行 {runner.runningBuilds ?? (runner.status === "busy" ? 1 : 0)}</span>
+          </Tooltip>
+          <Tooltip title="历史完成构建">
+            <span>完成 {runner.completedBuilds ?? "—"}</span>
+          </Tooltip>
+          <Tooltip title="历史失败构建">
+            <span>失败 {runner.failedBuilds ?? "—"}</span>
+          </Tooltip>
+        </Space>
+      ),
+    },
+    {
+      title: <FieldLabel tip="心跳只反映 Runner 上报时间；平台依赖健康需要结合调度与构建结果判断。">最后心跳</FieldLabel>,
+      dataIndex: "lastHeartbeatAt",
+      render: (value: string | undefined, runner) => (
+        <Tooltip title={runner.recentMessages?.at?.(-1)?.message || "没有最近消息摘要"}>
+          <span>{when(value)}</span>
+        </Tooltip>
+      ),
+    },
+  ];
+  return (
+    <div className="vela-resource-page">
+      <ContextNote title="Runner 是只读运行态">此页面展示服务端派生状态；浏览器不会领取任务、发送心跳或直接控制 Nomad。</ContextNote>
+      <section className="vela-plain-metrics" aria-label="Runner 概览">
+        <div>
+          <Text type="secondary">已发现</Text>
+          <strong>{runners.length}</strong>
+        </div>
+        <div>
+          <Text type="secondary">可用</Text>
+          <strong>{available}</strong>
+        </div>
+        <div>
+          <Text type="secondary">忙碌</Text>
+          <strong>{busyCount}</strong>
+        </div>
+        <div>
+          <Text type="secondary">需关注</Text>
+          <strong>{attentionCount}</strong>
+        </div>
+      </section>
+      <div className="vela-section-heading">
+        <div>
+          <Title level={2}>执行节点</Title>
+          <Text type="secondary">状态由 Builds、日志和心跳记录派生</Text>
+        </div>
+      </div>
+      <div className="vela-table-surface">
+        <Table<RunnerStatus>
+          size="small"
+          rowKey={idOf}
+          dataSource={runners}
+          columns={columns}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有 Runner 状态；Runner 开始上报后会在这里出现" /> }}
+          pagination={false}
+        />
+      </div>
+    </div>
+  );
+}
+
+function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "upload" | "form" | "auth">) {
+  const [policy, setPolicy] = useState("platform");
+  const [retention, setRetention] = useState<number | string>(30);
+  const [purpose, setPurpose] = useState("manual-upload");
+  const doUpload = async (file: File) => {
+    if (!can(auth, "upload.write")) return false;
+    return upload(file, "", { downloadPolicy: policy, retentionDays: retention, purpose });
+  };
+  const policyMeta: Record<string, [string, string]> = {
+    public: ["公开", "允许匿名下载；仅在明确需要公开分发时使用。"],
+    platform: ["平台内", "需要 viewer 或更高角色。"],
+    restricted: ["受限", "需要 operator 或管理员角色。"],
+  };
+  const renderRetention = (record: UploadRecord) => {
+    if (record.retentionStatus === "expired") {
+      return (
+        <Tooltip title="下载接口会返回 410 ARTIFACT_EXPIRED。">
+          <Tag color="error">已过期</Tag>
+        </Tooltip>
+      );
+    }
+    if (record.retentionStatus === "permanent") {
+      return (
+        <Tooltip title="该记录没有到期时间；实际持久性仍取决于存储后端配置。">
+          <Tag color="blue">永久</Tag>
+        </Tooltip>
+      );
+    }
+    const expires = record.expiresAt || record.retentionUntil;
+    return (
+      <Tooltip title={expires ? `预计到期：${when(expires)}` : "服务端会根据 retentionDays 计算保留状态。"}>
+        <span>{record.retentionDays ? `${record.retentionDays} 天` : expires ? when(expires) : "活动"}</span>
+      </Tooltip>
+    );
+  };
+  const columns: ColumnsType<UploadRecord> = [
+    {
+      title: "制品",
+      render: (_value, record) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{record.fileName || record.name || record.id}</Text>
+          <Text type="secondary">
+            {record.contentType || record.id} / {formatBytes(record.size)}
+          </Text>
+        </Space>
+      ),
+    },
+    {
+      title: <FieldLabel tip="上传完成后由服务端计算；可用于核对来源制品和证据归档。">SHA256</FieldLabel>,
+      dataIndex: "sha256",
+      render: (value?: string) => (
+        <Tooltip title={value || "没有摘要"}>
+          <code className="vela-digest">{value || "—"}</code>
+        </Tooltip>
+      ),
+    },
+    { title: "保留状态", render: (_value, record) => renderRetention(record) },
+    {
+      title: <FieldLabel tip="public 可匿名下载；platform 需要 viewer+；restricted 需要 operator+。">下载策略</FieldLabel>,
+      dataIndex: "downloadPolicy",
+      render: (value?: string) => {
+        const [label, tip] = (value && policyMeta[value]) || [value || "—", "服务端返回的下载策略。"];
+        return (
+          <Tooltip title={tip}>
+            <span>{label}</span>
+          </Tooltip>
+        );
+      },
+    },
+    { title: "创建时间", dataIndex: "createdAt", render: (value?: string) => when(value) },
+    {
+      title: "操作",
+      render: (_value, record) => (
+        <Tooltip title={record.retentionStatus === "expired" ? "制品已过期，无法下载。" : "下载权限与保留期会由服务端再次校验。"}>
+          <Button
+            disabled={record.retentionStatus === "expired" || !can(auth, record.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")}
+            onClick={() =>
+              void downloadFile(record.downloadUrl || `${API_URL}/api/uploads/${record.id}/download`, record.fileName || record.name || record.id)
+            }
+          >
+            下载
+          </Button>
+        </Tooltip>
+      ),
+    },
+  ];
+  return (
+    <div className="vela-resource-page">
+      <ContextNote title="浏览器不直接访问对象存储" tone="secure">
+        对象存储连接在“制品存储”中配置；密钥值仍只存在于 Secret Backend，浏览器和 Runner 不接触密钥。
+      </ContextNote>
+      <section className="vela-upload-workbench">
+        <div className="vela-upload-settings">
+          <Title level={2}>上传设置</Title>
+          <Text type="secondary">上传前确定访问范围、保留期限和用途。策略会写入制品记录。</Text>
+          <Form layout="vertical">
+            <div className="vela-form-grid">
+              <Form.Item label={<FieldLabel tip="策略决定下载端点的最低角色要求。">下载策略</FieldLabel>}>
+                <Select
+                  value={policy}
+                  onChange={setPolicy}
+                  options={[
+                    { value: "platform", label: "平台内下载（viewer+）" },
+                    { value: "restricted", label: "受限下载（operator+）" },
+                    { value: "public", label: "公开下载（匿名）" },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item label={<FieldLabel tip="允许范围为 0–3650 天；最终值可能由服务端默认或限制。">保留天数</FieldLabel>}>
+                <Input type="number" min={0} max={3650} aria-label="保留天数" value={retention} onChange={(e) => setRetention(e.target.value)} />
+              </Form.Item>
+              <Form.Item className="is-wide" label={<FieldLabel tip="用途会写入 metadata.purpose，便于审计与后续检索。">用途</FieldLabel>}>
+                <Input aria-label="用途" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+              </Form.Item>
+            </div>
+          </Form>
+        </div>
+        <Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}>
+          <UploadOutlined />
+          <p>拖入安装包或组件制品</p>
+          <Text type="secondary">当前关联产品：{form.productId || "未选择"}</Text>
+          <div>
+            <Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>
+              选择文件上传
+            </Button>
+          </div>
+        </Upload.Dragger>
+      </section>
+      <div className="vela-section-heading">
+        <div>
+          <Title level={2}>制品记录</Title>
+          <Text type="secondary">共 {uploads.length} 个上传记录；保留状态由服务端读取时计算</Text>
+        </div>
+      </div>
+      <div className="vela-table-surface">
+        <Table<UploadRecord>
+          size="small"
+          rowKey="id"
+          scroll={{ x: 920 }}
+          dataSource={uploads}
+          columns={columns}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function validateManifest(data: JSONObject): JSONObject {
+  const targets = data.targets;
+  const targetConfig = data.targetConfig as Record<string, unknown> | undefined;
+  if (!data.id || !Array.isArray(targets) || !targetConfig || typeof targetConfig !== "object") {
+    throw new Error("Manifest 缺少 id、targets 或 targetConfig");
+  }
+  for (const target of targets) {
+    if (typeof target !== "string" || !targetConfig[target]) {
+      throw new Error(`Manifest 缺少 targetConfig.${String(target)}`);
+    }
+  }
+  return data;
+}
+
+function Manifest({
+  products,
+  product,
+  selectProduct,
+  manifest,
+  setManifest,
+  savedManifest,
+  revisions,
+  saveManifest,
+  manifestDryRun,
+  dryRun,
+  busy,
+  auth,
+}: Pick<
+  PageProps,
+  | "products"
+  | "product"
+  | "selectProduct"
+  | "manifest"
+  | "setManifest"
+  | "savedManifest"
+  | "revisions"
+  | "saveManifest"
+  | "manifestDryRun"
+  | "dryRun"
+  | "busy"
+  | "auth"
+>) {
+  const dirty = manifest !== savedManifest;
+  const syntax = useMemo(() => inspectJson(manifest), [manifest]);
+  const dryRunErrors = Array.isArray(dryRun?.errors) ? dryRun.errors : [];
+  return (
+    <div className="vela-editor-layout">
+      <aside className="vela-resource-nav">
+        <div className="vela-resource-nav-heading">
+          <div>
+            <Text strong>产品定义</Text>
+            <Text type="secondary">{products.length} 个产品</Text>
+          </div>
+        </div>
+        <List
+          dataSource={products}
+          locale={{ emptyText: "没有产品定义" }}
+          renderItem={(item) => (
+            <List.Item className={item.id === product?.id ? "is-active" : ""}>
+              <button type="button" onClick={() => void selectProduct(item)}>
+                <strong>{item.name || item.id}</strong>
+                <span>
+                  {item.id} / {(item.targets || []).join(", ") || "无目标"}
+                </span>
+              </button>
+            </List.Item>
+          )}
+        />
+      </aside>
+      <main className="vela-editor-main">
+        <ContextNote title="先验证，再保存">
+          浏览器先检查 JSON 语法，试运行再验证 Manifest 语义；最终仍以服务端的 valid、errors[] 与 BuildLock 为准。
+        </ContextNote>
+        <div className="vela-editor-toolbar">
+          <div>
+            <Space>
+              <Title level={2}>Manifest</Title>
+              {dirty && <Tag color="warning">未保存</Tag>}
+            </Space>
+            <Text type="secondary">{product?.name || "请选择产品"} / JSON 产品定义</Text>
+          </div>
+          <Space wrap>
+            <Button disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
+              试运行
+            </Button>
+            <Button
+              onClick={() => {
+                if (dirty && !window.confirm("确认丢弃未保存修改并重新加载 Manifest")) return;
+                void selectProduct(product);
+              }}
+            >
+              重新加载
+            </Button>
+            <GuardedButton
+              auth={auth}
+              permission="manifest.write"
+              type="primary"
+              disabled={!syntax.valid}
+              loading={busy === "manifest"}
+              onClick={() => void saveManifest()}
+            >
+              保存 Manifest
+            </GuardedButton>
+          </Space>
+        </div>
+        <JsonEditor label="Manifest JSON" rows={22} value={manifest} onChange={setManifest} />
+        {syntax.valid && <AdvancedWorkloadEditor manifestText={manifest} onChange={setManifest} disabled={!can(auth, "manifest.write")} />}
+        {dryRun && (
+          <Alert
+            className="vela-editor-result"
+            type={dryRun.valid ? "success" : "warning"}
+            showIcon
+            message={dryRun.valid ? "试运行通过" : `试运行未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
+            description={
+              dryRun.valid ? (
+                <div>
+                  <Text>当前定义可以解析为不可变 BuildLock。</Text>
+                  {dryRun.buildLock && (
+                    <div className="vela-result-meta">
+                      <Tag color="success">BuildLock 已生成</Tag>
+                      <code>{dryRun.buildLock.buildId || "预览锁"}</code>
+                    </div>
+                  )}
+                </div>
+              ) : dryRunErrors.length ? (
+                <ul className="vela-validation-list">
+                  {dryRunErrors.map((item, index) => (
+                    <li key={`${item}-${index}`}>{item}</li>
+                  ))}
+                </ul>
+              ) : (
+                <Text>服务端未返回具体错误；请检查 Manifest 结构和所选目标。</Text>
+              )
+            }
+          />
+        )}
+        <section className="vela-revision-list">
+          <div className="vela-section-heading">
+            <div>
+              <Title level={2}>版本记录</Title>
+              <Text type="secondary">每次保存或恢复都会形成新修订；已生成的构建锁不会随修订变化</Text>
+            </div>
+          </div>
+          <List
+            dataSource={revisions}
+            locale={{ emptyText: "还没有历史版本" }}
+            renderItem={(revision) => (
+              <List.Item
+                actions={[
+                  <Popconfirm
+                    key="restore"
+                    title="确认恢复此历史版本？"
+                    description="恢复会创建新的当前修订，不会改写既有 BuildLock。"
+                    onConfirm={() => {
+                      if (!product) return;
+                      void restoreProductManifestRevision(product.id, revision.id || revision.revisionId || "").then(() => selectProduct(product));
+                    }}
+                  >
+                    <Button size="small">恢复为新版本</Button>
+                  </Popconfirm>,
+                ]}
+              >
+                <List.Item.Meta
+                  title={revision.id || revision.revision}
+                  description={
+                    <Space size={8}>
+                      <span>{when(revision.createdAt)}</span>
+                      {revision.actorId && <span>{revision.actorId}</span>}
+                    </Space>
+                  }
+                />
+              </List.Item>
+            )}
+          />
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function Overlays({ product, overlay, auth }: Pick<PageProps, "product" | "overlay" | "auth">) {
+  const names = overlay.overlays[overlay.overlayKind] || [];
+  const dirty = overlay.overlayText !== overlay.savedOverlay;
+  const syntax = useMemo(() => inspectJson(overlay.overlayText), [overlay.overlayText]);
+  const startNew = () => {
+    overlay.setOverlayName("");
+    overlay.setOverlayText("{}");
+  };
+  const changeKind = (kindValue: string) => {
+    const kind: OverlayKind = kindValue === "customers" ? "customers" : "profiles";
+    const first = overlay.overlays[kind]?.[0];
+    if (first) void overlay.loadOverlay(kind, first.name);
+    else {
+      overlay.setOverlayKind(kind);
+      overlay.setOverlayName("");
+      overlay.setOverlayText("{}");
+    }
+  };
+  return (
+    <div className="vela-editor-layout">
+      <aside className="vela-resource-nav">
+        <Tabs
+          activeKey={overlay.overlayKind}
+          onChange={changeKind}
+          items={[
+            { key: "profiles", label: "Profile" },
+            { key: "customers", label: "客户" },
+          ]}
+        />
+        <Button block onClick={startNew}>
+          新建覆盖
+        </Button>
+        <List
+          dataSource={names}
+          locale={{ emptyText: "当前分类没有覆盖配置" }}
+          renderItem={(item) => (
+            <List.Item className={item.name === overlay.overlayName ? "is-active" : ""}>
+              <button type="button" onClick={() => void overlay.loadOverlay(overlay.overlayKind, item.name)}>
+                <strong>{item.name}</strong>
+                <span>{overlay.overlayKind === "profiles" ? "运行环境" : "客户配置"}</span>
+              </button>
+            </List.Item>
+          )}
+        />
+      </aside>
+      <main className="vela-editor-main">
+        <ContextNote title="最终值按优先级覆盖">
+          请求 overrides ＞ variables ＞ customer ＞ profile ＞ target ＞ base。靠左的来源覆盖靠右的同名字段，未声明字段继续继承。
+        </ContextNote>
+        <div className="vela-editor-toolbar">
+          <div>
+            <Space>
+              <Title level={2}>{overlay.overlayName || "新建覆盖"}</Title>
+              {dirty && <Tag color="warning">未保存</Tag>}
+            </Space>
+            <Text type="secondary">
+              {product?.name || product?.id || "未选择产品"} / {overlay.overlayKind === "profiles" ? "Profile" : "客户"}
+            </Text>
+          </div>
+          <GuardedButton auth={auth} permission="overlay.write" type="primary" disabled={!syntax.valid} onClick={() => void overlay.saveOverlay()}>
+            保存覆盖
+          </GuardedButton>
+        </div>
+        <Form layout="vertical">
+          <Form.Item
+            label={<FieldLabel tip="名称会成为构建请求中的 profile 或 customer 标识。">名称</FieldLabel>}
+            extra="可使用字母、数字、点、下划线和连字符"
+          >
+            <Input aria-label="覆盖名称" value={overlay.overlayName} onChange={(e) => overlay.setOverlayName(e.target.value)} />
+          </Form.Item>
+          <Form.Item label={<FieldLabel tip="只写需要覆盖的字段；空对象表示不改变上游配置。">覆盖配置 JSON</FieldLabel>}>
+            <JsonEditor label="覆盖配置 JSON" rows={22} value={overlay.overlayText} onChange={overlay.setOverlayText} />
+          </Form.Item>
+        </Form>
+        <Alert
+          type="info"
+          showIcon
+          message="保存覆盖不会改写历史构建"
+          description="新配置只会在后续创建构建时参与合并；既有构建继续使用各自的不可变 BuildLock。"
+        />
+      </main>
+    </div>
+  );
+}
+
+function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditSectionProps) {
+  const set = <K extends keyof AuditFilterState>(key: K, value: AuditFilterState[K]) =>
+    setAuditFilter((current) => ({ ...current, [key]: value }));
+  const clear = () => setAuditFilter({ action: "", resourceType: "", resourceId: "", buildId: "", productId: "", uploadId: "" });
+  const actors = new Set(events.map((event) => event.actorId || event.actor).filter(Boolean)).size;
+  const columns: ColumnsType<AuditEvent> = [
+    { title: "时间", render: (_value, record) => when(record.time || record.createdAt) },
+    {
+      title: "操作",
+      dataIndex: "action",
+      render: (value: string | undefined, record) => (
+        <Space direction="vertical" size={0}>
+          <code>{value || "—"}</code>
+          <Text type="secondary">{record.summary || "没有摘要"}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: "资源",
+      render: (_value, record) => (
+        <Space direction="vertical" size={0}>
+          <Text>{record.resourceType || "—"}</Text>
+          <Text type="secondary">{record.resourceId || "—"}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: "操作者",
+      render: (_value, record) => (
+        <Space direction="vertical" size={0}>
+          <Text>{record.actorId || record.actor || "—"}</Text>
+          <Text type="secondary">{record.actorRole || "角色未记录"}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: "结果",
+      dataIndex: "status",
+      render: (value?: string) => (
+        <Tag color={value === "success" || value === "succeeded" ? "success" : value === "failed" || value === "denied" ? "error" : "default"}>
+          {value || "未声明"}
+        </Tag>
+      ),
+    },
+    {
+      title: <FieldLabel tip="用于跨服务定位同一次请求；事件本身不保证包含 evidenceDigest。">追踪标识</FieldLabel>,
+      render: (_value, record) => (
+        <Space direction="vertical" size={0}>
+          <code className="vela-digest">{record.requestId || "—"}</code>
+          <Text type="secondary">{record.correlationId || "无 correlationId"}</Text>
+        </Space>
+      ),
+    },
+  ];
+  return (
+    <div className="vela-audit-page">
+      <ContextNote title="事件与归档分层">
+        列表展示独立审计事件；导出归档时服务端才生成整体 digest，并可附带签名、保留策略与法律保全信息。
+      </ContextNote>
+      <section className="vela-query-workbench">
+        <div className="vela-query-heading">
+          <div>
+            <Title level={2}>定位审计事件</Title>
+            <Text type="secondary">可组合多个条件；空条件返回最近 100 条记录。</Text>
+          </div>
+          <Space>
+            <Button onClick={clear}>清空筛选</Button>
+            <Button type="primary" onClick={() => void loadAudit()}>
+              查询事件
+            </Button>
+          </Space>
+        </div>
+        <div className="vela-query-grid">
+          <Form.Item label="动作">
+            <Input placeholder="例如 build.download" value={auditFilter.action} onChange={(e) => set("action", e.target.value)} />
+          </Form.Item>
+          <Form.Item label="资源类型">
+            <Input placeholder="build / upload" value={auditFilter.resourceType} onChange={(e) => set("resourceType", e.target.value)} />
+          </Form.Item>
+          <Form.Item label="资源 ID">
+            <Input placeholder="精确资源 ID" value={auditFilter.resourceId} onChange={(e) => set("resourceId", e.target.value)} />
+          </Form.Item>
+          <Form.Item label="构建 ID">
+            <Input placeholder="build..." value={auditFilter.buildId} onChange={(e) => set("buildId", e.target.value)} />
+          </Form.Item>
+          <Form.Item label="产品 ID">
+            <Input placeholder="例如 lsap" value={auditFilter.productId} onChange={(e) => set("productId", e.target.value)} />
+          </Form.Item>
+          <Form.Item label="上传 ID">
+            <Input placeholder="upload..." value={auditFilter.uploadId} onChange={(e) => set("uploadId", e.target.value)} />
+          </Form.Item>
+        </div>
+      </section>
+      <section className="vela-audit-summary">
+        <div>
+          <Text type="secondary">当前事件</Text>
+          <strong>{events.length}</strong>
+        </div>
+        <div>
+          <Text type="secondary">涉及操作者</Text>
+          <strong>{actors}</strong>
+        </div>
+        <div>
+          <Text type="secondary">查询范围</Text>
+          <strong>最近 100 条</strong>
+        </div>
+        <Button
+          icon={<DownloadOutlined />}
+          onClick={async () => downloadJson(await exportAuditArchive({ ...auditFilter, limit: 100 }), "audit-evidence.json")}
+        >
+          导出审计归档
+        </Button>
+      </section>
+      <div className="vela-section-heading">
+        <div>
+          <Title level={2}>审计事件</Title>
+          <Text type="secondary">按服务端返回顺序展示；requestId 与 correlationId 可用于故障追踪</Text>
+        </div>
+      </div>
+      <div className="vela-table-surface">
+        <Table<AuditEvent>
+          size="small"
+          rowKey="id"
+          scroll={{ x: 980 }}
+          dataSource={events}
+          columns={columns}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的审计事件；调整条件后重新查询" /> }}
+        />
+      </div>
+    </div>
+  );
+}
+
+interface LogPanelData {
+  logs: LogsData;
+  lock: BuildLock | null;
+  release: ReleaseCheckResult | null;
+  reproducibility: JSONObject | null;
+}
+
+function LogsWorkspace({
+  builds,
+  selectedBuildId,
+  onSelectBuild,
+}: {
+  builds: BuildRecord[];
+  selectedBuildId: string;
+  onSelectBuild: (id: string, options?: RouteSyncOptions) => void;
+}) {
+  const [selectedId, setSelectedId] = useState(selectedBuildId || builds[0]?.id || "");
+  const [data, setData] = useState<LogPanelData>({ logs: [], lock: null, release: null, reproducibility: null });
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState("");
+  const [loadError, setLoadError] = useState<ErrorValue>("");
+  const build = builds.find((item) => item.id === selectedId) || builds[0];
+  const live = Boolean(build && ["queued", "running"].includes(build.status));
+  const chooseBuild = (id: string, options: RouteSyncOptions = {}) => {
+    setSelectedId(id);
+    onSelectBuild?.(id, options);
+  };
+  const loadContext = async (buildId: string, background = false) => {
+    if (!buildId) return;
+    if (background) setRefreshing(true);
+    else setLoading(true);
+    setLoadError("");
+    try {
+      const [logs, lock, release, reproducibility] = await Promise.all([
+        getBuildLogs(buildId),
+        getBuildLock(buildId),
+        getBuildReleaseCheck(buildId),
+        getBuildReproducibilityReport(buildId),
+      ]);
+      setData({ logs, lock, release, reproducibility });
+      setUpdatedAt(new Date().toISOString());
+    } catch (cause) {
+      setLoadError(toErrorValue(cause));
+    } finally {
+      if (background) setRefreshing(false);
+      else setLoading(false);
+    }
+  };
+  useEffect(() => {
+    const next = builds.find((item) => item.id === selectedBuildId)?.id || (!selectedBuildId ? builds[0]?.id : "");
+    if (next && next !== selectedId) setSelectedId(next);
+  }, [selectedBuildId, builds]);
+  useEffect(() => {
+    if (!selectedBuildId && build?.id) onSelectBuild?.(build.id, { replace: true });
+  }, [build?.id]);
+  useEffect(() => {
+    if (!build?.id) return;
+    void loadContext(build.id);
+  }, [build?.id]);
+  useEffect(() => {
+    if (!build?.id || !live) return undefined;
+    const timer = window.setInterval(() => void loadContext(build.id, true), 5000);
+    return () => window.clearInterval(timer);
+  }, [build?.id, live]);
+  if (!builds.length || !build) return <Empty description="还没有构建，创建构建后可在这里查看日志与锁定配置" />;
+  return (
+    <div className="vela-logs-workspace">
+      <aside className="vela-log-builds">
+        <div>
+          <Text strong>选择构建</Text>
+          <Text type="secondary">{builds.length} 个构建记录</Text>
+        </div>
+        <Select value={build.id} onChange={(value) => chooseBuild(value)} options={builds.map((item) => ({ value: item.id, label: `${item.productId} / ${item.id}` }))} />
+        <List
+          dataSource={builds.slice(0, 10)}
+          renderItem={(item) => (
+            <List.Item className={item.id === build.id ? "is-active" : ""}>
+              <button type="button" onClick={() => chooseBuild(item.id)}>
+                <span>{buildStatus(item)}</span>
+                <strong>{item.id}</strong>
+                <small>
+                  {item.target || "—"} / {item.profile || "—"}
+                </small>
+              </button>
+            </List.Item>
+          )}
+        />
+      </aside>
+      <main className="vela-log-main">
+        <div className="vela-log-heading">
+          <div>
+            <Space>
+              {buildStatus(build)}
+              <Title level={2}>{build.id}</Title>
+            </Space>
+            <Text type="secondary">
+              {build.productId} / {build.target || "—"} / {build.profile || "—"} / {build.version || "—"}
+            </Text>
+            <div className="vela-log-freshness" aria-live="polite">
+              {live && <Tag color="processing">运行中每 5 秒刷新</Tag>}
+              <Text type="secondary">{updatedAt ? `上下文更新于 ${when(updatedAt)}` : "正在读取构建上下文"}</Text>
+            </div>
+          </div>
+          <Space wrap>
+            <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void loadContext(build.id, true)}>
+              刷新上下文
+            </Button>
+            <Button
+              icon={<DownloadOutlined />}
+              onClick={async () => downloadJson(await exportBuildReleaseEvidenceArchive(build.id), `${build.id}-evidence.json`)}
+            >
+              导出证据
+            </Button>
+          </Space>
+        </div>
+        {loadError && <ErrorBanner error={loadError} onClose={() => setLoadError("")} />}
+        {loading ? (
+          <div className="vela-loading">
+            <Spin />
+            <Text type="secondary">加载构建上下文</Text>
+          </div>
+        ) : (
+          <LogPanel build={build} data={data} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function LogPanel({ build, data, logsOnly = false }: { build: BuildRecord; data: LogPanelData; logsOnly?: boolean }) {
+  const logs: Array<BuildLogEntry | string> = Array.isArray(data.logs) ? data.logs : data.logs?.items || [];
+  const [filter, setFilter] = useState("");
+  const uniqueLogs = Array.from(
+    new Map(
+      logs.map((item, index) => [typeof item === "object" && item?.sequence ? `sequence-${item.sequence}` : `index-${index}`, item]),
+    ).values(),
+  );
+  const lines = uniqueLogs
+    .map((item) =>
+      typeof item === "string"
+        ? item
+        : `${item.sequence ? `#${item.sequence} ` : ""}${item.time ? `${when(item.time)} ` : ""}${item.source ? `[${item.source}] ` : ""}${item.message || asJson(item)}`,
+    )
+    .map(stripAnsi)
+    .filter((line) => line.toLowerCase().includes(filter.toLowerCase()));
+  const code = (value: unknown, label: string) => <JsonCodeBlock value={value} label={label} />;
+  const items = [
+    {
+      key: "logs",
+      label: `日志 ${lines.length}`,
+      children: (
+        <div className="vela-log-panel">
+          <ContextNote title="快照与实时流用途不同">
+            此处是可重复加载的持久日志快照。实时 SSE 端点由服务端轮询日志存储实现；重连可能收到重复事件，客户端应按 sequence 去重。
+          </ContextNote>
+          <div className="vela-log-tools">
+            <Input allowClear placeholder="过滤当前日志" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <Button title="复制当前筛选后的日志" onClick={() => void navigator.clipboard?.writeText(lines.join("\n"))}>
+              复制日志
+            </Button>
+            <a href={build ? buildLogStreamUrl(build.id) : "#"} target="_blank" rel="noreferrer">
+              打开实时日志流
+            </a>
+          </div>
+          {lines.length ? (
+            <pre className="vela-code vela-log-output">
+              {lines.map((line, index) => (
+                <div key={index} title={line}>
+                  {line}
+                </div>
+              ))}
+            </pre>
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filter ? "没有匹配的日志行" : "当前构建还没有日志"} />
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "lock",
+      label: "构建锁",
+      children: (
+        <div>
+          <ContextNote title="BuildLock 是不可变输入快照" tone="secure">
+            Manifest 或覆盖配置之后发生变化，不会回写到这个构建。复现和发布证据应以此处锁定的配置、组件与工作负载为准。
+          </ContextNote>
+          {code(data.lock, "构建锁 JSON")}
+        </div>
+      ),
+    },
+    { key: "components", label: "组件", children: code(data.lock?.components || [], "组件锁定 JSON") },
+    { key: "workloads", label: "工作负载", children: code(data.lock?.workloads || [], "工作负载 JSON") },
+    { key: "release", label: "发布门禁", children: code(data.release, "发布门禁 JSON") },
+    { key: "reproducibility", label: "可复现报告", children: code(data.reproducibility, "可复现报告 JSON") },
+  ];
+  return logsOnly ? items[0].children : <Tabs className="vela-log-tabs" items={items} />;
+}
+
+interface BuildDrawerProps {
+  build: BuildRecord | null;
+  data: BuildDetailData;
+  open: boolean;
+  activeTab: DetailTabKey;
+  onTabChange: (tab: string) => void;
+  onClose: () => void;
+  onDownload: (build: BuildRecord) => Promise<void>;
+  runAction: RunActionFn;
+  auth: AuthState;
+  busy: string;
+  loading: boolean;
+  error: ErrorValue;
+  onRetry: () => void;
+  onDismissError: () => void;
+  onExecuteAutomationNode: (build: BuildRecord, node: AutomationNodeRun) => Promise<void>;
+}
+
+function BuildDrawer({
+  build,
+  data,
+  open,
+  activeTab,
+  onTabChange,
+  onClose,
+  onDownload,
+  runAction,
+  auth,
+  busy,
+  loading,
+  error,
+  onRetry,
+  onDismissError,
+  onExecuteAutomationNode,
+}: BuildDrawerProps) {
+  const release: Partial<ReleaseCheckResult> = data.release || {};
+  const releaseReady = Boolean(release.releaseReady || build?.releaseCheckSummary?.releaseReady || build?.releaseReady);
+  const context = buildActionContext(build, release, releaseReady, loading);
+  const actions = buildActionItems(build, runAction, Boolean(busy), releaseReady);
+  const primaryKeys = new Set(["approve", "validate", "publish", "retry"]);
+  const releaseItems = (release.checks || []).map((item) => ({
+    key: item.id,
+    children: (
+      <div className="vela-gate-row">
+        <Tag color={item.status === "blocked" ? "error" : "success"}>{item.status === "blocked" ? "阻塞" : "通过"}</Tag>
+        <div>
+          <Text strong>{item.title}</Text>
+          <Text type="secondary">{item.reason || "检查通过"}</Text>
+        </div>
+      </div>
+    ),
+  }));
+
+  const automationColumns: ColumnsType<AutomationNodeRun> = [
+    {
+      title: "节点",
+      render: (_value, node) => (
+        <div>
+          <Text strong>{node.name || node.nodeId}</Text>
+          <Text type="secondary">{node.kind}</Text>
+        </div>
+      ),
+    },
+    {
+      title: "状态",
+      render: (_value, node) => (
+        <Tag
+          color={
+            node.status === "succeeded"
+              ? "success"
+              : node.status === "failed"
+                ? "error"
+                : node.status === "blocked"
+                  ? "warning"
+                  : node.status === "pending"
+                    ? "default"
+                    : "processing"
+          }
+        >
+          {node.status}
+        </Tag>
+      ),
+    },
+    { title: "开始", dataIndex: "startedAt", render: (value?: string) => when(value) },
+    { title: "完成", dataIndex: "completedAt", render: (value?: string) => when(value) },
+    { title: "说明", dataIndex: "error", render: (value?: string) => value || "—" },
+    {
+      title: "外部状态",
+      render: (_value, node) =>
+        node.metadata?.pipelineStatus ? (
+          <Space direction="vertical" size={0}>
+            <Tag color={node.metadata.pipelineStatus === "success" ? "success" : node.metadata.pipelineStatus === "failed" ? "error" : "processing"}>
+              {node.metadata.pipelineStatus}
+            </Tag>
+            {node.metadata.pipelineURL ? (
+              <a href={node.metadata.pipelineURL} target="_blank" rel="noreferrer">
+                Pipeline #{node.metadata.pipelineId || "—"}
+              </a>
+            ) : (
+              <Text type="secondary">Pipeline #{node.metadata.pipelineId || "—"}</Text>
+            )}
+          </Space>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      title: "投递",
+      render: (_value, node) => {
+        const delivery = (data.deliveries || []).find((item) => item.automationNodeId === node.nodeId);
+        return delivery ? (
+          <Space direction="vertical" size={0}>
+            <Tag color={delivery.status === "sent" ? "success" : delivery.status === "failed" ? "error" : "processing"}>{delivery.status}</Tag>
+            <Text type="secondary">
+              #{delivery.attempt || 0}
+              {delivery.httpStatus ? ` · HTTP ${delivery.httpStatus}` : ""}
+            </Text>
+          </Space>
+        ) : (
+          "—"
+        );
+      },
+    },
+    {
+      title: "操作",
+      render: (_value, node) =>
+        build && ["notify", "webhook", "dingtalk_notify", "gitlab_pipeline_trigger"].includes(node.kind) && ["pending", "ready"].includes(node.status) ? (
+          <Button
+            size="small"
+            disabled={!can(auth, "build.approve")}
+            loading={busy === `automation-${build.id}-${node.nodeId}`}
+            onClick={() => void onExecuteAutomationNode(build, node)}
+          >
+            {node.kind === "gitlab_pipeline_trigger" ? "触发 Pipeline" : "执行通知"}
+          </Button>
+        ) : (
+          "—"
+        ),
+    },
+  ];
+
+  const lockedComponentColumns: ColumnsType<ResolvedComponent> = [
+    { title: "组件", dataIndex: "id" },
+    { title: "版本", dataIndex: "version" },
+    { title: "URI", dataIndex: "uri", render: (v?: string) => <code>{v || "—"}</code> },
+    { title: "SHA256", dataIndex: "sha256", render: (v?: string) => <code>{v || "—"}</code> },
+  ];
+
+  const tabs = build
+    ? [
+        { key: "graph", label: "运行图", children: <BuildExecutionGraph graph={data.graph} build={build} /> },
+        {
+          key: "automation",
+          label: "流程运行",
+          children: (
+            <Table<AutomationNodeRun>
+              size="small"
+              rowKey="nodeId"
+              pagination={false}
+              dataSource={data.automationRuns?.nodes || []}
+              locale={{ emptyText: "此 Build 创建时没有固定工作流" }}
+              columns={automationColumns}
+            />
+          ),
+        },
+        { key: "logs", label: "日志", children: <LogPanel build={build} data={data} logsOnly /> },
+        {
+          key: "release",
+          label: releaseReady ? "发布门禁（通过）" : "发布门禁",
+          children: (
+            <div>
+              <ContextNote title="门禁由服务端裁决">
+                每个 checks[] 项包含稳定 id、stage 与 pass/blocked 状态；前端只解释结果，不自行推导发布权限。
+              </ContextNote>
+              {releaseItems.length ? (
+                <div className="vela-gate-list">
+                  {releaseItems.map((item) => (
+                    <div key={item.key}>{item.children}</div>
+                  ))}
+                </div>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回门禁检查项" />
+              )}
+            </div>
+          ),
+        },
+        {
+          key: "components",
+          label: "组件锁定",
+          children: (
+            <Table<ResolvedComponent>
+              size="small"
+              rowKey={(item) => item.id}
+              dataSource={data.lock?.components || []}
+              pagination={false}
+              columns={lockedComponentColumns}
+            />
+          ),
+        },
+        {
+          key: "workloads",
+          label: `工作负载 ${data.lock?.workloads?.length || 0}`,
+          children: (
+            <div className="vela-locked-workloads">
+              {(data.lock?.workloads || []).map((workload) => (
+                <div key={workload.id}>
+                  <Tag>{workload.runtime}</Tag>
+                  <div>
+                    <Text strong>{workload.id}</Text>
+                    <Text type="secondary">
+                      {workload.component} / {workload.module} / {workload.enabled === false ? "未启用" : "已锁定"}
+                    </Text>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ),
+        },
+        {
+          key: "config",
+          label: "最终配置",
+          children: <JsonCodeBlock value={build.finalConfig || data.lock?.config || {}} label="最终配置 JSON" />,
+        },
+        {
+          key: "lock",
+          label: "构建锁",
+          children: (
+            <div>
+              <ContextNote title="不可变构建输入" tone="secure">
+                下载、复现和 Release 证据都应关联这个 BuildLock，而不是读取当前产品配置。
+              </ContextNote>
+              <JsonCodeBlock value={data.lock} label="构建锁 JSON" />
+            </div>
+          ),
+        },
+        { key: "repro", label: "可复现报告", children: <JsonCodeBlock value={data.reproducibility} label="可复现报告 JSON" /> },
+        {
+          key: "evidence",
+          label: "证据",
+          children: (
+            <div className="vela-evidence-action">
+              <Text>导出包含门禁、锁定配置和可复现报告的 Release 证据。</Text>
+              <Button
+                type="primary"
+                onClick={() =>
+                  void exportBuildReleaseEvidenceArchive(build.id).then((value) => downloadJson(value, `${build.id}-evidence.json`))
+                }
+              >
+                导出 Release 证据
+              </Button>
+            </div>
+          ),
+        },
+      ]
+    : [];
+
+  return (
+    <Drawer
+      className="vela-build-drawer"
+      title="构建详情"
+      width="min(920px, 100vw)"
+      open={open}
+      onClose={() => onClose()}
+      extra={
+        build && (
+          <Button icon={<DownloadOutlined />} disabled={!build.downloadUrl && !build.artifactUri} onClick={() => void onDownload(build)}>
+            下载制品
+          </Button>
+        )
+      }
+    >
+      <ScrollArea resetKey={build?.id} label="构建详情内容">
+        {build && (
+          <>
+            <section className="vela-drawer-summary">
+              <div>
+                <Space>
+                  {buildStatus(build)}
+                  <Title level={2}>{build.id}</Title>
+                </Space>
+                <Text type="secondary">
+                  {build.productId} / {build.version || "—"}
+                </Text>
+              </div>
+              <section className={`vela-drawer-command is-${context.tone}`} aria-label="构建下一步">
+                <div className="vela-drawer-command-copy">
+                  <Text className="vela-drawer-command-label">{context.label}</Text>
+                  <Title level={3}>{context.title}</Title>
+                  <Text type="secondary">{context.description}</Text>
+                  {context.blocker && (
+                    <div className="vela-drawer-blocker">
+                      <WarningOutlined />
+                      <span>
+                        <strong>阻塞原因</strong>
+                        {context.blocker}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {actions.length > 0 && (
+                  <div className="vela-drawer-actions" aria-label="构建操作">
+                    {actions.map((item) => {
+                      const allowed = can(auth, item.permission);
+                      const blockedPublish = item.key === "publish" && !releaseReady;
+                      const title = !allowed ? "当前角色没有执行此操作的权限" : blockedPublish ? context.blocker : undefined;
+                      return (
+                        <Tooltip key={item.key} title={title}>
+                          <span>
+                            <Button
+                              size="small"
+                              type={primaryKeys.has(item.key) ? "primary" : "default"}
+                              danger={item.danger}
+                              disabled={item.disabled || !allowed}
+                              loading={busy === `${item.label}-${build.id}`}
+                              onClick={item.onClick}
+                            >
+                              {item.label}
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+              <Descriptions column={2} size="small">
+                <Descriptions.Item label="构建 ID">{build.id}</Descriptions.Item>
+                <Descriptions.Item label="目标">
+                  {build.target} / {build.profile}
+                </Descriptions.Item>
+                <Descriptions.Item label="Runner">{build.runnerId || "尚未分配"}</Descriptions.Item>
+                <Descriptions.Item label="更新时间">{when(build.updatedAt)}</Descriptions.Item>
+                <Descriptions.Item label="执行尝试">第 {Number(build.attempt || 0) + 1} 次</Descriptions.Item>
+                <Descriptions.Item label="Nomad Job">{build.nomadJobId || "尚未调度"}</Descriptions.Item>
+              </Descriptions>
+              <BuildLifecycle build={build} />
+              <ContextNote title="详情以 BuildLock 为准" tone="secure">
+                构建创建后，锁定配置不会被之后的 Manifest、Profile 或客户覆盖修改。界面中的最终配置用于阅读，BuildLock 才是复现依据。
+              </ContextNote>
+            </section>
+            {error ? (
+              <div className="vela-drawer-load-state">
+                <ErrorBanner error={error} onClose={onDismissError} />
+                <Button icon={<ReloadOutlined />} onClick={onRetry}>
+                  重试加载详情
+                </Button>
+              </div>
+            ) : loading ? (
+              <div className="vela-drawer-load-state" role="status" aria-label="加载构建上下文">
+                <Spin />
+                <Text type="secondary">加载构建上下文</Text>
+              </div>
+            ) : (
+              <Tabs className="vela-detail-tabs" activeKey={activeTab} onChange={onTabChange} items={tabs} />
+            )}
+          </>
+        )}
+      </ScrollArea>
+    </Drawer>
+  );
+}

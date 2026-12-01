@@ -18,7 +18,7 @@ from typing import Any, Callable
 
 SCHEMA = "vela.verify_levels.report/v1"
 LEVEL_ORDER = ("l0", "l1", "l2", "l3")
-TS_RATCHET_ROOTS = ("studio/src", "runner")
+TS_RATCHET_ROOTS = ("studio/src", "studio/tests", "runner")
 TS_RATCHET_EXTENSIONS = {".js", ".jsx", ".mjs"}
 TS_RATCHET_SKIP_DIRS = {"node_modules", "dist", "coverage", "test-results", "playwright-report", ".git"}
 
