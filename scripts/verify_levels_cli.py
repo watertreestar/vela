@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Unified multi-level automated verification CLI for Vela (L0 / L1 / L2 / L3)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+SCHEMA = "vela.verify_levels.report/v1"
+LEVEL_ORDER = ("l0", "l1", "l2", "l3")
+TS_RATCHET_ROOTS = ("studio/src", "runner")
+TS_RATCHET_EXTENSIONS = {".js", ".jsx", ".mjs"}
+TS_RATCHET_SKIP_DIRS = {"node_modules", "dist", "coverage", "test-results", "playwright-report", ".git"}
+
+
+@dataclass
+class GateResult:
+    level: str
+    id: str
+    name: str
+    status: str  # ok | warn | fail
+    durationMs: int
+    detail: str
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def resolve_executable(name: str) -> str:
+    found = shutil.which(name)
+    return found if found else name
+
+
+def run_cmd(
+    command: list[str],
+    cwd: Path,
+    timeout: int = 300,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    resolved = [resolve_executable(command[0]), *command[1:]]
+    merged_env = os.environ.copy()
+    if env:
+        merged_env.update(env)
+    return subprocess.run(
+        resolved,
+        cwd=cwd,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        env=merged_env,
+    )
+
+
+def summarize_output(proc: subprocess.CompletedProcess[str], limit: int = 240) -> str:
+    combined = "\n".join(part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip())
+    if not combined:
+        return f"exit={proc.returncode}"
+    lines = [line.strip() for line in combined.splitlines() if line.strip()]
+    tail = " | ".join(lines[-3:])
+    if len(tail) > limit:
+        tail = "..." + tail[-(limit - 3):]
+    return tail
+
+
+def scan_legacy_js_files(root: Path) -> list[str]:
+    found: list[str] = []
+    for rel_root in TS_RATCHET_ROOTS:
+        base = root / rel_root
+        if not base.exists():
+            continue
+        for current, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in TS_RATCHET_SKIP_DIRS]
+            for filename in files:
+                path = Path(current) / filename
+                if path.suffix.lower() in TS_RATCHET_EXTENSIONS:
+                    found.append(path.relative_to(root).as_posix())
+    return sorted(found)
+
+
+def check_ts_ratchet(root: Path, baseline_path: Path | None = None) -> GateResult:
+    started = time.monotonic()
+    baseline_file = baseline_path or (root / "scripts" / "ts_ratchet_baseline.json")
+    if not baseline_file.exists():
+        return GateResult(
+            level="l0",
+            id="l0.ts-ratchet",
+            name="TypeScript ratchet (no new JS files)",
+            status="fail",
+            durationMs=int((time.monotonic() - started) * 1000),
+            detail=f"baseline file missing: {baseline_file.as_posix()}",
+        )
+    try:
+        payload = json.loads(baseline_file.read_text(encoding="utf-8"))
+        allowed = set(payload.get("allowedLegacyFiles", []))
+    except Exception as exc:
+        return GateResult(
+            level="l0",
+            id="l0.ts-ratchet",
+            name="TypeScript ratchet (no new JS files)",
+            status="fail",
+            durationMs=int((time.monotonic() - started) * 1000),
+            detail=f"invalid baseline JSON: {exc}",
+        )
+
+    actual = set(scan_legacy_js_files(root))
+    violations = sorted(actual - allowed)
+    migrated = sorted(allowed - actual)
+    duration = int((time.monotonic() - started) * 1000)
+
+    if violations:
+        preview = ", ".join(violations[:5])
+        suffix = f" (+{len(violations) - 5} more)" if len(violations) > 5 else ""
+        return GateResult(
+            level="l0",
+            id="l0.ts-ratchet",
+            name="TypeScript ratchet (no new JS files)",
+            status="fail",
+            durationMs=duration,
+            detail=f"new non-TS file(s) blocked by AGENTS.md policy: {preview}{suffix}",
+        )
+    if migrated:
+        return GateResult(
+            level="l0",
+            id="l0.ts-ratchet",
+            name="TypeScript ratchet (no new JS files)",
+            status="warn",
+            durationMs=duration,
+            detail=f"0 violations; {len(migrated)} legacy JS file(s) migrated — prune scripts/ts_ratchet_baseline.json",
+        )
+    return GateResult(
+        level="l0",
+        id="l0.ts-ratchet",
+        name="TypeScript ratchet (no new JS files)",
+        status="ok",
+        durationMs=duration,
+        detail=f"0 new JS files (legacy baseline={len(actual)})",
+    )
+
+
+def check_runner_bundle(root: Path, runner_exec: Callable[..., subprocess.CompletedProcess[str]] = run_cmd) -> GateResult:
+    started = time.monotonic()
+    runner_dir = root / "runner"
+    entries = ["package-runner.js", "dagger/linux-package.mjs"]
+    with tempfile.TemporaryDirectory(prefix="vela-runner-check-") as out_dir:
+        for entry in entries:
+            proc = runner_exec(
+                ["bun", "build", entry, "--target=bun", "--outdir", out_dir],
+                runner_dir,
+                timeout=120,
+            )
+            if proc.returncode != 0:
+                return GateResult(
+                    level="l0",
+                    id="l0.runner-bundle-check",
+                    name="Runner Bun bundle check",
+                    status="fail",
+                    durationMs=int((time.monotonic() - started) * 1000),
+                    detail=f"{entry}: {summarize_output(proc)}",
+                )
+    return GateResult(
+        level="l0",
+        id="l0.runner-bundle-check",
+        name="Runner Bun bundle check",
+        status="ok",
+        durationMs=int((time.monotonic() - started) * 1000),
+        detail=f"bundled {len(entries)} entrypoints cleanly",
+    )
+
+
+def make_cmd_gate(
+    level: str,
+    gate_id: str,
+    name: str,
+    command: list[str],
+    rel_cwd: str = "",
+    timeout: int = 300,
+    warn_on_exit: set[int] | None = None,
+    runner_exec: Callable[..., subprocess.CompletedProcess[str]] = run_cmd,
+) -> Callable[[Path], GateResult]:
+    def _run(root: Path) -> GateResult:
+        started = time.monotonic()
+        cwd = root / rel_cwd if rel_cwd else root
+        try:
+            proc = runner_exec(command, cwd, timeout=timeout)
+        except Exception as exc:
+            return GateResult(
+                level=level,
+                id=gate_id,
+                name=name,
+                status="fail",
+                durationMs=int((time.monotonic() - started) * 1000),
+                detail=str(exc),
+            )
+        duration = int((time.monotonic() - started) * 1000)
+        if proc.returncode == 0:
+            return GateResult(level=level, id=gate_id, name=name, status="ok", durationMs=duration, detail=summarize_output(proc))
+        if warn_on_exit and proc.returncode in warn_on_exit:
+            return GateResult(level=level, id=gate_id, name=name, status="warn", durationMs=duration, detail=summarize_output(proc))
+        return GateResult(level=level, id=gate_id, name=name, status="fail", durationMs=duration, detail=summarize_output(proc))
+
+    return _run
+
+
+def check_l3_readiness(
+    root: Path,
+    extra_args: list[str] | None = None,
+    runner_exec: Callable[..., subprocess.CompletedProcess[str]] = run_cmd,
+) -> GateResult:
+    started = time.monotonic()
+    cmd = [sys.executable, "scripts/production_readiness_cli.py", "check", "--json", *(extra_args or [])]
+    try:
+        proc = runner_exec(cmd, root, timeout=300)
+    except Exception as exc:
+        return GateResult("l3", "l3.production-readiness", "Production readiness live gates", "fail", int((time.monotonic() - started) * 1000), str(exc))
+    duration = int((time.monotonic() - started) * 1000)
+    try:
+        payload = json.loads(proc.stdout)
+        status = payload.get("status", "fail")
+        summary = payload.get("summary", {})
+        detail = f"status={status} ok={summary.get('ok', 0)} warn={summary.get('warn', 0)} fail={summary.get('fail', 0)}"
+        mapped = "ok" if status == "ok" and proc.returncode == 0 else ("warn" if status == "warn" and proc.returncode == 0 else "fail")
+        return GateResult("l3", "l3.production-readiness", "Production readiness live gates", mapped, duration, detail)
+    except Exception:
+        status = "ok" if proc.returncode == 0 else "fail"
+        return GateResult("l3", "l3.production-readiness", "Production readiness live gates", status, duration, summarize_output(proc))
+
+
+def build_gates(
+    runner_exec: Callable[..., subprocess.CompletedProcess[str]] = run_cmd,
+    l3_args: list[str] | None = None,
+) -> dict[str, list[Callable[[Path], GateResult]]]:
+    py = sys.executable
+    return {
+        "l0": [
+            lambda root: check_ts_ratchet(root),
+            make_cmd_gate("l0", "l0.git-diff-check", "Git diff whitespace check", ["git", "diff", "--check"], runner_exec=runner_exec),
+            make_cmd_gate("l0", "l0.conductor-vet", "Conductor go vet", ["go", "vet", "./..."], rel_cwd="conductor", runner_exec=runner_exec),
+            make_cmd_gate("l0", "l0.lsapctl-vet", "lsapctl go vet", ["go", "vet", "./..."], rel_cwd="lsapctl", runner_exec=runner_exec),
+            make_cmd_gate("l0", "l0.studio-typecheck", "Studio TypeScript check", ["npm", "run", "typecheck"], rel_cwd="studio", runner_exec=runner_exec),
+            lambda root: check_runner_bundle(root, runner_exec=runner_exec),
+            make_cmd_gate("l0", "l0.observability-rules", "Prometheus rules check", [py, "scripts/observability_rules_cli.py", "check"], runner_exec=runner_exec),
+            make_cmd_gate("l0", "l0.alertmanager-config", "Alertmanager config check", [py, "scripts/alertmanager_config_cli.py", "check"], runner_exec=runner_exec),
+        ],
+        "l1": [
+            make_cmd_gate("l1", "l1.conductor-unit", "Conductor Go tests", ["go", "test", "./..."], rel_cwd="conductor", runner_exec=runner_exec),
+            make_cmd_gate(
+                "l1",
+                "l1.conductor-race",
+                "Conductor core race tests",
+                ["go", "test", "-race", "-count=1", "./internal/domain", "./internal/store", "./internal/resolver", "./internal/manifest"],
+                rel_cwd="conductor",
+                runner_exec=runner_exec,
+            ),
+            make_cmd_gate("l1", "l1.studio-unit", "Studio Vitest unit tests", ["npm", "test", "--", "--run"], rel_cwd="studio", runner_exec=runner_exec),
+            make_cmd_gate("l1", "l1.runner-unit", "Runner Bun unit tests", ["bun", "test"], rel_cwd="runner", runner_exec=runner_exec),
+            make_cmd_gate(
+                "l1",
+                "l1.scripts-unit",
+                "Python scripts unit tests",
+                [py, "-m", "unittest", "discover", "-s", "scripts", "-p", "*_test.py"],
+                runner_exec=runner_exec,
+            ),
+            make_cmd_gate("l1", "l1.fixture-golden", "Fixture golden determinism check", [py, "scripts/fixture_golden_cli.py", "check"], runner_exec=runner_exec),
+        ],
+        "l2": [
+            make_cmd_gate("l2", "l2.studio-build", "Studio production build", ["npm", "run", "build"], rel_cwd="studio", runner_exec=runner_exec),
+            make_cmd_gate("l2", "l2.studio-e2e", "Studio Playwright E2E", ["npm", "run", "test:e2e"], rel_cwd="studio", timeout=480, runner_exec=runner_exec),
+            make_cmd_gate("l2", "l2.lifecycle", "Nomad lifecycle reconciliation check", [py, "scripts/lifecycle_cli.py", "check"], runner_exec=runner_exec),
+            make_cmd_gate("l2", "l2.runner-e2e-fixture", "Runner auth E2E fixture contract", [py, "scripts/runner_e2e_cli.py", "check", "--fixture"], runner_exec=runner_exec),
+        ],
+        "l3": [
+            lambda root: check_l3_readiness(root, extra_args=l3_args, runner_exec=runner_exec),
+        ],
+    }
+
+
+def select_levels(target_level: str, only_level: bool) -> list[str]:
+    normalized = target_level.lower()
+    if normalized not in LEVEL_ORDER:
+        raise ValueError(f"unsupported level: {target_level}")
+    if only_level:
+        return [normalized]
+    idx = LEVEL_ORDER.index(normalized)
+    return list(LEVEL_ORDER[: idx + 1])
+
+
+def execute_levels(
+    root: Path,
+    target_level: str,
+    only_level: bool = False,
+    runner_exec: Callable[..., subprocess.CompletedProcess[str]] = run_cmd,
+    l3_args: list[str] | None = None,
+) -> dict[str, Any]:
+    levels = select_levels(target_level, only_level)
+    gates_by_level = build_gates(runner_exec=runner_exec, l3_args=l3_args)
+    results: list[GateResult] = []
+    for lvl in levels:
+        for gate_fn in gates_by_level[lvl]:
+            results.append(gate_fn(root))
+
+    counts = {
+        "ok": sum(1 for item in results if item.status == "ok"),
+        "warn": sum(1 for item in results if item.status == "warn"),
+        "fail": sum(1 for item in results if item.status == "fail"),
+    }
+    aggregate = "fail" if counts["fail"] > 0 else ("warn" if counts["warn"] > 0 else "ok")
+    return {
+        "schema": SCHEMA,
+        "generatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "targetLevel": target_level.lower(),
+        "onlyLevel": only_level,
+        "levelsExecuted": levels,
+        "status": aggregate,
+        "exitCode": 1 if aggregate == "fail" else 0,
+        "summary": counts,
+        "gates": [asdict(item) for item in results],
+    }
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run Vela multi-level automated verification (L0/L1/L2/L3).")
+    parser.add_argument("action", choices=["check"], help="action to execute")
+    parser.add_argument("--level", choices=list(LEVEL_ORDER), default="l1", help="highest verification level to run")
+    parser.add_argument("--only-level", action="store_true", help="run only the specified level without lower levels")
+    parser.add_argument("--json", action="store_true", help="print machine-readable JSON report")
+    parser.add_argument("--report-file", help="write JSON report to file")
+    parser.add_argument("--l3-arg", action="append", default=[], help="extra argument passed through to production_readiness_cli.py")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    payload = execute_levels(repo_root(), args.level, only_level=args.only_level, l3_args=args.l3_arg)
+    if args.report_file:
+        Path(args.report_file).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        for gate in payload["gates"]:
+            tag = gate["status"].upper()
+            print(f"[{tag:4s}] ({gate['level'].upper()}) {gate['id']} ({gate['durationMs']}ms): {gate['detail']}")
+        s = payload["summary"]
+        print(f"Summary ({payload['status'].upper()}): ok={s['ok']} warn={s['warn']} fail={s['fail']} levels={','.join(payload['levelsExecuted'])}")
+    return int(payload["exitCode"])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

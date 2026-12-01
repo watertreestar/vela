@@ -26,6 +26,23 @@
 - 修改现有 Windows 专用脚本时，优先迁移或增加 Python 3 入口。
 - 尽可能保持跨平台，在 Python 内部处理系统差异。
 
+## TypeScript 规范（Studio 与 Runner）
+
+- `studio/` 与 `runner/` 中所有新增源码、新增测试和重构模块必须使用 TypeScript（`.ts` / `.tsx`），禁止新增 `.js` / `.jsx` / `.mjs` 业务文件。
+- 既有 `.js` / `.jsx` / `.mjs` 文件采取渐进迁移策略（在业务触碰或重构时转为 `.ts` / `.tsx`），不为迁移而做无关大重写；由自动验收门禁执行“不新增 JS 业务文件”棘轮检查。
+- 启用 `strict` 类型检查；禁止无正当理由使用 `any` 或类型断言掩盖潜在运行时错误。
+- `studio/` 变更必须通过 `npm run typecheck`（`tsc --noEmit`）；`runner/` 变更必须通过 `bun` 类型/打包检查与 `bun test`。
+
+## 多 Level 自动验收体系
+
+所有变更须按分层门禁验证，**不得以低层级通过替代高层级验收**：
+
+- **L0（静态与契约快检）**：`git diff --check`、Go `go vet ./...`、Studio `npm run typecheck`、Runner 构建检查、无新增非 TS 业务文件棘轮检查、告警/观测规则校验。
+- **L1（单元与并发契约）**：Conductor `go test ./...` 及核心包 `-race` 并发测试、Studio Vitest 单测、Runner `bun test`、Python 脚本单测、Fixture Golden 确定性校验。
+- **L2（本地端到端与浏览器沙箱）**：Studio 生产构建、Playwright E2E（桌面 + 移动视口）、Nomad 生命周期与 Runner Auth 协议夹具回归。
+- **L3（受控隔离环境 Live 验收）**：真实 PostgreSQL、S3/RustFS（Object Lock）、GitLab CE、Nomad Linux/Windows Runner、Inno Setup + SignTool 与 OIDC IdP；无隔离环境时明确记录阻塞，不得宣称通过。
+- 统一入口：`python scripts/verify_levels_cli.py check --level <l0|l1|l2|l3>`。
+
 ## Studio UI
 
 - 以紧凑、浅色、中性管理后台为视觉基线，可参考 https://ui.shadcn.com/examples/dashboard 。
