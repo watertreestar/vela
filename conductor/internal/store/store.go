@@ -28,6 +28,15 @@ type Store interface {
 	CancelBuild(id string) (domain.Build, error)
 	ListComponentVersions() ([]domain.ComponentVersion, error)
 	RegisterComponentVersion(domain.ComponentVersion) (bool, error)
+	CreateProductRelease(release domain.ProductRelease) error
+	ReadProductRelease(id string) (domain.ProductRelease, error)
+	ListProductReleases(filter domain.ProductReleaseFilter) ([]domain.ProductRelease, error)
+	UpdateProductRelease(id string, expectedRevision int, update func(*domain.ProductRelease) error) (domain.ProductRelease, error)
+	PublishProductReleaseAtomic(id string, expectedRevision int, update func(*domain.ProductRelease) error, pointers []domain.ChannelPointer, permanentUploadIDs []string) (domain.ProductRelease, []domain.ChannelPointer, error)
+	ReadChannelPointer(productID string, target string, channel string) (domain.ChannelPointer, error)
+	ListChannelPointers(productID string, channel string) ([]domain.ChannelPointer, error)
+	RollbackChannelPointer(productID string, target string, channel string, update func(*domain.ChannelPointer) error) (domain.ChannelPointer, error)
+	SetUploadRetentionHold(uploadIDs []string, releaseID string, buildID string, hold bool) error
 	SaveUploadRecord(record domain.UploadRecord) error
 	DeleteUploadRecord(id string) error
 	ListUploads() ([]domain.UploadRecord, error)

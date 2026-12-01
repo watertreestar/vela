@@ -894,39 +894,46 @@ type BuildAttempt struct {
 }
 
 type Build struct {
-	OutputProviderID           string               `json:"outputProviderId,omitempty"`
-	ID                         string               `json:"id"`
-	ProductID                  string               `json:"productId"`
-	Target                     string               `json:"target"`
-	Profile                    string               `json:"profile"`
-	Customer                   string               `json:"customer"`
-	Version                    string               `json:"version"`
-	ReleaseChannel             string               `json:"releaseChannel"`
-	Status                     string               `json:"status"`
-	Attempt                    int                  `json:"attempt"`
-	AttemptHistory             []BuildAttempt       `json:"attemptHistory,omitempty"`
-	RunnerID                   string               `json:"runnerId"`
-	NomadJobID                 string               `json:"nomadJobId"`
-	ExecutionJTI               string               `json:"executionJti,omitempty"`
-	ExecutionExpiresAt         *time.Time           `json:"executionExpiresAt,omitempty"`
-	DispatchStartedAt          *time.Time           `json:"dispatchStartedAt,omitempty"`
-	LastHeartbeatAt            *time.Time           `json:"lastHeartbeatAt,omitempty"`
-	ArtifactURI                string               `json:"artifactUri"`
-	DownloadURL                string               `json:"downloadUrl"`
-	ArtifactUploadID           string               `json:"artifactUploadId,omitempty"`
-	ArtifactSHA256             string               `json:"artifactSha256,omitempty"`
-	ArtifactSize               int64                `json:"artifactSize,omitempty"`
-	ChecksumUploadID           string               `json:"checksumUploadId,omitempty"`
-	ArtifactVerifiedAt         *time.Time           `json:"artifactVerifiedAt,omitempty"`
-	ArtifactVerificationStatus string               `json:"artifactVerificationStatus,omitempty"`
-	Error                      string               `json:"error"`
-	Variables                  map[string]any       `json:"variables"`
-	ComponentVersions          map[string]string    `json:"componentVersions,omitempty"`
-	FinalConfig                map[string]any       `json:"finalConfig"`
-	Components                 []ResolvedComponent  `json:"components"`
-	Workloads                  []ResolvedWorkload   `json:"workloads"`
-	BuildLock                  BuildLock            `json:"buildLock"`
-	CreatedAt                  time.Time            `json:"createdAt"`
+	OutputProviderID           string                `json:"outputProviderId,omitempty"`
+	ID                         string                `json:"id"`
+	Kind                       string                `json:"kind,omitempty"` // candidate (default) | release_repackage
+	ParentBuildID              string                `json:"parentBuildId,omitempty"`
+	ProductReleaseID           string                `json:"productReleaseId,omitempty"`
+	ProductID                  string                `json:"productId"`
+	Target                     string                `json:"target"`
+	Profile                    string                `json:"profile"`
+	Customer                   string                `json:"customer"`
+	Version                    string                `json:"version"`
+	ReleaseChannel             string                `json:"releaseChannel"`
+	Status                     string                `json:"status"`
+	Attempt                    int                   `json:"attempt"`
+	AttemptHistory             []BuildAttempt        `json:"attemptHistory,omitempty"`
+	RunnerID                   string                `json:"runnerId"`
+	NomadJobID                 string                `json:"nomadJobId"`
+	ExecutionJTI               string                `json:"executionJti,omitempty"`
+	ExecutionExpiresAt         *time.Time            `json:"executionExpiresAt,omitempty"`
+	DispatchStartedAt          *time.Time            `json:"dispatchStartedAt,omitempty"`
+	LastHeartbeatAt            *time.Time            `json:"lastHeartbeatAt,omitempty"`
+	ArtifactURI                string                `json:"artifactUri"`
+	DownloadURL                string                `json:"downloadUrl"`
+	ArtifactUploadID           string                `json:"artifactUploadId,omitempty"`
+	ArtifactSHA256             string                `json:"artifactSha256,omitempty"`
+	ArtifactSize               int64                 `json:"artifactSize,omitempty"`
+	ChecksumUploadID           string                `json:"checksumUploadId,omitempty"`
+	ArtifactVerifiedAt         *time.Time            `json:"artifactVerifiedAt,omitempty"`
+	ArtifactVerificationStatus string                `json:"artifactVerificationStatus,omitempty"`
+	Error                      string                `json:"error"`
+	Variables                  map[string]any        `json:"variables"`
+	ComponentVersions          map[string]string     `json:"componentVersions,omitempty"`
+	FinalConfig                map[string]any        `json:"finalConfig"`
+	Components                 []ResolvedComponent   `json:"components"`
+	Workloads                  []ResolvedWorkload    `json:"workloads"`
+	BuildLock                  BuildLock             `json:"buildLock"`
+	ReleaseDocs                *ReleaseDocsSnapshot  `json:"releaseDocs,omitempty"`
+	ReleaseDocsSHA256          string                `json:"releaseDocsSha256,omitempty"`
+	QAQualification            *BuildQAQualification `json:"qaQualification,omitempty"`
+	ReleaseRefs                []BuildReleaseRef     `json:"releaseRefs,omitempty"`
+	CreatedAt                  time.Time             `json:"createdAt"`
 	UpdatedAt                  time.Time            `json:"updatedAt"`
 	SchedulerLog               string               `json:"schedulerLog"`
 	Logs                       []BuildLog           `json:"logs"`
@@ -1078,11 +1085,14 @@ type UploadRecord struct {
 	SHA256          string            `json:"sha256"`
 	Size            int64             `json:"size"`
 	ContentType     string            `json:"contentType,omitempty"`
-	DownloadPolicy  string            `json:"downloadPolicy"`
-	RetentionDays   int               `json:"retentionDays"`
-	ExpiresAt       *time.Time        `json:"expiresAt,omitempty"`
-	RetentionStatus string            `json:"retentionStatus"`
-	RequestID       string            `json:"requestId,omitempty"`
+	DownloadPolicy   string            `json:"downloadPolicy"`
+	RetentionDays    int               `json:"retentionDays"`
+	ExpiresAt        *time.Time        `json:"expiresAt,omitempty"`
+	RetentionStatus  string            `json:"retentionStatus"`
+	RetentionHold    bool              `json:"retentionHold,omitempty"`
+	HeldByReleaseIDs []string          `json:"heldByReleaseIds,omitempty"`
+	HeldByBuildIDs   []string          `json:"heldByBuildIds,omitempty"`
+	RequestID        string            `json:"requestId,omitempty"`
 	CorrelationID   string            `json:"correlationId,omitempty"`
 	Metadata        map[string]string `json:"metadata,omitempty"`
 	CreatedAt       time.Time         `json:"createdAt"`

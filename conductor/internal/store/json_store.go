@@ -33,6 +33,8 @@ type JSONStore struct {
 	gitLabProviderFile         string
 	notificationRoutesFile     string
 	automationWorkflowFile     string
+	productReleasesFile        string
+	channelPointersFile        string
 	mu                         sync.Mutex
 }
 
@@ -57,6 +59,8 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		gitLabProviderFile:         filepath.Join(dataDir, "gitlab_provider.json"),
 		notificationRoutesFile:     filepath.Join(dataDir, "notification_routing.json"),
 		automationWorkflowFile:     filepath.Join(dataDir, "automation_workflow.json"),
+		productReleasesFile:        filepath.Join(dataDir, "product_releases.json"),
+		channelPointersFile:        filepath.Join(dataDir, "channel_pointers.json"),
 	}, nil
 }
 

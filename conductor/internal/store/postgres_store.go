@@ -211,6 +211,39 @@ create table if not exists system_settings (
   payload jsonb not null,
   updated_at timestamptz not null
 );
+
+create table if not exists product_releases (
+  id text primary key,
+  product_id text not null,
+  version text not null,
+  target_channel text not null,
+  docs_status text not null,
+  artifacts_status text not null,
+  repackage_status text not null,
+  release_status text not null,
+  revision integer not null default 1,
+  payload jsonb not null,
+  created_at timestamptz not null,
+  updated_at timestamptz not null,
+  published_at timestamptz
+);
+
+create index if not exists product_releases_product_channel_idx on product_releases(product_id, target_channel, created_at desc);
+create index if not exists product_releases_status_idx on product_releases(release_status, updated_at desc);
+
+create table if not exists channel_pointers (
+  product_id text not null,
+  target text not null,
+  channel text not null,
+  current_product_release_id text not null,
+  current_build_id text not null,
+  current_version text not null,
+  payload jsonb not null,
+  updated_at timestamptz not null,
+  primary key (product_id, target, channel)
+);
+
+create index if not exists channel_pointers_product_idx on channel_pointers(product_id, channel);
 `)
 	return err
 }

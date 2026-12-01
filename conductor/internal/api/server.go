@@ -2855,6 +2855,9 @@ func uploadRetentionStatus(record domain.UploadRecord, now time.Time) string {
 	if record.RetentionDays == 0 {
 		return "permanent"
 	}
+	if record.RetentionHold || len(record.HeldByReleaseIDs) > 0 || len(record.HeldByBuildIDs) > 0 {
+		return "held"
+	}
 	if record.ExpiresAt != nil && now.After(*record.ExpiresAt) {
 		return "expired"
 	}
