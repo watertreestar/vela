@@ -1,7 +1,10 @@
 # Vela 统一架构与改造任务清单：ProductRelease 双轨发布 + BuildLock Repackage + GitLab 项目中心
 
-> **状态**：设计定稿（2026-12-01），基线提交 `07c7329`  
-> **适用范围**：Vela 控制面（`conductor/`）、Web 控制台（`studio/`，新增代码强制 TypeScript）、执行器（`runner/`，新增代码强制 TypeScript）与多 Level 自动验收体系（`scripts/`）
+> **状态**：设计定稿并完成需求双文档对齐（2026-12-02），基线提交 `ac3993b`（`studio/` 与 `runner/` 已全量迁移严格 TypeScript）
+> **需求双文档（权威口径）**：
+> - 精简版（给人看）：[release-and-gitlab-hub.human.md](../requirements/release-and-gitlab-hub.human.md)
+> - 详细版（给 AI 与研发执行）：[release-and-gitlab-hub.ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)
+> **适用范围**：Vela 控制面（`conductor/`）、Web 控制台（`studio/`，严格 TypeScript）、执行器（`runner/`，严格 TypeScript）与多 Level 自动验收体系（`scripts/`）
 
 ---
 
@@ -9,21 +12,25 @@
 
 以下决策均已确认，作为后续各 Slice 实现的唯一权威基线：
 
-1. **研发内环 vs 交付外环职责分离**：
-   - **所有 GitLab 项目**通过中心化 `devops/ci-library` 模板库（按技术栈分模板）落地本地 Hook + GitLab CE `L1/L2` 信任验证链 + 合并队列 + 极薄 Super-Agent Router（仅处理 MR 级研发噪音、诊断评论与按需沙箱修补）。
-   - 组件编译产出不可变制品（MinIO 独立输入 Bucket + `vela.component-outputs/v1` 清单；Linux 服务镜像推至 GitLab Container Registry 并锁定 `@sha256`），废除破坏性 `mc rm .../latest/` 覆写。
-   - **Vela** 负责托管全内网 GitLab 项目构建观测与触发（`ManagedGitLabProject` + `PipelineRun`）、多组件整包组装、QA 回归验收、双轨版本治理、受控 `BuildLock Repackage` 与 `ChannelPointer` 分发。
+1. **研发内环 vs 交付外环职责分离与多 Registry 架构**：
+   - **GitLab 仅专注代码与 CI 执行**：摆脱单一 GitLab Registry 权限束缚；**内环 Super-Agent 延后至后续独立阶段**，当前聚焦 Vela 交付外环主线。
+   - **多 Registry 可插拔架构**：
+     - 通用二进制/压缩包制品主推 **MinIO/RustFS（开版本控制）+ Vela `ComponentVersion` 目录**——GitLab CI 上传 MinIO 后调用 Vela `POST /api/component-versions/register`，由 Vela 二次向 MinIO 核验对象存在、大小与真实 SHA-256 后入库索引（同时保留 MinIO 前缀浏览与既有 GitLab Package 兼容）；
+     - 容器镜像抽象为标准 **OCI Distribution v2 Provider（`OCIRegistryProvider`）**，支持同时纳管 **Harbor / Zot / Docker Registry v2 / Nexus / GitLab** 等多种镜像仓库，按 `providerId` + `secretRef` 独立隔离权限并锁定 `@sha256` digest。
+   - **Vela** 负责托管全内网 GitLab 项目构建观测与触发（`ManagedGitLabProject` + `PipelineRun`）、多 Registry 制品目录与自助下载、多组件整包组装、QA 回归验收、双轨版本治理、受控 `BuildLock Repackage` 与 `ChannelPointer` 分发。
 2. **双轨并行 + 汇合自动 `BuildLock Repackage` + 终审原子切指针**：
-   - **轨道 A（版本治理与文档）**：创建产品版本主单 `ProductRelease`（锁定 `productId + version + targetChannel + targets`），产品与研发并行分别填写 `productNotes`（功能/修复/对外说明）与 `engineeringNotes`（迁移方式、不兼容清单、回滚指引，支持显式勾选“无不兼容/无需迁移”），各自乐观锁防覆盖，定稿进入 `docsStatus = approved`。
-   - **轨道 B（候选构建与回归验收）**：QA 并行针对该版本多次构建候选包（Windows Inno Setup `setup.exe` / Linux Docker Compose `.tar.gz`），回归测试（及可选 GitLab L3 探针）通过后，通过分级 Release Gate 将指定 Build 标记为 `qaQualification.status = release_eligible`（自动挂 Upload `RetentionHold` 防过期）。
-   - **汇合绑定与防漂移检查**：QA 将各目标平台（1..N 个不同 `target`）的 `release_eligible` Build 绑定到 `ProductRelease`；系统自动对比文档撰稿基线 Commit 与最终绑定 Build 的 `BuildLock` Commit，若有漂移则强制要求研发/产品复核确认。
-   - **受控 `BuildLock Repackage`（先封包冒烟，再终审放行）**：
-     - 严格深拷贝复用源 QA Build 的 `BuildLock`（禁止重新解析组件来源、Manifest 或 Overlay，确保业务二进制 100% 不可变），仅注入只读文档目录 `context/release-docs/`（`RELEASE_NOTES.md/.txt`、`MIGRATION_GUIDE.md`、`BREAKING_CHANGES.md`、`release-info.json`）；
+   - **轨道 A（版本治理与文档）**：创建产品版本主单 `ProductRelease`（锁定 `productId + version + targetChannel + targets`），产品与研发并行分别填写 `productNotes`（功能/修复/对外说明）与 `engineeringNotes`（迁移方式、不兼容清单、回滚指引，支持显式勾选“无不兼容/无需迁移”；不强制关联参考 Build），各自乐观锁防覆盖；双方均勾选 `confirmed` 后自动进入 `docsStatus = approved`。
+   - **轨道 B（候选构建与回归验收）**：QA 并行针对该版本多次构建候选包（产品支持 `candidateApprovalRequired` 默认 `false` 免前置审批直进 `queued`；Windows Inno Setup `setup.exe` / Linux Docker Compose `.tar.gz`），回归测试通过后将指定 Build 标记为 `qaQualification.status = release_eligible`（自动挂 Upload `RetentionHold` 防过期）。不再兼容旧的 `validate-preview` / `publish` 流程。
+   - **汇合绑定与防漂移检查**：QA 将各目标平台（1..N 个不同 `target`）的 `release_eligible` Build 绑定到 `ProductRelease`；若研发主动记录了撰稿基线 Commit，系统自动对比并提示漂移，由研发/管理员复核确认。
+   - **受控 `BuildLock Repackage`（默认一键触发 + 局部单目标重试，先封包冒烟，再终审放行）**：
+     - 严格深拷贝复用源 QA Build 的 `BuildLock`（禁止重新解析组件来源、Manifest 或 Overlay，确保业务二进制 100% 不可变），仅注入只读文档目录 `context/release-docs/`（`RELEASE_NOTES.md/.txt`、`MIGRATION_GUIDE.md`、`BREAKING_CHANGES.md`、`release-info.json`）；多平台单目标失败支持局部重试；
      - Windows 通过 Inno Setup `InfoBeforeFile` 与 `{app}\docs\` 打包并执行正式代码签名与 `signtool verify`；Linux 放入包根目录并校验结构；
      - 封包完成并过自动冒烟校验后：
-       - `beta` / `rc`：无未确认漂移时自动（或一键）原子切换 `ChannelPointer`；
-       - `stable`：进入 `pending_final_approval`，由独立审批人对**最终成品 SHA-256 + 源 QA 血缘证据 + 完整文档**签发（开启认证时强制 `requestedBy != approvedBy` 职责分离），批准瞬间原子切换 `ChannelPointer` 并永久保留制品。
+       - `beta` / `rc`：由 `qa` / `operator` / `admin` 一键原子切换 `ChannelPointer`；
+       - `stable`：进入 `pending_final_approval`，由独立 `admin` 对**最终成品 SHA-256 + 源 QA 血缘证据 + 完整文档**签发（开启认证时强制 `终审人 != 创建人` 且 `!= QA 验收人` 职责分离），批准瞬间原子切换 `ChannelPointer` 并永久保留制品；
+     - 对外通道查询/下载支持按通道配置 `platform`（默认 `viewer+`）/ `token`（只读分发令牌）/ `public`（公开只读）。
    - **发布后文档修订**：支持两种显式模式——（1）仅修订在线展示文案（`PATCH /notes`，留痕 `notesRevisions[]`，不动安装包）；（2）显式触发新的文档修订重封包（生成新不可变 Repackage Build，绝不原地覆写旧字节）。
+   - **单组件自助下载**：GitLab 项目中心同时支持 GitLab Packages / Job Artifacts 与 MinIO 组件 Bucket 只读浏览和带 SHA-256 校验的代理下载；Vela 不做直连测试机 SSH 部署。
 3. **跨平台单单多目标**：一张 `ProductRelease` 支持挂接同产品、同主版本的 1..N 个不同 target（如同时发 `windows` + `linux`，或单平台发版），每个 target 至多 1 个 Build。
 4. **代码与验收工程规范**：
    - `studio/` 与 `runner/` 所有新增代码与测试统一使用 **TypeScript**（`strict`），旧 `.js/.jsx/.mjs` 渐进迁移；
@@ -123,3 +130,13 @@ flowchart TB
 | **Slice 4** | Vela GitLab 项目中心（`ManagedGitLabProject` + `PipelineRun`）与单组件自助下载 | 新增 `ManagedGitLabProject` / `PipelineRun` 存储与 CRUD；新增 `branches/tags` 下拉、全状态 `pipelines`/`jobs`、Job 日志尾部预览、取消/重试、单组件代理下载 API；实现单实例后台轮询补偿 + 终态幂等钉钉/站内通知 | L0 + L1 + GitLab HTTP Fixture 测试 |
 | **Slice 5** | Studio 全新 TypeScript 工作台（严格 `.ts/.tsx`） | 全部用 `.ts/.tsx` 实现：GitLab 项目中心页（纳管/实时 Pipeline/发起构建/下载产物）、`ProductRelease` 双轨协作台（左 QA 产物与漂移检查，右产品+研发独立编辑区与终审栏）、Build 验收标记入口、通道看板与回滚；补齐 Vitest 与 Playwright E2E，并在浏览器中实测检查 | L0 + L1 + L2 + 真实浏览器检查 |
 | **Slice 6** | 中心化 CI 模板接入规范、旧接口收口与隔离环境 Live 验收 | 落地 `approvalRequired` 候选免前置审批策略；`ReleaseEvidenceArchive` 纳入 `ProductRelease` 与 Repackage 血缘；收口历史审查高优债（R1/R2/R6/R8）；在隔离环境执行 L3 Live 验收并记录证据 | L0 + L1 + L2 + L3 报告 |
+
+---
+
+## 六、后续演进 Roadmap（Post-MVP）
+
+详见需求双文档第 7 节（[human.md](../requirements/release-and-gitlab-hub.human.md) / [ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)）：
+
+1. **当前主线（Step 2.1 ~ Step 6）**：保持 `runner` 在稳定版 `@dagger.io/dagger@0.21.3`（不追 Dagger 1.0 Beta），仅低成本吸收「测试级失败精准复现命令（`verify_levels_cli.py`）」与「Linux 打包 `CacheVolume` / 基础镜像 `@sha256` 固定」。
+2. **Post-MVP 阶段 A（Dagger 1.0 GA 后）**：针对最慢的高频 Go 仓库开展内网自建远程 Dagger Engine 对照实验，验证缓存与测试级反馈收益。
+3. **Post-MVP 阶段 B（研发内环独立立项）**：落地轻量团队 Super-Agent（去 n8n：极薄 Router + 钉钉 Stream + 复用 Linux Docker Runner / 自建 Dagger Engine 的 2 次熔断隔离修补 Worker），与 Vela 交付外环保持严格解耦。
