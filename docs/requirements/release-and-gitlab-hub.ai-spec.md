@@ -6,6 +6,7 @@
 > - `99bc0fb`：TS 规范、`verify_levels_cli.py`（L0–L3）
 > - `0f56c2d`：Slice 1 [release.go](file:///C:/Users/Administrator/gearlic/vela/conductor/internal/domain/release.go)、[product_releases.go](file:///C:/Users/Administrator/gearlic/vela/conductor/internal/store/product_releases.go)、[001_init.sql](file:///C:/Users/Administrator/gearlic/vela/infra/postgres/001_init.sql)
 > - `ccdd3b9` & `ac3993b`：`runner/` 与 `studio/` 100% 严格 TypeScript（`allowJs: false`、`allowedLegacyFiles: []`）
+> **制品存储修订（2026-12-04 已确认）**：组件输入与最终安装包均支持 Astrum raw / S3 raw file，输入、输出仓库及凭据独立；历史文件与记录不迁移、不改写、不删除；产出由 Vela 拉取清单回收，不提供 CI `register` 回调。本次先更新行为契约，相关新能力不视为已实现。
 
 ---
 
@@ -68,8 +69,10 @@
 | **GitLab 项目纳管** | `POST/PUT/DELETE /api/gitlab-projects` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 含 Webhook 托管与通知路由绑定 |
 | **GitLab 流水线观测/日志** | `GET /api/gitlab-projects/{id}/pipelines\|jobs\|log-tail` | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | — |
 | **GitLab 流水线触发/取消/重试** | `POST /api/gitlab-projects/{id}/pipelines\|cancel\|retry` | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | 必须命中项目 `allowedTriggerRefs[]` 白名单 |
-| **单组件产物登记（CI）** | `POST /api/component-versions/register` | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | 额外支持独立受限 CI 登记令牌（`X-CI-Register-Token` / `secretRef`，仅限调用本端点）；后端必须二次向 MinIO 核验真实对象大小与 SHA-256 |
-| **单组件产物浏览/下载** | `GET /api/component-versions`<br>`GET /api/component-versions/{id}/download`<br>`GET /api/gitlab-projects/{id}/artifacts`<br>`GET /api/component-storage/objects`<br>`GET /api/component-storage/download` | ✅ | ✅ | ✅ | ❌ | ✅(仅浏览) | ❌ | 代理下载自动返回 `X-Artifact-Sha256`；绝不向客户端暴露 MinIO/GitLab/OCI 密钥 |
+| **组件构建与产出回收** | `POST /api/component-build-requests`<br>`GET /api/component-build-requests`<br>`GET /api/component-build-requests/{id}`<br>`POST /api/component-build-requests/{id}/cancel` | ✅ | ✅ | ✅ | ❌ | ✅（仅查询） | ❌ | 创建请求先持久化，项目/ref/变量必须命中受控规则；只有后台协调器可以核验并收录产出，不开放 CI 登记令牌或登记回调 |
+| **提交不明协调** | `POST /api/component-build-requests/{id}/bind-pipeline`<br>`POST /api/component-build-requests/{id}/fail` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 仅允许协调 `submission_unknown`，绑定须核对请求关联、项目和精确 commit，失败结案必填原因，均记录审计 |
+| **单组件产物浏览/下载** | `GET /api/component-versions`<br>`GET /api/component-versions/{id}/download`<br>`GET /api/component-storage/objects`<br>`GET /api/component-storage/download` | ✅ | ✅ | ✅ | ❌ | ✅（仅浏览） | ❌ | 新产物从 Astrum / S3 已核验目录读取；下载返回 `X-Artifact-Sha256`；原始浏览结果不赋予可交付资格；历史接口权限不变 |
+| **文件制品存储配置** | `GET/PUT /api/settings/component-storage`<br>`POST /api/settings/component-storage/test`<br>`GET/PUT /api/settings/artifact-storage`<br>`POST /api/settings/artifact-storage/test` | ✅（全部） | ✅（只读） | ✅（只读） | ❌ | ✅（只读） | ❌ | 输入与输出独立配置，管理员修改；设置只保存 SecretRef，不回显凭据；测试输入时禁止写对象，测试输出也不得创建/修改生产仓库策略 |
 | **多 OCI Registry 管理** | `GET /api/oci-registries`<br>`POST/PUT/DELETE /api/oci-registries`<br>`POST /api/oci-registries/{id}/test` | ✅(全部) | ✅(只读) | ✅(只读) | ✅(只读) | ✅(只读) | ❌ | 支持 `harbor / zot / registry-v2 / nexus / gitlab` 多实例；凭据仅存 `secretRef` |
 
 ### 1.3 通道分发访问策略（`ChannelAccessPolicy`）
@@ -187,7 +190,7 @@
 | `expectedProductNotesRevision` / `expectedEngineeringNotesRevision` / `expectedRevision` | 与当前库中值严格相等，否则拒绝覆盖 | `RELEASE_REVISION_CONFLICT` | 409 |
 | `PATCH /notes` 与 `rollback` 的 `reason` | 必填，Trim 后长度 2..500 | `VALIDATION_REQUIRED_FIELD` | 400 |
 | `ChannelPointer` 回滚 `targetBuildId` | 必须命中当前 `ChannelPointer.History[]` 中的历史记录且对应 Upload 未过期/可下载 | `CHANNEL_ROLLBACK_TARGET_INVALID` | 422 |
-| MinIO 组件浏览 `prefix` & `key` | 禁止 `..`、反斜杠 `\`、绝对路径前导 `/`、空字节；必须限制在配置的 `componentInputPrefix` 白名单前缀之下 | `COMPONENT_STORAGE_PATH_INVALID` | 400 |
+| Astrum / S3 组件浏览 `prefix` & `key` | 必须是规范相对路径，拒绝 `..` 路径段、反斜杠、绝对路径、控制字符、通配符和编码后可导致路径逃逸的值；限定在管理员配置的仓库及允许前缀内 | `COMPONENT_STORAGE_PATH_INVALID` | 400 |
 
 ### 3.2 新增稳定错误码（同步写入后端 `errorRegistry` 与前端 `studio/src/lib/i18n.ts`）
 
@@ -211,6 +214,11 @@
 - `COMPONENT_STORAGE_UNAVAILABLE` (503)
 - `COMPONENT_VERSION_CONFLICT` (409)
 - `COMPONENT_ARTIFACT_VERIFY_FAILED` (422)
+- `COMPONENT_BUILD_REQUEST_NOT_FOUND` (404)
+- `COMPONENT_BUILD_REQUEST_CONFLICT` (409)
+- `COMPONENT_OUTPUT_MANIFEST_INVALID` (422)
+- `COMPONENT_OUTPUT_PROVENANCE_MISMATCH` (422)
+- `COMPONENT_OUTPUTS_TIMEOUT` (422)
 - `OCI_REGISTRY_NOT_FOUND` (404)
 - `OCI_REGISTRY_AUTH_FAILED` (502)
 - `OCI_REPOSITORY_NOT_ALLOWED` (403)
@@ -239,7 +247,7 @@
 
 ---
 
-## 5. GitLab 项目中心与 MinIO 组件 Bucket 规格
+## 5. GitLab 项目中心与 Astrum / S3 文件制品规格
 
 ### 5.1 `ManagedGitLabProject` 与 `PipelineRun`
 
@@ -254,27 +262,65 @@
     - 后台单协程 Poller（可配置间隔默认 15s）扫描处于非终态（`created`/`pending`/`running`）的 `PipelineRun`，调用 GitLab API 刷新状态与 `jobsSummary` / `failedJobs[]`；
     - 仅当进入终态（`success`/`failed`/`canceled`）且 `notifiedTerminalStatus != status` 时发送钉钉/站内通知，发送前原子更新 `notifiedTerminalStatus`（保证 Webhook 与轮询并发时最多通知一次）。
 
-### 5.2 多 Registry 架构：通用制品目录（MinIO + `ComponentVersion`）与可插拔 OCI Registry
+### 5.2 文件制品双后端：Astrum raw / S3 raw file
 
-为摆脱 GitLab Registry 的项目级权限耦合，Vela 建立**“通用制品目录 + 多 OCI Registry Provider”**双层可插拔架构，所有面向人类与外部系统的权限统一收口在 Vela：
+此节取代旧的 MinIO 单后端与 CI `register` 方案。GitLab 是源码与 Pipeline/Job 状态的权威，Astrum / S3 保存字节，Vela 负责版本选择、核验、下载授权与发布治理。容器镜像继续按 5.3 节走 OCI，不经 raw 文件协议。
 
-#### (a) 通用二进制/压缩包制品（MinIO + Vela `ComponentVersion` 主目录）
+#### (a) 配置、位置与权限
 
-1. **CI 上传 + Vela 二次核验登记（`POST /api/component-versions/register`）**：
-   - GitLab CI 使用独立只写前缀的 MinIO 凭据将不可变制品上传到组件 Bucket（推荐规范路径：`components/{componentId}/{version}/{platform}/{commitSha}/{fileName}`），随后携带受限 CI 登记令牌（或 `operator`/`admin` 凭证）调用 `POST /api/component-versions/register`；
-   - 请求字段：`componentId`、`version`（非 `latest`）、`platform`（如 `windows-amd64` / `linux-amd64` / `noarch`）、`objectKey`（严格规范相对路径，禁 `..`/`\`/前导 `/`）、`sha256`（64 位小写 hex）、`size`（正整数）、可选 `versionId`、`requestId`、以及可选 `gitlab: { projectId, commit, pipelineId, jobId }`；
-   - **Vela 强制二次核验（绝不轻信 CI 上报的摘要）**：
-     - 通过 `COMPONENT_INPUT_S3` 只读客户端读取目标对象（按 `objectKey` + 可选 `versionId`），流式校验真实 `size == declaredSize` 且真实 `sha256 == declaredSha256`（受 `MAX_BYTES` 与并发配额保护）；
-     - 任一项不符立即拒绝并返回 `422 COMPONENT_ARTIFACT_VERIFY_FAILED`，不入库；
-     - 校验通过后调用已有不可变 `RegisterComponentVersion` 落库（完全一致重放幂等返回 `200`，同 `(componentId, version, platform)` 但位置或内容不同返回 `409 COMPONENT_VERSION_CONFLICT`），并记录 `AuditEvent(action="component_version.register")`；
-     - **存储演进要求**：将 `ComponentVersion` 从当前 `system_settings` 单 JSON 文档平滑升级为 PostgreSQL 独立索引表 `component_versions`（+ `JSONStore` 对应集合），支持按 `componentId` / `platform` / `version` / `commit` 分页检索。
-2. **目录检索与代理下载**：
-   - `GET /api/component-versions?componentId=...&platform=...&search=...&limit=50&offset=0`：供测试与构建选型检索已核验组件；
-   - `GET /api/component-versions/{id}/download`：通过 Vela 只读 MinIO 客户端流式代理下载（校验 `versionId` 与 `X-Artifact-Sha256`），写审计 `component_version.download`；
-   - 保留 `GET /api/component-storage/objects?prefix=...` 与 `GET /api/component-storage/download?key=...` 作为 MinIO 组件 Bucket 只读前缀浏览兜底（强制 `prefix/key` 白名单校验，非法路径返回 `400 COMPONENT_STORAGE_PATH_INVALID`）；
-   - 保留 GitLab Packages / Job Artifacts 兼容代理下载（`GET /api/gitlab-projects/{id}/artifacts/package-download|job-download`），绝不向浏览器暴露任何 Token。
+- **输入与输出独立**：组件输入配置选 `backend=astrum|s3`，最终安装包输出同样选 `astrum|s3`，保留既有 `local` 输出供现有部署使用。四种 Astrum/S3 输入、输出组合均须可用，不以“全站默认后端”代替两个配置。输入读取身份、CI 上传身份和 Conductor 输出写入身份独立，由仓库 ACL / S3 IAM 实际限制权限。
+- **沿用现有设置结构**：输出扩展 `ArtifactStorageSettings` 与 `StorageProviderSnapshot`，不另建安装包目录。Astrum 分支使用 `endpoint`、`repository`、`authMode=basic|bearer`、Basic 模式的 `username` 与 `secretRef`；`repository` 必须是管理员配置的 hosted raw 仓库。S3 保留现有 `bucket`、region、IAM/SecretRef 语义。输入使用独立设置及 SecretRef，现有 `COMPONENT_INPUT_S3_*` 和输出 `S3_*` 引导配置不改名、不混用。
+- **固定物理位置**：复用现有 `UploadLocation` 的 `providerId / backend / objectKey / versionId` 结构记录位置；Provider 快照保存规范化 endpoint、Astrum repository 或 S3 bucket 及允许前缀。位置变化生成新 Provider 身份，同位置的凭据值轮换不改变身份。新 `ComponentVersion.location` 使用同一结构，记录真实大小、SHA-256 和核验后的 GitLab 来源；不能用含凭据 URL 或临时签名 URL 充当永久身份。
+- **Astrum 协议**：仅经 `/repository/{repository}/{objectKey}` 进行 HTTP PUT / GET，通过规范化相对 key 逐段编码构造 URL。不得直读 Astrum 内部 S3 blob 布局，不接受清单自带 endpoint、仓库、凭据或下载 URL。发布仓库采用 `ALLOW_ONCE` 禁止覆盖；同 key 冲突不得覆盖重传。凭据每次请求通过 Secret Backend 解析，解析失败拒绝请求，禁止带凭据跨源重定向，禁止跳过 TLS 校验。
+- **S3 协议**：固定 bucket/key 与可用 `versionId`，对读取的实际字节计算 SHA-256，不把 ETag 当内容摘要。无版本控制时仍要检测覆盖，但不承诺能恢复被覆盖或删除的历史字节。
+- **有界读取**：组件核验与代理下载复用现有包体、超时、并发和临时空间约束，Astrum 不另走无限内存回读。清单按 1 MiB 上限读取，严格拒绝未知字段及超量产出。向客户端发送组件前完成字节核验；断流、摘要或大小不符均不得作为成功下载或可交付产出。
 
-#### (b) 多 OCI Registry Provider（支持 Harbor / Zot / Docker Registry v2 / Nexus / GitLab）
+#### (b) 持久化组件构建请求与清单拉取
+
+1. **创建意图**：`POST /api/component-build-requests` 接收受控组件/版本/平台、纳管 GitLab 项目、ref 与允许的构建变量，沿用幂等请求键。服务端先解析并持久化精确 commit、预期产出集合、输入 Provider 快照、请求标识和期限，再交给单实例后台协调器；普通用户不能指定任意 endpoint、脚本或对象 URL。
+2. **固定位置**：每次执行使用唯一 `requestId`。CI 产出根目录固定为 `requests/{requestId}/{pipelineId}/`，清单固定为该目录下的 `outputs.json`。触发前持久化请求根目录，绑定精确 Pipeline 后持久化完整清单 key；受控 CI 模板使用同一约定。请求标识由服务端生成，只含 ASCII 字母、数字和连字符，不接受用户传入的路径。显式重试创建新执行与新 `requestId`，不复用已完成清单或覆盖旧 key，不扫描目录选择“最新”产出。
+3. **上传顺序**：CI 使用 GitLab 中配置的独立上传身份，先上传所有组件文件，最后上传版本化 JSON 清单。清单沿用 `vela.component-outputs/v1`，必填 `requestId`、`gitlab: {projectId, commit, pipelineId, jobId}` 和 `outputs[]`；每项仍为 `componentId / version / platform / objectKey / sha256 / size` 与可选 S3 `versionId`。`objectKey` 对 Astrum 表示仓库内相对文件路径，对 S3 表示 bucket 内 key，均限制在当前请求根目录内；Astrum 不接受 `versionId`。现有 Schema 本轮不改写。
+4. **双重核验**：Vela 按固定位置 GET 清单，校验请求、预期产出集合及位置，再通过配置的 GitLab API 确认 project、精确 commit、Pipeline、Job 的所属关系与成功终态。随后读取指定对象版本/文件，流式核对真实大小和 SHA-256。单凭 CI 声明、上传成功、Pipeline success 或摘要匹配中的任一项，都不能证明产出可交付。GitLab API 只证明关联执行事实，文件属于该执行还依赖受控 CI 模板和项目/请求前缀的上传权限隔离；这些部署信任前提须单独验收，不把可被其它上传身份伪造的清单描述为已证明的构建来源。
+5. **收录规则**：同一请求的全部预期产出均通过来源及字节核验后，才收录已核验 `ComponentVersion` 并将请求置为成功。沿用内部 `RegisterComponentVersion` 的不可变规则：完全相同重放幂等；同 `(componentId, version, platform)` 的内容、位置或来源不同返回 `409 COMPONENT_VERSION_CONFLICT`，冲突检查须覆盖历史集合，不得以新旧表分离绕过。同请求收录应保证消费者不会看到部分 ready 集合；请求取消与核验完成并发时以持久化条件更新决定采纳，迟到核验不得重开终态。不开放 `POST /api/component-versions/register`、`X-CI-Register-Token` 或任何 CI 直接置 ready 的接口。
+6. **现有声明不升级信任**：当前 `ComponentVersion` 只有不可变声明，没有 verified/ready 状态。新条目须保存 `location` 及来源/字节核验证据；已有条目不补写新字段、不自动标为已核验，也不重解释现有 `providerId / bucket`。新消费者只能采纳核验完成的产出。若增加 PostgreSQL 独立索引，仅用于新条目；旧集合继续只读，不通过本次改造回填、搬迁或重写历史目录。
+
+组件请求状态与恢复：
+
+| 当前状态 / 事件 | 行为与后续状态 |
+|---|---|
+| `queued` | 请求已持久化；后台先记录提交意图，再进入 `submitting` |
+| `submitting` 得到唯一 Pipeline | 验证项目及精确 commit 后绑定，进入 `running` |
+| 触发超时、断连或重启时仍为 `submitting` | 进入 `submission_unknown`；按请求标识查询协调，不盲目再触发、不猜最近 Pipeline。只有确认唯一且来源匹配的运行才能绑定；无法唯一确认时保留不确定状态并允许管理员明确绑定或失败结案 |
+| `running` 且 Pipeline/Job 成功 | 进入 `awaiting_outputs`，按精确 key 拉清单；Webhook 仅加速，持久化轮询负责补偿 |
+| 清单到达且运行事实匹配 | 进入 `verifying`，核对全部文件。全部通过并完成幂等收录后为 `succeeded`；部分收录或存储失败不得提前成功，重启后按相同身份继续协调 |
+| 缺清单 / 文件暂不可读 | 保持等待且不进入可交付目录；超出请求期限为 `failed` 并给出 `COMPONENT_OUTPUTS_TIMEOUT`，认证、路径、来源或摘要错误须明确区分，不能伪装成等待成功 |
+| Pipeline/Job 失败、来源不符、清单非法、摘要或大小不符 | `failed`，记录固定位置与稳定错误码，不自动换来源或覆盖旧版本 |
+| 取消请求 | 先持久化 `canceled`，阻止后续采纳，再尝试取消 GitLab；外部取消失败可见，迟到清单不得复活请求 |
+| 重复/乱序事件、服务重启 | 以持久化请求及已绑定 Pipeline 为准，不倒退终态、不重绑其它运行；组件 CI 重试与组装 attempt 重试分开 |
+
+管理员协调入口为 `POST /api/component-build-requests/{id}/bind-pipeline` 和 `POST /api/component-build-requests/{id}/fail`，仅作用于 `submission_unknown`；绑定必须重新核对唯一关联、项目、commit 和请求标识，失败结案须说明原因，均记录审计。通用 GitLab 项目中心的 Pipeline 触发不自动取得“已核验组件”资格。
+
+#### (c) 目录、浏览与下载
+
+- `GET /api/component-versions?componentId=...&platform=...&search=...&limit=50&offset=0` 检索已核验目录，返回后端、固定位置、大小、SHA-256、来源证据和核验状态，不含凭据；历史声明须明确标注为未核验，不能与新条目混为可交付结果。
+- `GET /api/component-versions/{id}/download` 通过记录固定的 Provider/位置读取并核对内容，返回 `X-Artifact-Sha256`，记录 `component_version.download` 审计。凭据不可用、位置未知或文件不符时失败，不回退当前默认仓库。
+- `GET /api/component-storage/objects?prefix=...` 与 `GET /api/component-storage/download?key=...` 仅作配置仓库内的受限只读浏览/下载，不能绕过路径与字节核验；浏览结果必须标明未核验，不因对象存在而登记目录。Astrum 浏览使用其公开目录/资产接口，不读取内部 blob 存储。
+- 历史 GitLab Packages / Job Artifacts、本地和 S3 文件及其读取权限、过期/保留策略保持原样；本次不新建 GitLab 兼容下载 API、不补写历史位置、不迁移或删除字节。已有记录按既有接口读取，新文件制品不再把 GitLab 选为上传目标。历史读取不等于绕过新发布的信任门禁。
+
+#### (d) 最终安装包、保留与失败恢复
+
+- Runner 继续通过现有 attempt 范围 API 上传 final/checksum，Conductor 写入派发时固定的 Astrum / S3 输出 Provider。两文件成功写入、位置及摘要/大小登记并完成现有输出核验后，Build 才能成功。上传成功但登记失败不得返回成功，保留精确位置供协调，不做跨仓库静默补写或盲目重传。
+- `UploadRecord.location`、Build 输出 Provider 和 Provider 快照固定后，校验、下载、保留判断及重启恢复均使用原位置。切换默认输出仅影响新派发的执行，不重写历史记录或 BuildLock；不带显式位置的旧记录保留既有行为，不根据新默认配置猜测补全。
+- 最终包与 checksum 经 Vela 原有鉴权或通道策略下载，不直接暴露仓库密码、Token 或内部管理 URL。改变存储后端不改变 QA、双签、stable 职责分离或通道回滚规则。
+- `RetentionHold` 是 Vela 删除保护，不是仓库侧不可删除保证。Astrum `ALLOW_ONCE` 只阻止覆盖，清理任务或管理员仍可能删除；部署必须将受发布/回滚引用的产物排除出外部清理，并验证保留策略。要求 Object Lock / WORM 的审计或发布证据归档仍走具备该能力的存储；不支持时明确拒绝该配置，不以 Astrum raw 的禁止覆盖替代。
+- 历史 Provider 配置及 SecretRef 随元数据保留，位置不可用时报告具体失败，不回退新默认。此改造不自动删除 Provider、迁移文件或清理孤儿对象；版本回退不通过改写数据实现。
+
+#### (e) 协议依据与当前实现边界
+
+- Astrum 文档核对基线 `0181e48297b35cac9397fba223cbc99b7031595e`：[raw 上传下载](https://github.com/GlobalArtInc/astrum-repository/blob/0181e48297b35cac9397fba223cbc99b7031595e/docs/formats/raw.md)、[hosted 覆盖策略](https://github.com/GlobalArtInc/astrum-repository/blob/0181e48297b35cac9397fba223cbc99b7031595e/docs/repositories/overview.md)、[清理与删除边界](https://github.com/GlobalArtInc/astrum-repository/blob/0181e48297b35cac9397fba223cbc99b7031595e/docs/repositories/cleanup-policies.md)。这是协议文档证据，不是已部署版本或 Live 验收证据。
+- 当前源码已有独立 S3 输入、local/S3 输出位置、Provider 快照恢复和内部组件声明目录；Astrum、持久化组件构建请求、清单拉取协调器及来源/字节核验目录仍属待实现范围。现有 v1 清单与旧数据保持不变，后续结构扩展必须同步 Schema、Go、TS、存储与接口契约，不能只改文档后宣称支持。
+
+### 5.3 多 OCI Registry Provider（支持 Harbor / Zot / Docker Registry v2 / Nexus / GitLab）
 
 1. **`OCIRegistryProvider` 数据模型**（PostgreSQL `oci_registry_providers` + `JSONStore`）：
    - 字段：`id`、`name`、`driver`（`harbor` | `zot` | `registry-v2` | `nexus` | `gitlab`）、`endpoint`（`https://...`）、`insecure`（仅测试环境显式开启）、`authMode`（`anonymous` | `basic` | `bearer-robot`）、`username`、`secretRef`（引用 Secret Backend 中的密码/Robot Token，严禁明文入库）、`allowedRepositories[]`（可选白名单前缀，如 `lsap/*`）、`enabled`、`updatedAt`。
@@ -297,11 +343,12 @@
 | **Step 2.3** | `conductor/internal/api/product_releases.go`（绑定、漂移确认、触发/局部重试 Repackage、发布/SoD、取消、发布后修文案与重封包）、`channel_pointers.go`（策略、回滚、`/api/releases/.../{latest,download}`）、清理旧 `validate-preview`/`publish` 路由与测试 | Runner 打包脚本、GitLab 中心、Studio UI | `verify_levels_cli.py check --level l1` + API 并发/权限/负面测试 | 1) `stable` 自批自发返回 403 SoD；2) 独立 admin 批准瞬间原子切换 `ChannelPointer` 且成品永久保留；3) 多平台单目标失败仅局部重试失败目标；4) `token` / `public` / `platform` 通道下载鉴权严格生效；5) 回滚瞬间切回历史指针并记录审计。 |
 | **Step 3.1** | `conductor/internal/domain/types.go`（`Component.Targets`）、`resolver/`、`runner/package-runner.ts`、`runner/dagger/linux-package.ts`、`runner/package-runner.test.ts`、`conductor/internal/api/runner_output_test.go` | Studio UI、GitLab 中心 | `verify_levels_cli.py check --level l2` | 1) Windows/Linux 组件按 `targets` 自动隔离；2) `release_repackage` 注入 5 个只读文档文件且 `BuildLock` 哈希零漂移；3) 伪造 `buildLockHash` 或缺少冒烟标记被后端 `REPACKAGE_INTEGRITY_MISMATCH` 拦截；4) Golden fixture 确定性全绿。 |
 | **Step 4.1** | `conductor/internal/domain/gitlab_hub.go`、`store/gitlab_hub.go`、`infra/postgres/001_init.sql`、`api/gitlab_hub.go` + HTTP Fixture 测试 | Studio UI、Release 域 | `verify_levels_cli.py check --level l1` | 1) 纳管项目 CRUD 与分支白名单拦非法 ref（403）；2) 触发/取消/重试/Job 日志尾部可用；3) Webhook + 轮询并发时终态通知严格只发 1 次；4) PostgreSQL + JSONStore 双存储单测与 `-race` 全绿。 |
-| **Step 4.2a** | `conductor/internal/domain/component_catalog.go`、`store/component_versions.go`、`infra/postgres/001_init.sql`、`conductor/internal/artifact/`（只读列举+校验）、`api/component_versions.go`、`api/component_storage.go` + 单测 | Studio UI、Release 域、OCI Registry | `verify_levels_cli.py check --level l1` | 1) CI 调 `POST /api/component-versions/register` 时 Vela 二次向 MinIO 校验真实大小与 SHA-256，篡改摘要返回 422；2) 重复同内容幂等 200、同版本不同内容 409 冲突；3) MinIO 前缀浏览与代理下载返回 `X-Artifact-Sha256`，`../` 非法路径 400 拦截；4) 不暴露任何 S3/GitLab 密钥。 |
+| **Step 4.2a** | `domain/component_catalog.go`、组件构建请求与双存储、`artifact/` Astrum / S3 只读适配、清单协调器、`api/component_versions.go` / `api/component_storage.go` / 组件请求与输入设置 API、服务启动接线及契约测试 | Release 状态机、最终包输出、OCI Registry、历史数据迁移 | `verify_levels_cli.py check --level l1` + HTTP Fixture / `-race` | 1) 两种输入均能从精确清单回收并校验 GitLab 来源、大小与 SHA-256；2) 来源/摘要不符和同版本冲突被拒；3) 重启、缺清单、触发结果不明、取消后迟到产出不误判成功；4) 代理下载、路径边界、独立凭据及历史只读回归通过；无 CI `register` API。 |
 | **Step 4.2b** | `conductor/internal/domain/oci_registry.go`、`store/oci_registries.go`、`infra/postgres/001_init.sql`、`resolver/`（标准 OCI v2 解析）、`api/oci_registries.go` + OCI HTTP Fixture 测试 | Studio UI、Release 域、旧 `gitlab-container-image` 兼容性 | `verify_levels_cli.py check --level l1` | 1) 可同时配置多个 OCI Registry Provider（如 Harbor + Zot + Nexus）并测试连通；2) `oci-image` 来源按标准 Bearer 挑战解析并锁定 `@sha256` digest；3) 越出 `allowedRepositories[]` 返回 403；4) 凭据仅走 `secretRef`，API 响应绝不回显明文密码。 |
+| **Step 4.2c** | `domain/types.go`（输出设置与位置）、`config/`、`artifact/` Astrum 输出与 Provider 恢复、现有上传/校验/下载/保留 API、对应 Go/TS 契约与 OpenAPI | 新发布流程、OCI Registry、旧文件/记录迁移或删除 | `verify_levels_cli.py check --level l2` + 输出失败/切换/重启契约测试 | 1) Astrum/S3 输入、输出四种组合均可核验下载；2) Runner 无通用仓库凭据；3) 默认切换不改变既有 attempt 和下载位置；4) final/checksum 写入或登记失败不报成功；5) 本地/S3/GitLab 历史读取及安全归档要求不降级。 |
 | **Step 5.1** | `studio/src/` 新增 `ProductRelease` 双轨协作台、Build QA 验收入口、通道看板与回滚 UI（严格 `.ts/.tsx`）+ Vitest + Playwright E2E | 后端 Go 代码 | `verify_levels_cli.py check --level l2` + Kettu 浏览器实测 | 1) 桌面 + 移动视口无横向溢出；2) 产品/研发/QA/Admin 按角色显隐/禁用操作；3) 完整双轨协作、局部重试、发布与回滚 E2E 通过。 |
-| **Step 5.2** | `studio/src/` 新增 GitLab 项目中心、通用制品目录（`ComponentVersion` + MinIO 浏览下载）与多 OCI Registry 配置/选型 UI（严格 `.ts/.tsx`）+ Vitest + Playwright E2E | 后端 Go 代码 | `verify_levels_cli.py check --level l2` + Kettu 浏览器实测 | 1) 项目纳管、实时 Pipeline、发起构建与失败日志预览可用；2) `ComponentVersion` / MinIO / GitLab 产物可检索下载；3) 创建构建支持选择多 OCI Registry 镜像来源。 |
-| **Step 6** | 证据归档整合、`docs/` 中心化 CI 接入规范与收口、隔离环境 L3 Live 验收报告 | 无关历史模块 | `verify_levels_cli.py check --level l2` + 隔离环境 `l3` | 1) `ReleaseEvidenceArchive` 完整包含 `ProductRelease` + `sourceQaBuild` + `repackagedBuild` 血缘；2) L3 实测或阻塞证据如实记录。 |
+| **Step 5.2** | `studio/src/` 新增 GitLab 项目中心、Astrum / S3 输入与输出配置、组件请求与核验状态、通用制品目录及多 OCI Registry 配置/选型 UI（严格 `.ts/.tsx`）+ Vitest + Playwright E2E | 后端 Go 代码、历史数据迁移 | `verify_levels_cli.py check --level l2` + Kettu 浏览器实测 | 1) 项目/Pipeline 与组件请求失败原因可见；2) 已核验目录与原始浏览明确区分，Astrum/S3 及允许的历史产物可授权下载；3) 输入输出独立配置，凭据不回显；4) 多 OCI Registry 镜像来源可选。 |
+| **Step 6** | 证据归档整合、Astrum / S3 清单上传 CI 模板、隔离环境 L3 Live 验收报告 | 无关历史模块、真实生产发布或清理 | `verify_levels_cli.py check --level l2` + 隔离环境 `l3` | 1) `ReleaseEvidenceArchive` 包含 `ProductRelease`、QA/Repackage 血缘及固定存储位置；2) 两后端四种组合、分权、来源/字节核验、重启和历史不变具备真实环境证据；3) 无隔离环境则记录阻塞，不把 Fixture 当 Live。 |
 
 ---
 

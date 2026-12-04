@@ -1,6 +1,6 @@
 # GitLab + S3 产品交付落地方案
 
-> 范围更新：用户已确认首期单实例，并必须包含 Vela 触发 GitLab 构建。本文 Phase 1–3 仅为内部实施切片，Phase 1 单独完成不代表首期产品完成；legacy 制品迁移按用户确认跳过。新的范围和职责评审入口为[架构设计](gitlab-s3-delivery-architecture.md)，CI 产出回收协议等新建议尚待批准。
+> **历史实施清单**：本文保留原 Phase 工作记录，不是连续开发授权。2026-12-04 已确认组件输入和最终包均支持 Astrum / S3、历史不动、Vela 拉取清单回收；下文单 S3 范围、登记回调与迁移设想不再作为实现依据。当前行为契约见[详细需求 5.2 节](../requirements/release-and-gitlab-hub.ai-spec.md#52-文件制品双后端astrum-raw--s3-raw-file)，切片与验收以该文第 6 节和[架构总览](../plan/product-release-and-gitlab-hub-architecture.md)为准。
 
 ## 1. 状态、决策与范围
 

@@ -1,5 +1,7 @@
 # GitLab / S3 产品交付架构设计
 
+> **历史设计**：本文保留原评审记录，不作为当前存储范围的执行依据。2026-12-04 用户确认组件输入和最终安装包均支持 Astrum raw / S3 raw file，输入、输出独立；历史文件和记录保持不动；继续由 Vela 拉取产出清单，不建 CI 登记回调。当前权威为[精简需求](../requirements/release-and-gitlab-hub.human.md)、[详细规范 5.2 节](../requirements/release-and-gitlab-hub.ai-spec.md#52-文件制品双后端astrum-raw--s3-raw-file)和[架构总览](../plan/product-release-and-gitlab-hub-architecture.md)，下文的 S3 单后端范围及旧历史保留口径已被替代。
+
 ## 1. 状态与决策
 
 **状态：设计评审稿，不是实现完成或生产验收声明。**
