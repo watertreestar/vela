@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"vela/conductor/internal/apperr"
@@ -45,6 +46,7 @@ type Server struct {
 	configuredSecretRefs    []string
 	gitLabProviderSecretRef string
 	gitLabWebhookSecretRef  string
+	componentRequestMu      *sync.Mutex
 }
 
 type resolveDependencies struct {
@@ -94,7 +96,7 @@ type ServerOptions struct {
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
-	return Server{store: store, scheduler: scheduler, artifacts: artifacts}
+	return Server{store: store, scheduler: scheduler, artifacts: artifacts, componentRequestMu: &sync.Mutex{}}
 }
 
 func NewServerWithAuth(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore, auth AuthConfig) Server {
@@ -113,6 +115,7 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 	return Server{
 		store:                   store,
 		scheduler:               scheduler,
+		componentRequestMu:      &sync.Mutex{},
 		artifacts:               artifacts,
 		auth:                    options.Auth,
 		authManager:             options.AuthManager,
@@ -155,6 +158,9 @@ func (d resolveDependencies) ReadUpload(id string) (domain.UploadRecord, error) 
 }
 
 func (d resolveDependencies) ResolveArtifactSource(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
+	if source.Kind == "component-version" {
+		return resolveCatalogComponent(d.store, source, version)
+	}
 	if d.artifacts == nil {
 		return domain.ArtifactResolution{}, false, nil
 	}
@@ -168,6 +174,7 @@ func (d resolveDependencies) ResolveArtifactSource(source domain.ComponentSource
 
 func (s Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+	s.registerComponentRoutes(mux)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/auth/config", s.publicAuthConfig)
 	mux.HandleFunc("POST /api/auth/oidc/token", s.oidcTokenBroker)
@@ -1715,6 +1722,10 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if locked.Source.Kind == "component-version" {
+		s.serveLockedCatalogComponent(w, r, *locked)
+		return
+	}
 	componentStore, ok := s.artifacts.(resolvedComponentStore)
 	if !ok {
 		writeAPIError(w, http.StatusServiceUnavailable, "SOURCE_PROVIDER_UNAVAILABLE", "Component input proxy is unavailable", nil)
@@ -2413,6 +2424,22 @@ type errorSpec struct {
 }
 
 var errorSpecs = map[string]errorSpec{
+	"COMPONENT_REQUEST_CONFLICT":          {Code: "COMPONENT_REQUEST_CONFLICT", MessageKey: "errors.component.requestConflict", Message: "component request revision or state changed", Severity: "warning", Category: "business"},
+	"COMPONENT_VERSION_CONFLICT":          {Code: "COMPONENT_VERSION_CONFLICT", MessageKey: "errors.component.versionConflict", Message: "component version has different content, location or provenance", Severity: "error", Category: "business"},
+	"COMPONENT_VERSION_NOT_VERIFIED":      {Code: "COMPONENT_VERSION_NOT_VERIFIED", MessageKey: "errors.component.notVerified", Message: "component version is not verified", Severity: "error", Category: "business"},
+	"COMPONENT_STORAGE_PATH_INVALID":      {Code: "COMPONENT_STORAGE_PATH_INVALID", MessageKey: "errors.component.pathInvalid", Message: "component path is outside the configured scope", Severity: "error", Category: "validation"},
+	"COMPONENT_STORAGE_UNAVAILABLE":       {Code: "COMPONENT_STORAGE_UNAVAILABLE", MessageKey: "errors.component.storageUnavailable", Message: "fixed component storage is unavailable", Severity: "error", Category: "dependency"},
+	"COMPONENT_STORAGE_NOT_FOUND":         {Code: "COMPONENT_STORAGE_NOT_FOUND", MessageKey: "errors.component.objectMissing", Message: "component object has not arrived", Severity: "warning", Category: "resource"},
+	"COMPONENT_OUTPUT_INTEGRITY_MISMATCH": {Code: "COMPONENT_OUTPUT_INTEGRITY_MISMATCH", MessageKey: "errors.component.integrityMismatch", Message: "component size or SHA-256 does not match", Severity: "error", Category: "business"},
+	"COMPONENT_STORAGE_LIMIT_EXCEEDED":    {Code: "COMPONENT_STORAGE_LIMIT_EXCEEDED", MessageKey: "errors.component.limitExceeded", Message: "component storage resource limit exceeded", Severity: "error", Category: "resource"},
+	"COMPONENT_MANIFEST_INVALID":          {Code: "COMPONENT_MANIFEST_INVALID", MessageKey: "errors.component.manifestInvalid", Message: "component manifest does not match the expected output contract", Severity: "error", Category: "validation"},
+	"COMPONENT_SOURCE_MISMATCH":           {Code: "COMPONENT_SOURCE_MISMATCH", MessageKey: "errors.component.sourceMismatch", Message: "component execution differs from the fixed source", Severity: "error", Category: "business"},
+	"COMPONENT_OUTPUTS_TIMEOUT":           {Code: "COMPONENT_OUTPUTS_TIMEOUT", MessageKey: "errors.component.outputsTimeout", Message: "component request expired before complete verification", Severity: "error", Category: "business"},
+	"COMPONENT_SUBMISSION_UNKNOWN":        {Code: "COMPONENT_SUBMISSION_UNKNOWN", MessageKey: "errors.component.submissionUnknown", Message: "pipeline submission result is unknown; automatic resubmission is disabled", Severity: "warning", Category: "business"},
+	"COMPONENT_SUBMISSION_AMBIGUOUS":      {Code: "COMPONENT_SUBMISSION_AMBIGUOUS", MessageKey: "errors.component.submissionAmbiguous", Message: "no unique matching pipeline could be confirmed", Severity: "warning", Category: "business"},
+	"COMPONENT_SUBMISSION_FAILED":         {Code: "COMPONENT_SUBMISSION_FAILED", MessageKey: "errors.component.submissionFailed", Message: "administrator closed an unresolved pipeline submission", Severity: "error", Category: "business"},
+	"COMPONENT_PIPELINE_FAILED":           {Code: "COMPONENT_PIPELINE_FAILED", MessageKey: "errors.component.pipelineFailed", Message: "component pipeline did not succeed", Severity: "error", Category: "business"},
+	"COMPONENT_BUILD_FORBIDDEN":           {Code: "COMPONENT_BUILD_FORBIDDEN", MessageKey: "errors.component.buildForbidden", Message: "component build is not allowed by the configured policy", Severity: "warning", Category: "security"},
 	"AUTH_REQUIRED": {
 		Code:          "AUTH_REQUIRED",
 		MessageKey:    "errors.auth.required",
@@ -2653,7 +2680,12 @@ func enrichErrorDetails(details []domain.APIErrorDetail) []domain.APIErrorDetail
 }
 
 func appErrorStatus(err *apperr.AppError, fallback int) int {
+	if err.Code == "COMPONENT_REQUEST_CONFLICT" || err.Code == "COMPONENT_VERSION_CONFLICT" || err.Code == "COMPONENT_VERSION_NOT_VERIFIED" {
+		return http.StatusConflict
+	}
 	switch err.Kind {
+	case apperr.KindForbidden:
+		return http.StatusForbidden
 	case apperr.KindValidation:
 		return http.StatusBadRequest
 	case apperr.KindNotFound:

@@ -137,7 +137,7 @@ func (s Server) decodeArtifactStorageSettings(w http.ResponseWriter, r *http.Req
 	}
 	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
 	settings.CredentialMode = strings.ToLower(strings.TrimSpace(settings.CredentialMode))
-	refs := []string{settings.AccessKeySecretRef, settings.SecretKeySecretRef, settings.SessionTokenSecretRef}
+	refs := []string{settings.SecretRef, settings.AccessKeySecretRef, settings.SecretKeySecretRef, settings.SessionTokenSecretRef}
 	for _, ref := range refs {
 		if strings.TrimSpace(ref) == "" {
 			continue

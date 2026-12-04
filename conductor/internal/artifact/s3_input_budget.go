@@ -7,8 +7,8 @@ import (
 	"vela/conductor/internal/config"
 )
 
-// Shared by a Manager's current and historical S3 clients. Fail-fast admission
-// avoids an unbounded queue; disk bytes are reserved before any file write.
+// Shared by a Manager's current and historical Astrum/S3 clients. Fail-fast
+// admission avoids an unbounded queue; disk bytes are reserved before any write.
 type s3InputBudget struct {
 	mu          sync.Mutex
 	active      int

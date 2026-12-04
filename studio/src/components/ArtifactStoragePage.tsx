@@ -6,6 +6,9 @@ import {
   listSecretReferences,
   testArtifactStorageSettings,
   updateArtifactStorageSettings,
+  getComponentStorageSettings,
+  testComponentStorageSettings,
+  updateComponentStorageSettings,
 } from "../lib/api";
 import type { ArtifactStorageSettings, JSONObject, SecretReference } from "../types/vela";
 import "./artifact-storage-page.css";
@@ -16,6 +19,11 @@ interface ArtifactStorageFormState {
   backend: string;
   endpoint: string;
   bucket: string;
+  repository: string;
+  authMode: string;
+  username: string;
+  secretRef: string;
+  allowedPrefix: string;
   publicUrl: string;
   region: string;
   useSSL: boolean;
@@ -40,6 +48,11 @@ const initial: ArtifactStorageFormState = {
   backend: "local",
   endpoint: "",
   bucket: "",
+  repository: "",
+  authMode: "basic",
+  username: "",
+  secretRef: "",
+  allowedPrefix: "",
   publicUrl: "",
   region: "",
   useSSL: true,
@@ -70,9 +83,10 @@ function getErrorCode(error: unknown): string | null {
 
 export interface ArtifactStoragePageProps {
   canManage?: boolean;
+  input?: boolean;
 }
 
-export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePageProps) {
+export function ArtifactStoragePage({ canManage = false, input = false }: ArtifactStoragePageProps) {
   const [notice, holder] = message.useMessage();
   const [settings, setSettings] = useState<ArtifactStorageFormState>(initial);
   const [applied, setApplied] = useState<ArtifactStorageFormState>(initial);
@@ -83,20 +97,15 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
   const [error, setError] = useState<unknown>("");
   const [testState, setTestState] = useState<StorageTestState | null>(null);
   const isS3 = settings.backend === "s3";
-  const options = useMemo(
-    () =>
-      references
-        .filter((item) => item.status === "enabled")
-        .map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })),
-    [references],
-  );
+  const isAstrum = settings.backend === "astrum";
+  const options = useMemo(() => references.filter((item) => item.status === "enabled").map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })), [references]);
 
   async function load() {
     setLoading(true);
     setError("");
     try {
-      const [current, refs] = await Promise.all([getArtifactStorageSettings(), listSecretReferences()]);
-      const effective: ArtifactStorageFormState = { ...initial, ...current };
+      const [current, refs] = await Promise.all([input ? getComponentStorageSettings() : getArtifactStorageSettings(), listSecretReferences()]);
+      const effective: ArtifactStorageFormState = { ...initial, ...(input ? { backend: "" } : {}), ...current };
       setSettings(effective);
       setApplied(effective);
       setReferences(refs || []);
@@ -117,11 +126,15 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
   }
 
   function payload(): Partial<ArtifactStorageSettings> {
-    const { origin: _origin, updatedAt: _updatedAt, ...next } = settings;
-    return next;
+    const { origin: _origin, updatedAt: _updatedAt, ...settingsPayload } = settings;
+    const next = settings.backend === "astrum"
+      ? { ...settingsPayload, bucket: "", publicUrl: "", region: "", credentialMode: "", accessKeySecretRef: "", secretKeySecretRef: "", sessionTokenSecretRef: "", autoCreateBucket: false }
+      : { ...settingsPayload, repository: "", authMode: "", username: "", secretRef: "" };
+    return input ? { ...next, publicUrl: "", autoCreateBucket: false, archiveRetentionMode: "", archiveRetentionDays: 0, archiveLegalHold: false } : next;
   }
 
   function valid(): boolean {
+    if (isAstrum) return Boolean(settings.endpoint.trim() && settings.repository.trim() && settings.secretRef && (settings.authMode === "bearer" || (settings.authMode === "basic" && settings.username.trim())) && !settings.archiveRetentionMode && !settings.archiveRetentionDays && !settings.archiveLegalHold);
     if (!isS3) return true;
     if (!settings.endpoint.trim() || !settings.bucket.trim()) return false;
     if (Boolean(settings.archiveRetentionMode) !== (Number(settings.archiveRetentionDays) > 0)) return false;
@@ -136,10 +149,10 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
     setError("");
     setTestState(null);
     try {
-      const result = (await testArtifactStorageSettings(payload())) as StorageTestState;
+      const result = (await (input ? testComponentStorageSettings(payload()) : testArtifactStorageSettings(payload()))) as StorageTestState;
       setTestState(result);
       if (result.status === "bucket_missing") notice.warning("连接可用；保存配置时将创建 bucket");
-      else notice.success("存储连接与 bucket 访问验证通过");
+      else notice.success(input ? "输入仓库访问验证通过，未执行写入" : isAstrum ? "Astrum 仓库访问验证通过" : "存储连接与 bucket 访问验证通过");
     } catch (cause) {
       setError(cause);
       setTestState({ status: "failed" });
@@ -152,7 +165,7 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
     setSaving(true);
     setError("");
     try {
-      const result = await updateArtifactStorageSettings(payload());
+      const result = await (input ? updateComponentStorageSettings(payload()) : updateArtifactStorageSettings(payload()));
       const effective: ArtifactStorageFormState = { ...initial, ...result };
       setSettings(effective);
       setApplied(effective);
@@ -189,9 +202,9 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
       )}
       <section className="storage-status" aria-label="当前制品存储状态">
         <div>
-          <Badge status={testState?.status === "failed" ? "error" : "success"} />
+          <Badge status={testState?.status === "failed" ? "error" : "default"} />
           <span>运行后端</span>
-          <strong>{applied.backend === "s3" ? "S3-compatible" : "本地文件"}</strong>
+          <strong>{applied.backend === "astrum" ? "Astrum raw" : applied.backend === "s3" ? "S3-compatible" : input ? "未启用" : "本地文件"}</strong>
         </div>
         <div>
           <span>配置来源</span>
@@ -200,13 +213,11 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
         <div>
           <span>凭据方式</span>
           <strong>
-            {applied.backend === "local"
-              ? "不需要"
-              : applied.credentialMode === "iam"
-                ? "工作负载身份"
-                : applied.credentialMode === "secret-refs"
-                  ? "密钥引用"
-                  : "启动环境"}
+            {applied.backend === "astrum"
+              ? `${applied.authMode === "bearer" ? "Bearer" : "Basic"} 密钥引用`
+              : !applied.backend || applied.backend === "local"
+                ? "不需要"
+                : applied.credentialMode === "iam" ? "工作负载身份" : applied.credentialMode === "secret-refs" ? "密钥引用" : "启动环境"}
           </strong>
         </div>
         <div>
@@ -225,13 +236,13 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
       </section>
       <div className="storage-layout">
         <aside className="storage-guidance">
-          <Title level={2}>制品存储</Title>
-          <Text>这里管理运行中的对象存储连接。保存后立即生效，Product Manifest 继续只引用逻辑来源。</Text>
+          <Title level={2}>{input ? "组件输入存储" : "制品输出存储"}</Title>
+          <Text>{input ? "输入连接与凭据独立配置，不复用输出存储。" : "保存后立即生效，Product Manifest 继续只引用逻辑来源。"}</Text>
           <div className="storage-boundary">
             <strong>配置边界</strong>
             <ul>
-              <li>页面只保存 endpoint、bucket 和策略。</li>
-              <li>Access Key 与 Secret Key 必须来自密钥引用。</li>
+              <li>页面只保存连接、策略和密钥引用。</li>
+              <li>Basic 密码、Bearer Token 与 S3 密钥均不在页面输入。</li>
               <li>Runner 不接收对象存储凭据。</li>
             </ul>
           </div>
@@ -243,7 +254,7 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
           <div className="storage-editor-heading">
             <div>
               <Title level={2}>连接配置</Title>
-              <Text type="secondary">MinIO、RustFS、AWS S3、Ceph RGW、R2 均按 S3 协议接入。</Text>
+              <Text type="secondary">S3-compatible 或 Astrum raw；Astrum 不支持 WORM。</Text>
             </div>
             <Space>
               <Button
@@ -278,10 +289,20 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                 onChange={(value: string) => patch("backend", value)}
                 options={[
                   { value: "s3", label: "S3-compatible 对象存储" },
-                  { value: "local", label: "本地文件（仅开发）" },
+                  { value: "astrum", label: "Astrum raw" },
+                  input ? { value: "", label: "未启用" } : { value: "local", label: "本地文件（仅开发）" },
                 ]}
               />
             </Form.Item>
+            {isAstrum && <>
+              <Alert type="warning" message="Astrum raw 不支持 WORM / Object Lock" description="已有保留策略不会自动清除；请先在 S3 中关闭保留期和 Legal Hold。" />
+              <Form.Item required label="Astrum Endpoint"><Input aria-label="Astrum Endpoint" value={settings.endpoint} onChange={(event) => patch("endpoint", event.target.value)} /></Form.Item>
+              <Form.Item required label="Raw repository"><Input aria-label="Raw repository" value={settings.repository} onChange={(event) => patch("repository", event.target.value)} /></Form.Item>
+              <Form.Item label="允许路径前缀"><Input aria-label="允许路径前缀" value={settings.allowedPrefix} onChange={(event) => patch("allowedPrefix", event.target.value)} /></Form.Item>
+              <Form.Item label="认证方式"><Select aria-label="Astrum 认证方式" value={settings.authMode} options={[{ value: "basic", label: "Basic" }, { value: "bearer", label: "Bearer" }]} onChange={(value: string) => patch("authMode", value)} /></Form.Item>
+              {settings.authMode === "basic" && <Form.Item required label="用户名"><Input aria-label="Astrum 用户名" value={settings.username} onChange={(event) => patch("username", event.target.value)} /></Form.Item>}
+              <Form.Item required label="认证密钥引用"><Select aria-label="认证密钥引用" value={settings.secretRef || undefined} options={options} onChange={(value: string) => patch("secretRef", value)} /></Form.Item>
+            </>}
             {isS3 && (
               <>
                 <div className="storage-form-grid">
@@ -309,14 +330,15 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                       placeholder="留空时由 Provider 推断"
                     />
                   </Form.Item>
-                  <Form.Item label="公开/CDN 地址">
+                  {!input && <Form.Item label="公开/CDN 地址">
                     <Input
                       aria-label="公开/CDN 地址"
                       value={settings.publicUrl}
                       onChange={(event) => patch("publicUrl", event.target.value)}
                       placeholder="可选；私有对象由 Conductor 代理"
                     />
-                  </Form.Item>
+                  </Form.Item>}
+                  {input && <Form.Item label="允许路径前缀"><Input aria-label="允许路径前缀" value={settings.allowedPrefix} onChange={(event) => patch("allowedPrefix", event.target.value)} /></Form.Item>}
                 </div>
                 <Form.Item label="凭据方式">
                   <Select
@@ -326,7 +348,7 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                     options={[
                       { value: "secret-refs", label: "密钥引用（推荐）" },
                       { value: "iam", label: "IAM / 工作负载身份" },
-                      ...(settings.origin === "bootstrap" || settings.credentialMode === "bootstrap"
+                      ...(!input && (settings.origin === "bootstrap" || settings.credentialMode === "bootstrap")
                         ? [{ value: "bootstrap", label: "启动环境（迁移兼容）" }]
                         : []),
                     ]}
@@ -385,7 +407,7 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                     </span>
                     <Switch checked={settings.forcePathStyle} onChange={(value) => patch("forcePathStyle", value)} />
                   </label>
-                  <label>
+                  {!input && <label>
                     <span>
                       <strong>自动创建 Bucket</strong>
                       <small>关闭后测试和应用只接受已有 bucket</small>
@@ -394,9 +416,9 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                       checked={settings.autoCreateBucket}
                       onChange={(value) => patch("autoCreateBucket", value)}
                     />
-                  </label>
+                  </label>}
                 </div>
-                <div className="storage-policy">
+                {!input && <div className="storage-policy">
                   <Title level={3}>不可变归档策略</Title>
                   <Text type="secondary">用于审计归档与 Release Evidence。启用后，Bucket 必须在创建时开启 S3 Object Lock。</Text>
                   <div className="storage-form-grid">
@@ -417,7 +439,7 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                         aria-label="归档保留天数"
                         min={0}
                         max={36500}
-                        disabled={!settings.archiveRetentionMode}
+                        disabled={!canManage || !settings.archiveRetentionMode}
                         value={settings.archiveRetentionDays}
                         onChange={(value) => patch("archiveRetentionDays", Number(value) || 0)}
                       />
@@ -436,7 +458,7 @@ export function ArtifactStoragePage({ canManage = false }: ArtifactStoragePagePr
                       />
                     </label>
                   </div>
-                </div>
+                </div>}
               </>
             )}
           </Form>

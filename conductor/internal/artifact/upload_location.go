@@ -29,9 +29,17 @@ func (s *Store) SaveUploadToProvider(providerID string, file multipart.File, hea
 
 // Storage identity excludes credentials: rotations must not relocate uploads.
 func (s *Store) uploadProviderID() string {
+	if s.providerID != "" {
+		return s.providerID
+	}
 	coordinate := s.dataDir
 	if s.backend == "s3" {
 		coordinate = s.minioClient.EndpointURL().String() + "/" + s.bucket
+		if s.allowedPrefix != "" {
+			coordinate += "\n" + s.allowedPrefix
+		}
+	} else if s.backend == "astrum" {
+		coordinate = s.astrum.endpoint + "/" + s.astrum.repository + "\n" + s.allowedPrefix
 	} else {
 		coordinate, _ = filepath.Abs(coordinate)
 		coordinate = filepath.Clean(coordinate)
@@ -41,7 +49,11 @@ func (s *Store) uploadProviderID() string {
 }
 
 func (s *Store) uploadLocation(id, filename, version string) *domain.UploadLocation {
-	return &domain.UploadLocation{ProviderID: s.uploadProviderID(), Backend: s.backend, ObjectKey: minioObjectName(id, filename), VersionID: version}
+	key := minioObjectName(id, filename)
+	if s.allowedPrefix != "" {
+		key = s.allowedPrefix + "/" + key
+	}
+	return &domain.UploadLocation{ProviderID: s.uploadProviderID(), Backend: s.backend, ObjectKey: key, VersionID: version}
 }
 
 func (s *Store) validateUploadLocation(record domain.UploadRecord) error {
@@ -52,8 +64,15 @@ func (s *Store) validateUploadLocation(record domain.UploadRecord) error {
 	if l.ProviderID != s.uploadProviderID() || l.Backend != s.backend {
 		return fmt.Errorf("upload storage location unavailable")
 	}
-	if record.ID == "" || strings.ContainsAny(record.ID, "/\\") || record.ID == "." || record.ID == ".." || record.FileName == "" || strings.ContainsAny(record.FileName, "/\\") || record.FileName == "." || record.FileName == ".." || l.ObjectKey != path.Join("uploads", record.ID, record.FileName) {
+	expectedKey := path.Join("uploads", record.ID, record.FileName)
+	if s.allowedPrefix != "" {
+		expectedKey = s.allowedPrefix + "/" + expectedKey
+	}
+	if record.ID == "" || strings.ContainsAny(record.ID, "/\\") || record.ID == "." || record.ID == ".." || record.FileName == "" || strings.ContainsAny(record.FileName, "/\\") || record.FileName == "." || record.FileName == ".." || l.ObjectKey != expectedKey {
 		return fmt.Errorf("invalid upload object key")
+	}
+	if s.backend == "astrum" {
+		return s.validateObjectLocation(*l)
 	}
 	return nil
 }
@@ -61,6 +80,9 @@ func (s *Store) validateUploadLocation(record domain.UploadRecord) error {
 func (s *Store) ReadUploadRecord(record domain.UploadRecord) ([]byte, error) {
 	if err := s.validateUploadLocation(record); err != nil {
 		return nil, err
+	}
+	if s.backend == "astrum" {
+		return s.readAstrumUpload(record)
 	}
 	if s.backend != "s3" {
 		return os.ReadFile(filepath.Join(s.dataDir, filepath.FromSlash(record.Location.ObjectKey)))
@@ -77,6 +99,9 @@ func (s *Store) DeleteUploadRecord(record domain.UploadRecord) error {
 	if err := s.validateUploadLocation(record); err != nil {
 		return err
 	}
+	if s.backend == "astrum" {
+		return s.deleteAstrumUpload(record)
+	}
 	if s.backend != "s3" {
 		return os.Remove(filepath.Join(s.dataDir, filepath.FromSlash(record.Location.ObjectKey)))
 	}
@@ -86,6 +111,9 @@ func (s *Store) DeleteUploadRecord(record domain.UploadRecord) error {
 func (s *Store) ServeUploadRecord(w http.ResponseWriter, r *http.Request, record domain.UploadRecord) error {
 	if err := s.validateUploadLocation(record); err != nil {
 		return err
+	}
+	if s.backend == "astrum" {
+		return s.serveVerifiedObject(w, r, *record.Location, record.SHA256, record.Size, record.FileName)
 	}
 	if s.backend != "s3" {
 		file, err := os.Open(filepath.Join(s.dataDir, filepath.FromSlash(record.Location.ObjectKey)))

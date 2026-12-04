@@ -22,6 +22,8 @@ type Config struct {
 	APIBaseURL                string
 	UploadMaxBytes            int64
 	ComponentInputS3          ComponentInputS3Config
+	Astrum                    AstrumConfig
+	ArtifactAllowedPrefix     string
 	S3Endpoint                string
 	S3AccessKeySecretRef      string
 	S3SecretKeySecretRef      string
@@ -163,18 +165,20 @@ func Load() Config {
 	s3Region := envFirst("S3_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
 	s3UseSSL := envBoolFirst(strings.HasPrefix(strings.ToLower(s3Endpoint), "https://"), "S3_USE_SSL", "MINIO_USE_SSL")
 	return Config{
-		Port:           env("PORT", "8080"),
-		DataDir:        env("DATA_DIR", "./data"),
-		ProductsDir:    env("PRODUCTS_DIR", "../products"),
-		StoreDriver:    env("STORE_DRIVER", "postgres"),
-		DatabaseURL:    env("DATABASE_URL", "postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable"),
-		DryRun:         env("DRY_RUN", "true") != "false",
-		NomadAddr:      env("NOMAD_ADDR", "http://127.0.0.1:4646"),
-		NomadRegion:    env("NOMAD_REGION", "global"),
-		NomadNamespace: env("NOMAD_NAMESPACE", "default"),
-		NomadToken:     os.Getenv("NOMAD_TOKEN"),
-		APIBaseURL:     env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
-		UploadMaxBytes: envInt64("UPLOAD_MAX_BYTES", 8<<30),
+		Port:                  env("PORT", "8080"),
+		DataDir:               env("DATA_DIR", "./data"),
+		ProductsDir:           env("PRODUCTS_DIR", "../products"),
+		StoreDriver:           env("STORE_DRIVER", "postgres"),
+		DatabaseURL:           env("DATABASE_URL", "postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable"),
+		DryRun:                env("DRY_RUN", "true") != "false",
+		NomadAddr:             env("NOMAD_ADDR", "http://127.0.0.1:4646"),
+		NomadRegion:           env("NOMAD_REGION", "global"),
+		NomadNamespace:        env("NOMAD_NAMESPACE", "default"),
+		NomadToken:            os.Getenv("NOMAD_TOKEN"),
+		APIBaseURL:            env("PACKAGING_API_URL", "http://127.0.0.1:8080"),
+		UploadMaxBytes:        envInt64("UPLOAD_MAX_BYTES", 8<<30),
+		Astrum:                AstrumConfig{Endpoint: os.Getenv("ASTRUM_ENDPOINT"), Repository: os.Getenv("ASTRUM_REPOSITORY"), AuthMode: env("ASTRUM_AUTH_MODE", "basic"), Username: os.Getenv("ASTRUM_USERNAME"), SecretRef: os.Getenv("ASTRUM_SECRET_REF")},
+		ArtifactAllowedPrefix: os.Getenv("ARTIFACT_ALLOWED_PREFIX"),
 		ComponentInputS3: ComponentInputS3Config{
 			MaxConcurrent:  envInt("COMPONENT_INPUT_S3_MAX_CONCURRENT", 4),
 			TempMaxBytes:   envInt64("COMPONENT_INPUT_S3_TEMP_MAX_BYTES", 16<<30),

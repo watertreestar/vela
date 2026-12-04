@@ -10,6 +10,7 @@ type Kind string
 
 const (
 	KindValidation Kind = "validation"
+	KindForbidden  Kind = "forbidden"
 	KindNotFound   Kind = "not_found"
 	KindConflict   Kind = "conflict"
 	KindBusiness   Kind = "business"

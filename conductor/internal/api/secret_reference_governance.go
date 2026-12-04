@@ -82,7 +82,7 @@ func (s Server) activeConfiguredSecretRefs() []string {
 	}); ok {
 		for _, provider := range registry.StorageProviders() {
 			settings := provider.Settings
-			configured = append(configured, settings.AccessKeySecretRef, settings.SecretKeySecretRef, settings.SessionTokenSecretRef)
+			configured = append(configured, settings.SecretRef, settings.AccessKeySecretRef, settings.SecretKeySecretRef, settings.SessionTokenSecretRef)
 		}
 	}
 	managementRef := ""

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"time"
 
 	"vela/conductor/internal/domain"
 )
@@ -22,13 +20,18 @@ func registerComponent(rows []domain.ComponentVersion, v domain.ComponentVersion
 		return nil, false, err
 	}
 	for _, old := range rows {
+		if v.ID != "" && old.ID == v.ID && (old.Output.ComponentID != v.Output.ComponentID || old.Output.Version != v.Output.Version || old.Output.Platform != v.Output.Platform) {
+			return nil, false, componentVersionConflict()
+		}
+	}
+	for _, old := range rows {
 		if old.Output.ComponentID != v.Output.ComponentID || old.Output.Version != v.Output.Version || old.Output.Platform != v.Output.Platform {
 			continue
 		}
 		candidate := v
 		candidate.RegisteredAt = old.RegisteredAt
 		if !reflect.DeepEqual(candidate, old) {
-			return nil, false, ErrComponentVersionConflict
+			return nil, false, componentVersionConflict()
 		}
 		return rows, false, nil
 	}
@@ -62,72 +65,95 @@ func (s *JSONStore) ListComponentVersions() ([]domain.ComponentVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.readComponentVersions()
-	sortComponents(rows)
-	return rows, err
-}
-func (s *JSONStore) RegisterComponentVersion(v domain.ComponentVersion) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := s.readComponentVersions()
-	if err != nil {
-		return false, err
-	}
-	rows, created, err := registerComponent(rows, v)
-	if err != nil || !created {
-		return false, err
-	}
-	err = writeJSONAtomic(filepath.Join(filepath.Dir(s.artifactStorageFile), "component_versions.json"), rows)
-	return err == nil, err
-}
-
-// First catalog slice uses one transactional system_settings document. This
-// intentionally targets a small single-instance catalog, not a scalable registry.
-func (s *PostgresStore) ListComponentVersions() ([]domain.ComponentVersion, error) {
-	var payload []byte
-	err := s.db.QueryRow(`select payload from system_settings where key = 'component-versions-v1'`).Scan(&payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return []domain.ComponentVersion{}, nil
-	}
 	if err != nil {
 		return nil, err
 	}
-	var rows []domain.ComponentVersion
-	err = json.Unmarshal(payload, &rows)
+	ledger, err := s.readComponentLedger()
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, ledger.Versions...)
 	sortComponents(rows)
-	return rows, err
+	return rows, nil
 }
-func (s *PostgresStore) RegisterComponentVersion(v domain.ComponentVersion) (bool, error) {
-	if err := v.Validate(); err != nil {
+
+func (s *JSONStore) RegisterComponentVersion(v domain.ComponentVersion) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	legacy, err := s.readComponentVersions()
+	if err != nil {
 		return false, err
 	}
-	tx, err := s.db.BeginTx(context.Background(), nil)
+	ledger, err := s.readComponentLedger()
+	if err != nil {
+		return false, err
+	}
+	_, created, err := registerComponent(append(legacy, ledger.Versions...), v)
+	if err != nil || !created {
+		return false, err
+	}
+	ledger.Versions = append(ledger.Versions, v)
+	err = writeJSONAtomic(s.componentLedgerFile(), ledger)
+	return err == nil, err
+}
+
+// Reading both generations in one statement gives consumers a single snapshot.
+func (s *PostgresStore) ListComponentVersions() ([]domain.ComponentVersion, error) {
+	result, err := s.db.Query(`select key,payload from system_settings where key in ('component-versions-v1','component-delivery-ledger-v1')`)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	rows := []domain.ComponentVersion{}
+	for result.Next() {
+		var key string
+		var payload []byte
+		if err := result.Scan(&key, &payload); err != nil {
+			return nil, err
+		}
+		if key == componentLedgerKey {
+			var ledger componentLedger
+			if err := json.Unmarshal(payload, &ledger); err != nil {
+				return nil, err
+			}
+			rows = append(rows, ledger.Versions...)
+		} else {
+			var legacy []domain.ComponentVersion
+			if err := json.Unmarshal(payload, &legacy); err != nil {
+				return nil, err
+			}
+			rows = append(rows, legacy...)
+		}
+	}
+	if err := result.Err(); err != nil {
+		return nil, err
+	}
+	sortComponents(rows)
+	return rows, nil
+}
+
+func (s *PostgresStore) RegisterComponentVersion(v domain.ComponentVersion) (bool, error) {
+	tx, ledger, err := s.lockComponentLedger()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	_, err = tx.Exec(`insert into system_settings (key,payload,updated_at) values ('component-versions-v1','[]'::jsonb,$1) on conflict (key) do nothing`, time.Now().UTC())
-	if err != nil {
-		return false, err
-	}
 	var payload []byte
-	if err = tx.QueryRow(`select payload from system_settings where key = 'component-versions-v1' for update`).Scan(&payload); err != nil {
+	err = tx.QueryRow(`select payload from system_settings where key = 'component-versions-v1'`).Scan(&payload)
+	var legacy []domain.ComponentVersion
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	var rows []domain.ComponentVersion
-	if err = json.Unmarshal(payload, &rows); err != nil {
-		return false, err
+	if err == nil {
+		if err := json.Unmarshal(payload, &legacy); err != nil {
+			return false, err
+		}
 	}
-	rows, created, err := registerComponent(rows, v)
+	_, created, err := registerComponent(append(legacy, ledger.Versions...), v)
 	if err != nil || !created {
 		return false, err
 	}
-	payload, err = json.Marshal(rows)
-	if err != nil {
-		return false, err
-	}
-	if _, err = tx.Exec(`update system_settings set payload=$1::jsonb,updated_at=$2 where key='component-versions-v1'`, string(payload), time.Now().UTC()); err != nil {
-		return false, err
-	}
-	err = tx.Commit()
+	ledger.Versions = append(ledger.Versions, v)
+	err = saveComponentLedger(tx, ledger)
 	return err == nil, err
 }

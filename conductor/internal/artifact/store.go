@@ -39,6 +39,10 @@ type Store struct {
 	dataDir                        string
 	baseURL                        string
 	backend                        string
+	providerID                     string
+	allowedPrefix                  string
+	astrum                         *astrumStore
+	uploadMaxBytes                 int64
 	bucket                         string
 	publicURL                      string
 	artifactRoot                   string
@@ -139,10 +143,18 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := validateStoragePrefix(cfg.ArtifactAllowedPrefix); err != nil {
+		return nil, err
+	}
+	if artifactBackend == "local" && cfg.ArtifactAllowedPrefix != "" {
+		return nil, fmt.Errorf("local output does not support an allowed prefix")
+	}
 	store := &Store{
 		dataDir:                        cfg.DataDir,
 		baseURL:                        cfg.APIBaseURL,
 		backend:                        artifactBackend,
+		allowedPrefix:                  strings.TrimSuffix(cfg.ArtifactAllowedPrefix, "/"),
+		uploadMaxBytes:                 cfg.UploadMaxBytes,
 		s3InputMaxBytes:                cfg.ComponentInputS3.MaxBytes,
 		s3InputTimeout:                 time.Duration(cfg.ComponentInputS3.TimeoutSeconds) * time.Second,
 		bucket:                         cfg.EffectiveS3Bucket(),
@@ -278,6 +290,15 @@ func newStore(cfg config.Config, credentialResolver func(string) (string, error)
 			}
 		}
 	}
+	if store.backend == "astrum" {
+		if store.auditArchiveRetentionMode != "" || store.auditArchiveRetentionDays != 0 || store.auditArchiveLegalHold {
+			return nil, fmt.Errorf("Astrum does not support archive Object Lock or WORM")
+		}
+		store.astrum, err = newAstrumStore(cfg.Astrum, credentialResolver)
+		if err != nil {
+			return nil, err
+		}
+	}
 	input, err := newComponentInputStore(cfg, credentialResolver)
 	if err != nil {
 		return nil, err
@@ -339,6 +360,9 @@ func (s *Store) ResolveArtifactSource(source domain.ComponentSource, version str
 		return s.resolveGitLabPackage(repository, objectPath, s.gitlabProviderID)
 	}
 	if s.componentInput != nil {
+		if s.componentInput.backend != "s3" {
+			return domain.ArtifactResolution{}, true, fmt.Errorf("Astrum inputs require a verified component version")
+		}
 		if repository != "s3" && repository != "minio" && repository != s.componentInput.bucket {
 			return domain.ArtifactResolution{}, true, fmt.Errorf("component input S3 bucket is not allowed")
 		}
@@ -748,6 +772,9 @@ func (s *Store) serveS3Component(w http.ResponseWriter, r *http.Request, compone
 	if err != nil {
 		return err
 	}
+	if s.allowedPrefix != "" && !withinStoragePrefix(objectName, s.allowedPrefix) {
+		return storagePathError()
+	}
 	if s.inputBudget != nil {
 		// Reserve worst-case temporary bytes before creating a file. This is
 		// intentionally conservative and independent of untrusted Content-Length.
@@ -898,6 +925,9 @@ func gitLabProjectAllowed(project string, allowedProjects []string) bool {
 }
 
 func (s *Store) SaveUpload(file multipart.File, header *multipart.FileHeader) (domain.UploadRecord, error) {
+	if s.backend == "astrum" {
+		return s.saveAstrumUpload(file, header)
+	}
 	if s.backend == "s3" {
 		return s.saveMinIOUpload(file, header)
 	}
@@ -922,6 +952,9 @@ func (s *Store) saveArchive(
 	uriFor func(string) (string, error),
 	localScheme string,
 ) (string, error) {
+	if s.backend == "astrum" {
+		return "", fmt.Errorf("Astrum raw storage is not an archive retention backend")
+	}
 	uri, err := uriFor(digest)
 	if err != nil {
 		return "", err
@@ -1014,6 +1047,9 @@ func (s *Store) auditArchiveRetentionModeValue() minio.RetentionMode {
 }
 
 func (s *Store) AuditArchiveURI(digest string) (string, error) {
+	if s.backend == "astrum" {
+		return "", fmt.Errorf("Astrum raw storage does not support audit archive retention")
+	}
 	digest = strings.TrimSpace(strings.ToLower(digest))
 	if len(digest) != 64 {
 		return "", fmt.Errorf("invalid audit archive digest: %s", digest)
@@ -1028,6 +1064,9 @@ func (s *Store) AuditArchiveURI(digest string) (string, error) {
 }
 
 func (s *Store) ReleaseEvidenceArchiveURI(digest string) (string, error) {
+	if s.backend == "astrum" {
+		return "", fmt.Errorf("Astrum raw storage does not support release evidence archive retention")
+	}
 	digest = strings.TrimSpace(strings.ToLower(digest))
 	if len(digest) != 64 {
 		return "", fmt.Errorf("invalid release evidence archive digest: %s", digest)
@@ -1042,6 +1081,9 @@ func (s *Store) ReleaseEvidenceArchiveURI(digest string) (string, error) {
 }
 
 func (s *Store) DeleteUpload(id string) error {
+	if s.backend == "astrum" {
+		return s.deleteAstrumUploadID(id)
+	}
 	if s.backend == "s3" {
 		prefix := "uploads/" + id + "/"
 		objects := s.minioClient.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{Prefix: prefix})
@@ -1059,6 +1101,9 @@ func (s *Store) DeleteUpload(id string) error {
 }
 
 func (s *Store) ReadUpload(id string) ([]byte, error) {
+	if s.backend == "astrum" {
+		return s.readAstrumUploadID(id)
+	}
 	if s.backend == "s3" {
 		prefix := "uploads/" + id + "/"
 		for item := range s.minioClient.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{Prefix: prefix}) {
@@ -1082,6 +1127,9 @@ func (s *Store) ReadUpload(id string) ([]byte, error) {
 }
 
 func (s *Store) ServeUpload(w http.ResponseWriter, r *http.Request, id string) error {
+	if s.backend == "astrum" {
+		return s.serveAstrumUploadID(w, r, id)
+	}
 	if s.backend == "s3" {
 		return s.serveMinIOUpload(w, r, id)
 	}
@@ -1149,6 +1197,9 @@ func (s *Store) saveMinIOUpload(file multipart.File, header *multipart.FileHeade
 
 	digest := hex.EncodeToString(hash.Sum(nil))
 	objectName := minioObjectName(id, filename)
+	if s.allowedPrefix != "" {
+		objectName = s.allowedPrefix + "/" + objectName
+	}
 	info, err := s.minioClient.PutObject(
 		context.Background(),
 		s.bucket,
@@ -1278,6 +1329,9 @@ func (s *Store) resolveMinIOArtifact(repository string, objectPath string) (doma
 	ctx, cancel := context.WithTimeout(context.Background(), s.inputTimeout())
 	defer cancel()
 	bucket, objectName := s.minioBucketObject(repository, objectPath)
+	if s.allowedPrefix != "" && !withinStoragePrefix(objectName, s.allowedPrefix) {
+		return domain.ArtifactResolution{}, true, storagePathError()
+	}
 	if !hasWildcard(objectPath) {
 		info, err := s.minioClient.StatObject(ctx, bucket, objectName, minio.StatObjectOptions{})
 		if err != nil {
@@ -1380,8 +1434,10 @@ func normalizeArtifactBackend(value string) (string, error) {
 		return "local", nil
 	case "s3", "minio":
 		return "s3", nil
+	case "astrum":
+		return "astrum", nil
 	default:
-		return "", fmt.Errorf("ARTIFACT_STORE must be local or s3")
+		return "", fmt.Errorf("ARTIFACT_STORE must be local, s3, or astrum")
 	}
 }
 

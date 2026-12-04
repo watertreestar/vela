@@ -6,7 +6,7 @@
 > - `99bc0fb`：TS 规范、`verify_levels_cli.py`（L0–L3）
 > - `0f56c2d`：Slice 1 [release.go](file:///C:/Users/Administrator/gearlic/vela/conductor/internal/domain/release.go)、[product_releases.go](file:///C:/Users/Administrator/gearlic/vela/conductor/internal/store/product_releases.go)、[001_init.sql](file:///C:/Users/Administrator/gearlic/vela/infra/postgres/001_init.sql)
 > - `ccdd3b9` & `ac3993b`：`runner/` 与 `studio/` 100% 严格 TypeScript（`allowJs: false`、`allowedLegacyFiles: []`）
-> **制品存储修订（2026-12-04 已确认）**：组件输入与最终安装包均支持 Astrum raw / S3 raw file，输入、输出仓库及凭据独立；历史文件与记录不迁移、不改写、不删除；产出由 Vela 拉取清单回收，不提供 CI `register` 回调。本次先更新行为契约，相关新能力不视为已实现。
+> **制品存储进度（2026-12-04）**：独立 Astrum / S3 输入、清单回收与核验目录、最终包输出及组件控制台已实现；历史文件和记录不迁移、不改写、不删除。L0、L1、L2 已执行通过，真实存储四组合及 PostgreSQL 验证通过；GitLab 执行事实仍为 HTTP fixture，完整 L3 未通过。具体范围与命令见第 6 节。
 
 ---
 
@@ -335,6 +335,17 @@
 ## 6. 小步实现拆分与每步强验收清单
 
 > 每次只做 **1 个小步**，完成后必须通过对应自动门禁并输出 4 项交付清单，经用户确认后再进下一步。
+
+### 本轮交付状态（2026-12-04）
+
+- **已交付本轮范围**：Step 4.2a 的请求持久化、清单协调、GitLab 事实及字节核验、不可变目录和代理下载；Step 4.2c 的 Astrum 输出、固定 Provider 及历史读取恢复；Step 5.2 中的组件请求、目录、输入输出配置；Step 6 中的 `scripts/component_output_cli.py`。权限仍使用现有 viewer/operator/admin，QA 角色扩展属于未交付的 Step 2.1，不声明完整权限矩阵已落地。
+- **本次门禁**：L0 8 项、L1 6 项、L2 4 项通过；Studio 97 个、Runner 13 个、Python 139 个单测通过，Go 全量与核心并发门禁通过。额外组件交付 Playwright 用例覆盖桌面及手机标签切换，Kettu 浏览器检查配置与安全空态。OpenAPI 86 个路径、106 个 schema，内部引用全部解析。
+- **真实隔离证据**：Astrum 与 RustFS 四种输入输出组合通过 Python CI 上传、清单回收、真实 Bun Runner 组装、final/checksum 授权下载和摘要核对；默认切换与 Provider 恢复后位置不变，输入身份不可写、CI 不可访问输出。PostgreSQL 18 的 `TestPostgresComponentDeliveryLedger` 9 个子场景通过，包括重启、并发取消、整集合采纳、冲突与历史不改写。
+- **可复现检查**：`python scripts/verify_levels_cli.py check --level l0`；`python scripts/verify_levels_cli.py check --level l1 --only-level`；`python scripts/verify_levels_cli.py check --level l2 --only-level`；在 `conductor/` 配置隔离 `VELA_TEST_POSTGRES_URL` 后执行 `go test ./internal/store -run '^TestPostgresComponentDeliveryLedger$' -count=1 -v`。本次各层分开运行，不能把 `--only-level` 理解为同时执行低层。
+- **完整 L3 未完成**：强制检查返回失败，8 项 Live 门禁未执行：GitLab、OIDC、Object Lock、Nomad、认证 Runner 派发、Windows 正式签名、保留策略、通知路由。四组合使用 GitLab HTTP fixture 和直接 Bun Runner，不证明真实 GitLab CI、Nomad、Dagger、Windows 签名或部署验收。详细镜像标识及本地报告位置见 [component-output-manifest.md](../component-output-manifest.md)。
+- **主路线仍未交付**：Step 2.1 至 3.1 的新双轨发布流程与 Runner 重封包、Step 4.1 的项目中心、Step 4.2b 的通用 OCI Provider、Step 5.1 的发布工作台，以及 Step 5.2 / Step 6 的剩余部分。现有发布入口保留，不能提前删除后等待新流程补齐。
+
+### 原定分步验收契约
 
 | Step | 变更范围（仅允许触碰） | 明确不碰 | 必跑自动验收 | 核心验收项（含异常/回归） |
 |---|---|---|---|---|

@@ -49,10 +49,10 @@ function setup(
     const path = new URL(String(url), "http://localhost").pathname;
     const method = options.method || "GET";
     calls.push({ path, method, body: options.body });
-    if (method === "GET" && path === "/api/settings/artifact-storage") return response(initialSettings);
+    if (method === "GET" && ["/api/settings/artifact-storage", "/api/settings/component-storage"].includes(path)) return response(initialSettings);
     if (method === "GET" && path === "/api/secret-references") return response(references);
     if (method === "POST" && path === "/api/settings/artifact-storage/test") return response(testResult);
-    if (method === "PUT" && path === "/api/settings/artifact-storage") {
+    if (method === "PUT" && ["/api/settings/artifact-storage", "/api/settings/component-storage"].includes(path)) {
       return response({ ...initialSettings, ...JSON.parse(String(options.body || "{}")), origin: "managed" });
     }
     return response({ error: { message: `Unhandled ${method} ${path}` } }, 500);
@@ -148,4 +148,33 @@ it("hides S3-only fields when the local development backend is selected", async 
   expect(await screen.findByText("本地文件")).toBeInTheDocument();
   expect(screen.queryByPlaceholderText("https://objects.example.com")).not.toBeInTheDocument();
   expect(screen.queryByPlaceholderText("packaging-artifacts")).not.toBeInTheDocument();
+});
+
+it("keeps Astrum read-only and never exposes a token input", async () => {
+  setup({ backend: "astrum", endpoint: "https://astrum.example.test", repository: "components", authMode: "bearer", secretRef: "secret:astrum/token" });
+  render(<ArtifactStoragePage />);
+  expect(await screen.findByDisplayValue("https://astrum.example.test")).toBeDisabled();
+  expect(screen.getByText("Astrum raw 不支持 WORM / Object Lock")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
+  expect(screen.queryByLabelText(/token value|password/i)).not.toBeInTheDocument();
+});
+
+it("rejects Astrum with retained WORM settings without silently discarding them", async () => {
+  const calls = setup({ ...settings, backend: "astrum", repository: "outputs", authMode: "bearer", secretRef: "secret:astrum/token" });
+  render(<ArtifactStoragePage canManage />);
+  await screen.findByDisplayValue("https://objects.example.test");
+  expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
+});
+
+it("saves independent Astrum input credentials without output or S3 fields", async () => {
+  const calls = setup({ backend: "astrum", endpoint: "https://astrum.example.test", repository: "components", authMode: "basic", username: "reader", secretRef: "secret:astrum/input", allowedPrefix: "trusted" });
+  const user = userEvent.setup();
+  render(<ArtifactStoragePage canManage input />);
+  await screen.findByDisplayValue("https://astrum.example.test");
+  await user.click(screen.getByRole("button", { name: "保存并应用" }));
+  expect(await screen.findByText("制品存储已热切换，无需重启")).toBeInTheDocument();
+  const saved = JSON.parse(String(calls.find((call) => call.method === "PUT")?.body || "{}")) as Record<string, unknown>;
+  expect(saved).toMatchObject({ backend: "astrum", repository: "components", secretRef: "secret:astrum/input", credentialMode: "", bucket: "", accessKeySecretRef: "", secretKeySecretRef: "", autoCreateBucket: false, archiveRetentionMode: "", archiveRetentionDays: 0 });
 });

@@ -256,6 +256,10 @@ export interface ComponentSource {
 
 export interface ComponentSourceIdentity {
   s3ProviderId?: string;
+  componentVersionId?: string;
+  componentId?: string;
+  componentSize?: number;
+  storageLocation?: { providerId: string; backend: string; objectKey: string; versionId?: string };
   s3VersionId?: string;
   providerId?: string;
   projectId?: string;
@@ -407,6 +411,11 @@ export interface ArtifactStorageSettings {
   backend: string;
   endpoint?: string;
   bucket?: string;
+  repository?: string;
+  authMode?: string;
+  username?: string;
+  secretRef?: string;
+  allowedPrefix?: string;
   publicUrl?: string;
   region?: string;
   useSSL?: boolean;
@@ -423,6 +432,43 @@ export interface ArtifactStorageSettings {
   updatedAt?: string;
 }
 
+
+export interface ComponentBuildPolicy {
+  providerId: string;
+  project: string;
+  refs: string[];
+  componentIds: string[];
+  platforms: string[];
+  variableKeys: string[];
+}
+
+export interface ComponentExpectedOutput { componentId: string; version: string; platform: string }
+export interface ComponentBuildRequest {
+  id: string;
+  status: string;
+  providerId: string;
+  projectPath: string;
+  ref: string;
+  commitSha: string;
+  expected: ComponentExpectedOutput[];
+  pipelineId?: number;
+  jobId?: number;
+  errorCode?: string;
+  message?: string;
+  cancellationError?: string;
+  createdAt: string;
+  updatedAt: string;
+  deadline?: string;
+}
+
+export interface ComponentVersion {
+  id?: string;
+  output: { componentId: string; version: string; platform: string; sha256: string; size: number; objectKey: string; versionId?: string };
+  providerId: string;
+  location?: { providerId: string; backend: string; objectKey: string; versionId?: string };
+  gitlab?: { projectId: number; commit: string; pipelineId: number; jobId: number };
+  verification?: { status: string; verifiedAt: string; manifestKey: string };
+}
 export interface SecretBackendSettings {
   backend: string;
   secretFile?: string;

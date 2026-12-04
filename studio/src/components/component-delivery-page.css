@@ -1,0 +1,7 @@
+.component-delivery { display: grid; gap: 16px; min-width: 0; }
+.component-delivery .ant-tabs-content-holder, .component-delivery .ant-tabs-tabpane { min-width: 0; }
+.component-delivery .ant-tabs-tabpane:not([aria-hidden="true"]) { display: grid; gap: 16px; }
+.component-delivery .ant-table-wrapper { min-width: 0; }
+.component-expected { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: center; }
+.component-digest { overflow-wrap: anywhere; }
+@media (max-width: 700px) { .component-expected { grid-template-columns: minmax(0, 1fr); } .component-expected .ant-form-item { margin-bottom: 0; } .component-expected { margin-bottom: 20px; } }

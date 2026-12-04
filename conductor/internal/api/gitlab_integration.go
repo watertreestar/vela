@@ -29,6 +29,9 @@ type GitLabAutomationRule struct {
 	Profile      string   `json:"profile,omitempty"`
 	AutoPreview  bool     `json:"autoPreview,omitempty"`
 	AllowTrigger bool     `json:"allowTrigger,omitempty"`
+	ComponentIDs []string `json:"componentIds,omitempty"`
+	Platforms    []string `json:"platforms,omitempty"`
+	VariableKeys []string `json:"variableKeys,omitempty"`
 }
 
 type gitLabAutomationProvider interface {
@@ -80,6 +83,14 @@ func ParseGitLabAutomationRules(raw string) ([]GitLabAutomationRule, error) {
 		rule.Profile = strings.TrimSpace(rule.Profile)
 		if rule.ProviderID == "" || rule.Project == "" || len(rule.Refs) == 0 {
 			return nil, fmt.Errorf("parse GITLAB_AUTOMATION_RULES_JSON: rule %d requires providerId, project, and refs", index)
+		}
+		if len(rule.ComponentIDs) > 0 && (len(rule.Platforms) == 0 || !rule.AllowTrigger) {
+			return nil, fmt.Errorf("parse GITLAB_AUTOMATION_RULES_JSON: component rule %d requires platforms and allowTrigger", index)
+		}
+		for _, key := range rule.VariableKeys {
+			if strings.TrimSpace(key) != key || key == "" || strings.HasPrefix(key, "VELA_") || strings.HasPrefix(key, "CI_") {
+				return nil, fmt.Errorf("parse GITLAB_AUTOMATION_RULES_JSON: component rule %d contains an invalid or reserved variable", index)
+			}
 		}
 		for refIndex := range rule.Refs {
 			rule.Refs[refIndex] = strings.TrimSpace(rule.Refs[refIndex])

@@ -110,33 +110,37 @@ type ComponentSource struct {
 }
 
 type ComponentSourceIdentity struct {
-	S3ProviderID         string     `json:"s3ProviderId,omitempty"`
-	S3VersionID          string     `json:"s3VersionId,omitempty"`
-	ProviderID           string     `json:"providerId,omitempty"`
-	ProjectID            string     `json:"projectId,omitempty"`
-	ProjectPath          string     `json:"projectPath,omitempty"`
-	PackageName          string     `json:"packageName,omitempty"`
-	PackageVersion       string     `json:"packageVersion,omitempty"`
-	File                 string     `json:"file,omitempty"`
-	CommitSHA            string     `json:"commitSha,omitempty"`
-	PipelineID           int64      `json:"pipelineId,omitempty"`
-	JobID                int64      `json:"jobId,omitempty"`
-	ArtifactPath         string     `json:"artifactPath,omitempty"`
-	ExpiresAt            *time.Time `json:"expiresAt,omitempty"`
-	RegistryRepositoryID int64      `json:"registryRepositoryId,omitempty"`
-	ImageRepository      string     `json:"imageRepository,omitempty"`
-	ImageTag             string     `json:"imageTag,omitempty"`
-	ImageDigest          string     `json:"imageDigest,omitempty"`
-	Platform             string     `json:"platform,omitempty"`
-	MediaType            string     `json:"mediaType,omitempty"`
-	ImageSize            int64      `json:"imageSize,omitempty"`
-	DeliveryMode         string     `json:"deliveryMode,omitempty"`
-	SBOMURI              string     `json:"sbomUri,omitempty"`
-	ProvenanceURI        string     `json:"provenanceUri,omitempty"`
-	SignatureStatus      string     `json:"signatureStatus,omitempty"`
-	VulnerabilityStatus  string     `json:"vulnerabilityStatus,omitempty"`
-	PolicyStatus         string     `json:"policyStatus,omitempty"`
-	ResolvedAt           time.Time  `json:"resolvedAt,omitempty"`
+	S3ProviderID         string          `json:"s3ProviderId,omitempty"`
+	ComponentVersionID   string          `json:"componentVersionId,omitempty"`
+	ComponentID          string          `json:"componentId,omitempty"`
+	ComponentSize        int64           `json:"componentSize,omitempty"`
+	StorageLocation      *UploadLocation `json:"storageLocation,omitempty"`
+	S3VersionID          string          `json:"s3VersionId,omitempty"`
+	ProviderID           string          `json:"providerId,omitempty"`
+	ProjectID            string          `json:"projectId,omitempty"`
+	ProjectPath          string          `json:"projectPath,omitempty"`
+	PackageName          string          `json:"packageName,omitempty"`
+	PackageVersion       string          `json:"packageVersion,omitempty"`
+	File                 string          `json:"file,omitempty"`
+	CommitSHA            string          `json:"commitSha,omitempty"`
+	PipelineID           int64           `json:"pipelineId,omitempty"`
+	JobID                int64           `json:"jobId,omitempty"`
+	ArtifactPath         string          `json:"artifactPath,omitempty"`
+	ExpiresAt            *time.Time      `json:"expiresAt,omitempty"`
+	RegistryRepositoryID int64           `json:"registryRepositoryId,omitempty"`
+	ImageRepository      string          `json:"imageRepository,omitempty"`
+	ImageTag             string          `json:"imageTag,omitempty"`
+	ImageDigest          string          `json:"imageDigest,omitempty"`
+	Platform             string          `json:"platform,omitempty"`
+	MediaType            string          `json:"mediaType,omitempty"`
+	ImageSize            int64           `json:"imageSize,omitempty"`
+	DeliveryMode         string          `json:"deliveryMode,omitempty"`
+	SBOMURI              string          `json:"sbomUri,omitempty"`
+	ProvenanceURI        string          `json:"provenanceUri,omitempty"`
+	SignatureStatus      string          `json:"signatureStatus,omitempty"`
+	VulnerabilityStatus  string          `json:"vulnerabilityStatus,omitempty"`
+	PolicyStatus         string          `json:"policyStatus,omitempty"`
+	ResolvedAt           time.Time       `json:"resolvedAt,omitempty"`
 }
 
 type ResolvedComponent struct {
@@ -162,6 +166,7 @@ type ArtifactResolution struct {
 // StorageProviderSnapshot contains references, never resolved credentials.
 type StorageProviderSnapshot struct {
 	ID       string                  `json:"id"`
+	Purpose  string                  `json:"purpose,omitempty"`
 	DataDir  string                  `json:"dataDir,omitempty"`
 	Settings ArtifactStorageSettings `json:"settings"`
 }
@@ -170,6 +175,11 @@ type ArtifactStorageSettings struct {
 	Backend               string    `json:"backend"`
 	Endpoint              string    `json:"endpoint,omitempty"`
 	Bucket                string    `json:"bucket,omitempty"`
+	Repository            string    `json:"repository,omitempty"`
+	AuthMode              string    `json:"authMode,omitempty"`
+	Username              string    `json:"username,omitempty"`
+	SecretRef             string    `json:"secretRef,omitempty"`
+	AllowedPrefix         string    `json:"allowedPrefix,omitempty"`
 	PublicURL             string    `json:"publicUrl,omitempty"`
 	Region                string    `json:"region,omitempty"`
 	UseSSL                bool      `json:"useSSL"`
@@ -934,17 +944,17 @@ type Build struct {
 	QAQualification            *BuildQAQualification `json:"qaQualification,omitempty"`
 	ReleaseRefs                []BuildReleaseRef     `json:"releaseRefs,omitempty"`
 	CreatedAt                  time.Time             `json:"createdAt"`
-	UpdatedAt                  time.Time            `json:"updatedAt"`
-	SchedulerLog               string               `json:"schedulerLog"`
-	Logs                       []BuildLog           `json:"logs"`
-	ApprovedAt                 *time.Time           `json:"approvedAt,omitempty"`
-	ValidatedAt                *time.Time           `json:"validatedAt,omitempty"`
-	PublishedAt                *time.Time           `json:"publishedAt,omitempty"`
-	CanceledAt                 *time.Time           `json:"canceledAt,omitempty"`
-	ReleaseCheckSummary        *ReleaseCheckSummary `json:"releaseCheckSummary,omitempty"`
-	AutomationWorkflowVersion  int                  `json:"automationWorkflowVersion,omitempty"`
-	AutomationWorkflowSnapshot *AutomationWorkflow  `json:"automationWorkflowSnapshot,omitempty"`
-	AutomationNodeRuns         []AutomationNodeRun  `json:"automationNodeRuns,omitempty"`
+	UpdatedAt                  time.Time             `json:"updatedAt"`
+	SchedulerLog               string                `json:"schedulerLog"`
+	Logs                       []BuildLog            `json:"logs"`
+	ApprovedAt                 *time.Time            `json:"approvedAt,omitempty"`
+	ValidatedAt                *time.Time            `json:"validatedAt,omitempty"`
+	PublishedAt                *time.Time            `json:"publishedAt,omitempty"`
+	CanceledAt                 *time.Time            `json:"canceledAt,omitempty"`
+	ReleaseCheckSummary        *ReleaseCheckSummary  `json:"releaseCheckSummary,omitempty"`
+	AutomationWorkflowVersion  int                   `json:"automationWorkflowVersion,omitempty"`
+	AutomationWorkflowSnapshot *AutomationWorkflow   `json:"automationWorkflowSnapshot,omitempty"`
+	AutomationNodeRuns         []AutomationNodeRun   `json:"automationNodeRuns,omitempty"`
 }
 
 // ExecutionGraph is a read-only, server-derived view of the observed build lifecycle.
@@ -1072,19 +1082,19 @@ type UploadLocation struct {
 }
 
 type UploadRecord struct {
-	Location        *UploadLocation   `json:"location,omitempty"`
-	ID              string            `json:"id"`
-	BuildID         string            `json:"buildId,omitempty"`
-	Attempt         int               `json:"attempt,omitempty"`
-	RunnerID        string            `json:"runnerId,omitempty"`
-	Kind            string            `json:"kind,omitempty"`
-	ParentUploadID  string            `json:"parentUploadId,omitempty"`
-	FileName        string            `json:"fileName"`
-	URI             string            `json:"uri"`
-	DownloadURL     string            `json:"downloadUrl"`
-	SHA256          string            `json:"sha256"`
-	Size            int64             `json:"size"`
-	ContentType     string            `json:"contentType,omitempty"`
+	Location         *UploadLocation   `json:"location,omitempty"`
+	ID               string            `json:"id"`
+	BuildID          string            `json:"buildId,omitempty"`
+	Attempt          int               `json:"attempt,omitempty"`
+	RunnerID         string            `json:"runnerId,omitempty"`
+	Kind             string            `json:"kind,omitempty"`
+	ParentUploadID   string            `json:"parentUploadId,omitempty"`
+	FileName         string            `json:"fileName"`
+	URI              string            `json:"uri"`
+	DownloadURL      string            `json:"downloadUrl"`
+	SHA256           string            `json:"sha256"`
+	Size             int64             `json:"size"`
+	ContentType      string            `json:"contentType,omitempty"`
 	DownloadPolicy   string            `json:"downloadPolicy"`
 	RetentionDays    int               `json:"retentionDays"`
 	ExpiresAt        *time.Time        `json:"expiresAt,omitempty"`
@@ -1093,9 +1103,9 @@ type UploadRecord struct {
 	HeldByReleaseIDs []string          `json:"heldByReleaseIds,omitempty"`
 	HeldByBuildIDs   []string          `json:"heldByBuildIds,omitempty"`
 	RequestID        string            `json:"requestId,omitempty"`
-	CorrelationID   string            `json:"correlationId,omitempty"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
-	CreatedAt       time.Time         `json:"createdAt"`
+	CorrelationID    string            `json:"correlationId,omitempty"`
+	Metadata         map[string]string `json:"metadata,omitempty"`
+	CreatedAt        time.Time         `json:"createdAt"`
 }
 
 type RunnerStatus struct {

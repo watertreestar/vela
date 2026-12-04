@@ -35,7 +35,7 @@ tags:
   - name: Secret References
     description: Governed metadata and live health checks for references resolved by external secret backends.
   - name: Artifact Storage
-    description: Runtime-managed local or S3-compatible artifact storage configuration without credential values.
+    description: Independent component input and local, S3-compatible or Astrum raw output storage without credential values.
   - name: Security Settings
     description: Runtime-managed Secret Backend and authentication metadata without credential values.
   - name: Integrations
@@ -175,6 +175,290 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/SecretGovernanceConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/component-storage:
+    get:
+      tags: [Artifact Storage]
+      operationId: getComponentStorageSettings
+      summary: Read independent input settings
+      description: Viewer, operator, or admin.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentStorageSettings'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+    put:
+      tags: [Artifact Storage]
+      operationId: setComponentStorageSettings
+      summary: Apply independent input settings
+      description: Admin only. Empty backend disables input; no output credential inheritance.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ComponentStorageSettings'}}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentStorageSettings'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/settings/component-storage/test:
+    post:
+      tags: [Artifact Storage]
+      operationId: testComponentStorageSettings
+      summary: Test input without mutation
+      description: Admin only. Read-only test; no bucket creation.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ComponentStorageSettings'}}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {type: object, properties: {status: {const: ready}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-policy:
+    get:
+      tags: [Artifact Storage]
+      operationId: getComponentBuildPolicy
+      summary: Read controlled build rules
+      description: Viewer, operator, or admin.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ComponentBuildPolicy'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-requests:
+    get:
+      tags: [Artifact Storage]
+      operationId: listComponentBuildRequests
+      summary: List all requests
+      description: Viewer, operator, or admin.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ComponentBuildRequest'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+    post:
+      tags: [Artifact Storage]
+      operationId: createComponentBuildRequest
+      summary: Persist controlled request
+      description: Operator or admin. Locks commit and input Provider with 24-hour deadline. No blind resubmission.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: Idempotency-Key, in: header, schema: {type: string, maxLength: 200}, description: Optional actor-scoped key. Same normalized payload replays; different payload conflicts. Use a fresh key for a new retry execution.}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CreateComponentBuildRequest'}}}
+      responses:
+        '202':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentBuildRequest'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-requests/{id}:
+    get:
+      tags: [Artifact Storage]
+      operationId: getComponentBuildRequest
+      summary: Read request
+      description: Viewer, operator, or admin.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentBuildRequest'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-requests/{id}/cancel:
+    post:
+      tags: [Artifact Storage]
+      operationId: cancelComponentBuildRequest
+      summary: cancel request
+      description: Operator or admin. Nonterminal only. Cancellation persists before external call; cancellationError records failure.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentBuildRequest'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-requests/{id}/retry:
+    post:
+      tags: [Artifact Storage]
+      operationId: retryComponentBuildRequest
+      summary: retry request
+      description: Operator or admin. Failed or canceled only. Creates new request and resolves ref again.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, schema: {type: string, maxLength: 200}, description: Optional actor-scoped key. Same normalized payload replays; different payload conflicts. Use a fresh key for a new retry execution.}
+      responses:
+        '202':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentBuildRequest'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-requests/{id}/bind-pipeline:
+    post:
+      tags: [Artifact Storage]
+      operationId: bindpipelineComponentBuildRequest
+      summary: bind-pipeline request
+      description: Admin only. submission_unknown only; pipelineId must uniquely match request execution.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BindComponentPipeline'}}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentBuildRequest'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-build-requests/{id}/fail:
+    post:
+      tags: [Artifact Storage]
+      operationId: failComponentBuildRequest
+      summary: fail request
+      description: Admin only. submission_unknown only; records investigated failure reason.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/FailComponentSubmission'}}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentBuildRequest'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-versions:
+    get:
+      tags: [Artifact Storage]
+      operationId: listComponentVersions
+      summary: List catalog including history
+      description: Viewer, operator, or admin.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: componentId, in: query, schema: {type: string}}
+        - {name: platform, in: query, schema: {type: string}}
+        - {name: search, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {$ref: '#/components/schemas/ComponentVersionPage'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-versions/{id}/download:
+    get:
+      tags: [Artifact Storage]
+      operationId: downloadComponentVersion
+      summary: Download verified component
+      description: Viewer, operator, or admin. Historical declarations return COMPONENT_VERSION_NOT_VERIFIED. Rechecks saved digest and size.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Accepted response.
+          headers:
+            X-Artifact-Sha256: {description: Actual SHA-256 of verified response bytes., schema: {type: string}}
+            Content-Disposition: {schema: {type: string}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-storage/objects:
+    get:
+      tags: [Artifact Storage]
+      operationId: listComponentStorageObjects
+      summary: Browse unverified input objects
+      description: Viewer, operator, or admin.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: prefix, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Accepted response.
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ComponentStorageObject'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/component-storage/download:
+    get:
+      tags: [Artifact Storage]
+      operationId: downloadComponentStorageObject
+      summary: Download unverified input object
+      description: Viewer, operator, or admin. Enforces prefix and calculates digest; does not grant verification.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: key, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Accepted response.
+          headers:
+            X-Artifact-Sha256: {description: Actual SHA-256 of verified response bytes., schema: {type: string}}
+            Content-Disposition: {schema: {type: string}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: State or immutable identity conflict.}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
   /api/settings/gitlab-provider:
     get:
@@ -1722,6 +2006,11 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
+    Conflict:
+      description: The request conflicts with an immutable identity, idempotency key, revision, or current operation state.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
     ArtifactExpired:
       description: The artifact's configured retention period has expired.
       content:
@@ -1773,14 +2062,187 @@ components:
       required: [status]
       properties:
         status: {type: string, const: ok}
+    ComponentOutputManifest:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, requestId, gitlab, outputs]
+      description: CI declaration pulled from the fixed request manifest key, not a registration callback or verification proof. Endpoint, repository, bucket, credentials and download URLs come only from server-side Provider configuration.
+      properties:
+        schemaVersion: {const: vela.component-outputs/v1}
+        requestId: {type: string, minLength: 1}
+        gitlab: {$ref: '#/components/schemas/ComponentGitLabOutputClaim'}
+        outputs:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ComponentOutput'}
+    ComponentStorageSettings:
+      type: object
+      additionalProperties: false
+      required: [backend]
+      description: Same safe field names as artifact settings; no output public URL, WORM, bucket creation or bootstrap credentials. S3 and Astrum credentials are mutually exclusive. False output-only booleans may appear in responses because the Go settings type is shared.
+      properties:
+        backend: {type: string, enum: ['', astrum, s3]}
+        endpoint: {type: string}
+        repository: {type: string}
+        authMode: {type: string, enum: [basic, bearer]}
+        username: {type: string}
+        secretRef: {type: string}
+        allowedPrefix: {type: string}
+        bucket: {type: string}
+        region: {type: string}
+        useSSL: {type: boolean}
+        forcePathStyle: {type: boolean}
+        credentialMode: {type: string, enum: [iam, secret-refs]}
+        accessKeySecretRef: {type: string}
+        secretKeySecretRef: {type: string}
+        sessionTokenSecretRef: {type: string}
+        autoCreateBucket: {const: false}
+        archiveLegalHold: {const: false}
+        origin: {type: string, readOnly: true}
+        updatedAt: {type: string, format: date-time, readOnly: true}
+    ComponentExpectedOutput:
+      type: object
+      additionalProperties: false
+      required: [componentId, version, platform]
+      properties:
+        componentId: {type: string, minLength: 1, maxLength: 200}
+        version: {type: string, minLength: 1, maxLength: 200, description: Explicit version; latest is rejected.}
+        platform: {type: string, minLength: 1, maxLength: 200}
+    CreateComponentBuildRequest:
+      type: object
+      additionalProperties: false
+      required: [providerId, project, ref, expected]
+      properties:
+        providerId: {type: string}
+        project: {type: string}
+        ref: {type: string}
+        expected: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/ComponentExpectedOutput'}}
+        variables: {type: object, maxProperties: 47, additionalProperties: {type: string}}
+    ComponentBuildPolicy:
+      type: object
+      required: [providerId, project, refs, componentIds, platforms, variableKeys]
+      properties:
+        providerId: {type: string}
+        project: {type: string}
+        refs: {type: array, items: {type: string}}
+        componentIds: {type: array, items: {type: string}}
+        platforms: {type: array, items: {type: string}}
+        variableKeys: {type: array, items: {type: string}}
+    ComponentBuildRequest:
+      type: object
+      required: [id, revision, requestHash, providerId, projectId, projectPath, ref, commitSha, expected, inputProviderId, outputPrefix, status, createdBy, createdAt, updatedAt, deadline]
+      properties:
+        id: {type: string}
+        revision: {type: integer}
+        idempotencyKey: {type: string}
+        requestHash: {type: string}
+        providerId: {type: string}
+        projectId: {type: integer, format: int64}
+        projectPath: {type: string}
+        ref: {type: string}
+        commitSha: {type: string}
+        expected: {type: array, items: {$ref: '#/components/schemas/ComponentExpectedOutput'}}
+        variables: {type: object, additionalProperties: {type: string}}
+        inputProviderId: {type: string}
+        outputPrefix: {type: string}
+        manifestKey: {type: string}
+        pipelineId: {type: integer, format: int64}
+        jobId: {type: integer, format: int64}
+        status: {type: string, enum: [queued, submitting, submission_unknown, running, awaiting_outputs, verifying, succeeded, failed, canceled]}
+        errorCode: {type: string}
+        message: {type: string}
+        cancellationError: {type: string}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        deadline: {type: string, format: date-time}
+    BindComponentPipeline:
+      type: object
+      additionalProperties: false
+      required: [pipelineId]
+      properties:
+        pipelineId: {type: integer, format: int64, minimum: 1}
+    FailComponentSubmission:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 2, maxLength: 500}
+    ComponentStorageLocation:
+      type: object
+      required: [providerId, backend, objectKey]
+      properties:
+        providerId: {type: string}
+        backend: {type: string, enum: [s3, astrum]}
+        objectKey: {type: string}
+        versionId: {type: string, description: S3 only; Astrum rejects object versions.}
+    ComponentOutput:
+      type: object
+      required: [componentId, version, platform, objectKey, sha256, size]
+      properties:
+        componentId: {type: string}
+        version: {type: string}
+        platform: {type: string}
+        objectKey: {type: string}
+        versionId: {type: string}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        size: {type: integer, format: int64, minimum: 1}
+    ComponentGitLabOutputClaim:
+      type: object
+      required: [projectId, commit, pipelineId, jobId]
+      properties:
+        projectId: {type: integer, format: int64, minimum: 1}
+        commit: {type: string, pattern: '^([a-fA-F0-9]{40}|[a-fA-F0-9]{64})$'}
+        pipelineId: {type: integer, format: int64, minimum: 1}
+        jobId: {type: integer, format: int64, minimum: 1}
+    ComponentVersion:
+      type: object
+      required: [output, providerId, bucket, registeredAt]
+      description: History may lack id, location and verification. Only independently verified rows are deliverable. Immutable identity conflicts never overwrite history.
+      properties:
+        output: {$ref: '#/components/schemas/ComponentOutput'}
+        providerId: {type: string}
+        bucket: {type: string}
+        requestId: {type: string}
+        gitlab: {$ref: '#/components/schemas/ComponentGitLabOutputClaim'}
+        registeredAt: {type: string, format: date-time}
+        id: {type: string}
+        location: {$ref: '#/components/schemas/ComponentStorageLocation'}
+        verification:
+          type: object
+          required: [status, verifiedAt, manifestKey]
+          properties:
+            status: {const: verified}
+            verifiedAt: {type: string, format: date-time}
+            manifestKey: {type: string}
+    ComponentVersionPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ComponentVersion'}}
+        total: {type: integer, minimum: 0}
+    ComponentStorageObject:
+      type: object
+      required: [key, size, verified]
+      properties:
+        key: {type: string}
+        size: {type: integer, format: int64}
+        versionId: {type: string}
+        verified: {type: boolean, description: Raw browsing does not establish catalog readiness.}
     ArtifactStorageSettingsInput:
       type: object
       additionalProperties: false
       required: [backend, useSSL, forcePathStyle, autoCreateBucket]
       description: Safe storage connection metadata. Raw credential fields are intentionally absent.
       properties:
-        backend: {type: string, enum: [local, s3]}
-        endpoint: {type: string, description: Required for the s3 backend.}
+        backend: {type: string, enum: [local, s3, astrum]}
+        repository: {type: string, description: Astrum hosted raw repository; output requires ALLOW_ONCE and read-config permission. Not WORM.}
+        authMode: {type: string, enum: [basic, bearer], default: basic}
+        username: {type: string}
+        secretRef: {type: string}
+        allowedPrefix: {type: string}
+        endpoint: {type: string, description: Required for s3 or astrum.}
         bucket: {type: string, description: Required for the s3 backend.}
         publicUrl: {type: string, description: Optional public or CDN base URL; private downloads remain proxied by Conductor.}
         region: {type: string}
@@ -1799,7 +2261,12 @@ components:
       additionalProperties: false
       required: [backend, useSSL, forcePathStyle, autoCreateBucket]
       properties:
-        backend: {type: string, enum: [local, s3]}
+        backend: {type: string, enum: [local, s3, astrum]}
+        repository: {type: string}
+        authMode: {type: string, enum: [basic, bearer]}
+        username: {type: string}
+        secretRef: {type: string}
+        allowedPrefix: {type: string}
         endpoint: {type: string}
         bucket: {type: string}
         publicUrl: {type: string}
@@ -2079,8 +2546,8 @@ components:
       properties:
         kind:
           type: string
-          enum: [managed, artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
-        sourceRef: {type: string, description: Logical deployment-managed source binding used when kind is managed.}
+          enum: [managed, component-version, artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
+        sourceRef: {type: string, description: Logical binding for managed; immutable verified catalog ID for component-version. component-version rejects uri and url.}
         repository: {type: string}
         path: {type: string}
         url: {type: string}
@@ -2103,7 +2570,7 @@ components:
         imageRepository: {type: string, description: Exact registry host and repository path returned by GitLab.}
         tag: {type: string, description: Mutable selector resolved to an immutable platform manifest digest.}
         digest: {type: string, pattern: '^sha256:[a-fA-F0-9]{64}$', description: Optional already-pinned image manifest digest.}
-        platform: {type: string, enum: [linux/amd64, linux/arm64]}
+        platform: {type: string, description: Catalog platform identity; container images support linux/amd64 or linux/arm64.}
         deliveryMode: {type: string, enum: [online, offline]}
         sbomUri: {type: string, format: uri}
         provenanceUri: {type: string, format: uri}
@@ -2696,6 +3163,10 @@ components:
     ComponentSourceIdentity:
       type: object
       properties:
+        componentVersionId: {type: string}
+        componentId: {type: string}
+        componentSize: {type: integer, format: int64, minimum: 1}
+        storageLocation: {$ref: '#/components/schemas/ComponentStorageLocation'}
         s3ProviderId: {type: string}
         s3VersionId: {type: string}
         providerId: {type: string}
@@ -2713,7 +3184,7 @@ components:
         imageRepository: {type: string}
         imageTag: {type: string}
         imageDigest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
-        platform: {type: string, enum: [linux/amd64, linux/arm64]}
+        platform: {type: string}
         mediaType: {type: string}
         imageSize: {type: integer, format: int64, minimum: 0}
         deliveryMode: {type: string, enum: [online, offline]}
@@ -2786,7 +3257,7 @@ components:
       required: [providerId, backend, objectKey]
       properties:
         providerId: {type: string}
-        backend: {type: string, enum: [local, s3]}
+        backend: {type: string, enum: [local, s3, astrum]}
         objectKey: {type: string}
         versionId: {type: string}
     UploadRecord:

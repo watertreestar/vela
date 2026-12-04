@@ -75,6 +75,13 @@ func main() {
 			log.Fatalf("apply managed artifact storage settings: %v", err)
 		}
 	}
+	if input, found, err := st.ReadComponentInputStorageSettings(); err != nil {
+		log.Fatalf("read managed component storage: %v", err)
+	} else if found {
+		if err := artifacts.CommitInputStorageSettings(input, nil); err != nil {
+			log.Fatalf("apply managed component storage: %v", err)
+		}
+	}
 	if providers, err := st.ReadStorageProviders(); err != nil {
 		log.Fatalf("read historical storage providers: %v", err)
 	} else if err := artifacts.RestoreStorageProviders(providers); err != nil {
@@ -166,6 +173,7 @@ func main() {
 		GitLabProviderSecretRef: cfg.GitLabProviderSecretRef,
 		GitLabWebhookSecretRef:  cfg.GitLabWebhookSecretRef,
 	})
+	go server.RunComponentBuildRequests(context.Background(), cfg.ReconcileInterval)
 	addr := ":" + cfg.Port
 	log.Printf("packaging api listening on %s", addr)
 	if err := http.ListenAndServe(addr, server.Routes()); err != nil {

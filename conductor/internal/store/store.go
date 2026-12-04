@@ -28,6 +28,11 @@ type Store interface {
 	CancelBuild(id string) (domain.Build, error)
 	ListComponentVersions() ([]domain.ComponentVersion, error)
 	RegisterComponentVersion(domain.ComponentVersion) (bool, error)
+	CreateComponentBuildRequest(domain.ComponentBuildRequest) (domain.ComponentBuildRequest, bool, error)
+	ReadComponentBuildRequest(id string) (domain.ComponentBuildRequest, error)
+	ListComponentBuildRequests() ([]domain.ComponentBuildRequest, error)
+	UpdateComponentBuildRequest(id string, expectedRevision int, update func(*domain.ComponentBuildRequest) error) (domain.ComponentBuildRequest, error)
+	CommitComponentBuildOutputs(id string, expectedRevision int, versions []domain.ComponentVersion) (domain.ComponentBuildRequest, error)
 	CreateProductRelease(release domain.ProductRelease) error
 	ReadProductRelease(id string) (domain.ProductRelease, error)
 	ListProductReleases(filter domain.ProductReleaseFilter) ([]domain.ProductRelease, error)
@@ -66,6 +71,8 @@ type Store interface {
 	WriteStorageProviders([]domain.StorageProviderSnapshot) error
 	ReadArtifactStorageSettings() (domain.ArtifactStorageSettings, bool, error)
 	WriteArtifactStorageSettings(settings domain.ArtifactStorageSettings) error
+	ReadComponentInputStorageSettings() (domain.ArtifactStorageSettings, bool, error)
+	WriteComponentInputStorageSettings(domain.ArtifactStorageSettings) error
 	ReadSecretBackendSettings() (domain.SecretBackendSettings, bool, error)
 	WriteSecretBackendSettings(settings domain.SecretBackendSettings) error
 	ReadAuthSettings() (domain.AuthSettings, bool, error)

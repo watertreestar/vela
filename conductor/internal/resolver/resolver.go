@@ -57,6 +57,12 @@ func ResolveBuild(
 		if overridden {
 			source = override
 		}
+		if source.Kind == "component-version" {
+			if source.Platform != "" && source.Platform != request.Target {
+				return nil, nil, domain.BuildLock{}, apperr.Business("COMPONENT_SOURCE_MISMATCH", "catalog platform does not match build target")
+			}
+			source.Platform = request.Target
+		}
 		componentVersion := resolveComponentVersion(component, source, request, overridden)
 		if source.Kind == "gitlab-package" {
 			source.PackageVersion = strings.ReplaceAll(source.PackageVersion, "{{version}}", componentVersion)
@@ -141,12 +147,15 @@ func normalizeComponents(product domain.Product) []domain.Component {
 }
 
 func resolveComponent(component domain.Component, source domain.ComponentSource, version string, uploads OverlayReader) (domain.ResolvedComponent, error) {
+	if source.Kind == "component-version" && (source.URI != "" || source.URL != "") {
+		return domain.ResolvedComponent{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "catalog selection cannot supply a direct URI")
+	}
 	uri := source.URI
 	sha256 := ""
 	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
 		switch source.Kind {
-		case "artifact-repository", "", "managed", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image":
+		case "artifact-repository", "", "managed", "component-version", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image":
 			if resolver, ok := uploads.(ArtifactSourceResolver); ok {
 				resolution, resolved, err := resolver.ResolveArtifactSource(source, version)
 				if err != nil {
@@ -158,6 +167,9 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					).WithField("components.source.path").WithParam("componentId", component.ID)
 				}
 				if resolved {
+					if source.Kind == "component-version" && (resolution.SourceIdentity == nil || resolution.SourceIdentity.ComponentID != component.ID) {
+						return domain.ResolvedComponent{}, apperr.Business("COMPONENT_SOURCE_MISMATCH", "catalog component does not match the requested component identity")
+					}
 					uri = resolution.URI
 					sha256 = resolution.SHA256
 					sourceIdentity = resolution.SourceIdentity
@@ -166,6 +178,9 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					}
 					break
 				}
+			}
+			if source.Kind == "component-version" {
+				return domain.ResolvedComponent{}, apperr.Business("COMPONENT_VERSION_NOT_VERIFIED", "verified catalog component could not be resolved")
 			}
 			if source.Kind == "managed" {
 				return domain.ResolvedComponent{}, apperr.Business("COMPONENT_SOURCE_BINDING_NOT_FOUND", fmt.Sprintf("component %s managed source could not be resolved", component.ID)).

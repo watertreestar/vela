@@ -1,6 +1,10 @@
 import type {
   ApiErrorDetail,
   ArtifactStorageSettings,
+  ComponentBuildPolicy,
+  ComponentBuildRequest,
+  ComponentExpectedOutput,
+  ComponentVersion,
   AuditEvent,
   AuthSettings,
   AuthState,
@@ -616,6 +620,34 @@ export function updateArtifactStorageSettings(
     method: "PUT",
     body: JSON.stringify(input),
   });
+}
+
+export function getComponentStorageSettings(): Promise<ArtifactStorageSettings> {
+  return request<ArtifactStorageSettings>("/api/settings/component-storage");
+}
+export function testComponentStorageSettings(input: Partial<ArtifactStorageSettings>): Promise<JSONObject> {
+  return request<JSONObject>("/api/settings/component-storage/test", { method: "POST", body: JSON.stringify(input) });
+}
+export function updateComponentStorageSettings(input: Partial<ArtifactStorageSettings>): Promise<ArtifactStorageSettings> {
+  return request<ArtifactStorageSettings>("/api/settings/component-storage", { method: "PUT", body: JSON.stringify(input) });
+}
+export function getComponentBuildPolicy(): Promise<ComponentBuildPolicy[]> {
+  return request<ComponentBuildPolicy[]>("/api/component-build-policy");
+}
+export function listComponentBuildRequests(): Promise<ComponentBuildRequest[]> {
+  return request<ComponentBuildRequest[]>("/api/component-build-requests");
+}
+export function createComponentBuildRequest(input: { providerId: string; project: string; ref: string; expected: ComponentExpectedOutput[]; variables: Record<string, string> }, idempotencyKey: string): Promise<ComponentBuildRequest> {
+  return request<ComponentBuildRequest>("/api/component-build-requests", { method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input) });
+}
+export function componentBuildAction(id: string, action: "cancel" | "retry" | "bind-pipeline" | "fail", input?: { pipelineId: number } | { reason: string }): Promise<ComponentBuildRequest> {
+  return request<ComponentBuildRequest>(`/api/component-build-requests/${encodeURIComponent(id)}/${action}`, { method: "POST", body: input ? JSON.stringify(input) : undefined });
+}
+export function listComponentVersions(search: string, offset: number): Promise<{ items: ComponentVersion[]; total: number }> {
+  return request<{ items: ComponentVersion[]; total: number }>(`/api/component-versions?${new URLSearchParams({ search, offset: String(offset), limit: "50" })}`);
+}
+export function downloadComponentVersion(id: string, filename: string): Promise<void> {
+  return downloadFile(`${API_URL}/api/component-versions/${encodeURIComponent(id)}/download`, filename);
 }
 
 export function getSecretBackendSettings(): Promise<SecretBackendSettings> {

@@ -264,7 +264,7 @@ func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	resolution, handled, err := s.artifacts.ResolveArtifactSource(request.Source, strings.TrimSpace(request.Version))
+	resolution, handled, err := s.resolveDependencies().ResolveArtifactSource(request.Source, strings.TrimSpace(request.Version))
 	if err != nil {
 		writeAPIErrorWithCause(w, http.StatusUnprocessableEntity, "COMPONENT_SOURCE_RESOLVE_FAILED", "Component source could not be resolved", nil, err)
 		return

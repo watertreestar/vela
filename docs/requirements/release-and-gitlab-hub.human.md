@@ -4,7 +4,7 @@
 > **配套详细规范**：[release-and-gitlab-hub.ai-spec.md](file:///C:/Users/Administrator/gearlic/vela/docs/requirements/release-and-gitlab-hub.ai-spec.md)（面向 AI 与研发执行的字段、权限、状态机与异常边界全量规范）  
 > **架构总览**：[product-release-and-gitlab-hub-architecture.md](file:///C:/Users/Administrator/gearlic/vela/docs/plan/product-release-and-gitlab-hub-architecture.md)  
 > **基线状态**：已完成 `studio/` 与 `runner/` 全量严格 TypeScript 迁移（提交 `ac3993b`）、L0–L2 自动验收基线及 Slice 1 数据模型与双存储底座（提交 `0f56c2d`）。
-> **制品存储决策（2026-12-04 已确认）**：组件输入与最终安装包均支持 Astrum raw / S3 raw file，输入、输出仓库和凭据独立；历史制品与记录不迁移、不改写、不删除；CI 上传组件及清单，由 Vela 主动拉取、核验并收录，不建设 CI `register` 回调。此处是需求变更，不代表 Astrum 或拉取协调器已经实现。
+> **制品存储进度（2026-12-04）**：本轮已实现组件输入与最终包 Astrum / S3 双后端、独立凭据、清单拉取核验、组件目录及控制台配置。历史制品和记录不迁移、不改写、不删除。L0、L1、L2 均已执行通过；真实 Astrum / RustFS 四种输入输出组合及 PostgreSQL 持久化验证通过，GitLab 执行事实仍为 HTTP fixture，不代表完整 L3 通过。
 
 ---
 
@@ -112,6 +112,8 @@ flowchart LR
 9. **Step 5.1：Studio 全新 TS 工作台：ProductRelease 双轨协作台 + 通道看板**：严格 `.ts/.tsx`，补齐 Vitest + Playwright E2E + 浏览器实测。
 10. **Step 5.2：Studio 全新 TS 工作台：GitLab 项目中心 + 多后端制品下载台**：覆盖 Astrum / S3 输入、输出配置与核验状态，区分已核验目录与未核验浏览结果，保留历史只读入口；严格 `.ts/.tsx`，补齐 Vitest + Playwright E2E + 浏览器实测。
 11. **Step 6：证据归档整合、CI 接入模板与隔离环境 L3 验收**：将 `ProductRelease` + Repackage 血缘及固定存储位置纳入 `ReleaseEvidenceArchive`，提供 Astrum / S3 清单上传 CI 模板，执行隔离环境 L3 验收。
+
+**当前总进度**：Step 4.2a、4.2c 的本轮范围已实现并完成本地验收；Step 5.2 已完成组件请求、目录和输入输出配置部分；Step 6 已提供 Python CI 上传工具。项目中心、通用 OCI Provider、新双轨发布 API、Runner 重封包及对应工作台仍未交付，Step 5.2 和 Step 6 不标记整体完成。详细执行证据见详细规范第 6 节。
 
 ---
 

@@ -88,11 +88,13 @@ PUT  /api/settings/artifact-storage
 ```
 
 Viewer/operator/admin can read the effective safe configuration; only admin can
-test or update it. The mutation body selects `local` or `s3`, connection metadata,
-bucket behavior, and either governed `accessKeySecretRef` / `secretKeySecretRef`
-/ optional `sessionTokenSecretRef`, or `credentialMode: iam`. Raw credential
-fields are rejected. `archiveRetentionMode`, `archiveRetentionDays`, and
-`archiveLegalHold` manage WORM policy for audit and Release Evidence archives.
+test or update it. The mutation body selects `local`, `s3`, or `astrum`.
+S3 uses connection metadata, bucket behavior, governed `accessKeySecretRef` /
+`secretKeySecretRef` / optional `sessionTokenSecretRef`, or `credentialMode: iam`.
+Astrum uses `endpoint`, `repository`, `authMode` (`basic` or `bearer`),
+`username` for Basic auth, `secretRef`, and optional `allowedPrefix`.
+Raw credential fields are rejected. `archiveRetentionMode`, `archiveRetentionDays`,
+and `archiveLegalHold` manage S3 WORM policy for audit and Release Evidence archives.
 When any WORM policy is enabled, testing requires the existing bucket to report
 S3 Object Lock as enabled; a newly auto-created bucket is created with Object
 Lock enabled. Testing is read-only and can return `bucket_missing` when
@@ -101,6 +103,122 @@ apply. Updating tests first, creates only a confirmed-missing bucket when that
 policy is enabled, persists the safe settings, writes an audit event, and
 hot-applies the new Store without a restart. `origin` distinguishes managed
 settings from the environment-variable bootstrap fallback.
+
+Astrum output requires an online hosted raw repository with `ALLOW_ONCE`.
+The credential must have repository read-config permission for
+`GET /service/rest/v1/repositories/raw/hosted/{repository}` so Conductor can
+verify the write policy, as well as the required content permissions.
+`ALLOW_ONCE` prevents overwrite; it is not WORM. Unsupported archive retention
+APIs reject on Astrum and never fall back to local storage. Output bootstrap
+uses `ARTIFACT_STORE=astrum`, `ASTRUM_ENDPOINT`, `ASTRUM_REPOSITORY`,
+`ASTRUM_AUTH_MODE` (default `basic`), `ASTRUM_USERNAME`, `ASTRUM_SECRET_REF`,
+and optional `ARTIFACT_ALLOWED_PREFIX`. Managed settings override bootstrap.
+
+## Component input storage and delivery
+
+These routes use the same human bearer authentication as other protected APIs.
+There is no separate delivery role and runner tokens cannot call them.
+
+| Routes | Roles when authentication is enabled |
+| --- | --- |
+| `GET /api/settings/component-storage`, `GET /api/component-build-policy` | viewer, operator, admin |
+| `PUT /api/settings/component-storage`, `POST /api/settings/component-storage/test` | admin |
+| `GET /api/component-build-requests`, `GET /api/component-build-requests/{id}` | viewer, operator, admin |
+| `POST /api/component-build-requests`, `POST /api/component-build-requests/{id}/cancel`, `POST /api/component-build-requests/{id}/retry` | operator, admin |
+| `POST /api/component-build-requests/{id}/bind-pipeline`, `POST /api/component-build-requests/{id}/fail` | admin |
+| `GET /api/component-versions`, `GET /api/component-versions/{id}/download` | viewer, operator, admin |
+| `GET /api/component-storage/objects`, `GET /api/component-storage/download` | viewer, operator, admin |
+
+Input settings use the same JSON field names as artifact storage, but `backend`
+is `""` (disabled), `astrum`, or `s3`. Input and output repositories and credentials
+are independent. Input rejects public URLs, nonzero archive retention, legal hold,
+and automatic bucket creation. S3 requires `credentialMode: secret-refs` or `iam`,
+never output bootstrap credentials; Astrum rejects S3 fields, and S3 rejects
+Astrum fields. Input tests are read-only and return `{"status":"ready"}`.
+Read/update responses include safe settings, `origin`, and `updatedAt`; secret
+values are never returned. Persisted input Provider snapshots are purpose-tagged
+`component-input` (or `component-input-legacy` for bootstrap history).
+
+`GET /api/component-build-policy` returns an array of
+`{providerId, project, refs, componentIds, platforms, variableKeys}` from controlled
+trigger rules. Create a request with:
+
+```http
+POST /api/component-build-requests
+Idempotency-Key: engine-1.0.0-linux
+Content-Type: application/json
+
+{"providerId":"corp","project":"42","ref":"main","expected":[{"componentId":"engine","version":"1.0.0","platform":"linux-amd64"}],"variables":{}}
+```
+
+The response is `202` with a persisted `ComponentBuildRequest`. `expected` has
+1 to 100 distinct component/version/platform identities with explicit versions
+(not `latest`); controlled rules constrain project, ref, components, platforms,
+and variable keys. The server resolves the project and full commit, fixes the
+input Provider, and sets a 24-hour deadline before submission. Requests expose
+`id`, `revision`, optional `idempotencyKey`, `requestHash`, `providerId`,
+`projectId`, `projectPath`, `ref`, `commitSha`, `expected`, optional `variables`,
+`inputProviderId`, `outputPrefix`, optional `manifestKey`, `pipelineId`, `jobId`,
+`status`, optional `errorCode`, `message`, `cancellationError`, `createdBy`,
+`createdAt`, `updatedAt`, and `deadline`. List returns an unpaginated array.
+
+`Idempotency-Key` is optional, actor-scoped, at most 200 characters, and cannot
+contain NUL/CR/LF. Same key and normalized payload replay the saved request;
+different payload returns `COMPONENT_REQUEST_CONFLICT`. Expected outputs are
+sorted before hashing. Retry accepts the same header and only failed/canceled
+requests; use a fresh key for a new execution. Retry creates a new request,
+revalidates policy, and resolves the ref again rather than reusing the old SHA.
+
+States are `queued`, `submitting`, `submission_unknown`, `running`,
+`awaiting_outputs`, `verifying`, `succeeded`, `failed`, and `canceled`.
+The coordinator persists `submitting` before contacting GitLab. An uncertain
+submission or restart during submission becomes `submission_unknown`; it searches
+for the exact request marker and never blindly resubmits. A unique matching
+Pipeline can be rebound automatically. Admin `bind-pipeline` accepts
+`{"pipelineId":456}` only for an unknown submission and only if it is the unique
+matching execution. Admin `fail` accepts `{"reason":"investigation result"}`
+(2 to 500 characters) only for unknown submissions. These unknown states remain
+recoverable instead of expiring under the ordinary deadline.
+
+Cancel rejects terminal requests, persists `canceled` before attempting external
+Pipeline cancellation, and returns the request even when that external operation
+fails (`cancellationError` explains it). Canceled requests cannot adopt outputs.
+The coordinator pulls the exact `outputs.json` after Pipeline success, verifies
+request/project/commit/Pipeline/successful Job and the complete expected set, then
+checks every object's actual bytes, size, and SHA-256 before atomic adoption.
+No CI registration callback is exposed. See [the manifest and upload utility
+guide](component-output-manifest.md) for publication order and CLI usage.
+
+`GET /api/component-versions?componentId=engine&platform=linux-amd64&search=1.0&limit=50&offset=0`
+returns `{items, total}` (`limit` 1 to 200, default 50; `offset` nonnegative).
+Rows retain `output`, `providerId`, `bucket`, `registeredAt`, optional `requestId`
+and `gitlab`; new verified rows additionally contain `id`,
+`location: {providerId, backend, objectKey, versionId?}`, and
+`verification: {status, verifiedAt, manifestKey}`. Historic declarations are not
+upgraded and cannot download as verified deliverables (`COMPONENT_VERSION_NOT_VERIFIED`).
+
+Use `{"kind":"component-version","sourceRef":"cv-...","platform":"linux-amd64"}`
+as a component source. `sourceRef` is the immutable catalog ID, not a direct URL;
+`uri` and `url` are rejected. Resolution checks version/platform and writes
+`componentVersionId`, `componentId`, `componentSize`, `storageLocation`,
+`providerId`, GitLab project/commit/Pipeline/Job, platform, and verification time
+into BuildLock `sourceIdentity`. Runner downloads use the scoped Conductor proxy,
+not credential-bearing storage URLs, and recheck the locked identity and bytes.
+
+`GET /api/component-storage/objects?prefix=...` returns an array of
+`{key,size,versionId?,verified}` within the current input's allowed prefix;
+these browsed objects are not catalog-ready. `GET /api/component-storage/download?key=...`
+downloads a raw object, not a verified catalog entry. Both raw and verified
+component downloads compute the actual digest before serving and return
+`X-Artifact-Sha256`, `Content-Type: application/octet-stream`, and attachment
+`Content-Disposition`. Verified downloads also enforce the saved digest and size.
+
+L0, L1 and L2 gates passed in the 2026-12-04 implementation run. Isolated Astrum /
+RustFS four-way storage combinations and PostgreSQL persistence checks passed.
+GitLab execution facts still used an HTTP fixture and Runner ran directly under
+Bun, not Nomad. Required L3 live gates remain unexecuted and fail closed; this is
+not full Step 5.2, Step 6, or production acceptance. See the manifest guide for
+the exact boundary, image identities and local report paths.
 
 ## GitLab Provider settings
 

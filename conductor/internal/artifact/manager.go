@@ -27,6 +27,7 @@ type Manager struct {
 	providerSnapshots map[string]domain.StorageProviderSnapshot
 	settings          domain.ArtifactStorageSettings
 	gitLabSettings    domain.GitLabProviderSettings
+	inputSettings     domain.ArtifactStorageSettings
 }
 
 func NewManager(base config.Config, resolve func(string) (string, error)) (*Manager, error) {
@@ -48,11 +49,13 @@ func NewManager(base config.Config, resolve func(string) (string, error)) (*Mana
 		}
 		id := current.componentInput.uploadProviderID()
 		manager.uploadStores[id] = current.componentInput
-		manager.providerSnapshots[id] = domain.StorageProviderSnapshot{ID: id, Settings: domain.ArtifactStorageSettings{
+		manager.providerSnapshots[id] = domain.StorageProviderSnapshot{ID: id, Purpose: "component-input-legacy", Settings: domain.ArtifactStorageSettings{
 			Backend: "s3", Endpoint: input.Endpoint, Bucket: input.Bucket, Region: input.Region,
 			UseSSL: input.UseSSL, ForcePathStyle: input.ForcePathStyle, CredentialMode: mode,
 			AccessKeySecretRef: input.AccessKeySecretRef, SecretKeySecretRef: input.SecretKeySecretRef, SessionTokenSecretRef: input.SessionTokenSecretRef,
 		}}
+		manager.inputSettings = manager.providerSnapshots[id].Settings
+		manager.inputSettings.Origin = "bootstrap"
 	}
 	return manager, nil
 }
@@ -105,7 +108,11 @@ func BootstrapStorageSettings(cfg config.Config) domain.ArtifactStorageSettings 
 		retentionDays = cfg.AuditArchiveRetentionDays
 		legalHold = cfg.AuditArchiveLegalHold
 	}
+	if backend == "astrum" {
+		return domain.ArtifactStorageSettings{Backend: backend, Endpoint: cfg.Astrum.Endpoint, Repository: cfg.Astrum.Repository, AuthMode: cfg.Astrum.AuthMode, Username: cfg.Astrum.Username, SecretRef: cfg.Astrum.SecretRef, AllowedPrefix: cfg.ArtifactAllowedPrefix, Origin: "bootstrap"}
+	}
 	return domain.ArtifactStorageSettings{
+		Repository: cfg.Astrum.Repository, AuthMode: cfg.Astrum.AuthMode, Username: cfg.Astrum.Username, SecretRef: cfg.Astrum.SecretRef, AllowedPrefix: cfg.ArtifactAllowedPrefix,
 		Backend: backend, Endpoint: cfg.EffectiveS3Endpoint(), Bucket: cfg.EffectiveS3Bucket(),
 		PublicURL: cfg.EffectiveS3PublicURL(), Region: cfg.S3Region, UseSSL: cfg.EffectiveS3UseSSL(),
 		ForcePathStyle: cfg.S3ForcePathStyle, AutoCreateBucket: !cfg.S3DisableAutoCreateBucket,
@@ -117,10 +124,11 @@ func BootstrapStorageSettings(cfg config.Config) domain.ArtifactStorageSettings 
 
 func (m *Manager) configFor(settings domain.ArtifactStorageSettings, testOnly bool) (config.Config, error) {
 	cfg := m.base
+	cfg.ComponentInputS3 = config.ComponentInputS3Config{MaxBytes: m.base.ComponentInputS3.MaxBytes, TimeoutSeconds: m.base.ComponentInputS3.TimeoutSeconds, MaxConcurrent: m.base.ComponentInputS3.MaxConcurrent, TempMaxBytes: m.base.ComponentInputS3.TempMaxBytes}
 	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
 	settings.ArchiveRetentionMode = strings.ToUpper(strings.TrimSpace(settings.ArchiveRetentionMode))
-	if settings.Backend != "local" && settings.Backend != "s3" {
-		return cfg, fmt.Errorf("artifact storage backend must be local or s3")
+	if settings.Backend != "local" && settings.Backend != "s3" && settings.Backend != "astrum" {
+		return cfg, fmt.Errorf("artifact storage backend must be local, s3, or astrum")
 	}
 	if settings.ArchiveRetentionMode != "" && settings.ArchiveRetentionMode != "GOVERNANCE" && settings.ArchiveRetentionMode != "COMPLIANCE" {
 		return cfg, fmt.Errorf("archive retention mode must be GOVERNANCE or COMPLIANCE")
@@ -135,7 +143,22 @@ func (m *Manager) configFor(settings domain.ArtifactStorageSettings, testOnly bo
 		return cfg, fmt.Errorf("archive retention and legal hold require the s3 backend")
 	}
 	cfg.ArtifactStore = settings.Backend
+	if err := validateStoragePrefix(settings.AllowedPrefix); err != nil {
+		return cfg, err
+	}
+	cfg.ArtifactAllowedPrefix = strings.TrimSuffix(settings.AllowedPrefix, "/")
+	if settings.Backend == "astrum" {
+		cfg.Astrum = config.AstrumConfig{Endpoint: settings.Endpoint, Repository: settings.Repository, AuthMode: settings.AuthMode, Username: settings.Username, SecretRef: settings.SecretRef}
+		cfg.AuditArchiveRetentionMode, cfg.AuditArchiveRetentionDays, cfg.AuditArchiveLegalHold = "", 0, false
+		if _, err := newAstrumStore(cfg.Astrum, m.resolve); err != nil {
+			return cfg, err
+		}
+		return cfg, nil
+	}
 	if settings.Backend == "local" {
+		if settings.AllowedPrefix != "" {
+			return cfg, fmt.Errorf("local output does not support an allowed prefix")
+		}
 		return cfg, nil
 	}
 	cfg.S3Endpoint = strings.TrimSpace(settings.Endpoint)
@@ -189,7 +212,10 @@ func (m *Manager) TestStorageSettings(settings domain.ArtifactStorageSettings) e
 	if err != nil {
 		return err
 	}
-	_, err = newStore(cfg, m.resolve)
+	next, err := newStore(cfg, m.resolve)
+	if err == nil && next.astrum != nil {
+		err = next.astrum.test(context.Background(), true)
+	}
 	return err
 }
 
@@ -218,6 +244,12 @@ func (m *Manager) CommitStorageSettings(settings domain.ArtifactStorageSettings,
 	if err != nil {
 		return err
 	}
+	if next.astrum != nil {
+		if err := next.astrum.test(context.Background(), true); err != nil {
+			return err
+		}
+	}
+	settings = normalizedStorageSettings(next, settings)
 	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
 	settings.ArchiveRetentionMode = strings.ToUpper(strings.TrimSpace(settings.ArchiveRetentionMode))
 	if strings.TrimSpace(settings.Origin) == "" {
@@ -250,6 +282,7 @@ func (m *Manager) CommitStorageSettings(settings domain.ArtifactStorageSettings,
 	m.uploadStores[next.uploadProviderID()] = next
 	m.providerSnapshots[next.uploadProviderID()] = snapshot
 	next.attachInputBudget(m.inputBudget)
+	next.componentInput = m.current.componentInput
 	m.current, m.settings = next, settings
 	m.mu.Unlock()
 	return nil
@@ -391,6 +424,7 @@ func (m *Manager) ApplyGitLabProviderSettings(settings domain.GitLabProviderSett
 	m.mu.Lock()
 	m.uploadStores[next.uploadProviderID()] = next
 	next.attachInputBudget(m.inputBudget)
+	next.componentInput = m.current.componentInput
 	m.current, m.gitLabSettings = next, settings
 	m.mu.Unlock()
 	return nil
@@ -547,7 +581,7 @@ func (m *Manager) ServeResolvedComponent(w http.ResponseWriter, r *http.Request,
 			return err
 		}
 		// Route only to this Store's endpoint, never its nested default input.
-		input := &Store{backend: store.backend, bucket: store.bucket, minioClient: store.minioClient, dataDir: store.dataDir, s3InputMaxBytes: m.base.ComponentInputS3.MaxBytes, s3InputTimeout: time.Duration(m.base.ComponentInputS3.TimeoutSeconds) * time.Second}
+		input := &Store{backend: store.backend, providerID: store.providerID, allowedPrefix: store.allowedPrefix, bucket: store.bucket, minioClient: store.minioClient, dataDir: store.dataDir, s3InputMaxBytes: m.base.ComponentInputS3.MaxBytes, s3InputTimeout: time.Duration(m.base.ComponentInputS3.TimeoutSeconds) * time.Second}
 		input.attachInputBudget(m.inputBudget)
 		return input.serveS3Component(w, r, c)
 	}

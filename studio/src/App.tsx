@@ -151,7 +151,7 @@ import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSou
 import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
 import { GitLabIntegrationPage } from "./components/GitLabIntegrationPage";
 import { SecretReferencePage } from "./components/SecretReferencePage";
-import { ArtifactStoragePage } from "./components/ArtifactStoragePage";
+import { ComponentDeliveryPage } from "./components/ComponentDeliveryPage";
 import { SecuritySettingsPage } from "./components/SecuritySettingsPage";
 import { ScrollArea } from "./components/ScrollArea";
 import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
@@ -331,7 +331,7 @@ const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
   ["overlays", "覆盖配置", <SettingOutlined />],
   ["audit", "审计", <AuditOutlined />],
   ["integrations", "GitLab 联动", <LinkOutlined />],
-  ["storage", "制品存储", <DatabaseOutlined />],
+  ["storage", "组件与存储", <DatabaseOutlined />],
   ["secrets", "密钥引用", <SafetyCertificateOutlined />],
   ["security", "安全设置", <SettingOutlined />],
   ["notifications", "通知路由", <BellOutlined />],
@@ -2143,7 +2143,7 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "storage") return <ArtifactStoragePage canManage={can(props.auth, "storage.manage")} />;
+  if (page === "storage") return <ComponentDeliveryPage canManage={can(props.auth, "storage.manage")} canOperate={["operator", "admin"].includes(props.auth.role)} />;
   if (page === "secrets") {
     return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
   }
@@ -2328,6 +2328,7 @@ function CreateForm({
     if (source.kind === "fixed-url") return Boolean(source.url || source.uri);
     if (source.kind === "previous-build") return Boolean(source.uri);
     if (source.kind === "managed") return Boolean(source.sourceRef);
+    if (source.kind === "component-version") return Boolean(source.sourceRef && (componentVersions[component.id] || component.version));
     if (source.kind === "artifact-repository") return Boolean(source.path || source.uri);
     if (source.kind === "gitlab-package") {
       return Boolean(source.providerId && source.project && source.packageName && source.packageVersion && source.file);
@@ -2354,6 +2355,7 @@ function CreateForm({
   const runtimeReady = Boolean(form.installDir && Number.isInteger(port) && port > 0 && port <= 65535);
   const stepReady = [targetReady, componentsReady, workloadsReady, runtimeReady, targetReady && componentsReady && workloadsReady && runtimeReady && advancedReady][step];
   const sourceModes = [
+    { label: "组件目录版本", value: "component-version" },
     { label: "产品默认", value: "manifest" },
     { label: "上传文件", value: "manual-upload" },
     { label: "固定链接", value: "fixed-url" },
@@ -2475,6 +2477,9 @@ function CreateForm({
           </Form.Item>
         </div>
       );
+    }
+    if (mode === "component-version") {
+      editor = <Form.Item required label="组件目录版本 ID"><Input aria-label={`${component.id} 目录版本 ID`} value={source.sourceRef || ""} placeholder="组件目录中已验证版本的 ID" onChange={(event) => setSource({ kind: "component-version", sourceRef: event.target.value })} /></Form.Item>;
     }
     if (mode === "gitlab-package") {
       editor = (

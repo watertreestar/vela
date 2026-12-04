@@ -1,6 +1,6 @@
 # Vela 统一架构与改造任务清单：ProductRelease 双轨发布 + BuildLock Repackage + GitLab 项目中心
 
-> **状态**：需求双文档已更新 Astrum / S3 双后端、历史不动和清单拉取决策（2026-12-04）。工程基线为 `ac3993b`（`studio/` 与 `runner/` 已全量迁移严格 TypeScript）；本次文档更新不是功能完成或 Live 验收声明。
+> **状态（2026-12-04）**：已实现独立 Astrum / S3 组件输入、清单拉取与核验目录、最终包输出及控制台接入；L0、L1、L2 已执行通过，真实 Astrum / RustFS 四组合与 PostgreSQL 持久化验证通过。GitLab 来源事实仍为 HTTP fixture，完整 L3 未通过；本轮不包含新发布流程、项目中心或通用 OCI Provider。工程前置基线为 `ac3993b`。
 > **需求双文档（权威口径）**：
 > - 精简版（给人看）：[release-and-gitlab-hub.human.md](../requirements/release-and-gitlab-hub.human.md)
 > - 详细版（给 AI 与研发执行）：[release-and-gitlab-hub.ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)
@@ -115,7 +115,7 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
   - `id`、`providerId`、`projectId`、`projectPath`、`name`、`stack`、`componentId`、`allowedTriggerRefs[]`、`defaultVariables`、`notificationRouteIds[]`、`notifyOn[]`、`webhookManaged`、`enabled`、`updatedAt`
 - **`PipelineRun`**（`conductor/internal/domain/gitlab_hub.go`）：
   - `id`、`managedProjectId`、`providerId`、`projectId`、`projectPath`、`pipelineId`、`iid`、`ref`、`commitSha`、`source`（`vela_manual` | `gitlab_push` | `gitlab_tag`）、`status`、`triggeredBy`、`webUrl`、`jobsSummary`、`failedJobs[]`、`componentVersionIds[]`、`notifiedTerminalStatus`、`startedAt`、`finishedAt`、`updatedAt`
-- **组件构建请求**（新增行为契约，尚未实现）：持久化精确 commit、受控项目/变量、预期组件/版本/平台集合、输入 Provider 快照、唯一 `requestId`、Pipeline/Job 关联、精确清单 key、期限和错误证据；状态为 `queued → submitting → running → awaiting_outputs → verifying → succeeded`，提交不明为 `submission_unknown`，允许失败/取消终结。超时不盲目重发，重启接管，取消后迟到产出不采纳。
+- **组件构建请求**（`domain/component_requests.go`、`api/component_build_requests.go` 已接入）：持久化精确 commit、受控项目/变量、预期组件/版本/平台集合、输入 Provider 快照、唯一 `requestId`、Pipeline/Job 关联、精确清单 key、期限和错误证据；状态为 `queued → submitting → running → awaiting_outputs → verifying → succeeded`，提交不明为 `submission_unknown`，允许失败/取消终结。超时不盲目重发，重启接管，取消后迟到产出不采纳。
 - **清单与目录**：沿用现有 `vela.component-outputs/v1` 字段，`objectKey` 为 Astrum 仓库内或 S3 bucket 内精确相对路径，存储配置和凭据不得来自清单。产出位于 `requests/{requestId}/{pipelineId}/`，文件上传完后发布 `outputs.json`；目录只收录已完成 GitLab 来源及字节核验的产出。同版本不同位置/内容/来源冲突，重复回收幂等。
 - **位置与信任证据**：复用现有 `UploadLocation` 与 Provider 快照表达 `backend / providerId / objectKey / versionId`；新组件条目增加固定位置及核验证据，不改写旧声明，也不把旧条目自动标成已核验。输出仍由 `UploadRecord` 唯一记录，输入、输出 SecretRef 独立。
 

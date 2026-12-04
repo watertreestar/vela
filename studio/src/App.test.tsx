@@ -550,13 +550,13 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.getByRole("button", { name: /下\s*载/ })).toBeDisabled();
   });
 
-  it("从平台导航进入可视化制品存储配置", async () => {
+  it("从组件与存储导航进入独立输出配置", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
-    await open(user, "制品存储");
-    expect(await screen.findByRole("heading", { name: "制品存储", level: 1 })).toBeInTheDocument();
-    expect(screen.getByDisplayValue("https://objects.example.test")).toBeInTheDocument();
+    await open(user, "组件与存储");
+    await user.click(await screen.findByRole("tab", { name: "输出存储" }));
+    expect(await screen.findByDisplayValue("https://objects.example.test")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/storage");
   });
 
