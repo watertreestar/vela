@@ -9,8 +9,20 @@ $nomadTokenFile = $env:VAR_WINDOWS_LIVE_NOMAD_TOKEN_FILE
 $expectedThumbprint = $env:VAR_WINDOWS_SIGNING_THUMBPRINT
 $runnerEnvFile = Join-Path $env:NOMAD_ALLOC_DIR "runner.env"
 $artifactPathFile = Join-Path $env:NOMAD_ALLOC_DIR "windows-acceptance-artifact-path.txt"
-$isccDirectory = "$env:LOCALAPPDATA\Programs\Inno Setup 6"
-$signToolDirectory = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64"
+$isccCommand = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+$isccDirectory = if ($isccCommand) { Split-Path -Parent $isccCommand.Source } else {
+    @(
+        "$env:ProgramFiles\Inno Setup 7",
+        "${env:ProgramFiles(x86)}\Inno Setup 6",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6"
+    ) | Where-Object { Test-Path -LiteralPath (Join-Path $_ "ISCC.exe") -PathType Leaf } | Select-Object -First 1
+}
+$signToolCommand = Get-Command signtool.exe -ErrorAction SilentlyContinue
+$signToolDirectory = if ($signToolCommand) { Split-Path -Parent $signToolCommand.Source } else {
+    Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+        Sort-Object FullName -Descending | Select-Object -First 1 | Split-Path -Parent
+}
+if (-not $isccDirectory -or -not $signToolDirectory) { throw "Windows packaging tools were not found" }
 
 foreach ($requiredFile in @($runnerPath, $readinessPath, $operatorTokenFile, $nomadTokenFile)) {
     if (-not (Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
@@ -49,6 +61,9 @@ $taskSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $env:PACKAGING_OPERATOR_TOKEN = (Get-Content -LiteralPath $operatorTokenFile -Raw).Trim()
 $env:NOMAD_TOKEN = (Get-Content -LiteralPath $nomadTokenFile -Raw).Trim()
 $env:NOMAD_ADDR = $env:VAR_WINDOWS_LIVE_NOMAD_ADDR
+$env:NOMAD_CACERT = $env:VAR_WINDOWS_LIVE_NOMAD_CACERT
+$env:NOMAD_CLIENT_CERT = $env:VAR_WINDOWS_LIVE_NOMAD_CLIENT_CERT
+$env:NOMAD_CLIENT_KEY = $env:VAR_WINDOWS_LIVE_NOMAD_CLIENT_KEY
 $env:PATH = "$isccDirectory;$signToolDirectory;$env:PATH"
 
 try {

@@ -33,6 +33,8 @@ class DockerAcceptance:
         self.client = f"{self.prefix}-client"
         self.checker = f"{self.prefix}-check"
         self.label = f"vela.acceptance={self.prefix}"
+        self.client_image = f"{self.prefix}-client:acceptance"
+        self.helpers: list[str] = []
 
     def docker(
         self,
@@ -41,13 +43,22 @@ class DockerAcceptance:
         input_text: str | None = None,
         check: bool = True,
         capture: bool = True,
+        timeout: int = 120,
     ) -> subprocess.CompletedProcess[str]:
+        if arguments[0] == "run" and "--name" not in arguments:
+            name = f"{self.prefix}-helper-{len(self.helpers)}"
+            self.helpers.append(name)
+            arguments = [
+                "run", "--name", name, "--label", self.label,
+                "--memory", "256m", "--memory-swap", "256m", *arguments[1:],
+            ]
         result = subprocess.run(
             ["docker", "--context", self.context, *arguments],
             input=input_text,
             text=True,
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
+            timeout=timeout,
         )
         if check and result.returncode != 0:
             detail = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
@@ -139,6 +150,32 @@ class DockerAcceptance:
                 "cd /work && unzip -q nomad.zip && chmod 0755 nomad && rm nomad.zip",
             ]
         )
+
+    def prepare_client_image(self) -> None:
+        print("[setup] Prepare disposable Linux client image with iproute2 (300s limit)")
+        name = f"{self.prefix}-prepare"
+        self.helpers.append(name)
+        self.docker([
+            "run", "-d", "--name", name, "--label", self.label,
+            "--memory", "256m", "--memory-swap", "256m",
+            "--entrypoint", "python3", UTILITY_IMAGE, "-u", "-c",
+            "import subprocess,time; start=time.monotonic(); "
+            "subprocess.run(['apt-get','update','-qq'],check=True,timeout=300); "
+            "subprocess.run(['apt-get','install','-y','-qq','--no-install-recommends','iproute2'],"
+            "check=True,timeout=max(1,300-(time.monotonic()-start))); "
+            "subprocess.run(['ip','-Version'],check=True)",
+        ])
+        try:
+            result = self.docker(["wait", name], timeout=320)
+        finally:
+            logs = self.docker(["logs", name], check=False)
+            for output in (logs.stdout, logs.stderr):
+                if output:
+                    print(output.rstrip())
+        if result.stdout.strip() != "0":
+            raise RuntimeError(f"client image preparation exited {result.stdout.strip()}")
+        self.docker(["commit", "--change", f"LABEL {self.label}", name, self.client_image])
+        self.docker(["rm", name])
 
     def generate_tls(self) -> None:
         print("[02/08] Generate an isolated CA, server identity, and client identity")
@@ -242,6 +279,7 @@ agent {
                 "nomad-server",
                 "--label",
                 self.label,
+                "--memory", "512m", "--memory-swap", "512m",
                 "--network",
                 self.network,
                 "--network-alias",
@@ -301,6 +339,7 @@ agent {
                 "nomad-client",
                 "--label",
                 self.label,
+                "--memory", "768m", "--memory-swap", "768m",
                 "--network",
                 self.network,
                 "--privileged",
@@ -311,11 +350,10 @@ agent {
                 "-v",
                 "/sys/fs/cgroup:/sys/fs/cgroup:rw",
                 "--entrypoint",
-                "sh",
-                UTILITY_IMAGE,
-                "-lc",
-                "apt-get update -qq && apt-get install -y -qq iproute2 >/dev/null && "
-                "exec /work/nomad agent -config=/work/client.hcl",
+                "/work/nomad",
+                self.client_image,
+                "agent",
+                "-config=/work/client.hcl",
             ]
         )
         self.wait_until(
@@ -346,6 +384,7 @@ agent {
                 self.checker,
                 "--label",
                 self.label,
+                "--memory", "256m", "--memory-swap", "256m",
                 "--network",
                 self.network,
                 "-v",
@@ -390,17 +429,19 @@ agent {
                 print(f"--- {name} logs ---\n{output}", file=sys.stderr)
 
     def cleanup(self) -> None:
-        print("[08/08] Remove isolated containers, network, credentials, and certificates")
-        for name in (self.checker, self.client, self.server):
+        print("[08/08] Remove isolated containers, client image, network, credentials, and certificates")
+        for name in (self.checker, self.client, self.server, *self.helpers):
             self.docker(["rm", "-f", name], check=False)
         self.docker(["network", "rm", self.network], check=False)
         self.docker(["volume", "rm", "-f", self.volume], check=False)
+        self.docker(["image", "rm", self.client_image], check=False)
 
     def assert_clean(self) -> None:
         containers = self.docker(["ps", "-aq", "--filter", f"label={self.label}"], check=False).stdout.strip()
         networks = self.docker(["network", "ls", "-q", "--filter", f"label={self.label}"], check=False).stdout.strip()
         volumes = self.docker(["volume", "ls", "-q", "--filter", f"label={self.label}"], check=False).stdout.strip()
-        if containers or networks or volumes:
+        image = self.docker(["image", "ls", "-q", self.client_image]).stdout.strip()
+        if containers or networks or volumes or image:
             raise RuntimeError("isolated Nomad acceptance resources were not fully removed")
 
 
@@ -417,6 +458,7 @@ def main() -> int:
     try:
         acceptance.create_resources()
         acceptance.install_nomad()
+        acceptance.prepare_client_image()
         acceptance.generate_tls()
         acceptance.write_configuration()
         acceptance.start_server()

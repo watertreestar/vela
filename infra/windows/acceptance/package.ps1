@@ -1,7 +1,15 @@
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-$isccPath = "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+$isccCommand = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+$isccPath = if ($isccCommand) { $isccCommand.Source } else {
+    @(
+        "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+}
+if (-not $isccPath) { throw "Inno Setup compiler was not found" }
 $templatePath = Join-Path $PSScriptRoot "setup.iss"
 $outputPath = $env:OUTPUT
 

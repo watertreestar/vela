@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
+from nomad_check_cli import tls_context
+
 WINDOWS_FIXTURE_MARKERS = (
     "windows_setup_packager.py",
     "windows_signing_fixture.py",
@@ -273,9 +275,10 @@ def nomad_allocation_check(nomad_url: str, nomad_token: str, allocation_id: str,
             nomad_url.rstrip("/") + f"/v1/allocation/{urllib.parse.quote(allocation_id, safe='')}",
             headers={"X-Nomad-Token": nomad_token, "Accept": "application/json"},
         )
-        with urllib.request.urlopen(request, timeout=15) as response:
+        context = tls_context(os.environ.get("NOMAD_CACERT", ""), os.environ.get("NOMAD_CLIENT_CERT", ""), os.environ.get("NOMAD_CLIENT_KEY", "")) if urllib.parse.urlsplit(nomad_url).scheme == "https" else None
+        with urllib.request.urlopen(request, timeout=15, context=context) as response:
             allocation = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return CheckResult("Nomad allocation dispatch binding", "fail", "Nomad allocation query failed")
     job = allocation.get("Job") if isinstance(allocation, dict) and isinstance(allocation.get("Job"), dict) else {}
     metadata = job.get("Meta") if isinstance(job.get("Meta"), dict) else {}

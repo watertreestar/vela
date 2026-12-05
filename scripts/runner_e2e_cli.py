@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -14,6 +15,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
+
+from nomad_check_cli import tls_context
 
 SCHEMA = "packaging.runner_e2e.report/v1"
 FORBIDDEN_ENV = {
@@ -49,15 +52,15 @@ class HttpAdapter:
         self.nomad_token = nomad_token
 
     @staticmethod
-    def get_json(url: str, headers: dict[str, str], label: str) -> Any:
+    def get_json(url: str, headers: dict[str, str], label: str, context: ssl.SSLContext | None = None) -> Any:
         request = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=30, context=context) as response:
                 payload = response.read().decode("utf-8")
                 return json.loads(payload) if payload else {}
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"{label} failed: HTTP {exc.code}") from exc
-        except urllib.error.URLError as exc:
+        except OSError as exc:
             raise RuntimeError(f"{label} failed: unreachable") from exc
 
     def api_get(self, path: str) -> dict[str, Any]:
@@ -80,7 +83,8 @@ class HttpAdapter:
         headers = {"Accept": "application/json"}
         if self.nomad_token:
             headers["X-Nomad-Token"] = self.nomad_token
-        return self.get_json(self.nomad_url + path, headers, f"Nomad GET {path}")
+        context = tls_context(os.environ.get("NOMAD_CACERT", ""), os.environ.get("NOMAD_CLIENT_CERT", ""), os.environ.get("NOMAD_CLIENT_KEY", "")) if urllib.parse.urlsplit(self.nomad_url).scheme == "https" else None
+        return self.get_json(self.nomad_url + path, headers, f"Nomad GET {path}", context=context)
 
     def nomad_job(self, job_id: str) -> dict[str, Any]:
         payload = self.nomad_get(f"/v1/job/{urllib.parse.quote(job_id, safe='')}")
