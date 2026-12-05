@@ -52,13 +52,20 @@ type gitLabEventEnvelope struct {
 		PathWithNamespace string `json:"path_with_namespace"`
 	} `json:"project"`
 	ObjectAttributes struct {
-		ID     int64  `json:"id"`
-		Status string `json:"status"`
-		Ref    string `json:"ref"`
-		SHA    string `json:"sha"`
-		URL    string `json:"url"`
+		ID        int64  `json:"id"`
+		Status    string `json:"status"`
+		Ref       string `json:"ref"`
+		SHA       string `json:"sha"`
+		URL       string `json:"url"`
+		Source    string `json:"source"`
+		CreatedAt string `json:"created_at"`
+		UpdatedAt string `json:"updated_at"`
 	} `json:"object_attributes"`
 	ReleaseManifest *domain.GitLabReleaseManifest `json:"releaseManifest,omitempty"`
+	User            struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+	} `json:"user"`
 }
 
 func ParseGitLabAutomationRules(raw string) ([]GitLabAutomationRule, error) {
@@ -181,6 +188,11 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.Project.PathWithNamespace = resolvedProject.PathWithNamespace
+	hubManaged, err := s.receiveHubPipeline(providerID, envelope)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
 	s.reconcileAutomationGitLabPipeline(providerID, envelope)
 	expectedProductID := ""
 	if envelope.ReleaseManifest != nil {
@@ -188,6 +200,12 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	rule, matched := s.matchGitLabRule(providerID, resolvedProject, envelope.ObjectAttributes.Ref, expectedProductID, false)
 	if !matched {
+		if hubManaged {
+			s.recordGitLabDelivery(r, eventID, deliveryID, providerID, envelope, "pipeline_observed", "", "")
+			event, _ := s.gitLabIntegrationEvent(eventID)
+			writeJSON(w, http.StatusAccepted, event)
+			return
+		}
 		s.recordGitLabDelivery(r, eventID, deliveryID, providerID, envelope, "rejected", "No automation rule allows this project and ref", "")
 		writeAPIError(w, http.StatusForbidden, "GITLAB_AUTOMATION_RULE_FORBIDDEN", "No automation rule allows this project and ref", nil)
 		return
@@ -224,12 +242,16 @@ func (s Server) receiveGitLabEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failureReason := ""
+	state, description := "preview_pending_approval", "Vela preview is waiting for approval"
+	if build.Status != domain.BuildPendingApproval {
+		state, description = "preview_queued", "Vela candidate is queued"
+	}
 	if s.gitLabStatusWriteback {
-		if err := automation.SetGitLabCommitStatus(providerID, projectKey, envelope.ObjectAttributes.SHA, "pending", "vela/preview", "Vela preview is waiting for approval", ""); err != nil {
+		if err := automation.SetGitLabCommitStatus(providerID, projectKey, envelope.ObjectAttributes.SHA, "pending", "vela/preview", description, ""); err != nil {
 			failureReason = "GitLab status writeback failed"
 		}
 	}
-	s.recordGitLabDelivery(r, eventID, deliveryID, providerID, envelope, "preview_pending_approval", failureReason, build.ID)
+	s.recordGitLabDelivery(r, eventID, deliveryID, providerID, envelope, state, failureReason, build.ID)
 	event, _ := s.gitLabIntegrationEvent(eventID)
 	writeJSON(w, http.StatusAccepted, event)
 }
@@ -257,9 +279,12 @@ func (s Server) createGitLabPreview(r *http.Request, buildID string, request dom
 	build := domain.Build{
 		ID: buildID, ProductID: request.ProductID, Target: request.Target, Profile: request.Profile,
 		Customer: request.Customer, Version: request.Version, ReleaseChannel: "preview",
-		Status: domain.BuildPendingApproval, Variables: request.Variables,
+		Status: domain.BuildPendingApproval, Kind: "candidate", Variables: request.Variables,
 		ComponentVersions: request.ComponentVersions, CreatedAt: now, UpdatedAt: now,
-		Logs: []domain.BuildLog{{Time: now, Source: "gitlab", Message: "GitLab pipeline candidate created and waiting for approval"}},
+		Logs: []domain.BuildLog{{Time: now, Source: "gitlab", Message: "GitLab pipeline candidate created"}},
+	}
+	if !product.CandidateApprovalRequired {
+		build.Status = domain.BuildDispatching
 	}
 	if build.Profile == "" && len(product.Profiles) > 0 {
 		build.Profile = product.Profiles[0]
@@ -281,9 +306,12 @@ func (s Server) createGitLabPreview(r *http.Request, buildID string, request dom
 	s.recordAudit(r, domain.AuditEvent{
 		Action: "build.create.gitlab", ResourceType: "build", ResourceID: build.ID,
 		BuildID: build.ID, ProductID: build.ProductID, Status: "success",
-		Summary:  "GitLab pipeline created a preview request waiting for approval",
+		Summary:  "GitLab pipeline created a candidate preview request",
 		Metadata: map[string]string{"providerId": identity.ProviderID, "projectId": strconv.FormatInt(identity.ProjectID, 10), "pipelineId": strconv.FormatInt(identity.PipelineID, 10), "commitSha": identity.CommitSHA},
 	})
+	if !product.CandidateApprovalRequired {
+		return s.queueCandidateBuild(r, build, product, domain.BuildDispatching, false)
+	}
 	return build, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
 	"vela/conductor/internal/secret"
+	"vela/conductor/internal/store"
 )
 
 // Online verification is deliberately a point-in-time signal. Requiring a
@@ -171,6 +172,23 @@ func (s Server) secretReferenceInventoryFromBuilds(builds []domain.Build) (secre
 			inventory.add("secret:"+reference, "build", build.ID)
 		}
 	}
+	registries, err := s.store.ListOCIRegistries()
+	if err != nil {
+		return inventory, false
+	}
+	for _, registry := range registries {
+		inventory.add(registry.SecretRef, "configuration", "oci-registry/"+registry.ID)
+	}
+	if err := s.store.ReleaseTransaction(func(transaction *store.ReleaseTransaction) error {
+		for _, policy := range transaction.Policies {
+			if policy.AccessMode == "token" {
+				inventory.add(policy.TokenSecretRef, "configuration", "release-channel/"+policy.ProductID+"/"+policy.Channel)
+			}
+		}
+		return nil
+	}); err != nil {
+		return inventory, false
+	}
 
 	products, err := s.store.ListProducts()
 	if err != nil {
@@ -202,7 +220,7 @@ func (s Server) secretReferenceInventoryFromBuilds(builds []domain.Build) (secre
 
 func buildMayResolveSecrets(status string) bool {
 	switch status {
-	case domain.BuildSucceeded, domain.BuildPublished:
+	case domain.BuildSucceeded, "preview_validated", "published":
 		return false
 	default:
 		return true

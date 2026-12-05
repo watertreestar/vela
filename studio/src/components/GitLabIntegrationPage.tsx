@@ -320,7 +320,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         type="info"
         showIcon
         message="GitLab success 不等于 Vela Release"
-        description="流水线成功只登记候选，或按服务端规则创建待审批 Preview。审批、Preview 验证和 Release Gate 仍由 Vela 决定。"
+        description="流水线成功只登记候选来源，候选构建按产品策略审批或自动排队。QA 验收与产品发布单双轨就绪检查仍由 Vela 独立裁决。"
       />
       {readiness && (
         <Alert

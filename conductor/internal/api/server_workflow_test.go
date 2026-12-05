@@ -46,6 +46,34 @@ func (s *fakeScheduler) Stop(jobID string) error {
 	return nil
 }
 
+func TestCandidateBuildAutoqueuesWithoutApprovalOptIn(t *testing.T) {
+	store, _ := newTestServerStore(t)
+	scheduler := &fakeScheduler{}
+	server := NewServer(store, scheduler, nil).Routes()
+	raw, err := store.ReadProductManifest("lsap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	delete(manifest, "candidateApprovalRequired")
+	payload, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := doRequest(t, server, http.MethodPut, "/api/products/lsap/manifest", string(payload))
+	assertStatus(t, response, http.StatusOK)
+	response = doRequest(t, server, http.MethodPost, "/api/builds", `{"productId":"lsap","target":"linux","profile":"qa","version":"1.0.0","releaseChannel":"preview"}`)
+	assertStatus(t, response, http.StatusAccepted)
+	var build domain.Build
+	decodeJSON(t, response, &build)
+	if build.Status != domain.BuildQueued || build.NomadJobID == "" || len(scheduler.submitted) != 1 || scheduler.submitted[0] != build.ID {
+		t.Fatalf("default candidate creation must queue exactly once: build=%#v scheduler=%#v", build, scheduler)
+	}
+}
+
 func TestAPIHealthProductsUploadsAndRunnerWorkflow(t *testing.T) {
 	store, productsDir := newTestServerStore(t)
 	dataDir := t.TempDir()

@@ -1,10 +1,8 @@
 package domain
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -69,6 +67,7 @@ type ReleaseDocsSnapshot struct {
 	ReleaseNotesPlain    string              `json:"releaseNotesPlain,omitempty"`
 	ChangeItems          []ReleaseChangeItem `json:"changeItems,omitempty"`
 	MigrationGuide       string              `json:"migrationGuide,omitempty"`
+	NoMigrationRequired  bool                `json:"noMigrationRequired"`
 	BreakingChanges      []string            `json:"breakingChanges,omitempty"`
 	NoBreakingChanges    bool                `json:"noBreakingChanges"`
 	RollbackGuide        string              `json:"rollbackGuide,omitempty"`
@@ -79,14 +78,12 @@ type ReleaseDocsSnapshot struct {
 // CanonicalSHA256 computes a stable SHA-256 digest over the document contents,
 // excluding GeneratedAt so identical text produces an identical digest.
 func (d ReleaseDocsSnapshot) CanonicalSHA256() (string, error) {
-	normalized := d
-	normalized.GeneratedAt = time.Time{}
-	raw, err := json.Marshal(normalized)
+	value, err := canonicalJSONValue(d)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	delete(value.(map[string]any), "generatedAt")
+	return hashCanonicalValue(value)
 }
 
 // BuildReleaseRef is a read-only projection attached to Build queries showing
@@ -104,31 +101,32 @@ type BuildReleaseRef struct {
 // Track A (product + engineering docs) and Track B (QA build qualification),
 // joined via controlled BuildLock Repackage and atomic ChannelPointer update.
 type ProductRelease struct {
-	ID                       string                         `json:"id"`
-	ProductID                string                         `json:"productId"`
-	Version                  string                         `json:"version"`
-	TargetChannel            string                         `json:"targetChannel"` // beta | rc | stable
-	TargetPlatforms          []string                       `json:"targetPlatforms"`
-	CreatedBy                string                         `json:"createdBy"`
-	CreatedRole              string                         `json:"createdRole,omitempty"`
-	DocsStatus               string                         `json:"docsStatus"`      // drafting | pending_review | approved
-	ArtifactsStatus          string                         `json:"artifactsStatus"` // unbound | partially_bound | ready
-	RepackageStatus          string                         `json:"repackageStatus"` // not_started | running | succeeded | failed
-	ReleaseStatus            string                         `json:"releaseStatus"`   // open | pending_final_approval | published | canceled
-	ProductNotes             *ProductReleaseProductNotes    `json:"productNotes,omitempty"`
-	ProductNotesRevision     int                            `json:"productNotesRevision"`
+	ID                       string                          `json:"id"`
+	ProductID                string                          `json:"productId"`
+	Version                  string                          `json:"version"`
+	TargetChannel            string                          `json:"targetChannel"` // beta | rc | stable
+	TargetPlatforms          []string                        `json:"targetPlatforms"`
+	CreatedBy                string                          `json:"createdBy"`
+	CreatedRole              string                          `json:"createdRole,omitempty"`
+	DocsStatus               string                          `json:"docsStatus"`      // drafting | pending_review | approved
+	ArtifactsStatus          string                          `json:"artifactsStatus"` // unbound | partially_bound | ready
+	RepackageStatus          string                          `json:"repackageStatus"` // not_started | running | succeeded | failed
+	ReleaseStatus            string                          `json:"releaseStatus"`   // open | pending_final_approval | published | canceled
+	ProductNotes             *ProductReleaseProductNotes     `json:"productNotes,omitempty"`
+	ProductNotesRevision     int                             `json:"productNotesRevision"`
 	EngineeringNotes         *ProductReleaseEngineeringNotes `json:"engineeringNotes,omitempty"`
-	EngineeringNotesRevision int                            `json:"engineeringNotesRevision"`
-	DocsReviewedBy           string                         `json:"docsReviewedBy,omitempty"`
-	DocsReviewedAt           *time.Time                     `json:"docsReviewedAt,omitempty"`
-	BoundBuilds              []ProductReleaseBoundBuild     `json:"boundBuilds,omitempty"`
-	FinalApproval            *ProductReleaseApproval        `json:"finalApproval,omitempty"`
-	NotesRevisions           []ReleaseNotesRevision         `json:"notesRevisions,omitempty"`
-	EvidenceArchiveURI       string                         `json:"evidenceArchiveUri,omitempty"`
-	Revision                 int                            `json:"revision"`
-	CreatedAt                time.Time                      `json:"createdAt"`
-	UpdatedAt                time.Time                      `json:"updatedAt"`
-	PublishedAt              *time.Time                     `json:"publishedAt,omitempty"`
+	EngineeringNotesRevision int                             `json:"engineeringNotesRevision"`
+	DocsReviewedBy           string                          `json:"docsReviewedBy,omitempty"`
+	DocsReviewedAt           *time.Time                      `json:"docsReviewedAt,omitempty"`
+	BoundBuilds              []ProductReleaseBoundBuild      `json:"boundBuilds,omitempty"`
+	FinalApproval            *ProductReleaseApproval         `json:"finalApproval,omitempty"`
+	NotesRevisions           []ReleaseNotesRevision          `json:"notesRevisions,omitempty"`
+	EvidenceArchiveURI       string                          `json:"evidenceArchiveUri,omitempty"`
+	NotesRepackagePending    bool                            `json:"notesRepackagePending,omitempty"`
+	Revision                 int                             `json:"revision"`
+	CreatedAt                time.Time                       `json:"createdAt"`
+	UpdatedAt                time.Time                       `json:"updatedAt"`
+	PublishedAt              *time.Time                      `json:"publishedAt,omitempty"`
 }
 
 type ProductReleaseFilter struct {
@@ -177,26 +175,27 @@ type ReleaseComponentDiff struct {
 }
 
 type ProductReleaseBoundBuild struct {
-	Target                string                 `json:"target"` // linux | windows
-	SourceQABuildID       string                 `json:"sourceQaBuildId"`
-	SourceQASHA256        string                 `json:"sourceQaSha256"`
-	BuildLockHash         string                 `json:"buildLockHash"`
-	BoundBy               string                 `json:"boundBy"`
-	BoundAt               time.Time              `json:"boundAt"`
-	DriftStatus           string                 `json:"driftStatus"` // none | drift_detected | drift_acknowledged
-	DriftDiffs            []ReleaseComponentDiff `json:"driftDiffs,omitempty"`
-	DriftAcknowledgedBy   string                 `json:"driftAcknowledgedBy,omitempty"`
-	DriftAcknowledgedAt   *time.Time             `json:"driftAcknowledgedAt,omitempty"`
-	RepackageStatus       string                 `json:"repackageStatus"` // not_started | running | succeeded | failed
-	RepackagedBuildID     string                 `json:"repackagedBuildId,omitempty"`
-	FinalUploadID         string                 `json:"finalUploadId,omitempty"`
-	FinalChecksumUploadID string                 `json:"finalChecksumUploadId,omitempty"`
-	FinalArtifactURI      string                 `json:"finalArtifactUri,omitempty"`
-	FinalSHA256           string                 `json:"finalSha256,omitempty"`
-	FinalSize             int64                  `json:"finalSize,omitempty"`
-	DisplayFileName       string                 `json:"displayFileName,omitempty"`
-	SmokeVerifiedAt       *time.Time             `json:"smokeVerifiedAt,omitempty"`
-	RepackageError        string                 `json:"repackageError,omitempty"`
+	Target                      string                 `json:"target"` // linux | windows
+	SourceQABuildID             string                 `json:"sourceQaBuildId"`
+	SourceQASHA256              string                 `json:"sourceQaSha256"`
+	BuildLockHash               string                 `json:"buildLockHash"`
+	BoundBy                     string                 `json:"boundBy"`
+	BoundAt                     time.Time              `json:"boundAt"`
+	DriftStatus                 string                 `json:"driftStatus"` // none | drift_detected | drift_acknowledged
+	DriftDiffs                  []ReleaseComponentDiff `json:"driftDiffs,omitempty"`
+	DriftAcknowledgedBy         string                 `json:"driftAcknowledgedBy,omitempty"`
+	DriftAcknowledgedAt         *time.Time             `json:"driftAcknowledgedAt,omitempty"`
+	DriftAcknowledgementComment string                 `json:"driftAcknowledgementComment,omitempty"`
+	RepackageStatus             string                 `json:"repackageStatus"` // not_started | running | succeeded | failed
+	RepackagedBuildID           string                 `json:"repackagedBuildId,omitempty"`
+	FinalUploadID               string                 `json:"finalUploadId,omitempty"`
+	FinalChecksumUploadID       string                 `json:"finalChecksumUploadId,omitempty"`
+	FinalArtifactURI            string                 `json:"finalArtifactUri,omitempty"`
+	FinalSHA256                 string                 `json:"finalSha256,omitempty"`
+	FinalSize                   int64                  `json:"finalSize,omitempty"`
+	DisplayFileName             string                 `json:"displayFileName,omitempty"`
+	SmokeVerifiedAt             *time.Time             `json:"smokeVerifiedAt,omitempty"`
+	RepackageError              string                 `json:"repackageError,omitempty"`
 }
 
 type ProductReleaseApproval struct {
@@ -235,21 +234,28 @@ type ChannelPointer struct {
 	UpdatedBy               string                  `json:"updatedBy"`
 	UpdatedAt               time.Time               `json:"updatedAt"`
 	History                 []ChannelPointerHistory `json:"history,omitempty"`
+	ReleaseDocs             *ReleaseDocsSnapshot    `json:"releaseDocs,omitempty"`
+	ReleaseDocsSHA256       string                  `json:"releaseDocsSha256,omitempty"`
 }
 
 type ChannelPointerHistory struct {
-	ProductReleaseID string     `json:"productReleaseId"`
-	BuildID          string     `json:"buildId"`
-	SourceQABuildID  string     `json:"sourceQaBuildId,omitempty"`
-	Version          string     `json:"version"`
-	UploadID         string     `json:"uploadId"`
-	SHA256           string     `json:"sha256"`
-	DisplayFileName  string     `json:"displayFileName,omitempty"`
-	Action           string     `json:"action"` // publish | rollback
-	Reason           string     `json:"reason,omitempty"`
-	ActorID          string     `json:"actorId"`
-	ActivatedAt      time.Time  `json:"activatedAt"`
-	ReplacedAt       *time.Time `json:"replacedAt,omitempty"`
+	ProductReleaseID  string               `json:"productReleaseId"`
+	BuildID           string               `json:"buildId"`
+	SourceQABuildID   string               `json:"sourceQaBuildId,omitempty"`
+	Version           string               `json:"version"`
+	UploadID          string               `json:"uploadId"`
+	ChecksumUploadID  string               `json:"checksumUploadId,omitempty"`
+	ArtifactURI       string               `json:"artifactUri,omitempty"`
+	Size              int64                `json:"size"`
+	ReleaseDocs       *ReleaseDocsSnapshot `json:"releaseDocs,omitempty"`
+	ReleaseDocsSHA256 string               `json:"releaseDocsSha256,omitempty"`
+	SHA256            string               `json:"sha256"`
+	DisplayFileName   string               `json:"displayFileName,omitempty"`
+	Action            string               `json:"action"` // publish | rollback
+	Reason            string               `json:"reason,omitempty"`
+	ActorID           string               `json:"actorId"`
+	ActivatedAt       time.Time            `json:"activatedAt"`
+	ReplacedAt        *time.Time           `json:"replacedAt,omitempty"`
 }
 
 func ValidateReleaseChannel(channel string) error {
@@ -271,6 +277,16 @@ func validateTargetPlatform(target string) error {
 }
 
 func (r *ProductRelease) RecomputeDerivedStates() {
+	productConfirmed := r.ProductNotes != nil && r.ProductNotes.Confirmed
+	engineeringConfirmed := r.EngineeringNotes != nil && r.EngineeringNotes.Confirmed
+	switch {
+	case productConfirmed && engineeringConfirmed:
+		r.DocsStatus = ReleaseDocsApproved
+	case productConfirmed || engineeringConfirmed:
+		r.DocsStatus = ReleaseDocsPendingReview
+	default:
+		r.DocsStatus = ReleaseDocsDrafting
+	}
 	expected := map[string]bool{}
 	for _, target := range r.TargetPlatforms {
 		expected[target] = true
@@ -328,7 +344,7 @@ func (r ProductRelease) HasUnacknowledgedDrift() bool {
 }
 
 func (r ProductRelease) CanEnterFinalSignoff() (bool, string) {
-	if r.ReleaseStatus == ReleaseStatusPublished || r.ReleaseStatus == ReleaseStatusCanceled {
+	if (r.ReleaseStatus == ReleaseStatusPublished && !r.NotesRepackagePending) || r.ReleaseStatus == ReleaseStatusCanceled {
 		return false, fmt.Sprintf("product release is in terminal state %q", r.ReleaseStatus)
 	}
 	if r.DocsStatus != ReleaseDocsApproved {
@@ -346,6 +362,8 @@ func (r ProductRelease) CanEnterFinalSignoff() (bool, string) {
 	return true, ""
 }
 
+var releaseVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
+
 func (r ProductRelease) Validate() error {
 	if strings.TrimSpace(r.ID) == "" {
 		return fmt.Errorf("product release id is required")
@@ -354,8 +372,8 @@ func (r ProductRelease) Validate() error {
 		return fmt.Errorf("productId is required")
 	}
 	version := strings.TrimSpace(r.Version)
-	if version == "" || strings.EqualFold(version, "latest") {
-		return fmt.Errorf("a fixed non-latest version is required")
+	if version == "" || strings.EqualFold(version, "latest") || !releaseVersionPattern.MatchString(version) {
+		return fmt.Errorf("a fixed version matching [A-Za-z0-9][A-Za-z0-9._+-]{0,63} is required")
 	}
 	if err := ValidateReleaseChannel(r.TargetChannel); err != nil {
 		return err
@@ -446,41 +464,28 @@ func (p ChannelPointer) Validate() error {
 func CanonicalBuildLockHash(lock BuildLock) (string, error) {
 	components := append([]ResolvedComponent(nil), lock.Components...)
 	sort.Slice(components, func(i, j int) bool { return components[i].ID < components[j].ID })
-	for idx := range components {
-		if components[idx].SourceIdentity != nil {
-			cloned := *components[idx].SourceIdentity
-			cloned.ResolvedAt = time.Time{}
-			components[idx].SourceIdentity = &cloned
-		}
-	}
 	workloads := append([]ResolvedWorkload(nil), lock.Workloads...)
 	sort.Slice(workloads, func(i, j int) bool { return workloads[i].ID < workloads[j].ID })
-
-	canonical := struct {
-		ProductID  string              `json:"productId"`
-		Target     string              `json:"target"`
-		Profile    string              `json:"profile"`
-		Customer   string              `json:"customer"`
-		Version    string              `json:"version"`
-		Config     map[string]any      `json:"config"`
-		Components []ResolvedComponent `json:"components"`
-		Workloads  []ResolvedWorkload  `json:"workloads"`
-	}{
-		ProductID:  lock.ProductID,
-		Target:     lock.Target,
-		Profile:    lock.Profile,
-		Customer:   lock.Customer,
-		Version:    lock.Version,
-		Config:     lock.Config,
-		Components: components,
-		Workloads:  workloads,
-	}
-	raw, err := json.Marshal(canonical)
+	value, err := canonicalJSONValue(map[string]any{
+		"productId": lock.ProductID, "target": lock.Target, "profile": lock.Profile,
+		"customer": lock.Customer, "version": lock.Version, "config": lock.Config,
+		"components": components, "workloads": workloads, "templates": lock.Templates,
+	})
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	object := value.(map[string]any)
+	if len(lock.Templates) == 0 {
+		object["templates"] = nil
+	}
+	if values, ok := object["components"].([]any); ok {
+		for _, component := range values {
+			if identity, ok := component.(map[string]any)["sourceIdentity"].(map[string]any); ok {
+				delete(identity, "resolvedAt")
+			}
+		}
+	}
+	return hashCanonicalValue(value)
 }
 
 // ComponentRefFingerprint returns the strongest immutable identifier available
@@ -540,4 +545,83 @@ func ComputeComponentDrift(baseline map[string]string, components []ResolvedComp
 		return ReleaseDriftNone, nil
 	}
 	return ReleaseDriftDetected, diffs
+}
+
+// ValidateReleaseNotes is shared by both stores and the HTTP boundary.
+func ValidateReleaseNotes(product *ProductReleaseProductNotes, engineering *ProductReleaseEngineeringNotes) error {
+	if product != nil && product.Confirmed {
+		title := strings.TrimSpace(product.ReleaseTitle)
+		notes := strings.TrimSpace(product.ReleaseNotesMarkdown)
+		if title == "" || len([]rune(title)) > 120 || notes == "" || len(notes) > 65536 {
+			return fmt.Errorf("confirmed product notes require a title (1..120 characters) and release notes (1..65536 bytes)")
+		}
+	}
+	if engineering != nil && engineering.Confirmed {
+		hasMigration := strings.TrimSpace(engineering.MigrationGuide) != ""
+		hasBreaking := len(engineering.BreakingChanges) > 0
+		if hasMigration == engineering.NoMigrationRequired || hasBreaking == engineering.NoBreakingChanges {
+			return fmt.Errorf("declare migration and breaking changes, or explicitly confirm neither is required")
+		}
+		for _, item := range engineering.BreakingChanges {
+			if strings.TrimSpace(item) == "" {
+				return fmt.Errorf("breaking changes must not contain empty entries")
+			}
+		}
+	}
+	return nil
+}
+
+func (r ProductRelease) DocsSnapshot(now time.Time) (ReleaseDocsSnapshot, error) {
+	if r.ProductNotes == nil || r.EngineeringNotes == nil || !r.ProductNotes.Confirmed || !r.EngineeringNotes.Confirmed {
+		return ReleaseDocsSnapshot{}, fmt.Errorf("both document blocks must be confirmed")
+	}
+	if err := ValidateReleaseNotes(r.ProductNotes, r.EngineeringNotes); err != nil {
+		return ReleaseDocsSnapshot{}, err
+	}
+	p, e := r.ProductNotes, r.EngineeringNotes
+	return ReleaseDocsSnapshot{
+		ProductReleaseID: r.ID, Version: r.Version, TargetChannel: r.TargetChannel,
+		ReleaseTitle: p.ReleaseTitle, ReleaseNotesMarkdown: p.ReleaseNotesMarkdown,
+		ChangeItems: p.ChangeItems, UpgradeNotice: p.UpgradeNotice,
+		MigrationGuide: e.MigrationGuide, NoMigrationRequired: e.NoMigrationRequired,
+		BreakingChanges: e.BreakingChanges, NoBreakingChanges: e.NoBreakingChanges,
+		RollbackGuide: e.RollbackGuide, GeneratedAt: now,
+	}, nil
+}
+
+type ChannelAccessPolicy struct {
+	ProductID      string    `json:"productId"`
+	Channel        string    `json:"channel"`
+	Target         string    `json:"target,omitempty"`
+	AccessMode     string    `json:"accessMode"`
+	TokenSecretRef string    `json:"tokenSecretRef,omitempty"`
+	UpdatedBy      string    `json:"updatedBy,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt,omitempty"`
+}
+
+func (p ChannelAccessPolicy) Validate() error {
+	if strings.TrimSpace(p.ProductID) == "" {
+		return fmt.Errorf("productId is required")
+	}
+	if err := ValidateReleaseChannel(p.Channel); err != nil {
+		return err
+	}
+	if p.Target != "" {
+		if err := validateTargetPlatform(p.Target); err != nil {
+			return err
+		}
+	}
+	switch p.AccessMode {
+	case "platform", "public":
+		if p.TokenSecretRef != "" {
+			return fmt.Errorf("tokenSecretRef is only valid for token policies")
+		}
+	case "token":
+		if strings.TrimSpace(p.TokenSecretRef) == "" {
+			return fmt.Errorf("token policies require tokenSecretRef")
+		}
+	default:
+		return fmt.Errorf("accessMode must be platform, token, or public")
+	}
+	return nil
 }

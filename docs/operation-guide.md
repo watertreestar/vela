@@ -1,6 +1,6 @@
 # Vela 操作文档
 
-本文档面向使用和验收 Vela 的产品、构建、发布和运维人员。目标是把“产品 Manifest 管理、Preview 构建、发布门禁、Linux/Windows Runner、测试验证”串成一条可执行流程，方便核对当前实现是否满足需求。
+本文档面向 Vela 的产品、QA、研发、发布和运维人员，说明产品配置、候选构建、QA 资格、双轨发布说明、受控 Repackage 和通道分发的操作流程。
 
 ## 1. 系统定位
 
@@ -10,28 +10,29 @@ Vela 是一个内部安装包构建控制台，用来集中管理产品打包配
 
 - 管理产品 Manifest、Profile 覆盖、客户覆盖和历史版本。
 - 支持 Linux 与 Windows 两类构建目标。
-- 支持创建 Preview 安装包。
-- Preview 验证通过后，才允许提升为 Release。
-- Release 发布必须满足可复现要求，包括固定构建版本、固定组件版本、精确组件 URI、可下载制品和无构建错误。
+- 构建候选安装包，QA 按 beta、rc、stable 通道授予资格，Build 状态保持 `succeeded`。
+- 产品说明与研发说明独立确认，发布单绑定同版本 QA Build 后按原 BuildLock 重封包。
+- 通过文档、漂移、字节完整性和冒烟检查后原子切换通道指针；stable 要求管理员终审和职责分离。
 - Runner 可以本地单次执行，也可以通过 Nomad 调度到 Linux Docker Runner 或 Windows raw_exec Runner。
 
 当前不覆盖的内容：
 
 - 用户认证和权限控制目前是 P1 基础能力：本地默认关闭；生产可通过 `AUTH_ENABLED=true` 和 bearer token 开启；静态 token、OIDC/JWKS JWT、前端 OIDC 登录、Authorization Code + PKCE、可选服务端 session/token broker、持久化 session store 和 logout/revoke 已有 MVP，生产 IdP 真实验收和 refresh-token 轮换策略仍属于 P1 后续工作。
 - 产品真实业务打包脚本仍需要由产品侧提供，例如 Inno Setup、WiX、签名命令、定制 Linux 打包命令。
-- Windows 真实 `setup.exe` 需要配置 `WINDOWS_PACKAGER_CMD`。本地/CI 可以使用内置 Windows fixture 生成可校验的 Preview 安装包；生产 Release 仍应使用 Inno Setup、WiX 和签名工具链。
+- Windows 默认使用锁定 `setup.iss` 与本机 ISCC 生成真实安装器；缺模板/编译器明确失败。候选可显式用 fixture 验控制面，release_repackage 不能用 fixture；配置签名后必须真实 sign 和 verify。
 
 ## 2. 角色与职责
 
-建议按以下方式划分使用职责：
+认证开启时按动作授权，角色不是简单的权限继承：
 
 | 角色 | 主要操作 |
 |---|---|
-| 产品配置维护人 | 维护 `products/{productId}/product.json`、Profile、客户覆盖、组件来源和 workload |
-| 构建申请人 | 在管理后台创建 Preview 构建，选择目标平台、版本、环境、客户和组件来源 |
-| 审批/发布人员 | 审批构建、检查构建结果、执行 Preview 验证、确认门禁后发布 Release |
-| Runner 运维人员 | 部署 Linux/Windows Runner、维护 Nomad 节点、配置缓存、制品仓库和打包工具链 |
-| 测试人员 | 执行 API 自动化测试、前端单测、E2E UI 测试和构建验证 |
+| `admin` | 配置、QA、发布；stable 终审、通道策略与回滚；终审身份必须不同于创建人及所有源 QA 验证人 |
+| `operator` | Manifest/Overlay、候选构建、研发说明、漂移确认、建发布单、Repackage、beta/rc 发布；不能替 QA 验收或确认产品说明 |
+| `qa` | 候选构建、上传覆盖、QA 资格、绑定/解绑、Repackage、beta/rc 发布、单组件下载；不能改产品配置或研发说明 |
+| `product` | 查看平台数据、编写/确认产品说明；发布后仅修改产品说明块 |
+| `viewer` | 只读观测及平台安装包下载；新组件目录可浏览但不能下载组件字节 |
+| `runner` | 仅执行 attempt 范围系统 API，不参与用户登录或发布决策 |
 
 ## 3. 系统组成
 
@@ -99,7 +100,7 @@ DRY_RUN=true
 
 说明：
 
-- `DRY_RUN=true` 时，审批构建不会真正提交 Nomad，只会进入队列，便于本地调试。
+- `DRY_RUN=true` 时不会真正提交 Nomad，只进入队列，便于本地调试；默认候选创建即入队。
 - 如果要接入真实 Nomad，需要设置 `DRY_RUN=false`、`NOMAD_ADDR`、`PACKAGING_RUNNER_IMAGE`、`PACKAGING_API_URL` 等变量。
 - 本地默认 `AUTH_ENABLED=false`，无需登录即可走完整流程。
 - 生产或权限验收可以设置：
@@ -108,11 +109,13 @@ DRY_RUN=true
 AUTH_ENABLED=true
 AUTH_ADMIN_TOKEN=<admin-token>
 AUTH_OPERATOR_TOKEN=<operator-token>
+AUTH_QA_TOKEN=<qa-token>
+AUTH_PRODUCT_TOKEN=<product-token>
 AUTH_VIEWER_TOKEN=<viewer-token>
 AUTH_RUNNER_TOKEN=<runner-token>
 ```
 
-开启后，Manifest/Overlay 写入、构建创建和审批动作、制品上传、Runner claim/complete/heartbeat/log API 都要求 bearer token；Release publish 仅允许 admin；`restricted` 下载要求 operator/admin，`platform` 下载要求 viewer/operator/admin，`public` 下载仍可匿名访问。
+所有受保护 API 都校验 bearer token。beta/rc 发布允许 admin/operator/qa，stable 仅 admin，且认证开启时执行职责分离。原有上传下载策略保持不变；新增通道 latest/download 使用独立的 platform/token/public 策略。Runner 仍需系统 bearer 与本次派发 capability，不能使用用户令牌。
 
 如果要接入企业身份源，可以在 `AUTH_ENABLED=true` 的基础上启用 OIDC/JWKS bearer JWT 验证：
 
@@ -127,6 +130,8 @@ OIDC_CLIENT_SECRET=
 OIDC_ROLE_CLAIM=roles
 OIDC_ADMIN_ROLE=admin
 OIDC_OPERATOR_ROLE=operator
+OIDC_QA_ROLE=qa
+OIDC_PRODUCT_ROLE=product
 OIDC_VIEWER_ROLE=viewer
 # 可选：启用后端 token broker，让浏览器拿平台 session token 而不是直接保存 IdP token
 AUTH_SESSION_HMAC_KEY=<32+ bytes random secret>
@@ -135,7 +140,7 @@ AUTH_SESSION_TTL_SECONDS=3600
 AUTH_SESSION_STORE_ENABLED=true
 ```
 
-后端当前支持 RS256 JWT，并校验签名、issuer、audience、`exp` 和可选 `nbf`。角色 claim 可以是字符串、空格/逗号分隔字符串或字符串数组；匹配后映射为平台内置 `admin`、`operator`、`viewer`。OIDC principal 会以 `oidc:<sub>` 记录到审计 actor 中。Runner 仍建议使用独立的 `AUTH_RUNNER_TOKEN`，不要把 runner API 暴露给普通 OIDC 用户角色。
+后端支持 RS256 JWT，并校验签名、issuer、audience、`exp` 和可选 `nbf`。角色 claim 可为字符串、空格/逗号分隔字符串或字符串数组；多角色按 `admin > operator > qa > product > viewer` 映射。OIDC principal 以 `oidc:<sub>` 记录审计身份。Runner 使用独立 `AUTH_RUNNER_TOKEN`，不参与 OIDC 角色映射。
 
 如果配置了 `OIDC_TOKEN_URL`、`OIDC_CLIENT_ID` 和 `AUTH_SESSION_HMAC_KEY`，后端会启用 `POST /api/auth/oidc/token`。该接口接收浏览器回调中的 `code`、PKCE `codeVerifier` 和 `redirectUri`，由后端向 IdP token endpoint 换取 token，再用同一套 OIDC/JWKS 规则校验身份，最后签发平台短期 session token。这样浏览器后续保存的是平台 token，IdP access token 不必直接暴露给前端业务代码。
 
@@ -190,6 +195,8 @@ VITE_OIDC_REDIRECT_URI=http://localhost:5173/
 VITE_OIDC_ROLE_CLAIM=roles
 VITE_OIDC_ADMIN_ROLE=admin
 VITE_OIDC_OPERATOR_ROLE=operator
+VITE_OIDC_QA_ROLE=qa
+VITE_OIDC_PRODUCT_ROLE=product
 VITE_OIDC_VIEWER_ROLE=viewer
 ```
 
@@ -215,9 +222,11 @@ http://localhost:5173
 
 如果后端开启了 `AUTH_ENABLED=true`，打开管理后台后点击顶部的“免登录/角色”按钮，填入对应 token。这个 token 可以是平台静态 token，也可以是符合后端 OIDC 配置的 access token：
 
-- 管理员：`AUTH_ADMIN_TOKEN`，可以发布 Release 和执行所有受保护操作。
-- 操作员：`AUTH_OPERATOR_TOKEN`，可以创建构建、审批、验证 Preview、取消/重试、维护 Manifest/Overlay 和上传制品。
-- 只读：`AUTH_VIEWER_TOKEN`，可以查看平台数据，并下载 `platform` 级别制品。
+- 管理员：`AUTH_ADMIN_TOKEN`，执行管理动作；stable 终审仍受身份分离约束。
+- 操作员：`AUTH_OPERATOR_TOKEN`，维护配置、候选构建和研发说明，确认漂移，执行 beta/rc 发布。
+- QA：`AUTH_QA_TOKEN`，验收成功候选、绑定发布单、Repackage 和 beta/rc 发布。
+- 产品：`AUTH_PRODUCT_TOKEN`，编写和确认产品说明。
+- 只读：`AUTH_VIEWER_TOKEN`，查看平台数据并按下载策略获取安装包。
 
 前端会把 token 保存在当前浏览器 `localStorage`，后续 API 请求和制品下载会自动带上 `Authorization: Bearer ...`。角色选择用于前端按钮禁用和提示；最终权限以后端 token 校验为准。清除令牌后前端回到本地免登录显示模式。
 
@@ -288,8 +297,7 @@ Linux 示例：
   "installDir": "/opt/lsap",
   "packageName": "lsap-linux-x86_64",
   "templates": {
-    "compose": "linux/compose.template.yml",
-    "manifest": "linux/manifest.template.json"
+    "lsap-version.txt": "linux/version.template.txt"
   },
   "config": {
     "runtime": "docker-compose"
@@ -304,13 +312,15 @@ Windows 示例：
   "installDir": "C:\\Program Files\\LSAP",
   "packageName": "lsap-windows-x64-setup",
   "templates": {
-    "installer": "windows/setup.template.iss"
+    "lsap-version.txt": "windows/version.template.txt"
   },
   "config": {
     "installer": "inno"
   }
 }
 ```
+
+`templates` 的键为打包上下文内的安全输出相对路径，值为产品目录内 UTF-8 模板源文件相对路径。例如源文件内容为 `LSAP {{version}}`，生成候选 Build 时将内容快照写入 `BuildLock.templates`，Runner 只渲染快照，不在重封包时回读磁盘。`docker-compose.yml` 与 `setup.iss` 可分别覆盖 Linux/Windows 打包模板；其它输出路径用于配置文件。禁止越界、绝对路径及控制字符，单模板最多 1 MiB；源文件缺失会失败。现有 BuildLock 不回填模板。
 
 功能检查会关注：
 
@@ -498,7 +508,7 @@ Dry Run 请求示例：
 
 Dry Run 只验证和解析，不创建构建记录。
 
-## 7. 创建 Preview 构建
+## 7. 创建候选构建
 
 在“创建构建”页面填写：
 
@@ -559,20 +569,15 @@ POST /api/builds
 }
 ```
 
-创建成功后状态为：
-
-```text
-pending_approval
-```
-
-此时系统已经生成 Build Lock、最终配置和组件锁定信息，但 Runner 还不会执行。
+创建成功后默认直接进入 `queued`，并已生成 BuildLock、最终配置与组件锁定信息。产品 Manifest 仅在显式配置 `"candidateApprovalRequired": true` 时让候选停在 `pending_approval`，经审批才入队。用户创建只允许 `kind=candidate`（可省略）；`release_repackage` 仅由发布单内部创建。
 
 ## 8. 审批和构建执行
 
 构建状态流转：
 
 ```text
-pending_approval -> queued -> running -> succeeded -> preview_validated -> published
+queued -> running -> succeeded
+pending_approval -> queued -> running -> succeeded  # 仅显式开启候选审批时
 pending_approval -> rejected
 running -> failed
 pending_approval|queued|running -> canceled
@@ -627,99 +632,152 @@ Runner 完成任务请求：
 }
 ```
 
-## 9. Preview 验证
+## 9. QA 资格验收
 
-Preview 构建成功后，发布人员必须先执行 Preview 验证。
-
-Preview 验证 API：
+QA/admin 对 `kind=candidate` 且 `status=succeeded` 的候选验收。Build 状态不因 QA 或发布变为另一状态。
 
 ```http
-POST /api/builds/{id}/validate-preview
+PUT /api/builds/{id}/qa-qualification
+Content-Type: application/json
+
+{"status":"release_eligible","eligibleChannels":["beta","rc","stable"],"summary":"回归测试通过","testReportUrl":"https://qa.example.com/reports/1.0.0","knownIssues":""}
 ```
 
-Preview 门禁要求：
+至少选择一个 beta/rc/stable 通道。服务端校验最终包、checksum、输出核验证据与保留期，并记录 `verifiedBy`、`verifiedRole`、`verifiedAt`；合格包及 checksum 加 RetentionHold。stable 还要求非 latest 固定版本、精确组件 URI、完整 GitLab 来源与 SHA-256，Job Artifact 不能直发 stable。
 
-| 检查项 | 要求 |
-|---|---|
-| Preview 构建已成功 | 构建状态必须是 `succeeded`、`preview_validated` 或 `published` |
-| 构建通道为 Preview | `releaseChannel` 必须是 `preview` |
-| Preview 制品可下载 | 必须存在 `artifactUri` 或 `downloadUrl` |
-| Build Lock 已生成 | 必须存在 Build Lock |
-| Build Lock 与构建参数一致 | target、profile、version 必须匹配 |
-| 必需组件已锁定 URI | `required=true` 的组件必须有具体 URI |
-
-验证通过后状态变为：
-
-```text
-preview_validated
-```
-
-如果 Preview 门禁未通过，系统会返回阻塞原因，管理后台“发布门禁”页签也会展示具体失败项。
-
-## 10. Release 发布
-
-Release 发布不是重新构建，而是把已经验证过的 Preview 提升为 Release。
-
-Release 发布 API：
+拒绝或撤销使用 `{"status":"rejected","summary":"回归失败，等待修复"}`。若被未取消或已发布的发布单引用，撤销或删去对应通道会返回 `BUILD_IN_USE_BY_RELEASE`；不得通过修改历史记录绕过。
 
 ```http
-POST /api/builds/{id}/publish
+GET /api/builds/{id}/release-check?channel=stable
 ```
 
-Release 发布前置条件：
+`channel` 可选 beta/rc/stable，默认 stable。`previewReady` 仍表示字节、输出和 BuildLock 就绪，`releaseReady` 还要求所选通道的 QA 资格，stable 加固定身份门禁。此查询不代替发布单文档确认和重封包检查。失败时看 `checks[].id` 和稳定错误码，不能强制放行。
 
-| 检查项 | 要求 |
-|---|---|
-| Preview 已验证 | 状态必须是 `preview_validated` 或已发布 |
-| 构建版本固定 | `version` 不能是 `latest` |
-| 组件 URI 精确 | 组件 URI 不能包含 `*` |
-| 组件版本固定 | 组件版本不能是 `latest` |
-| Release 制品可下载 | 必须存在 `artifactUri` 或 `downloadUrl` |
-| 构建无错误记录 | `error` 为空 |
+## 10. ProductRelease 发布
 
-发布成功后：
+发布不再调用 Build 写接口。历史 `preview_validated`、`published` Build 及其原字段保持只读，旧 validate-preview/publish 路由已移除，不重新解释或改写历史字节和 BuildLock。
 
-```text
-status = published
-releaseChannel = release
-publishedAt = 当前时间
-```
+### 10.1 创建发布单和双轨说明
 
-### 10.1 发布门禁查询
-
-管理后台和后端动作共用同一个门禁接口：
+admin/operator/qa 创建发布单：
 
 ```http
-GET /api/builds/{id}/release-check
+POST /api/product-releases
+Content-Type: application/json
+
+{"productId":"lsap","version":"1.0.0","targetChannel":"stable","targetPlatforms":["linux","windows"]}
 ```
 
-响应示例：
+返回 `201`，记录 `id` 和 `revision`。版本必须固定，目标平台必须在 Manifest 中配置；同产品/版本/通道不能同时有两张未终结单。可选 `cloneFromReleaseId` 从同产品同版本复制说明，双方确认均重置。`GET /api/product-releases` 支持 productId、channel、releaseStatus、docsStatus、buildId 筛选。
+
+产品人员或 admin 确认产品说明，使用当前 `productNotesRevision`：
+
+```http
+PUT /api/product-releases/{id}/product-notes
+Content-Type: application/json
+
+{"expectedProductNotesRevision":0,"releaseTitle":"LSAP 1.0.0","releaseNotesMarkdown":"## 更新\n定位刷新问题已修复。","changeItems":[{"type":"fix","text":"修复定位刷新问题"}],"upgradeNotice":"升级前备份配置。","confirmed":true}
+```
+
+operator/admin 独立确认研发说明，使用当前 `engineeringNotesRevision`：
+
+```http
+PUT /api/product-releases/{id}/engineering-notes
+Content-Type: application/json
+
+{"expectedEngineeringNotesRevision":0,"noMigrationRequired":true,"noBreakingChanges":true,"rollbackGuide":"使用通道回滚恢复上一包。","baselineComponentCommits":{},"confirmed":true}
+```
+
+需要迁移时改为 `migrationGuide`，有不兼容变更时提供 `breakingChanges[]`；各自与 noMigrationRequired/noBreakingChanges 互斥。基线按组件 ID 保存 `commit:<sha>`、`digest:sha256:<digest>`、`sha256:<sha>` 或 `version:<version>` 指纹。两块均确认才为 `docsStatus=approved`，一块确认为 pending_review，均未确认为 drafting。请求体为平铺字段，不套 productNotes/engineeringNotes。
+
+### 10.2 绑定 QA Build、确认漂移并重封包
+
+以下动作的 `expectedRevision` 均使用最近响应或重新 GET 的值，不能假定异步完成后 revision 不变。QA/admin 为每个 target 绑定同产品、同版本、已获目标通道资格的 succeeded 候选：
+
+```http
+POST /api/product-releases/{id}/bind-build
+Content-Type: application/json
+
+{"expectedRevision":3,"buildId":"qa-linux-build-id"}
+```
+
+绑定/解绑仅允许 open。解绑使用 `DELETE /api/product-releases/{id}/bind-build/linux`，JSON 为 `{"expectedRevision":4}`。全部 target 绑定后 `artifactsStatus=ready`。绑定记录保存 sourceQaBuildId、sourceQaSha256、buildLockHash、driftStatus 和重封包结果。
+
+出现 drift_detected 时由 operator/admin 确认，不允许 QA 自行跳过：
+
+```http
+POST /api/product-releases/{id}/acknowledge-drift
+Content-Type: application/json
+
+{"expectedRevision":5,"target":"linux","comment":"已核对兼容性，迁移步骤不受影响。"}
+```
+
+省略 target 表示确认全部检测到的漂移。说明已批准、产物已齐备且无未确认漂移后，admin/operator/qa 发起：
+
+```http
+POST /api/product-releases/{id}/repackage
+Content-Type: application/json
+
+{"expectedRevision":6}
+```
+
+返回 `202`。局部重试指定 `{"expectedRevision":7,"targets":["windows"]}`，只能选择 failed/not_started 的 target；已成功平台保留。重封包新建 `kind=release_repackage` Build，复制原 BuildLock，不重新解析来源；Runner 注入只读 release-docs 快照并执行打包、签名及冒烟，Conductor 二次核对 buildLockHash、releaseDocsSha256、smokeVerified 和已核验 final/checksum。失败保留明确错误与原位置，不静默换仓库。发布前改说明或绑定会使旧封包失效，必须重跑。
+
+### 10.3 原子发布与职责分离
+
+所有 target 重封包成功且冒烟通过后，beta/rc 在 open 状态可由 admin/operator/qa 发布。stable 自动进入 pending_final_approval，由 admin 终审；认证开启时终审人必须不同于发布单创建人及每一个源 QA 验证人，否则返回 `RELEASE_APPROVAL_SOD_VIOLATION`。
+
+```http
+POST /api/product-releases/{id}/publish
+Content-Type: application/json
+
+{"expectedRevision":8,"comment":"已核对全部平台、文档、来源及冒烟证据。"}
+```
+
+发布与待终审通知连同路由快照在同一事务持久化，再由后台最多尝试一次发送。发送已认领后崩溃或网络结果不确定时，投递显示 `delivery_unknown`，不重发，也不能当成已送达；已有 notification-deliveries 可查询 queued/sending/sent/failed/delivery_unknown，无新增 outbox 管理接口。发布投递 ID 使用 `release_ntd_` 前缀，通用 retry 接口对它们返回 `NOTIFICATION_DELIVERY_NOT_RETRYABLE`，即使状态为 failed 也不允许重发；其他符合条件的非发布失败投递保留原重试入口。
+
+服务端单事务更新发布状态、所有平台 ChannelPointer、history、RetentionHold 和审计；stable final/checksum 永久保留。源 QA Build 仍是 succeeded。发布单状态为 open/pending_final_approval/published/canceled；published 不可取消。取消未发布单使用 `POST /api/product-releases/{id}/cancel` 和当前 expectedRevision。
+
+### 10.4 发布后改文案与文档修订包
+
+`PATCH /api/product-releases/{id}/notes` 仅针对 published，必填当前 expectedRevision、2 至 500 字 reason，以及 productNotes 或 engineeringNotes 对象。admin 可改两块，product 仅产品块，operator 仅研发块。它追加 notesRevisions，不改变包内字节或已生效指针的快照。
 
 ```json
-{
-  "buildId": "build-id",
-  "stage": "preview",
-  "previewReady": true,
-  "releaseReady": false,
-  "blockingCount": 1,
-  "checks": [
-    {
-      "id": "release.fixed-version",
-      "stage": "release",
-      "title": "构建版本固定",
-      "status": "blocked",
-      "reason": "release requires a fixed build version"
-    }
-  ]
-}
+{"expectedRevision":9,"reason":"补充升级备份说明","productNotes":{"releaseTitle":"LSAP 1.0.0","releaseNotesMarkdown":"## 更新\n定位刷新问题已修复，升级前备份配置。","confirmed":true}}
 ```
 
-操作建议：
+需要把新说明装入安装包时，确认最新两块说明，再 `POST /api/product-releases/{id}/repackage-notes`，请求为 `{"expectedRevision":10}`。严格复用原 sourceQaBuildId 和 buildLockHash，不替换测试包。beta/rc 冒烟成功后刷新指针；stable 重新终审才切指针。原包保留在历史中。
 
-- Preview 可以使用 `latest` 进行快速验证。
-- 要发布 Release，必须重新创建或确保构建使用固定版本，例如 `1.0.0`。
-- 组件仓库路径如果包含 `*`，需要在构建解析时最终锁定到精确 URI。
-- 如果门禁显示组件 URI 仍包含通配符，不能强行发布，应先修复组件来源或解析逻辑。
+### 10.5 通道策略、下载和回滚
+
+平台用户通过 `GET /api/products/{id}/channels?channel=stable` 查看 `{pointers,policies}`。admin 设置产品整套策略，target 可选覆盖：
+
+```http
+PUT /api/products/lsap/channel-policies
+Content-Type: application/json
+
+{"policies":[{"channel":"beta","accessMode":"platform"},{"channel":"rc","accessMode":"token","tokenSecretRef":"secret:release/lsap-rc"},{"channel":"stable","accessMode":"public"}]}
+```
+
+默认 platform 要求平台用户认证。token 接受平台用户身份，或 `X-Release-Token`/Bearer 中对应通道的只读令牌；令牌只由 SecretRef 解析并常量时间比较，不能调用管理接口。public 允许匿名查询/下载。以下是实际分发接口，不发送内部存储凭据：
+
+```http
+GET /api/releases/lsap/linux/stable/latest
+GET /api/releases/lsap/linux/stable/download
+```
+
+latest 仅返回产品/平台/通道、版本、文件名、SHA-256、大小、已生效文档快照摘要/内容和更新时间，不返回 BuildLock、内部 GitLab URL、仓库位置或 SecretRef。下载返回 `X-Artifact-Sha256`，客户端应计算实际字节摘要；位置失效或过期明确失败，不回退默认仓库。
+
+admin 回滚时，先从管理指针的 history 选出仍可下载的历史 final Build：
+
+```http
+POST /api/products/lsap/channels/linux/stable/rollback
+Content-Type: application/json
+
+{"targetBuildId":"historical-final-build-id","reason":"恢复上一个已验证安装包"}
+```
+
+回滚只更新此 target/channel 指针并追加审计历史，不覆盖文件、不重写原始构建。
 
 ## 11. 构建详情与审计
 
@@ -731,7 +789,7 @@ GET /api/builds/{id}/release-check
 | 最终配置 | 合并后的配置结果 |
 | 组件锁定 | 每个组件的来源、版本、URI、required 状态 |
 | Workloads | 解析后的 Docker/systemd 运行负载 |
-| 发布门禁 | Preview 与 Release 的检查结果 |
+| 发布门禁 | 候选字节就绪、QA 通道资格及 stable 固定身份检查 |
 | 可复现报告 | 源组件、最终制品、Runner、生命周期和签名 Release 证据导出 |
 | 审计 | Build Lock 的关键摘要 |
 | Build Lock | 完整 Build Lock JSON |
@@ -745,6 +803,8 @@ Build Lock 是可复现构建的关键证据，应该用于追踪：
 - 最终配置和 workload 是否符合预期。
 
 “可复现报告”页签中，“下载报告”会下载当前报告 JSON；“签名证据”会调用 `GET /api/builds/{id}/release-evidence/archive`，生成包含 `digest`、可选 HMAC `signature`、`signatureKeyId`、`archiveUri` 和对象锁证据的 Release evidence archive。该归档会存储在 `release-evidence/sha256/<digest>.json`，并写入 `release.evidence.archive.export` 审计事件。
+
+报告可包含原子采集的 `releaseLineage`：Build kind/父子关系、QA 资格、文档/BuildLock hash、冒烟、完整 ProductRelease、当前/历史通道指针、相关 BuildLock 和 final/checksum Upload 固定位置及保留引用。`outputArtifact.location` 记录实际 Provider/backend/objectKey/versionId，不从新默认配置推断。归档 digest 和配置后的 HMAC 覆盖该报告，现有 WORM/object-lock 门禁不变；Astrum ALLOW_ONCE 不是 WORM，不支持的归档配置明确拒绝。该内部证据不是匿名 latest 响应，也不改写历史记录。
 
 ## 12. 制品上传
 
@@ -973,10 +1033,10 @@ WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.js'
 
 注意：
 
-- 未配置 `WINDOWS_PACKAGER_CMD` 时，Runner 只生成占位 setup 文件。
-- `WINDOWS_SIGNING_CMD` 在 setup 文件生成后、sha256 和上传前执行；命令会收到 `OUTPUT`、`ARTIFACT`、`BUILD_ID`、`PRODUCT_ID`、`TARGET`、`VERSION`。
-- 生产发布前必须用真实 Windows 打包工具链跑通 Preview 验证。
-- 本地/CI 可以使用 `python3 /app/fixtures/windows_setup_packager.py` 作为 `WINDOWS_PACKAGER_CMD`，使用 `python3 /app/fixtures/windows_signing_fixture.py` 作为 `WINDOWS_SIGNING_CMD`。两个 fixture 会生成包含 setup marker、signing marker、build id 和上下文 checksum 的 `setup.exe` fixture，适合验证控制面、上传、Preview gate 和 Release gate，但不代表生产安装器或真实签名。
+- 未配置自定义 `WINDOWS_PACKAGER_CMD` 时，必须有 BuildLock 快照 `setup.iss` 和本机 `ISCC.exe`；`INNO_SETUP_COMPILER` 可指定编译器。缺少时失败，不生成占位 exe。
+- `release_repackage` 忽略自定义 fixture/打包命令，使用锁定模板、原生 Inno Setup 与只读 release-docs；不会回读当前产品目录或重选组件。
+- `WINDOWS_SIGNING_CMD` 在包生成后、摘要和上传前执行，接收 `OUTPUT`、`ARTIFACT`、`BUILD_ID`、`PRODUCT_ID`、`TARGET`、`VERSION`。签名可选；启用时重封包要求真实 `signtool sign`，并用 `WINDOWS_SIGNTOOL`（默认 signtool.exe）执行 `verify /pa`。
+- 候选本地/CI 可显式用 `python3 /app/fixtures/windows_setup_packager.py` 和 `python3 /app/fixtures/windows_signing_fixture.py`；它们只证明控制面、上传和摘要链，不代表安装器、真实签名或正式 Repackage 验收。
 - 如果使用签名证书，证书权限必须对 Nomad 运行用户可用。
 
 Windows Release 候选主机在跑真实 Preview 前，建议先执行 readiness check：
@@ -1263,7 +1323,7 @@ Studio 或其他客户端浏览 GitLab 时必须使用 Conductor 的 `/api/sourc
 
 GitLab Job Artifact 仅用于 Preview 候选制品。Studio 按 Project → branch/tag/commit → 成功 Pipeline → 成功且有未过期制品的 Job → ZIP 内精确文件选择。Conductor 在解析时重新核对 pipeline/ref/commit/job 归属、成功状态、擦除与过期状态，然后将 project、commit、pipeline、job、artifact path、SHA-256 和 GitLab 返回的过期时间写入 BuildLock。Runner 仍通过 build-scoped Conductor proxy 下载并二次校验摘要；Runner 和浏览器都不会获得 GitLab token。
 
-不要把 Job Artifact 当作长期发布仓库。Release Gate `release.gitlab-job-artifact-policy` 默认阻止包含 `gitlab-job-artifact` 的构建发布；发布前应由 GitLab CI 将同一文件晋升到 Generic Package，或迁入具有明确保留策略的受控对象存储。制品已过期、被擦除、Job/Pipeline 非成功或身份发生漂移时，构建必须失败，不得自动选择较新的 Pipeline。
+不要把 Job Artifact 当作长期发布仓库。stable 门禁 `release.gitlab-job-artifact-policy` 阻止直接资格授予；新文件组件应经 Astrum/S3 受控清单核验目录供构建选择。历史 Packages/Job Artifacts 保持原接口读取与原权限，不补写来源或迁移字节。过期、擦除、失败或身份漂移必须失败，不自动改选新 Pipeline。
 
 GitLab Container Registry 来源按 Project → Registry Repository → tag → platform 选择。Conductor 不把 tag 当作构建锁：解析时通过 Registry V2 获取 OCI/Docker manifest，选择 `linux/amd64` 或 `linux/arm64` 的平台 manifest，并将实际 `sha256:` digest、媒体类型、估算体积、平台和策略状态写入 BuildLock。Repository 必须属于选中的 allowlist 项目；Registry Bearer challenge 的 realm 必须属于 GitLab Provider 或 Registry origin，跨域 realm 和 digest/平台漂移都会失败。
 
@@ -1284,6 +1344,38 @@ python scripts/gitlab_package_check_cli.py check \
 ```
 
 生产模式会要求 GitLab base URL 使用 HTTPS，并拒绝通配符路径。私有项目应加 `--require-token`；启用生产 sidecar 策略时应同时加 `--require-sidecar`。如果没有 `--expected-sha256`，脚本仍会输出计算值；当 sidecar 已强制且匹配时可以作为来源完整性证据，否则 warning 不能作为强发布门禁。
+
+### 15.4 多 OCI Registry
+
+平台的 OCI Registry 页面支持 Harbor、Zot、Registry v2、Nexus、GitLab 多实例。所有用户角色可浏览，admin 管理与测试。创建/替换 API 为 `POST /api/oci-registries`、`PUT /api/oci-registries/{id}`，删除为 DELETE 同路径，测试为 `POST /api/oci-registries/{id}/test`。完整请求见 [API](api.md#multi-oci-registry-management) 和 [HTTP 请求集](platform-api.http)。配置示例：
+
+```json
+{"id":"harbor-main","name":"Production Harbor","driver":"harbor","endpoint":"https://registry.example.com","insecure":false,"authMode":"basic","username":"robot$vela","secretRef":"secret:oci/harbor","allowedRepositories":["lsap/*"],"allowedTokenRealmOrigins":[],"enabled":true}
+```
+
+认证可选 anonymous/basic/bearer-robot，非匿名只保存 SecretRef。仅本机 loopback 测试允许显式 insecure HTTP；生产保持 HTTPS。默认只信任同源 token realm，跨源认证必须由管理员精确配置 HTTPS origin，不能由 challenge 自动授信。标签 `GET /api/oci-registries/{id}/tags?repository=lsap/engine` 返回 repository/tags/next，下一页将 next 传作 last。
+
+新组件主推 `{"kind":"oci-image","providerId":"harbor-main","imageRepository":"lsap/engine","tag":"1.0.0","platform":"linux/amd64","deliveryMode":"reference"}`，可用 digest 替代 tag，交付模式为 reference/tarball。解析锁定不可变 digest、manifest mediaType/size，仓库受 allowedRepositories 约束。已有 gitlab-container-image 的 online/offline 不改名、不迁移。
+
+### 15.5 GitLab 纳管项目中心
+
+admin 使用 `POST /api/gitlab-projects` 或 PUT/DELETE `/api/gitlab-projects/{id}` 管理项目。保存 providerId、数值 projectId、name、stack（go/node/python/java/mixed）、可选 componentId、allowedTriggerRefs、defaultVariables、notificationRouteIds、notifyOn、webhookManaged、enabled。服务端解析 projectPath，provider/project 身份不可在更新时替换；通知路由必须存在，Webhook 使用独立治理凭据。默认不自动对外操作，按部署授权后启用 webhookManaged 和通知路由。
+
+```json
+{"providerId":"corp-gitlab","projectId":42,"name":"Location engine","stack":"go","componentId":"engine","allowedTriggerRefs":["main","release/*"],"defaultVariables":{},"notificationRouteIds":[],"notifyOn":["success","failed"],"webhookManaged":false,"enabled":true}
+```
+
+所有用户可 GET 项目、`/refs`、`/pipelines`、`/pipelines/{pipelineId}/jobs`、`/jobs/{jobId}/log-tail?lines=200`。admin/operator/qa 可 POST `/pipelines`，body 为 `{"ref":"main","variables":{}}`，也可 POST `/pipelines/{pipelineId}/cancel` 或 `/retry`。ref/变量必须同时命中纳管项目与 automation 规则，默认变量也不能绕过白名单；不允许 CI_/VELA_ 保留变量名。Webhook 与持久化轮询补偿观测，按 provider/project/pipeline 幂等收录与通知，不能把通用流水线 success 当成组件核验或发布资格。
+
+### 15.6 Phase 13 组件 CI 模板
+
+受控模板位于 [`infra/ci/component-outputs.gitlab-ci.yml`](../infra/ci/component-outputs.gitlab-ci.yml)。它实际打包 `scripts/component_output_cli.py` 为非空 zip，并调用同一工具发布 component-output-cli 组件。请求预期集合须为该组件、明确版本及 linux-amd64，版本与 CI `COMPONENT_VERSION` 一致。模板仅在有 Vela 请求 ID 且显式选择后端时执行，不默认触发发布或通知。采用其他产品组件时，先用产品真实构建 job 生成文件，再按相同 CLI 四参数 output 契约配置精确预期集合。
+
+管理员在 GitLab 受保护环境配置 COMPONENT_UPLOAD_BACKEND、COMPONENT_UPLOAD_ENDPOINT、Astrum 的 COMPONENT_UPLOAD_REPOSITORY 或 S3 的 COMPONENT_UPLOAD_BUCKET/AWS_DEFAULT_REGION。上传凭据为 masked/protected 环境变量：Astrum 用 ASTRUM_TOKEN 或 ASTRUM_USERNAME/ASTRUM_PASSWORD，S3 用 AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY（可选 AWS_SESSION_TOKEN），无任何秘密默认值。Vela 注入 VELA_COMPONENT_REQUEST_ID、VELA_COMPONENT_OUTPUT_PREFIX、VELA_COMPONENT_OUTPUTS；工具从 GitLab 的 CI_PROJECT_ID/CI_COMMIT_SHA/CI_PIPELINE_ID/CI_JOB_ID 取身份，自己追加 Pipeline ID，不能重复拼接 prefix。
+
+模板只发布组件字节与清单，不持有 Vela 管理令牌。请求创建可使用 `POST /api/component-build-requests`，body 为 `{"providerId":"corp-gitlab","project":"42","ref":"main","expected":[{"componentId":"component-output-cli","version":"1.0.0","platform":"linux-amd64"}],"variables":{"COMPONENT_VERSION":"1.0.0"}}`。版本变量须在受控 automation variableKeys 中显式允许；仓库复制已审查的 uploader 与模板，不能仅 include YAML 却缺少 scripts/component_output_cli.py。
+
+工具实际接受 `--output COMPONENT VERSION PLATFORM FILE`，先计算并上传所有组件文件，最后上传固定 outputs.json。失败不自动重传、不发布成功清单，不存在 CI Vela register token、回调或直接置 ready 接口。输入只读身份、CI 写组件身份、Conductor 写 final/checksum 身份三者独立，CI 必须无最终包输出权限；ACL/IAM 限定受控项目/请求 prefix，出站仅允许配置的上传端点。固定模板 ref、权限隔离和真实 GitLab 来源核验需在部署环境单独验收，清单摘要本身不是来源证明，模板未声明 live 已通过。
 
 ## 16. 代理和网络
 
@@ -1524,7 +1616,7 @@ curl "http://127.0.0.1:8080/api/audit-events?uploadId=<upload-id>"
 curl "http://127.0.0.1:8080/api/audit-events/archive?buildId=<build-id>"
 ```
 
-当 `AUTH_ENABLED=true` 时，审计查询和归档导出需要 viewer、operator 或 admin bearer token。当前会记录 Manifest 更新/恢复、Overlay 更新、构建创建/审批/拒绝/Preview 验证/Release 发布/重试/取消、secret 解析、制品上传/下载和审计归档导出。每条事件包含 actor、role、requestId、correlationId、resource、buildId/productId/uploadId 和动作元数据。
+认证开启时所有用户角色可读审计与导出归档。审计记录候选生命周期、QA 合格/拒绝/撤销、发布单双轨说明/绑定/漂移/Repackage/发布、通道策略与回滚、配置和制品动作。每条事件包含 actor、role、requestId、correlationId、resource、buildId/productId/uploadId 和动作元数据；不再产生新的旧 Build Preview 验证/发布写操作。
 
 管理后台“审计中心”提供同一能力的 UI 入口：可以按 `action`、`resourceType`、`resourceId`、`productId`、`buildId`、`uploadId` 和 `limit` 过滤，查看 actor、role、requestId/correlationId 和 metadata 摘要，并导出当前筛选归档。导出成功后页面会显示最近一次归档的 `digest`、`signatureKeyId`、`archiveUri`、`archiveRetentionMode`、`archiveRetainUntil` 和 `archiveLegalHold`。
 
@@ -1793,33 +1885,13 @@ git diff --check
 - Windows `WINDOWS_PACKAGER_CMD` 是否存在且能在宿主机运行。
 - `RUNNER_TIMEOUT_SECONDS` 是否过短。
 
-### 17.6 Preview 验证被阻塞
+### 17.6 QA 资格被阻塞
 
-检查发布门禁：
+检查候选是否 succeeded、final/checksum 是否由同一次 attempt 核验、保留期是否有效、BuildLock 与参数是否一致，以及所选通道是否符合来源限制。stable 不能使用 latest、通配符 URI 或直接 Job Artifact。
 
-- 构建是否成功。
-- 构建是否是 preview 通道。
-- 是否有 artifact 或 download URL。
-- 是否生成 Build Lock。
-- Build Lock target/profile/version 是否和构建记录一致。
-- required 组件是否都有 URI。
+### 17.7 ProductRelease 发布被阻塞
 
-### 17.7 Release 发布被阻塞
-
-常见原因：
-
-- Preview 尚未验证。
-- version 仍是 `latest`。
-- 组件版本仍是 `latest`。
-- 组件 URI 包含 `*`。
-- 构建没有可下载制品。
-- 构建记录存在 error。
-
-处理建议：
-
-- 使用固定版本重新创建 Preview 构建。
-- 确保组件路径最终解析到精确文件。
-- 重新跑 Preview，验证通过后再发布 Release。
+查看发布单四段状态和稳定错误码：产品/研发说明是否均确认、目标平台是否全部绑定、QA 资格是否包含通道、漂移是否经研发确认、重封包与冒烟是否成功。stable 还要求 pending_final_approval 与独立管理员身份。修复对应输入并使用最新 revision 重试，不恢复旧 Build 发布路由。
 
 ## 19. 需求核对清单
 
@@ -1833,10 +1905,10 @@ git diff --check
 | Manifest 历史恢复 | 已覆盖 | Manifest 历史页签和 revision restore API |
 | Profile/客户覆盖 | 已覆盖 | 覆盖配置页面和 overlay API |
 | Linux/Windows target | 已覆盖 | Manifest targets、targetConfig、Runner target claim |
-| Preview 安装包构建 | 已覆盖 | 创建 preview 构建、审批、Runner 执行、上传制品 |
-| Preview 验证后才能 Release | 已强制 | `publish` 只接受 `preview_validated` |
-| Release 可复现门禁 | 已强制 | fixed version、fixed component version、exact URI、artifact、no error |
-| 发布门禁前后端对齐 | 已覆盖 | UI 和动作使用 `/api/builds/{id}/release-check` |
+| 候选安装包构建 | 按契约核对 | 默认直接 queued，显式 candidateApprovalRequired 才审批 |
+| QA 资格与发布单 | 按契约核对 | QA PUT、双轨说明、绑定、Repackage、ProductRelease publish |
+| stable 可复现与职责分离 | 按契约核对 | fixed identity、QA eligible、完整输出/冒烟证据、独立 admin |
+| 发布门禁前后端对齐 | 按契约核对 | `/release-check?channel=stable` 与发布单四段门禁分开 |
 | 自动化监测 | 已覆盖 | `python scripts/monitor_cli.py check` |
 | Linux Runner 部署文档 | 已覆盖 | 本文档和 `docs/nomad-runner-lifecycle.md` |
 | Windows Runner 部署文档 | 已覆盖 | 本文档和 `runner/README.md` |
@@ -1860,9 +1932,9 @@ python scripts/acceptance_cli.py run
 2. 检查 Docker daemon、runner 镜像、Dagger engine 镜像、Dagger 基础镜像和队列隔离。
 3. 上传本地测试组件，作为 `manual-upload` 组件来源。
 4. 创建 Linux Preview 构建，版本固定为 `1.0.0`。
-5. 审批构建，进入 runner 队列。
+5. 默认直接进入队列；仅显式开启候选审批时调用 approve。
 6. 运行 Docker runner，runner 内部调用 Dagger 生成 `tar.gz`。
-7. 校验构建状态、制品下载、Preview 验证和 Release gate。
+7. 校验候选成功、制品下载、QA 资格及所选通道 release-check；这不是完整 ProductRelease 或 live 验收。
 
 默认前提：
 
@@ -1907,10 +1979,10 @@ python scripts/acceptance_cli.py run --target windows --rebuild-runner
 
 成功后应看到：
 
-- build 状态从 `pending_approval -> queued -> running -> succeeded -> preview_validated`。
+- build 默认从 `queued -> running -> succeeded`，QA 后仍为 succeeded；显式审批策略才包含 pending_approval。
 - `artifactUri` 指向 `local-upload://...`。
 - `downloadUrl` 可下载。
-- `/api/builds/{id}/release-check` 返回 `releaseReady=true`。
+- QA 合格后 `/api/builds/{id}/release-check?channel=stable` 返回 `releaseReady=true`；发布单端到端需另按第 10 节验收。
 
 使用 `--artifact-store s3` 时，成功结果中的 `artifactUri` 应指向 `s3://...`，用于验证最终制品已经写入配置的 S3-compatible 存储。
 
@@ -1924,13 +1996,13 @@ Windows fixture 验收会默认把 runner 的 `WINDOWS_PACKAGER_CMD` 设置为 `
 2. 打开管理后台，确认总览、创建构建、构建记录、Manifest、覆盖配置、制品上传都能进入。
 3. 在 Manifest 页面加载 `lsap`，检查校验、功能检查、Dry Run。
 4. 上传一个测试制品，确认上传记录、URI、sha256 和下载链接正常。
-5. 创建一个 Linux Preview 构建，使用固定版本 `1.0.0`。
-6. 审批构建，并用本地 Runner 或 Nomad Runner 执行。
-7. 构建成功后查看 Build Lock、组件锁定、日志和发布门禁。
-8. 执行 Preview 验证，确认状态变为 `preview_validated`。
-9. 如果 Release 门禁通过，执行发布，确认状态变为 `published`。
-10. 创建一个 `latest` 或通配符组件 URI 的构建，确认 Release 发布被阻止。
-11. 对 Windows target 重复 Preview 构建流程，至少使用内置 fixture 确认 Windows 控制面和制品上传正常；生产发布前再用真实 Windows Runner、Inno/WiX 和签名链路验证。
+5. 创建 Linux candidate，使用固定版本 `1.0.0`；确认默认直接入队，再对显式审批策略单独验收。
+6. 用本地或 Nomad Runner 完成候选，检查 BuildLock、输出/checksum、日志及 byte readiness。
+7. QA 调用资格接口选择目标通道，确认 Build 保持 succeeded，并检查 channel release-check。
+8. 创建发布单，由 product/operator 分别确认说明，QA 绑定每个平台，研发确认漂移。
+9. 触发 Repackage，核对包内 release-docs、hash 与冒烟；stable 由独立 admin 终审，检查全部指针原子更新。
+10. 验收 latest/download 的 platform/token/public 策略、SHA-256、无秘密元数据、历史回滚、在线文案与文档修订包；latest/通配符/职责冲突应被 stable 门禁拒绝。
+11. 对 Windows 重复候选与重封包；fixture 仅证明控制面，生产仍需真实 Inno/SignTool/Nomad 链路，不能计作 live 通过。
 12. 执行后端 API 测试、前端单测、E2E UI 测试和前端构建。
 
 ## 22. 关联文档

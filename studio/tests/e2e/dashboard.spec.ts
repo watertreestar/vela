@@ -8,6 +8,8 @@ interface MockBuild {
   version: string;
   customer: string;
   status: string;
+  kind?: string;
+  qaQualification?: { status: "release_eligible" | "rejected"; eligibleChannels: string[]; summary: string; testReportUrl?: string; knownIssues?: string };
   artifactUri?: string;
   finalConfig: Record<string, unknown>;
   buildLock: Record<string, unknown>;
@@ -35,23 +37,19 @@ const singleTargetProduct = { ...product, id: "single-target", name: "单目标�
 const lock = { productId: "lsap", config: product.config, components: [{ id: "guard", version: "1.0.0", uri: "s3://guard/1.0.0.tar.gz", sha256: "abc" }], workloads: product.workloads };
 const builds: MockBuild[] = [
   { id: "build-pending", productId: "lsap", target: "linux", profile: "qa", version: "latest", customer: "acme", status: "pending_approval", finalConfig: product.config, buildLock: { ...lock, buildId: "build-pending" }, updatedAt: "2026-05-28T06:00:00Z" },
-  { id: "build-success", productId: "lsap", target: "windows", profile: "prod", version: "1.0.0", customer: "bank", status: "succeeded", artifactUri: "s3://artifacts/setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success" }, updatedAt: "2026-05-28T06:10:00Z" },
-  { id: "build-gated", productId: "lsap", target: "linux", profile: "qa", version: "latest", customer: "trial", status: "preview_validated", artifactUri: "s3://artifacts/latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", components: [{ id: "guard", version: "latest", uri: "s3://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z" },
+  { id: "build-success", productId: "lsap", kind: "candidate", target: "windows", profile: "prod", version: "1.0.0", customer: "bank", status: "succeeded", qaQualification: { status: "release_eligible", eligibleChannels: ["stable"], summary: "固定版本回归测试通过" }, artifactUri: "s3://artifacts/setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success" }, updatedAt: "2026-05-28T06:10:00Z" },
+  { id: "build-gated", productId: "lsap", kind: "candidate", target: "linux", profile: "qa", version: "latest", customer: "trial", status: "succeeded", qaQualification: { status: "rejected", eligibleChannels: [], summary: "等待固定版本并重新验收" }, artifactUri: "s3://artifacts/latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", components: [{ id: "guard", version: "latest", uri: "s3://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z" },
 ];
 
 function withRelease(build: MockBuild) {
-  const ready = build.status === "preview_validated" && build.version !== "latest";
+  const ready = build.status === "succeeded" && build.qaQualification?.status === "release_eligible";
   return {
     ...build,
     releaseCheckSummary: {
       releaseReady: ready,
       blockingCount: ready ? 0 : 1,
-      firstBlockedTitle: ready ? "" : "版本必须固定",
-      firstBlockedReason: ready
-        ? ""
-        : build.status === "preview_validated"
-          ? "版本仍为 latest，不能发布 Release。"
-          : "尚未进入 Release 阶段。",
+      firstBlockedTitle: ready ? "" : "QA 资格未通过",
+      firstBlockedReason: ready ? "" : "候选构建需要 QA 验收后才能绑定产品发布单。",
     },
   };
 }
@@ -76,6 +74,10 @@ async function mockApi(page: Page): Promise<MockApiState> {
     if (method === "GET" && path === "/api/health") return json({ status: "ok" });
     if (method === "GET" && path === "/api/products") return json([product, singleTargetProduct]);
     if (method === "GET" && path === "/api/builds") return json(state.builds.map(withRelease));
+    if (method === "GET" && path === "/api/product-releases") return json([]);
+    if (method === "GET" && /^\/api\/products\/[^/]+\/channels$/.test(path)) return json({ pointers: [], policies: [] });
+    if (method === "GET" && path === "/api/oci-registries") return json({ items: [] });
+    if (method === "GET" && path === "/api/gitlab-projects") return json([]);
     if (method === "GET" && path === "/api/uploads")
       return json(
         Array.from({ length: 16 }, (_, i) => ({
@@ -123,6 +125,9 @@ async function mockApi(page: Page): Promise<MockApiState> {
       const created: MockBuild = {
         ...base,
         id: "build-created",
+        kind: "candidate",
+        status: "queued",
+        qaQualification: undefined,
         customer: String(payload.customer || ""),
         finalConfig: (payload.configOverrides as Record<string, unknown>) || product.config,
         buildLock: { ...lock, buildId: "build-created", config: payload.configOverrides },
@@ -150,15 +155,22 @@ async function mockApi(page: Page): Promise<MockApiState> {
                   id: "fixed-version",
                   stage: "release",
                   status: "blocked",
-                  title: "版本必须固定",
-                  reason: build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。",
+                  title: "QA 资格未通过",
+                  reason: "候选构建需要 QA 验收后才能绑定产品发布单。",
                 },
               ],
         });
       }
       return json({ reproducible: true });
     }
-    const actionMatch = path.match(/^\/api\/builds\/([^/]+)\/(approve|reject|cancel|validate-preview|publish)$/);
+    const qualificationMatch = path.match(/^\/api\/builds\/([^/]+)\/qa-qualification$/);
+    if (method === "PUT" && qualificationMatch) {
+      const build = state.builds.find((item) => item.id === qualificationMatch[1]);
+      if (!build) return json({ error: `Unknown build ${qualificationMatch[1]}` }, 404);
+      build.qaQualification = JSON.parse(request.postData() || "{}") as NonNullable<MockBuild["qaQualification"]>;
+      return json(withRelease(build));
+    }
+    const actionMatch = path.match(/^\/api\/builds\/([^/]+)\/(approve|reject|cancel)$/);
     if (method === "POST" && actionMatch) {
       const [, id, action] = actionMatch;
       const build = state.builds.find((b) => b.id === id);
@@ -167,8 +179,6 @@ async function mockApi(page: Page): Promise<MockApiState> {
         approve: "queued",
         reject: "rejected",
         cancel: "canceled",
-        "validate-preview": "preview_validated",
-        publish: "published",
       };
       build.status = statusMap[action] || build.status;
       return json(withRelease(build));
@@ -190,7 +200,7 @@ async function nav(page: Page, name: string, projectName: string): Promise<void>
 
 test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "mobile-chrome", "mobile drawer flow has dedicated coverage");
-  await mockApi(page);
+  const state = await mockApi(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "总览" })).toBeVisible();
   await nav(page, "构建记录", testInfo.project.name);
@@ -201,8 +211,22 @@ test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer"
   await page.getByRole("button", { name: "build-gated" }).click();
   await expect(page.getByText("构建详情")).toBeVisible();
   await expect(page.getByText("构建 ID")).toBeVisible();
-  await expect(page.getByText("版本仍为 latest，不能发布 Release。")).toBeVisible();
-  await expect(page.getByRole("button", { name: "发布 Release" })).toBeDisabled();
+  const drawer = page.getByRole("dialog", { name: "构建详情" });
+  await drawer.getByRole("tab", { name: "发布门禁" }).click();
+  await expect(drawer.getByRole("heading", { name: "QA 资格" })).toBeVisible();
+  await drawer.locator(".ant-select").filter({ has: page.getByLabel("验收结论") }).click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "具备发布资格" }).click();
+  await drawer.locator(".ant-select").filter({ has: page.getByLabel("允许通道") }).click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "beta" }).click();
+  await drawer.getByLabel("测试摘要 / 拒绝原因").fill("候选构建回归测试通过");
+  await drawer.getByRole("heading", { name: "QA 资格" }).click();
+  await drawer.getByRole("button", { name: "保存 QA 资格" }).click();
+  await expect.poll(() => state.builds.find((build) => build.id === "build-gated")?.qaQualification).toMatchObject({ status: "release_eligible", eligibleChannels: ["beta"], summary: "候选构建回归测试通过" });
+  expect(state.builds.find((build) => build.id === "build-gated")?.status).toBe("succeeded");
+  await expect(drawer.getByRole("button", { name: "发布 Release" })).toHaveCount(0);
+  await expect(drawer.getByRole("button", { name: /验证 Preview|确认 Preview/ })).toHaveCount(0);
+  expect(state.requests.filter(({ path }) => /\/(validate-preview|publish)$/.test(path))).toEqual([]);
+  expect(state.requests).toContainEqual({ path: "/api/builds/build-gated/qa-qualification", method: "PUT" });
 });
 
 test("构建记录适配可用宽高且详情使用可操作的细滚动条", async ({ page }, testInfo) => {
@@ -290,7 +314,8 @@ test("创建向导提交 configOverrides 而非法端口不发请求", async ({ 
   await page.getByRole("spinbutton").fill("49100");
   await page.getByRole("button", { name: "保存并继续" }).click();
   await page.getByRole("button", { name: "发起 Preview 构建" }).click();
-  await expect(page.getByText("构建请求已创建，等待审批")).toBeVisible();
+  await expect(page.getByText("构建请求已创建，已进入调度队列")).toBeVisible();
+  expect(state.builds[0]).toMatchObject({ id: "build-created", kind: "candidate", status: "queued" });
   expect(state.creates[0]).toMatchObject({ customer: "city-bank", configOverrides: { ports: { web: 49100 } } });
 });
 
@@ -605,4 +630,22 @@ test("自动化、通知与高级工作负载页面保持可视回归覆盖", as
   await nav(page, "产品配置", testInfo.project.name);
   await expect(page.getByText("结构化高级字段", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("advanced-workloads.png"), fullPage: true });
+});
+
+test("产品发布与镜像仓库路由直接加载且刷新后保持工作区", async ({ page }) => {
+  const state = await mockApi(page);
+  await page.goto("/releases");
+  await expect(page.getByRole("heading", { name: "产品发布单", exact: true })).toBeVisible();
+  await expect.poll(() => state.requests.some(({ path, method }) => path === "/api/product-releases" && method === "GET")).toBe(true);
+  await expect.poll(() => state.requests.some(({ path, method }) => path === "/api/products/lsap/channels" && method === "GET")).toBe(true);
+  await page.reload();
+  await expect(page).toHaveURL(/\/releases$/);
+  await expect(page.getByRole("heading", { name: "产品发布单", exact: true })).toBeVisible();
+  await page.goto("/registries");
+  await expect(page.getByRole("heading", { name: "OCI 镜像仓库", exact: true })).toBeVisible();
+  await expect(page.getByText("尚未配置 OCI 镜像仓库，请联系管理员添加。")).toBeVisible();
+  expect(state.requests).toContainEqual({ path: "/api/oci-registries", method: "GET" });
+  await page.reload();
+  await expect(page).toHaveURL(/\/registries$/);
+  await expect(page.getByRole("heading", { name: "OCI 镜像仓库", exact: true })).toBeVisible();
 });

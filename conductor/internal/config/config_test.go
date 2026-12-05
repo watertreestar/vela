@@ -112,3 +112,31 @@ func TestLoadS3ConfigurationAcceptsLegacyMinIONames(t *testing.T) {
 		t.Fatalf("unexpected legacy S3 compatibility configuration: %#v", cfg)
 	}
 }
+
+func TestLoadQAAndProductAuthConfiguration(t *testing.T) {
+	t.Setenv("AUTH_QA_TOKEN", "qa-token")
+	t.Setenv("AUTH_PRODUCT_TOKEN", "product-token")
+	t.Setenv("OIDC_QA_ROLE", "platform-qa")
+	t.Setenv("OIDC_PRODUCT_ROLE", "platform-product")
+	cfg := Load()
+	if cfg.AuthQAToken != "qa-token" || cfg.AuthProductToken != "product-token" {
+		t.Error("QA and product static tokens were not loaded")
+	}
+	if cfg.OIDCQARole != "platform-qa" || cfg.OIDCProductRole != "platform-product" {
+		t.Fatalf("unexpected OIDC role mappings: qa=%q product=%q", cfg.OIDCQARole, cfg.OIDCProductRole)
+	}
+}
+
+func TestLoadQAAndProductAuthDefaults(t *testing.T) {
+	t.Setenv("AUTH_QA_TOKEN", "")
+	t.Setenv("AUTH_PRODUCT_TOKEN", "")
+	t.Setenv("OIDC_QA_ROLE", "")
+	t.Setenv("OIDC_PRODUCT_ROLE", "")
+	cfg := Load()
+	if cfg.AuthQAToken != "" || cfg.AuthProductToken != "" {
+		t.Error("static role tokens must not have default credentials")
+	}
+	if cfg.OIDCQARole != "qa" || cfg.OIDCProductRole != "product" {
+		t.Fatalf("unexpected default OIDC roles: qa=%q product=%q", cfg.OIDCQARole, cfg.OIDCProductRole)
+	}
+}

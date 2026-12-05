@@ -49,8 +49,8 @@ class FakeAcceptanceApi:
             return self.build
         if (method, path) == ("GET", "/api/builds/build-acceptance"):
             return self.build
-        if method == "POST" and path.endswith("/validate-preview"):
-            self.build["status"] = "preview_validated"
+        if method == "PUT" and path.endswith("/qa-qualification"):
+            self.build["qaQualification"] = body
             return self.build
         if method == "GET" and path.endswith("/release-check"):
             return {"releaseReady": True, "blockingCount": 0}
@@ -284,7 +284,10 @@ class AcceptanceCliTest(unittest.TestCase):
         post_paths = [path for method, path, _ in fake.calls if method == "POST"]
         self.assertIn("/api/builds", post_paths)
         self.assertIn("/api/builds/build-acceptance/approve", post_paths)
-        self.assertIn("/api/builds/build-acceptance/validate-preview", post_paths)
+        self.assertIn(("PUT", "/api/builds/build-acceptance/qa-qualification", {
+            "status": "release_eligible", "eligibleChannels": ["beta", "rc", "stable"],
+            "summary": "Local acceptance: downloaded candidate artifact and checksum verified.",
+        }), fake.calls)
         self.assertIn(("GET", "/api/builds/build-acceptance/release-check", None), fake.calls)
 
     def test_run_acceptance_requires_s3_artifact_uri_in_s3_mode(self):

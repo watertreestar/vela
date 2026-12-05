@@ -3,10 +3,10 @@
 本文档说明如何在本机用一条命令验证 Vela 的核心闭环：
 
 ```text
-PostgreSQL -> API -> Build -> Docker Runner -> Dagger -> Artifact Upload -> Preview Validate -> Release Gate
+PostgreSQL -> API -> candidate Build -> Docker Runner -> Dagger -> Artifact Upload -> QA qualification -> channel release-check
 ```
 
-该流程用于确认当前代码、数据库、runner、Dagger 和本地文件制品存储能否一起工作。
+该流程核对本地候选构建、输出字节和 QA 门禁，不代表 ProductRelease 全链或生产 live 通过。双轨文档、绑定、Repackage、终审、通道策略和回滚按 [操作文档第 10 节](operation-guide.md#10-productrelease-发布) 与 [HTTP 请求集](platform-api.http) 另验收。
 
 `acceptance_cli.py --auth-enabled` 会故意拒绝本地 Docker fixture 和进程环境中的 runner bearer/capability/HMAC；本地 fixture 只能验证控制面，不是 auth-enabled Nomad 生产验收。真实部署请在 dispatch 后使用 `runner_e2e_cli.py check --live`。
 
@@ -47,23 +47,12 @@ python scripts/acceptance_cli.py run
 3. API 容器会加入 Docker 网络 `packaging-net`。
 4. 脚本会把 `packaging-postgres` 连接到 `packaging-net`。
 5. 脚本会构建临时 Linux API 二进制并挂载仓库到 API 容器。
-6. 脚本会上传测试组件，创建 Linux Preview 构建，并审批。
-7. 脚本会运行 `packaging-runner:local`，runner 内部调用 Dagger。
-8. 构建成功后，脚本会校验制品下载、执行 Preview 验证，并检查 Release gate。
+6. 脚本上传测试组件并创建 Linux candidate；默认直接 queued，只有产品 `candidateApprovalRequired=true` 时才审批。
+7. 脚本运行 `packaging-runner:local`，runner 内部调用 Dagger。
+8. 成功后核对最终包/checksum 和下载，再对候选授予 QA `release_eligible` 并查询所选通道 release-check；Build 仍为 `succeeded`。
 9. 脚本结束时会停止临时 API 容器并清理临时 API 二进制。
 
-成功时会看到类似输出：
-
-```text
-[09/09] Check Release gate
-
-Confirmation lights:
-  [OK] Preview validation: status=preview_validated
-  [OK] Release gate: blockingCount=0
-  [OK] Build artifact: http://127.0.0.1:8080/api/uploads/.../download
-
-Acceptance complete: buildId=... namespace=...
-```
+成功判据以 API 事实和脚本报告为准，不以历史输出文本当作当前证据：候选 `status=succeeded`、final/checksum 完成服务端核验、下载摘要一致、`qaQualification.status=release_eligible`，且其 eligibleChannels 包含查询通道。`previewReady=true` 仅证明字节/锁就绪；所选通道 `releaseReady=true` 还需 QA 资格，stable 加固定身份限制。
 
 ## 3. 只检查环境
 
@@ -142,7 +131,7 @@ docker build -t packaging-runner:local runner
 
 ## 6. Windows Preview Fixture 验收
 
-Windows 生产打包最终应由 Windows runner 主机上的 Inno Setup、WiX 或其他真实打包工具执行。为了让本地和 CI 可以在 Linux Docker runner 内先验证控制面闭环，runner 镜像内置了一个确定性的 Windows setup fixture：
+Windows 候选可显式使用内置 setup fixture 验证控制面，但 fixture 不是安装器或真实签名证据。未配置自定义 `WINDOWS_PACKAGER_CMD` 时，真实 Windows Runner 使用 BuildLock 快照的 `setup.iss` 和本机 `ISCC.exe`（可通过 `INNO_SETUP_COMPILER` 指定）生成安装器；缺少模板/编译器会失败，不再生成占位 exe。`release_repackage` 不采纳自定义 fixture 打包命令，强制使用快照模板和原生 Inno Setup。签名可选；配置后必须执行真实 `signtool sign` 及 `verify /pa`，不能用 fixture 替代。
 
 ```bash
 python scripts/acceptance_cli.py run --target windows --rebuild-runner
@@ -171,13 +160,7 @@ python scripts/acceptance_cli.py run \
   --no-verify-windows-fixture
 ```
 
-`windows_runner_check_cli.py` 应在 Windows runner 主机上执行，用于确认真实 Inno/WiX/SignTool 工具链存在，并拒绝把 fixture packager/signing command 当成生产 Release 候选链路。
-
-如果你只是想验证旧的占位控制面路径，可以显式关闭 fixture：
-
-```bash
-python scripts/acceptance_cli.py run --target windows --no-windows-packager-fixture --no-windows-signing-fixture --no-verify-windows-fixture --no-verify-windows-signing-fixture
-```
+`windows_runner_check_cli.py` 在真实 Windows Runner 主机检查工具链，不把 fixture 当成正式发布证据。关闭本地 fixture 的参数仍可用于原生工具链验收，但必须有快照 setup.iss 和可执行 ISCC；缺少工具链是明确失败，不是旧占位路径。完整 release_repackage 必须继续验证包内文档和 Conductor 完整性回调。
 
 ## 7. Linux Dagger Fixture 验收
 
@@ -281,10 +264,10 @@ python scripts/acceptance_cli.py run --no-cancel-stale-acceptance
 脚本成功后，重点看：
 
 - `buildId`：本次验收构建 ID。
-- build 状态应为 `preview_validated`。
+- Build 状态应为 `succeeded`，QA 后保持不变；`qaQualification.status` 为 `release_eligible`，eligibleChannels 包含验收通道。
 - `artifactUri` 应为 `local-upload://...`。
 - `downloadUrl` 应可下载。
-- `/api/builds/{buildId}/release-check` 应返回：
+- `/api/builds/{buildId}/release-check?channel=stable` 应在候选获 stable QA 资格后返回以下字段；不表示发布单已发布：
 
 ```json
 {

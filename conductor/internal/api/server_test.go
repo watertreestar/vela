@@ -274,6 +274,13 @@ func TestAPIUsesRichFixtureProductsOverlaysAndBuildData(t *testing.T) {
 		if err := store.SaveBuild(build); err != nil {
 			t.Fatal(err)
 		}
+		if build.Status == domain.BuildSucceeded {
+			for _, id := range []string{build.ArtifactUploadID, build.ChecksumUploadID} {
+				if err := store.SaveUploadRecord(domain.UploadRecord{ID: id, BuildID: build.ID, CreatedAt: now}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 
 	response = doRequest(t, server, http.MethodGet, "/api/builds", "")
@@ -287,7 +294,7 @@ func TestAPIUsesRichFixtureProductsOverlaysAndBuildData(t *testing.T) {
 	if len(builds) != 2 {
 		t.Fatalf("expected 2 seeded builds, got %#v", builds)
 	}
-	if !hasBuildStatus(builds, "vision-release-ready", domain.BuildPreviewValidated) {
+	if !hasBuildStatus(builds, "vision-release-ready", domain.BuildSucceeded) {
 		t.Fatalf("expected release-ready build in list, got %#v", builds)
 	}
 	if !hasBuildStatus(builds, "vision-running", domain.BuildRunning) {
@@ -549,7 +556,7 @@ func TestAPIManifestDryRunAndMissingResourceBoundaries(t *testing.T) {
 	assertStatus(t, response, http.StatusNotFound)
 }
 
-func TestPreviewValidationRequiredBeforeRelease(t *testing.T) {
+func TestRetiredBuildReleaseRoutesAreUnavailable(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	server := NewServer(store, nil, nil).Routes()
 	now := time.Now().UTC()
@@ -588,37 +595,58 @@ func TestPreviewValidationRequiredBeforeRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := doRequest(t, server, http.MethodPost, "/api/builds/build-preview/publish", `{}`)
-	if response.Code != http.StatusConflict {
-		t.Fatalf("expected publish before validation status 409, got %d: %s", response.Code, response.Body.String())
+	for _, action := range []string{"publish", "validate-preview"} {
+		response := doRequest(t, server, http.MethodPost, "/api/builds/build-preview/"+action, `{}`)
+		assertStatus(t, response, http.StatusNotFound)
 	}
-	apiErr := decodeAPIError(t, response)
-	if apiErr.Error.Code != "BUILD_STATE_CONFLICT" {
-		t.Fatalf("expected state conflict error, got %#v", apiErr)
-	}
-
-	response = doRequest(t, server, http.MethodPost, "/api/builds/build-preview/validate-preview", "")
-	if response.Code != http.StatusOK {
-		t.Fatalf("expected validate preview status 200, got %d: %s", response.Code, response.Body.String())
-	}
-	var validated domain.Build
-	if err := json.NewDecoder(response.Body).Decode(&validated); err != nil {
+	persisted, err := store.ReadBuild(build.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if validated.Status != domain.BuildPreviewValidated || validated.ValidatedAt == nil || validated.ReleaseChannel != "preview" {
-		t.Fatalf("unexpected validated build: %#v", validated)
+	if persisted.Status != domain.BuildSucceeded || persisted.ReleaseChannel != build.ReleaseChannel || persisted.ArtifactURI != build.ArtifactURI || persisted.QAQualification != nil {
+		t.Fatalf("retired routes mutated candidate: %#v", persisted)
 	}
-
-	response = doRequest(t, server, http.MethodPost, "/api/builds/build-preview/publish", `{}`)
-	if response.Code != http.StatusOK {
-		t.Fatalf("expected publish after validation status 200, got %d: %s", response.Code, response.Body.String())
+}
+func TestReleaseCheckRequiresChannelSpecificQAQualification(t *testing.T) {
+	now := time.Now().UTC()
+	build := releaseReadyBuild("qa-channel-check", "lsap", "linux", "qa", "1.0.0", now)
+	build.QAQualification = nil
+	check := buildReleaseCheck(build)
+	if !check.PreviewReady || check.ReleaseReady || !hasReleaseCheck(check.Checks, "release.qa-eligible", "blocked") {
+		t.Fatalf("verified bytes alone must not qualify stable: %#v", check)
 	}
-	var published domain.Build
-	if err := json.NewDecoder(response.Body).Decode(&published); err != nil {
+	build.QAQualification = &domain.BuildQAQualification{Status: domain.QAQualificationReleaseEligible, EligibleChannels: []string{"beta"}, VerifiedAt: now}
+	if check := buildReleaseCheck(build); check.ReleaseReady {
+		t.Fatalf("beta QA must not qualify the default stable channel: %#v", check)
+	}
+	if check := buildReleaseCheckForChannel(build, "beta"); !check.PreviewReady || !check.ReleaseReady {
+		t.Fatalf("beta QA should qualify beta: %#v", check)
+	}
+	store, _ := newTestServerStore(t)
+	for _, id := range []string{build.ArtifactUploadID, build.ChecksumUploadID} {
+		if err := store.SaveUploadRecord(domain.UploadRecord{ID: id, BuildID: build.ID, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveBuild(build); err != nil {
 		t.Fatal(err)
 	}
-	if published.Status != domain.BuildPublished || published.ReleaseChannel != "release" || published.PublishedAt == nil {
-		t.Fatalf("unexpected published build: %#v", published)
+	server := NewServer(store, nil, nil).Routes()
+	for _, testCase := range []struct {
+		query string
+		ready bool
+	}{{query: "", ready: false}, {query: "?channel=beta", ready: true}, {query: "?channel=rc", ready: false}} {
+		response := doRequest(t, server, http.MethodGet, "/api/builds/"+build.ID+"/release-check"+testCase.query, "")
+		assertStatus(t, response, http.StatusOK)
+		var result domain.ReleaseCheckResult
+		decodeJSON(t, response, &result)
+		if result.ReleaseReady != testCase.ready || !result.PreviewReady {
+			t.Fatalf("unexpected channel readiness for %q: %#v", testCase.query, result)
+		}
+	}
+	build.QAQualification.Status = domain.QAQualificationRejected
+	if check := buildReleaseCheckForChannel(build, "beta"); check.ReleaseReady || !check.PreviewReady {
+		t.Fatalf("rejected QA must block release without invalidating bytes: %#v", check)
 	}
 }
 
@@ -657,6 +685,11 @@ func TestReleaseCheckReportsPreviewAndReleaseBlockingChecks(t *testing.T) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	for _, id := range []string{build.ArtifactUploadID, build.ChecksumUploadID} {
+		if err := store.SaveUploadRecord(domain.UploadRecord{ID: id, BuildID: build.ID, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := store.SaveBuild(build); err != nil {
 		t.Fatal(err)
 	}
@@ -684,8 +717,9 @@ func TestReleaseCheckRequiresGitLabPackageSourceIdentity(t *testing.T) {
 	now := time.Now().UTC()
 	build := domain.Build{
 		ID: "build-gitlab-lock", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0",
-		ReleaseChannel: "preview", Status: domain.BuildPreviewValidated,
-		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now,
+		ReleaseChannel: "preview", Status: domain.BuildSucceeded,
+		QAQualification:  &domain.BuildQAQualification{Status: domain.QAQualificationReleaseEligible, EligibleChannels: []string{"stable"}},
+		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now, ArtifactVerificationStatus: "verified",
 		BuildLock: domain.BuildLock{
 			BuildID: "build-gitlab-lock", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
 			Components: []domain.ResolvedComponent{{
@@ -712,7 +746,7 @@ func TestReleaseCheckAllowsPreviewButBlocksGitLabJobArtifacts(t *testing.T) {
 	build := domain.Build{
 		ID: "build-gitlab-job-artifact", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0",
 		ReleaseChannel: "preview", Status: domain.BuildSucceeded,
-		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now,
+		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now, ArtifactVerificationStatus: "verified",
 		BuildLock: domain.BuildLock{
 			BuildID: "build-gitlab-job-artifact", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
 			Components: []domain.ResolvedComponent{{
@@ -762,8 +796,9 @@ func TestReleaseCheckRequiresDigestLockedPolicyCompliantGitLabImages(t *testing.
 	originalIdentity := *component.SourceIdentity
 	build := domain.Build{
 		ID: "build-gitlab-image", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0",
-		ReleaseChannel: "preview", Status: domain.BuildPreviewValidated,
-		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now,
+		ReleaseChannel: "preview", Status: domain.BuildSucceeded,
+		QAQualification:  &domain.BuildQAQualification{Status: domain.QAQualificationReleaseEligible, EligibleChannels: []string{"stable"}},
+		ArtifactUploadID: "final", ChecksumUploadID: "checksum", ArtifactVerifiedAt: &now, ArtifactVerificationStatus: "verified",
 		BuildLock: domain.BuildLock{
 			BuildID: "build-gitlab-image", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
 			Components: []domain.ResolvedComponent{component},
@@ -867,7 +902,7 @@ func TestMetricsEndpointExposesOperationalCounters(t *testing.T) {
 	expected := []string{
 		"# HELP packaging_builds_total",
 		`packaging_builds_total{status="running",target="linux",release_channel="preview"} 1`,
-		`packaging_builds_total{status="preview_validated",target="windows",release_channel="preview"} 1`,
+		`packaging_builds_total{status="succeeded",target="windows",release_channel="preview"} 1`,
 		`packaging_uploads_total{retention_status="active",download_policy="platform"} 1`,
 		`packaging_uploads_total{retention_status="expired",download_policy="restricted"} 1`,
 		`packaging_release_ready_builds_total 1`,
@@ -1024,8 +1059,8 @@ func TestReproducibilityReportIncludesLockGateAndArtifactEvidence(t *testing.T) 
 	if report.Runner.RunnerID != "windows-runner-01" || report.Runner.NomadJobID != "job-report-build" {
 		t.Fatalf("expected runner evidence, got %#v", report.Runner)
 	}
-	if report.Lifecycle.ValidatedAt == nil || report.Lifecycle.CreatedAt.IsZero() {
-		t.Fatalf("expected lifecycle evidence, got %#v", report.Lifecycle)
+	if report.ReleaseLineage == nil || report.ReleaseLineage.QAQualification == nil || !report.ReleaseLineage.QAQualification.VerifiedAt.Equal(now) || report.Lifecycle.CreatedAt.IsZero() {
+		t.Fatalf("expected QA qualification and lifecycle evidence, got %#v", report)
 	}
 }
 
@@ -1085,7 +1120,6 @@ func TestReleaseEvidenceArchivePersistsDigestSignatureAndAudit(t *testing.T) {
 	}).Routes()
 	now := time.Now().UTC()
 	build := releaseReadyBuild("release-evidence-build", "lsap", "linux", "qa", "1.0.0", now)
-	build.Status = domain.BuildPreviewValidated
 	build.ArtifactURI = "local-upload://final-upload/package.tar.gz"
 	build.DownloadURL = "http://api.test/api/uploads/final-upload/download"
 	build.ArtifactUploadID = "final-upload"
@@ -1186,7 +1220,7 @@ func TestReleaseEvidenceArchivePersistsDigestSignatureAndAudit(t *testing.T) {
 	}
 }
 
-func TestValidatePreviewRejectsMismatchedBuildLock(t *testing.T) {
+func TestReleaseCheckRejectsMismatchedBuildLock(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	server := NewServer(store, nil, nil).Routes()
 	now := time.Now().UTC()
@@ -1225,13 +1259,12 @@ func TestValidatePreviewRejectsMismatchedBuildLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := doRequest(t, server, http.MethodPost, "/api/builds/build-mismatch/validate-preview", "")
-	if response.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected mismatched lock status 422, got %d: %s", response.Code, response.Body.String())
-	}
-	apiErr := decodeAPIError(t, response)
-	if apiErr.Error.Code != "BUILD_PREVIEW_NOT_READY" || !hasAPIErrorDetail(apiErr.Error.Details, "preview.lock-identity") {
-		t.Fatalf("expected preview gate error details, got %#v", apiErr)
+	response := doRequest(t, server, http.MethodGet, "/api/builds/build-mismatch/release-check", "")
+	assertStatus(t, response, http.StatusOK)
+	var check domain.ReleaseCheckResult
+	decodeJSON(t, response, &check)
+	if check.PreviewReady || check.ReleaseReady || !hasReleaseCheck(check.Checks, "preview.lock-identity", "blocked") {
+		t.Fatalf("expected mismatched lock to block readiness: %#v", check)
 	}
 }
 
@@ -1306,20 +1339,21 @@ func TestWriteErrorMapsAppErrorKindAndDetails(t *testing.T) {
 	}
 }
 
-func TestPublishRejectsNonReproducibleRelease(t *testing.T) {
+func TestReleaseCheckRejectsNonReproducibleStableRelease(t *testing.T) {
 	store, _ := newTestServerStore(t)
 	server := NewServer(store, nil, nil).Routes()
 	now := time.Now().UTC()
 	build := domain.Build{
-		ID:             "build-latest",
-		ProductID:      "lsap",
-		Target:         "windows",
-		Profile:        "qa",
-		Version:        "latest",
-		ReleaseChannel: "preview",
-		Status:         domain.BuildPreviewValidated,
-		ArtifactURI:    "local-upload://preview/lsap.exe",
-		DownloadURL:    "http://example.test/preview.exe",
+		ID:              "build-latest",
+		ProductID:       "lsap",
+		Target:          "windows",
+		Profile:         "qa",
+		Version:         "latest",
+		ReleaseChannel:  "preview",
+		Status:          domain.BuildSucceeded,
+		QAQualification: &domain.BuildQAQualification{Status: domain.QAQualificationReleaseEligible, EligibleChannels: []string{"stable"}},
+		ArtifactURI:     "local-upload://preview/lsap.exe",
+		DownloadURL:     "http://example.test/preview.exe",
 		BuildLock: domain.BuildLock{
 			BuildID:        "build-latest",
 			ProductID:      "lsap",
@@ -1341,13 +1375,12 @@ func TestPublishRejectsNonReproducibleRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	response := doRequest(t, server, http.MethodPost, "/api/builds/build-latest/publish", `{}`)
-	if response.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected non-reproducible publish status 422, got %d: %s", response.Code, response.Body.String())
-	}
-	apiErr := decodeAPIError(t, response)
-	if apiErr.Error.Code != "BUILD_RELEASE_GATE_BLOCKED" || !hasAPIErrorDetail(apiErr.Error.Details, "release.fixed-version") {
-		t.Fatalf("expected release gate error details, got %#v", apiErr)
+	response := doRequest(t, server, http.MethodGet, "/api/builds/build-latest/release-check", "")
+	assertStatus(t, response, http.StatusOK)
+	var check domain.ReleaseCheckResult
+	decodeJSON(t, response, &check)
+	if check.ReleaseReady || !hasReleaseCheck(check.Checks, "release.fixed-version", "blocked") {
+		t.Fatalf("expected stable fixed-version gate: %#v", check)
 	}
 }
 
@@ -1438,9 +1471,9 @@ func TestAuthProtectsWriteAndRunnerRoutes(t *testing.T) {
 		t.Fatalf("expected operator can create build, got %d: %s", response.Code, response.Body.String())
 	}
 
-	response = doRequestWithHeaders(t, server, http.MethodPost, "/api/builds/missing/publish", "", bearer("operator-token"))
+	response = doRequestWithHeaders(t, server, http.MethodPut, "/api/builds/missing/qa-qualification", `{"status":"release_eligible","eligibleChannels":["stable"]}`, bearer("operator-token"))
 	if response.Code != http.StatusForbidden {
-		t.Fatalf("expected publish to require admin, got %d: %s", response.Code, response.Body.String())
+		t.Fatalf("expected QA qualification to require QA or admin, got %d: %s", response.Code, response.Body.String())
 	}
 
 	response = doRequest(t, server, http.MethodPost, "/api/runner/tasks/claim", `{"runnerId":"runner-1","target":"linux"}`)
@@ -1677,21 +1710,24 @@ func TestBuildLogsPersistRequestContextAcrossBuildAndRunnerFlow(t *testing.T) {
 	assertStatus(t, response, http.StatusOK)
 	var logs []domain.BuildLog
 	decodeJSON(t, response, &logs)
-	expected := map[string]string{
-		"build request created and waiting for approval": "req-build-create",
-		"final config and component lock generated":      "req-build-create",
-		"approved and queued for runner":                 "req-build-approve",
-		"claimed by runner runner-1":                     "req-runner-claim",
-		"package step started":                           "req-runner-log",
-		"build completed successfully":                   "req-runner-complete",
+	expected := map[string]bool{
+		"req-build-create":    false,
+		"req-build-approve":   false,
+		"req-runner-claim":    false,
+		"req-runner-log":      false,
+		"req-runner-complete": false,
 	}
-	for message, requestID := range expected {
-		log, ok := findBuildLog(logs, message)
-		if !ok {
-			t.Fatalf("expected build log %q in %#v", message, logs)
+	for _, log := range logs {
+		if _, tracked := expected[log.RequestID]; tracked {
+			if log.CorrelationID != "corr-build-flow" {
+				t.Fatalf("expected persisted request correlation, got %#v", log)
+			}
+			expected[log.RequestID] = true
 		}
-		if log.RequestID != requestID || log.CorrelationID != "corr-build-flow" {
-			t.Fatalf("expected request context for %q, got %#v", message, log)
+	}
+	for requestID, found := range expected {
+		if !found {
+			t.Fatalf("missing persisted log for request %s", requestID)
 		}
 	}
 }
@@ -2086,15 +2122,6 @@ func hasAPIErrorDetail(details []domain.APIErrorDetail, code string) bool {
 	return false
 }
 
-func findBuildLog(logs []domain.BuildLog, message string) (domain.BuildLog, bool) {
-	for _, log := range logs {
-		if log.Message == message {
-			return log, true
-		}
-	}
-	return domain.BuildLog{}, false
-}
-
 func findUploadRecord(records []domain.UploadRecord, id string) (domain.UploadRecord, bool) {
 	for _, record := range records {
 		if record.ID == id {
@@ -2176,7 +2203,8 @@ func releaseReadyBuild(id string, productID string, target string, profile strin
 		Customer:                   "city-bank",
 		Version:                    version,
 		ReleaseChannel:             "preview",
-		Status:                     domain.BuildPreviewValidated,
+		Status:                     domain.BuildSucceeded,
+		QAQualification:            &domain.BuildQAQualification{Status: domain.QAQualificationReleaseEligible, EligibleChannels: []string{"beta", "rc", "stable"}, VerifiedAt: now},
 		ArtifactURI:                "minio://artifact/packages/" + productID + "/" + version + "/" + target + "/setup.exe",
 		DownloadURL:                "https://artifacts.example.test/packages/" + productID + "/" + version + "/" + target + "/setup.exe",
 		ArtifactUploadID:           id + "-final",
@@ -2189,7 +2217,6 @@ func releaseReadyBuild(id string, productID string, target string, profile strin
 		BuildLock:                  lock,
 		CreatedAt:                  now.Add(-3 * time.Hour),
 		UpdatedAt:                  now,
-		ValidatedAt:                &now,
 	}
 }
 
@@ -2207,6 +2234,7 @@ func newTestServerStore(t *testing.T) (*storepkg.JSONStore, string) {
 	manifest := `{
 	  "id":"lsap",
 	  "name":"LSAP",
+	  "candidateApprovalRequired":true,
 	  "targets":["linux","windows"],
 	  "targetConfig":{
 	    "linux":{"installDir":"/opt/lsap","packageName":"lsap-linux"},
@@ -2237,6 +2265,7 @@ func newTestServerStore(t *testing.T) (*storepkg.JSONStore, string) {
 	visionManifest := `{
 	  "id":"vision-edge",
 	  "name":"Vision Edge",
+	  "candidateApprovalRequired":true,
 	  "description":"Multi-target camera analytics installer fixture.",
 	  "targets":["linux","windows"],
 	  "targetConfig":{

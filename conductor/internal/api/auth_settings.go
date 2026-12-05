@@ -23,6 +23,8 @@ type publicAuthConfiguration struct {
 	RoleClaim        string `json:"roleClaim,omitempty"`
 	AdminRole        string `json:"adminRole,omitempty"`
 	OperatorRole     string `json:"operatorRole,omitempty"`
+	QARole           string `json:"qaRole,omitempty"`
+	ProductRole      string `json:"productRole,omitempty"`
 	ViewerRole       string `json:"viewerRole,omitempty"`
 }
 
@@ -47,7 +49,9 @@ func (s Server) publicAuthConfig(w http.ResponseWriter, _ *http.Request) {
 		Enabled: auth.Enabled, AuthorizationURL: auth.OIDCAuthorizationURL, BrokerURL: brokerURL,
 		ClientID: auth.OIDCClientID, Scope: defaultString(auth.OIDCScope, "openid profile email"),
 		ResponseType: defaultString(auth.OIDCResponseType, "code"), RoleClaim: defaultString(auth.OIDCRoleClaim, "roles"),
-		AdminRole: defaultString(auth.OIDCAdminRole, roleAdmin), OperatorRole: defaultString(auth.OIDCOperatorRole, roleOperator), ViewerRole: defaultString(auth.OIDCViewerRole, roleViewer),
+		AdminRole: defaultString(auth.OIDCAdminRole, roleAdmin), OperatorRole: defaultString(auth.OIDCOperatorRole, roleOperator),
+		QARole: defaultString(auth.OIDCQARole, roleQA), ProductRole: defaultString(auth.OIDCProductRole, roleProduct),
+		ViewerRole: defaultString(auth.OIDCViewerRole, roleViewer),
 	})
 }
 

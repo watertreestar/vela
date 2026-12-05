@@ -12,10 +12,10 @@ Local development can keep `AUTH_ENABLED=false`. When `AUTH_ENABLED=true`, prote
 
 Supported token types:
 
-- Static platform tokens: `AUTH_ADMIN_TOKEN`, `AUTH_OPERATOR_TOKEN`, `AUTH_VIEWER_TOKEN`, and `AUTH_RUNNER_TOKEN`.
+- Static platform tokens: `AUTH_ADMIN_TOKEN`, `AUTH_OPERATOR_TOKEN`, `AUTH_QA_TOKEN`, `AUTH_PRODUCT_TOKEN`, `AUTH_VIEWER_TOKEN`, and the system-only `AUTH_RUNNER_TOKEN`.
 - OIDC/JWKS bearer JWT for human users when `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL` are configured.
 
-OIDC tokens currently require RS256 and must pass JWKS signature verification, issuer check, audience check, `exp`, and optional `nbf`. The role claim defaults to `roles`; external role values are mapped through `OIDC_ADMIN_ROLE`, `OIDC_OPERATOR_ROLE`, and `OIDC_VIEWER_ROLE`. The audit actor id is `oidc:<subject>`, where subject defaults to the `sub` claim. Runner APIs use `AUTH_RUNNER_TOKEN` plus the per-dispatch `X-Runner-Execution` capability. Both are Nomad-secrets files only. `runner_e2e_cli.py` accepts its human operator/admin bearer only through `PACKAGING_OPERATOR_TOKEN` and its Nomad read token only through `NOMAD_TOKEN`; its reports redact headers, JWT/capabilities, tokens, and query secrets.
+OIDC tokens require RS256 and JWKS signature, issuer, audience, `exp`, and optional `nbf` validation. The role claim defaults to `roles`; mapping uses `OIDC_ADMIN_ROLE`, `OIDC_OPERATOR_ROLE`, `OIDC_QA_ROLE`, `OIDC_PRODUCT_ROLE`, and `OIDC_VIEWER_ROLE`, with precedence `admin > operator > qa > product > viewer`. These are action-specific roles, not permission inheritance: operator cannot qualify QA or edit product notes. The audit actor id is `oidc:<subject>` (default claim `sub`). Runner APIs use `AUTH_RUNNER_TOKEN` plus the per-dispatch `X-Runner-Execution` capability, both from Nomad-secrets files only. `runner_e2e_cli.py` accepts its human operator/admin bearer only through `PACKAGING_OPERATOR_TOKEN` and its Nomad read token only through `NOMAD_TOKEN`; reports redact secrets.
 
 The admin studio can obtain that bearer token either from an implicit/bearer callback or through Authorization Code + PKCE when `VITE_OIDC_RESPONSE_TYPE=code` and `VITE_OIDC_TOKEN_URL` are configured. The API boundary remains `Authorization: Bearer <token>`. By default that token is the IdP token; with the optional broker below it becomes a short-lived platform session token.
 
@@ -67,7 +67,7 @@ Secret Backend metadata is managed through `GET /api/settings/secret-backend`, `
 GET /metrics
 ```
 
-Returns Prometheus text exposition. When `AUTH_ENABLED=true`, this endpoint requires viewer, operator, or admin bearer token.
+Returns Prometheus text exposition. When `AUTH_ENABLED=true`, any human platform role may read it; runner cannot.
 
 Key metric families:
 
@@ -87,7 +87,7 @@ POST /api/settings/artifact-storage/test
 PUT  /api/settings/artifact-storage
 ```
 
-Viewer/operator/admin can read the effective safe configuration; only admin can
+Viewer/QA/operator/admin can read the effective safe configuration; only admin can
 test or update it. The mutation body selects `local`, `s3`, or `astrum`.
 S3 uses connection metadata, bucket behavior, governed `accessKeySecretRef` /
 `secretKeySecretRef` / optional `sessionTokenSecretRef`, or `credentialMode: iam`.
@@ -121,13 +121,13 @@ There is no separate delivery role and runner tokens cannot call them.
 
 | Routes | Roles when authentication is enabled |
 | --- | --- |
-| `GET /api/settings/component-storage`, `GET /api/component-build-policy` | viewer, operator, admin |
+| `GET /api/settings/component-storage`, `GET /api/component-build-policy` | viewer, qa, operator, admin |
 | `PUT /api/settings/component-storage`, `POST /api/settings/component-storage/test` | admin |
-| `GET /api/component-build-requests`, `GET /api/component-build-requests/{id}` | viewer, operator, admin |
-| `POST /api/component-build-requests`, `POST /api/component-build-requests/{id}/cancel`, `POST /api/component-build-requests/{id}/retry` | operator, admin |
+| `GET /api/component-build-requests`, `GET /api/component-build-requests/{id}` | viewer, qa, operator, admin |
+| `POST /api/component-build-requests`, `POST /api/component-build-requests/{id}/cancel`, `POST /api/component-build-requests/{id}/retry` | qa, operator, admin |
 | `POST /api/component-build-requests/{id}/bind-pipeline`, `POST /api/component-build-requests/{id}/fail` | admin |
-| `GET /api/component-versions`, `GET /api/component-versions/{id}/download` | viewer, operator, admin |
-| `GET /api/component-storage/objects`, `GET /api/component-storage/download` | viewer, operator, admin |
+| `GET /api/component-versions`, `GET /api/component-storage/objects` | viewer, qa, operator, admin |
+| `GET /api/component-versions/{id}/download`, `GET /api/component-storage/download` | qa, operator, admin |
 
 Input settings use the same JSON field names as artifact storage, but `backend`
 is `""` (disabled), `astrum`, or `s3`. Input and output repositories and credentials
@@ -213,11 +213,11 @@ component downloads compute the actual digest before serving and return
 `X-Artifact-Sha256`, `Content-Type: application/octet-stream`, and attachment
 `Content-Disposition`. Verified downloads also enforce the saved digest and size.
 
-L0, L1 and L2 gates passed in the 2026-12-04 implementation run. Isolated Astrum /
+Static, unit and e2e gates passed in the 2026-12-04 implementation run. Isolated Astrum /
 RustFS four-way storage combinations and PostgreSQL persistence checks passed.
 GitLab execution facts still used an HTTP fixture and Runner ran directly under
-Bun, not Nomad. Required L3 live gates remain unexecuted and fail closed; this is
-not full Step 5.2, Step 6, or production acceptance. See the manifest guide for
+Bun, not Nomad. Required live gates remain unexecuted and fail closed; this is
+not complete Milestone MVP or production acceptance. See the manifest guide for
 the exact boundary, image identities and local report paths.
 
 ## GitLab Provider settings
@@ -228,7 +228,7 @@ POST /api/settings/gitlab-provider/test
 PUT  /api/settings/gitlab-provider
 ```
 
-Viewer/operator/admin can read safe Provider metadata; only admin can test or
+Human platform roles can read safe Provider metadata; only admin can test or
 update it. The managed configuration contains a Secret Backend reference, never
 the token value. For cross-project discovery use a service-account Personal
 Access Token or a Group Access Token with `read_api`; the project catalog calls
@@ -245,7 +245,7 @@ Maintainer access, and is used only for explicit hook list/ensure/delete calls.
 
 ## Source providers
 
-All source-provider endpoints require viewer, operator, or admin authentication when `AUTH_ENABLED=true`. Studio and other clients call Conductor only; they never receive the GitLab token or call GitLab directly.
+Source-provider catalogs and source resolution require a human platform identity when auth is enabled. Mutations have separate action allowlists. Studio calls Conductor, never receives a GitLab token and never calls GitLab directly.
 
 ```http
 GET /api/source-providers
@@ -306,7 +306,7 @@ Job Artifact preview request:
 
 Pipeline catalog results are restricted to successful pipelines. Job results are restricted to successful jobs with a non-erased, non-expired artifact archive and a commit matching the selected pipeline. File listing downloads a size-limited ZIP archive in Conductor and returns normalized exact paths; wildcard paths are rejected. Resolution revalidates the project allowlist, pipeline status/ref/commit, job status/pipeline/commit, and expiry before hashing the exact raw artifact file. The BuildLock records provider, project, commit, pipeline, job, path, SHA-256, and the expiration time when GitLab supplies one.
 
-`gitlab-job-artifact` is a Preview source. The Release Gate check `release.gitlab-job-artifact-policy` blocks direct Release publication even when the source identity is complete. Promote the file to a Generic Package or controlled long-term object storage before Release.
+`gitlab-job-artifact` is a candidate source. The stable gate `release.gitlab-job-artifact-policy` blocks direct stable qualification even with complete source identity. Promote files to verified long-term component storage before stable. Historical GitLab Packages, Job Artifacts, local and S3 records remain readable through existing endpoints and retain their original permissions; no historical bytes or BuildLocks are migrated or requalified.
 
 Container image preview request:
 
@@ -368,7 +368,9 @@ A native successful Pipeline Hook registers a candidate. An optional CI callback
 }
 ```
 
-`GITLAB_AUTOMATION_RULES_JSON` is fail-closed. A rule must match provider, the GitLab-resolved project ID/path, and ref glob. Preview creation additionally requires matching product/target/profile and `autoPreview=true` on both rule and manifest. Only `gitlab-package`, `gitlab-job-artifact`, and `gitlab-container-image` overrides are accepted; Job Artifact commit and pipeline identity must match the callback. The resulting Build remains `pending_approval`, with the GitLab provider/project/ref/commit/pipeline/delivery/compatibility identity in its BuildLock.
+`GITLAB_AUTOMATION_RULES_JSON` is fail-closed. A rule must match provider, the GitLab-resolved project ID/path, and ref glob. Candidate creation additionally requires matching product/target/profile and `autoPreview=true` on both rule and manifest. Only `gitlab-package`, `gitlab-job-artifact`, and `gitlab-container-image` overrides are accepted; Job Artifact commit and pipeline identity must match the callback. The candidate queues by default; only a product with `candidateApprovalRequired=true` keeps it in `pending_approval`. The GitLab provider/project/ref/commit/pipeline/delivery/compatibility identity remains in its BuildLock.
+
+Integration event `state` is `preview_queued` for the default autoqueued candidate or `preview_pending_approval` for explicit manual approval. The historical `preview` field names remain transport identifiers, not the removed Build validation/publish flow.
 
 ```json
 [
@@ -385,13 +387,13 @@ A native successful Pipeline Hook registers a candidate. An optional CI callback
 ]
 ```
 
-Viewer/operator/admin may list sanitized integration events. Operator/admin may trigger an allowed pipeline:
+Human roles may list sanitized integration events. QA/operator/admin may trigger an allowed pipeline:
 
 ```json
 {"project":"42","ref":"main","variables":{"VELA_PRODUCT":"lsap"}}
 ```
 
-The trigger returns `202` with the GitLab pipeline record and never waits for completion. Audit metadata contains variable keys but never values. With `GITLAB_STATUS_WRITEBACK=true`, Vela writes Preview and Release commit statuses back to GitLab on lifecycle changes. This is best-effort only: GitLab success is not a Vela Release, and approval, Preview validation, and Release Gate remain authoritative.
+The trigger returns `202` with the GitLab pipeline record and never waits for completion. Audit metadata contains variable keys but never values. With `GITLAB_STATUS_WRITEBACK=true`, Vela writes lifecycle statuses back to GitLab on a best-effort basis. GitLab success is not release approval: QA qualification, confirmed release documents, integrity-checked Repackage and ProductRelease publication remain authoritative.
 
 ## Products
 
@@ -488,23 +490,23 @@ GET /api/builds/{id}/release-check
 POST /api/builds/{id}/logs
 POST /api/builds/{id}/approve
 POST /api/builds/{id}/reject
-POST /api/builds/{id}/validate-preview
-POST /api/builds/{id}/publish
+PUT /api/builds/{id}/qa-qualification
 POST /api/builds/{id}/cancel
 POST /api/builds/{id}/retry
 ```
 
-`GET /api/builds/{id}/download` returns a redirect when the build has `downloadUrl`, or a JSON `artifactUri` fallback when only `artifactUri` is available. When `downloadUrl` points to the platform upload endpoint `/api/uploads/{uploadId}/download`, the build download endpoint first reuses that upload's retention and `downloadPolicy` checks. With `AUTH_ENABLED=true`, linked `restricted` uploads require operator/admin, linked `platform` uploads require viewer/operator/admin, and linked `public` uploads remain anonymous. Successful build download requests record a `build.download` audit event; if the client follows the upload redirect, the upload endpoint records a separate `upload.download` audit event.
+`GET /api/builds/{id}/download` returns a redirect when the build has `downloadUrl`, or a JSON `artifactUri` fallback when only `artifactUri` is available. Linked upload downloads retain their original retention and downloadPolicy behavior: restricted requires operator/admin, platform accepts human platform roles, public remains anonymous. The new channel distribution routes apply their own policy without exposing the private storage location. Successful Build and upload downloads record separate audit events when both endpoints are used.
 
 Create build request:
 
 ```json
 {
+  "kind": "candidate",
   "productId": "lsap",
   "target": "linux",
   "profile": "qa",
   "customer": "customer-a",
-  "version": "latest",
+  "version": "1.0.0",
   "releaseChannel": "preview",
   "configOverrides": {
     "installDir": "/opt/customer-lsap",
@@ -535,24 +537,28 @@ Create build request:
 }
 ```
 
-Build states:
+Candidate lifecycle (`candidateApprovalRequired` is a product Manifest boolean, default `false`):
 
 ```text
-pending_approval -> queued -> running -> succeeded -> preview_validated -> published
+queued -> running -> succeeded
+pending_approval -> queued -> running -> succeeded  # explicit approval policy only
 pending_approval -> rejected
 running -> failed
 pending_approval|queued|running -> canceled
 failed|canceled -> queued
 ```
 
-Release publishing is gated:
+Users may create only `kind=candidate`; omitted kind uses that default. `release_repackage` Builds are created internally by ProductRelease, never by a user create/retry call. A candidate stays `succeeded` after QA qualification and publication. Historical records may still contain legacy statuses, `validatedAt`, `publishedAt` and `releaseChannel=release`; those fields are read-only history, not available transitions. The old Build validate-preview/publish writes have been removed.
 
-- create builds as `releaseChannel=preview`
-- validate the generated preview installer with `POST /api/builds/{id}/validate-preview`
-- publish with `POST /api/builds/{id}/publish`, which promotes the validated preview to `release`
-- release publishing rejects `latest` builds and wildcard component URIs so the release can be reproduced from the build lock
+QA/admin qualify a succeeded candidate with `PUT /api/builds/{id}/qa-qualification`:
 
-`GET /api/builds/{id}/execution-graph` returns the read-only lifecycle graph used by Studio. It is derived by Conductor from the Build record, observed Runner logs, output binding/readback status, Preview timestamps, and Release Gate. It never schedules work and does not replace the authoritative `BuildLock` or `release-check` response.
+```json
+{"status":"release_eligible","eligibleChannels":["beta","rc","stable"],"summary":"Regression passed","testReportUrl":"https://qa.example.com/reports/1.0.0","knownIssues":""}
+```
+
+The response is the updated Build with `qaQualification: {status, eligibleChannels, summary, testReportUrl, knownIssues, verifiedBy, verifiedRole, verifiedAt}`. The server supplies verifier identity/time. Status is `release_eligible` or `rejected` for writes; absent qualification means `unverified`. Rejection requires a nonempty `summary`. Qualification requires live verified output/checksum and applies retention holds. Stable additionally requires a fixed non-`latest` version, exact component identities/URIs, and full GitLab provenance/SHA-256; Job Artifacts cannot qualify directly for stable. Requalifying reruns the selected channel gates. Revoking or removing an eligible channel while referenced by an uncanceled release fails with `BUILD_IN_USE_BY_RELEASE`; published references cannot be unbound to bypass this protection.
+
+`GET /api/builds/{id}/execution-graph` returns the read-only lifecycle graph used by Studio. It is derived from Build execution, QA qualification and release references. It never schedules work or replaces the authoritative `BuildLock`, ProductRelease or `release-check` response.
 
 ```json
 {
@@ -578,9 +584,9 @@ Release publishing is gated:
 
 Node status is one of `pending`, `running`, `succeeded`, `failed`, `blocked`, `skipped`, or `canceled`. A missing observation must not be rendered as success. The node IDs are stable for the v1 contract: `request`, `approval`, `dispatch`, `runner`, `package`, `artifact`, `checksum`, `verification`, `preview`, `release`, and `publish`.
 
-`GET /api/builds/{id}/release-check` returns the shared gate used by preview validation and release publishing:
+`GET /api/builds/{id}/release-check?channel=stable` evaluates candidate readiness; `channel` accepts `beta`, `rc`, or `stable`, default `stable`. `previewReady` retains byte/output/BuildLock readiness. `releaseReady` also requires QA `release_eligible` for that channel, plus fixed identities for stable. It does not publish a Build or bypass ProductRelease document/Repackage gates.
 
-`GET /api/builds`, `GET /api/builds/{id}`, and build state mutation responses include `releaseCheckSummary` so the admin UI can use the same conductor gate for list filters and Release button availability.
+`GET /api/builds`, `GET /api/builds/{id}`, and mutation responses include `releaseCheckSummary`. Build responses also expose `kind`, optional `qaQualification`, `parentBuildId`, `productReleaseId`, `releaseDocs`, `releaseDocsSha256`, `buildLockHash`, `smokeVerified`, `smokeVerifiedAt`, and `releaseRefs[]` (`productReleaseId`, `channel`, `releaseStatus`, `role=source_qa|final_repackage`, `isCurrentChannel`, `publishedAt`).
 
 ```json
 {
@@ -601,7 +607,7 @@ Node status is one of `pending`, `running`, `succeeded`, `failed`, `blocked`, `s
 }
 ```
 
-Preview validation requires a succeeded preview build, a downloadable artifact, a generated Build Lock whose target/profile/version match the build, and locked URIs for required components. Release publishing additionally requires a validated preview, fixed build and component versions, exact component URIs without wildcards, a downloadable artifact, and no build error.
+Inspect `checks[].id` and stable error codes rather than matching translated messages. Candidate readiness is not an assertion that a ProductRelease has been published.
 
 `GET /api/builds/{id}/logs/stream` returns `text/event-stream` records:
 
@@ -611,6 +617,157 @@ data: {"time":"...","source":"runner-1","message":"downloaded components","seque
 ```
 
 Without query parameters the endpoint emits the current log snapshot and closes. With `?follow=true`, it keeps the connection open and polls for new log records.
+
+## ProductRelease, channels and role boundaries
+
+| Action | Allowed human roles |
+| --- | --- |
+| General product/Build/release/channel/audit/Runner/notification reads | admin, operator, qa, product, viewer |
+| Manifest/Overlay changes | admin, operator |
+| Upload; create/approve/reject/cancel/retry candidate | admin, operator, qa |
+| QA qualify/reject; bind/unbind candidate | admin, qa |
+| Create/clone/cancel release; Repackage/partial retry; publish beta/rc; repackage published notes | admin, operator, qa |
+| Edit/confirm product notes | admin, product |
+| Edit/confirm engineering notes; acknowledge drift | admin, operator |
+| Stable final approval; channel policies; rollback | admin |
+| Published online notes | admin (both blocks), operator (engineering only), product (product only) |
+
+Runner is a system identity, not a human role. Disabling auth uses `system(admin)`; production stable separation of duties requires auth enabled and distinct identities.
+
+```http
+GET  /api/product-releases?productId=lsap&channel=stable&releaseStatus=open&docsStatus=approved&buildId=build-id
+POST /api/product-releases
+GET  /api/product-releases/{id}
+PUT  /api/product-releases/{id}/product-notes
+PUT  /api/product-releases/{id}/engineering-notes
+POST /api/product-releases/{id}/bind-build
+DELETE /api/product-releases/{id}/bind-build/{target}
+POST /api/product-releases/{id}/acknowledge-drift
+POST /api/product-releases/{id}/repackage
+POST /api/product-releases/{id}/publish
+POST /api/product-releases/{id}/cancel
+PATCH /api/product-releases/{id}/notes
+POST /api/product-releases/{id}/repackage-notes
+```
+
+List returns an array; create returns `201`; Repackage returns `202`; other mutations return the updated ProductRelease (`200`). Use revisions from each response or a fresh GET, never increment a client-side guess. Create:
+
+```json
+{"productId":"lsap","version":"1.0.0","targetChannel":"stable","targetPlatforms":["linux","windows"]}
+```
+
+Version must match `^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$` and cannot be `latest` (case-insensitive). Targets must be configured on the product. One open/final-approval release per product/version/channel is allowed. Optional `cloneFromReleaseId` copies same-product/same-version notes for channel promotion but resets both confirmations.
+
+Product notes PUT is a flat body, not a `productNotes` wrapper:
+
+```json
+{"expectedProductNotesRevision":0,"releaseTitle":"LSAP 1.0.0","releaseNotesMarkdown":"## Changes\nRegression-qualified release.","changeItems":[{"type":"fix","text":"Corrected location refresh."}],"upgradeNotice":"Back up configuration before upgrade.","audience":"Operations","confirmed":true}
+```
+
+Engineering notes PUT is also flat:
+
+```json
+{"expectedEngineeringNotesRevision":0,"noMigrationRequired":true,"noBreakingChanges":true,"rollbackGuide":"Use channel rollback to the previous verified package.","minDependencies":"Docker Compose v2","baselineComponentCommits":{},"confirmed":true}
+```
+
+Instead of `noMigrationRequired=true`, provide `migrationGuide`; instead of `noBreakingChanges=true`, provide nonempty `breakingChanges[]`. The respective flag and content are mutually exclusive when confirmed. Baseline values use `commit:<sha>`, `digest:sha256:<digest>`, `sha256:<sha>` or `version:<version>` fingerprints. `docsStatus` is `drafting` with neither block confirmed, `pending_review` with one, and `approved` with both. Any prepublication notes/binding change invalidates old packages and returns final approval to `open`.
+
+Action bodies (replace revision with the current response's `revision`):
+
+| Method and suffix | Body |
+| --- | --- |
+| `POST /bind-build` | `{"expectedRevision":3,"buildId":"qa-linux-build-id"}` |
+| `DELETE /bind-build/linux` | `{"expectedRevision":4}` |
+| `POST /acknowledge-drift` | `{"expectedRevision":5,"target":"linux","comment":"Reviewed compatibility; migration is unchanged."}` |
+| `POST /repackage` | `{"expectedRevision":6}` |
+| `POST /repackage` (partial retry) | `{"expectedRevision":7,"targets":["windows"]}` |
+| `POST /publish` | `{"expectedRevision":8,"comment":"All targets and documents reviewed."}` |
+| `POST /cancel` | `{"expectedRevision":8}` |
+| `POST /repackage-notes` | `{"expectedRevision":10}` |
+
+Bind requires an `open` release and a succeeded QA-eligible candidate with matching product, version, target and channel. `artifactsStatus` is `unbound`, `partially_bound`, or `ready`. Each `boundBuilds[]` contains `target`, `sourceQaBuildId`, `sourceQaSha256`, `buildLockHash`, binder/time, `driftStatus`, `driftDiffs[]`, optional acknowledgement identity/comment/time, `repackageStatus`, and final output fields (`repackagedBuildId`, `finalUploadId`, `finalChecksumUploadId`, `finalArtifactUri`, `finalSha256`, `finalSize`, `displayFileName`, `smokeVerifiedAt`, `repackageError`). Unacknowledged drift blocks Repackage; target is optional when acknowledging all detected drift.
+
+Repackage requires `docsStatus=approved`, `artifactsStatus=ready`, and no unacknowledged drift. Omitted `targets` selects unfinished targets; explicit targets may select only failed/not-started targets. It creates `kind=release_repackage` Builds with `parentBuildId`/`productReleaseId`, a copied source BuildLock and immutable document snapshot. It never resolves a new component version. Runner and Conductor verify `buildLockHash`, `releaseDocsSha256`, verified final/checksum bytes and `smokeVerified=true`. Repackage states are `not_started|running|succeeded|failed`; failed targets remain retryable without replacing successful outputs.
+
+Once all targets succeed, beta/rc can publish from `open`; stable enters `pending_final_approval`. Stable publication requires admin distinct from the creator and every source QA verifier when auth is enabled (`RELEASE_APPROVAL_SOD_VIOLATION` otherwise). Publication atomically updates all target pointers, history, holds, approval and audit; stable final/checksum uploads become permanent. The source QA Build stays `succeeded`. `releaseStatus` is `open|pending_final_approval|published|canceled`; published releases cannot be canceled.
+
+Published online-only notes patch requires a 2..500-character reason and correct `expectedRevision`:
+
+```json
+{"expectedRevision":9,"reason":"Clarify upgrade instructions","productNotes":{"releaseTitle":"LSAP 1.0.0","releaseNotesMarkdown":"## Changes\nRegression-qualified release. Back up configuration first.","confirmed":true}}
+```
+
+This appends `notesRevisions[]` without changing packaged bytes or the active pointer's snapshotted docs. To distribute corrected package docs, confirm the latest blocks and call `/repackage-notes`; it retains the original source QA Builds and BuildLock hashes. Beta/rc refresh pointers after successful smoke verification; stable requires final approval again. Old bytes remain in history.
+
+### Channel management and distribution
+
+```http
+GET  /api/products/{id}/channels?channel=stable
+PUT  /api/products/{id}/channel-policies
+POST /api/products/{productId}/channels/{target}/{channel}/rollback
+GET  /api/releases/{productId}/{target}/{channel}/latest
+GET  /api/releases/{productId}/{target}/{channel}/download
+```
+
+Management GET returns `{pointers, policies}` including internal lineage/history; it requires a platform human identity. A policy PUT replaces the product's policy set:
+
+```json
+{"policies":[{"channel":"beta","accessMode":"platform"},{"channel":"rc","accessMode":"token","tokenSecretRef":"secret:release/lsap-rc"},{"channel":"stable","accessMode":"public"}]}
+```
+
+Policies apply per product/channel with optional `target` override; default is `platform`. Platform requires a human platform identity; token accepts a human platform identity or the matching read-only token in `X-Release-Token` or Bearer. Token values are resolved from SecretRef and compared in constant time, never persisted in plaintext. Such tokens authorize only that channel's latest/download, never management APIs. Public permits anonymous latest/download. The management policy response may contain SecretRef identifiers, never values.
+
+`latest` returns only `productId`, `target`, `channel`, `version`, `fileName`, `sha256`, `size`, `releaseDocsSha256`, `updatedAt` and approved document fields (`releaseTitle`, `releaseNotesMarkdown`, `migrationGuide`, `noMigrationRequired`, `breakingChanges`, `noBreakingChanges`, `rollbackGuide`, `upgradeNotice`). It exposes no BuildLock, source URL, storage locator, internal GitLab URL or SecretRef. Download serves the pinned final package and returns `X-Artifact-Sha256`; clients must hash the downloaded bytes. A missing pointer returns `CHANNEL_POINTER_NOT_FOUND`; expired bytes fail instead of falling back to a default provider.
+
+Rollback is admin-only and accepts `{"targetBuildId":"historical-final-build-id","reason":"Restore previous verified package"}`. The Build must be in that pointer's `history[]` and its uploads must still be available. Rollback changes only the selected pointer and appends audited history; it never overwrites artifacts or rewrites original Builds.
+
+## Multi OCI registry management
+
+```http
+GET/POST /api/oci-registries
+GET/PUT/DELETE /api/oci-registries/{id}
+POST /api/oci-registries/{id}/test
+GET /api/oci-registries/{id}/tags?repository=lsap/engine&last=v1.0.0
+```
+
+All human roles may read/list tags; admin alone may create/update/delete/test. Create (`201`) and full replacement PUT (`200`) use:
+
+```json
+{"id":"harbor-main","name":"Production Harbor","driver":"harbor","endpoint":"https://registry.example.com","insecure":false,"authMode":"basic","username":"robot$vela","secretRef":"secret:oci/harbor","allowedRepositories":["lsap/*"],"allowedTokenRealmOrigins":[],"enabled":true}
+```
+
+Drivers: `harbor|zot|registry-v2|nexus|gitlab`; auth modes: `anonymous|basic|bearer-robot`. Authenticated modes require username and governed SecretRef; anonymous rejects credentials. Endpoint must be HTTPS; explicit insecure HTTP is loopback-test-only, not a TLS bypass. Cross-origin bearer realms require an exact administrator-approved HTTPS origin in `allowedTokenRealmOrigins`; challenges do not grant trust. PUT may include the last `updatedAt` for optimistic concurrency. DELETE returns `204`; deleting a provider does not migrate historical locks or give them a replacement source. Test returns `{status:"ready", checkedAt}`; tags returns `{repository, tags, next?}` with `last` as the continuation cursor. No credential values are returned.
+
+Generic component source:
+
+```json
+{"kind":"oci-image","providerId":"harbor-main","imageRepository":"lsap/engine","tag":"1.0.0","platform":"linux/amd64","deliveryMode":"reference"}
+```
+
+Use `tag` or immutable `digest`, and `deliveryMode=reference|tarball`. Resolution locks digest, media type and manifest size in SourceIdentity; repository must satisfy the provider allowlist. Existing `gitlab-container-image` and its `online|offline` delivery modes remain readable/usable; they are not renamed or migrated.
+
+## Managed GitLab project hub
+
+```http
+GET/POST /api/gitlab-projects
+GET/PUT/DELETE /api/gitlab-projects/{id}
+GET /api/gitlab-projects/{id}/refs
+GET/POST /api/gitlab-projects/{id}/pipelines
+POST /api/gitlab-projects/{id}/pipelines/{pipelineId}/cancel
+POST /api/gitlab-projects/{id}/pipelines/{pipelineId}/retry
+GET /api/gitlab-projects/{id}/pipelines/{pipelineId}/jobs
+GET /api/gitlab-projects/{id}/jobs/{jobId}/log-tail?lines=200
+```
+
+All human roles may observe. Admin alone manages projects; QA/operator/admin may trigger/cancel/retry. Create (`201`) and replacement PUT (`200`) use:
+
+```json
+{"providerId":"corp-gitlab","projectId":42,"name":"Location engine","stack":"go","componentId":"engine","allowedTriggerRefs":["main","release/*","v*"],"defaultVariables":{},"notificationRouteIds":[],"notifyOn":["success","failed"],"webhookManaged":false,"enabled":true}
+```
+
+The server generates `id`, resolves canonical `projectPath`, and sets `updatedAt`. Provider/project identity cannot change on PUT; stack is `go|node|python|java|mixed`. Notification route IDs must exist. Webhook management uses the governed provider's webhook permissions. Trigger body is `{"ref":"main","variables":{}}` and returns `202` PipelineRun. Ref and all variable keys must match both project allowlists and controlled automation rules; defaults do not bypass policy. Cancel/retry also recheck that pipeline's project and allowed ref.
+
+List pipelines returns persisted PipelineRun records with `managedProjectId`, `providerId`, `projectId`, `pipelineId`, `projectPath`, `ref`, `commitSha`, `status`, `webUrl`, `source`, `triggeredBy`, `jobsSummary`, `failedJobs`, `notifiedTerminalStatus`, `createdAt`, `updatedAt`, `observedAt`. Webhook and durable polling compensate each other; terminal notifications are idempotently claimed. Refs returns `{branches:[{name,commitSha}], tags:[{name,commitSha}]}`; log-tail returns `{jobId,pipelineId,lines,tail,truncated}`. A manually successful pipeline does not confer verified component or release eligibility; use component-build-requests for controlled output recovery.
 
 ## Runner E2E Evidence
 
@@ -639,15 +796,16 @@ Key fields:
 - `releaseCheck`: the same gate result returned by `/api/builds/{id}/release-check`.
 - `buildLock`: the immutable build configuration and resolved component set.
 - `sourceArtifacts`: component id, type, version, source kind, resolved URI, sha256 when available, and required flag.
-- `outputArtifact`: final artifact URI/download URL plus upload sha256, size, retention, and policy when the artifact came from the platform upload store.
+- `outputArtifact`: final URI/download URL, upload SHA-256, size, retention/policy, verificationStatus and optional fixed `location: {providerId, backend, objectKey, versionId?}`.
 - `runner`: runner id and Nomad job id.
-- `lifecycle`: created, approved, validated, published, and updated timestamps when present.
+- `lifecycle`: created, approved, updated and any historical validated/published timestamps; new publication belongs to ProductRelease.
+- Optional `releaseLineage`: atomically captured `kind`, `parentBuildId`, `productReleaseId`, `buildLockHash`, `releaseDocsSha256`, `smokeVerified`, `qaQualification`, full `releases[]`, full `channelPointers[]` (including history), `builds[]` (Build identity, status, exact BuildLock/hash, docs hash, smoke, QA, final/checksum IDs, SHA-256 and verification time), and full `uploads[]` including fixed locations and retention holds. It is internal evidence, not a new publication authority or the public latest payload.
 
 ```http
 GET /api/builds/{id}/release-evidence/archive
 ```
 
-Exports the reproducibility report as a signed release evidence archive. When auth is enabled, viewer/operator/admin can export it. The response includes:
+Exports the reproducibility report as a release evidence archive. All human platform roles may export when auth is enabled. The canonical digest and optional configured HMAC signature cover the report, including releaseLineage; historical records remain unchanged. The response includes:
 
 - `schemaVersion`: currently `packaging.release.evidence/v1`.
 - `report`: the same reproducibility report returned by `/api/builds/{id}/reproducibility-report`.
@@ -664,7 +822,7 @@ GET /api/audit-events
 GET /api/audit-events/archive
 ```
 
-Returns independent audit events ordered by newest first. When `AUTH_ENABLED=true`, the endpoint requires viewer, operator, or admin bearer token.
+Returns independent audit events ordered by newest first. All human platform roles may read when auth is enabled; runner cannot.
 
 Query filters:
 
@@ -723,7 +881,7 @@ POST /api/notifications/{id}/read
 POST /api/notifications/read-all
 ```
 
-Returns durable admin notifications ordered by newest first. When `AUTH_ENABLED=true`, these endpoints require viewer, operator, or admin bearer token.
+Returns durable platform notifications ordered by newest first. All human platform roles may read when auth is enabled; runner cannot.
 
 Read notifications are pruned by the lifecycle monitor after `NOTIFICATION_RETENTION_DAYS` days, default `90`. Unread notifications are not pruned automatically.
 
@@ -745,8 +903,9 @@ Current generated notification types:
 - `build.scheduler_failed`
 - `build.preview_ready`
 - `build.failed`
-- `build.preview_validated`
-- `build.published`
+- `product_release.pending_final_approval`
+- `product_release.published`
+- `product_release.notification_delivery_failed`
 - `runner.offline` with metadata `timeout` and `lastHeartbeatAt`
 - `storage.unavailable` with metadata `operation=upload|download|audit_archive`
 
@@ -792,7 +951,9 @@ POST /api/settings/notification-routing/{id}/test
 
 Automation workflow definitions use a restricted node allowlist and a directed acyclic graph. Builds snapshot the workflow version and definition at creation time; the snapshot, node runs, and related notification deliveries are included in Release Evidence. Notification route endpoints and signing values must be Secret References.
 
-`POST /api/builds/{id}/automation-runs/{nodeId}/execute` is limited to governed notification nodes and GitLab pipeline trigger nodes whose upstream workflow dependencies have succeeded. Failed notification deliveries can be retried with the delivery retry endpoint.
+`POST /api/builds/{id}/automation-runs/{nodeId}/execute` is limited to governed notification nodes and GitLab pipeline trigger nodes whose upstream workflow dependencies have succeeded. Eligible failed non-release notification deliveries can be retried through the delivery retry endpoint; release delivery snapshots are excluded.
+
+Release publication/final-approval notifications and matched route snapshots are persisted with the release transaction. External delivery is at-most-once per claimed attempt, not exactly-once delivery: an abandoned `sending` claim or ambiguous transport result becomes `delivery_unknown`, stays visible through `/api/notification-deliveries`, and is never replayed. Public delivery statuses include `queued`, `sending`, `sent`, `failed`, `delivery_unknown`; the internal outbox has no public management endpoint. Release delivery IDs use `release_ntd_`; the generic retry endpoint rejects them with `NOTIFICATION_DELIVERY_NOT_RETRYABLE`, including failed and delivery_unknown records. Do not treat an unknown result as sent or create an automatic resend.
 
 ## Uploads
 
@@ -806,7 +967,7 @@ GET /api/uploads/{id}/download
 
 Optional multipart fields:
 
-- `downloadPolicy`: `platform`, `restricted`, or `public`. When `AUTH_ENABLED=false`, downloads keep the local/dev behavior and are not identity-gated. When `AUTH_ENABLED=true`, `public` can be downloaded anonymously, `platform` requires viewer/operator/admin, and `restricted` requires operator/admin.
+- `downloadPolicy`: `platform`, `restricted`, or `public`. With auth disabled local/dev behavior is unchanged. With auth enabled public remains anonymous, platform accepts human platform roles, restricted retains operator/admin. Channel download uses its separately configured ChannelAccessPolicy.
 - `retentionDays`: number of days to keep the artifact downloadable. `0` means permanent retention.
 - `metadata.{key}`: arbitrary string metadata, for example `metadata.productId=lsap` or `metadata.purpose=license`.
 

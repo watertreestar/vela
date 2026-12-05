@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"vela/conductor/internal/api"
 	"vela/conductor/internal/artifact"
@@ -111,6 +112,8 @@ func main() {
 		Enabled:              cfg.AuthEnabled,
 		AdminToken:           cfg.AuthAdminToken,
 		OperatorToken:        cfg.AuthOperatorToken,
+		QAToken:              cfg.AuthQAToken,
+		ProductToken:         cfg.AuthProductToken,
 		ViewerToken:          cfg.AuthViewerToken,
 		RunnerToken:          cfg.AuthRunnerToken,
 		OIDCIssuer:           cfg.OIDCIssuer,
@@ -126,6 +129,8 @@ func main() {
 		OIDCSubClaim:         cfg.OIDCSubjectClaim,
 		OIDCAdminRole:        cfg.OIDCAdminRole,
 		OIDCOperatorRole:     cfg.OIDCOperatorRole,
+		OIDCQARole:           cfg.OIDCQARole,
+		OIDCProductRole:      cfg.OIDCProductRole,
 		OIDCViewerRole:       cfg.OIDCViewerRole,
 		SessionHMACKey:       cfg.AuthSessionHMACKey,
 		SessionTTL:           cfg.AuthSessionTTL,
@@ -174,6 +179,24 @@ func main() {
 		GitLabWebhookSecretRef:  cfg.GitLabWebhookSecretRef,
 	})
 	go server.RunComponentBuildRequests(context.Background(), cfg.ReconcileInterval)
+	go func() {
+		if err := server.RunGitLabHub(context.Background()); err != nil {
+			log.Printf("GitLab hub stopped: %v", err)
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(cfg.ReconcileInterval)
+		defer ticker.Stop()
+		for {
+			if err := server.ReconcileProductReleaseRepackages(); err != nil {
+				log.Printf("release repackage reconciliation: %v", err)
+			}
+			if err := server.ReconcileProductReleaseNotifications(); err != nil {
+				log.Printf("release notification reconciliation: %v", err)
+			}
+			<-ticker.C
+		}
+	}()
 	addr := ":" + cfg.Port
 	log.Printf("packaging api listening on %s", addr)
 	if err := http.ListenAndServe(addr, server.Routes()); err != nil {

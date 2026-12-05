@@ -81,6 +81,8 @@ type Config struct {
 	AuthEnabled               bool
 	AuthAdminToken            string
 	AuthOperatorToken         string
+	AuthQAToken               string
+	AuthProductToken          string
 	AuthViewerToken           string
 	AuthRunnerToken           string
 	RunnerAuthTokenFile       string
@@ -100,6 +102,8 @@ type Config struct {
 	OIDCSubjectClaim          string
 	OIDCAdminRole             string
 	OIDCOperatorRole          string
+	OIDCQARole                string
+	OIDCProductRole           string
 	OIDCViewerRole            string
 	AuthSessionHMACKey        string
 	AuthSessionTTL            time.Duration
@@ -245,6 +249,8 @@ func Load() Config {
 		AuthEnabled:               env("AUTH_ENABLED", "false") == "true",
 		AuthAdminToken:            os.Getenv("AUTH_ADMIN_TOKEN"),
 		AuthOperatorToken:         os.Getenv("AUTH_OPERATOR_TOKEN"),
+		AuthQAToken:               os.Getenv("AUTH_QA_TOKEN"),
+		AuthProductToken:          os.Getenv("AUTH_PRODUCT_TOKEN"),
 		AuthViewerToken:           os.Getenv("AUTH_VIEWER_TOKEN"),
 		AuthRunnerToken:           os.Getenv("AUTH_RUNNER_TOKEN"),
 		RunnerAuthTokenFile:       env("PACKAGING_API_TOKEN_FILE", "vela-runner-auth"),
@@ -264,6 +270,8 @@ func Load() Config {
 		OIDCSubjectClaim:          env("OIDC_SUBJECT_CLAIM", "sub"),
 		OIDCAdminRole:             env("OIDC_ADMIN_ROLE", "admin"),
 		OIDCOperatorRole:          env("OIDC_OPERATOR_ROLE", "operator"),
+		OIDCQARole:                env("OIDC_QA_ROLE", "qa"),
+		OIDCProductRole:           env("OIDC_PRODUCT_ROLE", "product"),
 		OIDCViewerRole:            env("OIDC_VIEWER_ROLE", "viewer"),
 		AuthSessionHMACKey:        os.Getenv("AUTH_SESSION_HMAC_KEY"),
 		AuthSessionTTL:            envDuration("AUTH_SESSION_TTL_SECONDS", 3600),

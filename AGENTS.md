@@ -33,15 +33,15 @@
 - 启用 `strict` 类型检查；禁止无正当理由使用 `any` 或类型断言掩盖潜在运行时错误。
 - `studio/` 变更必须通过 `npm run typecheck`（`tsc --noEmit`）；`runner/` 变更必须通过 `bun` 类型/打包检查与 `bun test`。
 
-## 多 Level 自动验收体系
+## Milestone / Phase 与自动验收
 
-所有变更须按分层门禁验证，**不得以低层级通过替代高层级验收**：
+项目规划只使用 Milestone / Phase：当前为 Milestone MVP，后续为 Milestone A、Milestone B；Phase 在各里程碑内用连续整数。验收集合是 Phase 的属性，不另设开发阶段编号，**不得以本地或夹具检查代替真实环境验收**：
 
-- **L0（静态与契约快检）**：`git diff --check`、Go `go vet ./...`、Studio `npm run typecheck`、Runner 构建检查、无新增非 TS 业务文件棘轮检查、告警/观测规则校验。
-- **L1（单元与并发契约）**：Conductor `go test ./...` 及核心包 `-race` 并发测试、Studio Vitest 单测、Runner `bun test`、Python 脚本单测、Fixture Golden 确定性校验。
-- **L2（本地端到端与浏览器沙箱）**：Studio 生产构建、Playwright E2E（桌面 + 移动视口）、Nomad 生命周期与 Runner Auth 协议夹具回归。
-- **L3（受控隔离环境 Live 验收）**：真实 PostgreSQL、S3/RustFS（Object Lock）、GitLab CE、Nomad Linux/Windows Runner、Inno Setup + SignTool 与 OIDC IdP；无隔离环境时明确记录阻塞，不得宣称通过。
-- 统一入口：`python scripts/verify_levels_cli.py check --level <l0|l1|l2|l3>`。
+- **static（静态与契约）**：`git diff --check`、Go `go vet ./...`、Studio `npm run typecheck`、Runner 类型/构建、无新增非 TS 业务文件棘轮、告警/观测规则。
+- **unit（单元与并发）**：Conductor `go test ./...` 及核心包 `-race`、Studio Vitest、Runner `bun test`、Python unittest、Fixture Golden。
+- **e2e（本地端到端）**：Studio 生产构建、Playwright 桌面/手机、Nomad 生命周期与 Runner Auth 协议夹具。
+- **live（受控隔离环境）**：真实 PostgreSQL、Astrum/S3 与 Object Lock、GitLab、Nomad Linux/Windows Runner、Inno Setup + SignTool、OIDC、保留与通知路由；缺环境记录阻塞，不宣称通过。
+- 统一入口：`python scripts/verify_cli.py check --suite <static|unit|e2e|live>`。默认累计；`--only-suite` 只运行指定集合，不表示其它检查通过。
 
 ## Studio UI
 

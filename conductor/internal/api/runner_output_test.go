@@ -71,10 +71,13 @@ func TestRunnerOutputBindsAndVerifiesCurrentAttempt(t *testing.T) {
 		t.Fatalf("completion trusted runner URI instead of server record: %#v", completed)
 	}
 
-	response = doRequestWithHeaders(t, server, http.MethodPost, "/api/builds/output-build/validate-preview", `{}`, bearer("operator-token"))
+	response = doRequestWithHeaders(t, server, http.MethodPut, "/api/builds/output-build/qa-qualification", `{"status":"release_eligible","eligibleChannels":["beta"]}`, bearer("admin-token"))
 	assertStatus(t, response, http.StatusOK)
-	response = doRequestWithHeaders(t, server, http.MethodPost, "/api/builds/output-build/publish", `{"artifactUri":"https://attacker.test/override"}`, bearer("admin-token"))
-	assertStatus(t, response, http.StatusBadRequest)
+	var qualified domain.Build
+	decodeJSON(t, response, &qualified)
+	if qualified.Status != domain.BuildSucceeded || qualified.QAQualification == nil || qualified.QAQualification.Status != domain.QAQualificationReleaseEligible || qualified.ArtifactURI != final.URI || qualified.ArtifactUploadID != final.ID || qualified.ChecksumUploadID != checksum.ID || qualified.ArtifactSHA256 != completed.ArtifactSHA256 {
+		t.Fatalf("QA qualification changed immutable candidate outputs: %#v", qualified)
+	}
 }
 
 func TestRunnerOutputBindsAndVerifiesCurrentAttemptWithoutAuth(t *testing.T) {
@@ -215,7 +218,7 @@ func TestLegacyOutputRemainsDownloadableButIsUnverified(t *testing.T) {
 	if report.OutputArtifact.VerificationStatus != "legacy-unverified" || report.Reproducible {
 		t.Fatalf("unexpected legacy report: %#v", report)
 	}
-	response = doRequest(t, server, http.MethodPost, "/api/builds/legacy-output/validate-preview", `{}`)
+	response = doRequest(t, server, http.MethodPut, "/api/builds/legacy-output/qa-qualification", `{"status":"release_eligible","eligibleChannels":["beta"]}`)
 	assertStatus(t, response, http.StatusUnprocessableEntity)
 }
 

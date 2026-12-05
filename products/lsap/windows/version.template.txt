@@ -1,0 +1,4 @@
+LSAP {{version}}
+Install directory: {{installDir}}
+Web port: {{ports.web}}
+Customer: {{customer.name}}

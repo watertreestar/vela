@@ -7,6 +7,7 @@
     "id": { "type": "string", "minLength": 1 },
     "name": { "type": "string", "minLength": 1 },
     "description": { "type": "string" },
+    "candidateApprovalRequired": { "type": "boolean", "default": false },
     "targets": {
       "type": "array",
       "items": { "enum": ["linux", "windows"] },
@@ -19,7 +20,7 @@
         "properties": {
           "installDir": { "type": "string" },
           "packageName": { "type": "string" },
-          "templates": { "type": "object" },
+          "templates": { "type": "object", "description": "Safe output-relative paths mapped to product-relative UTF-8 template source files; contents are snapshotted into BuildLock.", "additionalProperties": { "type": "string", "minLength": 1 } },
           "config": { "type": "object" }
         }
       }
@@ -42,12 +43,13 @@
           "type": { "type": "string" },
           "version": { "type": "string" },
           "required": { "type": "boolean" },
+          "targets": { "type": "array", "items": { "enum": ["linux", "windows"] }, "uniqueItems": true },
           "source": {
             "type": "object",
             "required": ["kind"],
             "properties": {
               "kind": {
-                "enum": ["managed", "component-version", "artifact-repository", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image", "manual-upload", "fixed-url", "previous-build"]
+                "enum": ["managed", "component-version", "artifact-repository", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image", "oci-image", "manual-upload", "fixed-url", "previous-build"]
               },
               "sourceRef": { "type": "string", "minLength": 1 },
               "repository": { "type": "string" },
@@ -74,7 +76,7 @@
               "tag": { "type": "string", "minLength": 1 },
               "digest": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" },
               "platform": { "enum": ["linux/amd64", "linux/arm64"] },
-              "deliveryMode": { "enum": ["online", "offline"] },
+              "deliveryMode": { "enum": ["online", "offline", "reference", "tarball"] },
               "sbomUri": { "type": "string", "format": "uri" },
               "provenanceUri": { "type": "string", "format": "uri" }
             }

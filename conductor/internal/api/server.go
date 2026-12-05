@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"vela/conductor/internal/apperr"
+	"vela/conductor/internal/artifact"
 	"vela/conductor/internal/domain"
 	manifestvalidator "vela/conductor/internal/manifest"
 	"vela/conductor/internal/nomad"
@@ -47,11 +48,13 @@ type Server struct {
 	gitLabProviderSecretRef string
 	gitLabWebhookSecretRef  string
 	componentRequestMu      *sync.Mutex
+	gitLabHub               *GitLabHubRuntime
 }
 
 type resolveDependencies struct {
 	store                 store.Store
 	artifacts             artifactResolver
+	oci                   *artifact.OCIService
 	beforeResolveArtifact func(domain.ComponentSource) error
 }
 
@@ -83,6 +86,7 @@ type ServerOptions struct {
 	GitLabWebhookResolver  func() (string, error)
 	GitLabAutomationRules  []GitLabAutomationRule
 	GitLabStatusWriteback  bool
+	GitLabHubPollInterval  time.Duration
 	SecretResolver         func(string) (string, error)
 	SecretBackend          secretBackendManager
 	// ConfiguredSecretRefs lists secret references consumed outside product
@@ -96,7 +100,7 @@ type ServerOptions struct {
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
-	return Server{store: store, scheduler: scheduler, artifacts: artifacts, componentRequestMu: &sync.Mutex{}}
+	return Server{store: store, scheduler: scheduler, artifacts: artifacts, componentRequestMu: &sync.Mutex{}, gitLabHub: NewGitLabHubRuntime(0)}
 }
 
 func NewServerWithAuth(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore, auth AuthConfig) Server {
@@ -116,6 +120,7 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		store:                   store,
 		scheduler:               scheduler,
 		componentRequestMu:      &sync.Mutex{},
+		gitLabHub:               NewGitLabHubRuntime(options.GitLabHubPollInterval),
 		artifacts:               artifacts,
 		auth:                    options.Auth,
 		authManager:             options.AuthManager,
@@ -140,6 +145,7 @@ func (s Server) resolveDependencies() resolveDependencies {
 	return resolveDependencies{
 		store:     s.store,
 		artifacts: s.artifacts,
+		oci:       s.ociService(),
 		beforeResolveArtifact: func(source domain.ComponentSource) error {
 			if isGitLabComponentSource(source.Kind) {
 				return s.enforceConfiguredSecretReferenceGovernance(s.gitLabProviderCredentialRef(), time.Now().UTC())
@@ -153,6 +159,10 @@ func (d resolveDependencies) ReadOverlay(productID string, kind string, name str
 	return d.store.ReadOverlay(productID, kind, name)
 }
 
+func (d resolveDependencies) ReadProductTemplate(productID string, name string) (string, error) {
+	return d.store.ReadProductTemplate(productID, name)
+}
+
 func (d resolveDependencies) ReadUpload(id string) (domain.UploadRecord, error) {
 	return d.store.ReadUpload(id)
 }
@@ -160,6 +170,9 @@ func (d resolveDependencies) ReadUpload(id string) (domain.UploadRecord, error) 
 func (d resolveDependencies) ResolveArtifactSource(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
 	if source.Kind == "component-version" {
 		return resolveCatalogComponent(d.store, source, version)
+	}
+	if source.Kind == "oci-image" {
+		return d.oci.ResolveArtifactSource(source, version)
 	}
 	if d.artifacts == nil {
 		return domain.ArtifactResolution{}, false, nil
@@ -175,6 +188,9 @@ func (d resolveDependencies) ResolveArtifactSource(source domain.ComponentSource
 func (s Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	s.registerComponentRoutes(mux)
+	s.registerOCIRoutes(mux)
+	s.registerGitLabHubRoutes(mux)
+	s.registerProductReleaseRoutes(mux)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/auth/config", s.publicAuthConfig)
 	mux.HandleFunc("POST /api/auth/oidc/token", s.oidcTokenBroker)
@@ -187,7 +203,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("PUT /api/secret-references/{id}", s.withAuth(s.updateSecretReference, roleAdmin))
 	mux.HandleFunc("DELETE /api/secret-references/{id}", s.withAuth(s.deleteSecretReference, roleAdmin))
 	mux.HandleFunc("POST /api/secret-references/{id}/verify", s.withAuth(s.verifySecretReference, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/settings/artifact-storage", s.withAuth(s.getArtifactStorageSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/settings/artifact-storage", s.withAuthExact(s.getArtifactStorageSettings, roleViewer, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/settings/artifact-storage/test", s.withAuth(s.testArtifactStorageSettings, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/artifact-storage", s.withAuth(s.updateArtifactStorageSettings, roleAdmin))
 	mux.HandleFunc("GET /api/settings/secret-backend", s.withAuth(s.getSecretBackendSettings, roleViewer, roleOperator, roleAdmin))
@@ -215,44 +231,42 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/source-providers/{id}/registry-repositories", s.withAuth(s.listSourceProviderRegistryRepositories, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/registry-tags", s.withAuth(s.listSourceProviderRegistryTags, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/readiness", s.withAuth(s.getSourceProviderReadiness, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/source-providers/{id}/pipeline-triggers", s.withAuth(s.triggerGitLabPipeline, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/source-providers/{id}/pipeline-triggers", s.withAuth(s.triggerGitLabPipeline, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/source-providers/{id}/project-webhooks", s.withAuth(s.listGitLabProjectWebhooks, roleAdmin))
 	mux.HandleFunc("PUT /api/source-providers/{id}/project-webhooks", s.withAuth(s.ensureGitLabProjectWebhook, roleAdmin))
 	mux.HandleFunc("DELETE /api/source-providers/{id}/project-webhooks/{hookId}", s.withAuth(s.deleteGitLabProjectWebhook, roleAdmin))
 	mux.HandleFunc("POST /api/component-sources/resolve", s.withAuth(s.resolveComponentSource, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/integrations/gitlab/events/{providerId}", s.receiveGitLabEvent)
 	mux.HandleFunc("GET /api/integrations/gitlab/events", s.withAuth(s.listGitLabIntegrationEvents, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/products", s.listProducts)
-	mux.HandleFunc("GET /api/products/{id}", s.getProduct)
-	mux.HandleFunc("GET /api/products/{id}/manifest", s.getProductManifest)
+	mux.HandleFunc("GET /api/products", s.withAuth(s.listProducts, roleViewer))
+	mux.HandleFunc("GET /api/products/{id}", s.withAuth(s.getProduct, roleViewer))
+	mux.HandleFunc("GET /api/products/{id}/manifest", s.withAuth(s.getProductManifest, roleViewer))
 	mux.HandleFunc("PUT /api/products/{id}/manifest", s.withAuth(s.updateProductManifest, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/products/{id}/manifest/dry-run", s.dryRunProductManifest)
-	mux.HandleFunc("GET /api/products/{id}/manifest/revisions", s.listProductManifestRevisions)
+	mux.HandleFunc("POST /api/products/{id}/manifest/dry-run", s.withAuth(s.dryRunProductManifest, roleViewer))
+	mux.HandleFunc("GET /api/products/{id}/manifest/revisions", s.withAuth(s.listProductManifestRevisions, roleViewer))
 	mux.HandleFunc("POST /api/products/{id}/manifest/revisions/{revision}/restore", s.withAuth(s.restoreProductManifestRevision, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/products/{id}/overlays/{kind}", s.listProductOverlays)
-	mux.HandleFunc("GET /api/products/{id}/overlays/{kind}/{name}", s.getProductOverlay)
+	mux.HandleFunc("GET /api/products/{id}/overlays/{kind}", s.withAuth(s.listProductOverlays, roleViewer))
+	mux.HandleFunc("GET /api/products/{id}/overlays/{kind}/{name}", s.withAuth(s.getProductOverlay, roleViewer))
 	mux.HandleFunc("PUT /api/products/{id}/overlays/{kind}/{name}", s.withAuth(s.updateProductOverlay, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/products/{id}/versions", s.getProductVersions)
-	mux.HandleFunc("GET /api/builds", s.listBuilds)
-	mux.HandleFunc("POST /api/builds", s.withAuth(s.createBuild, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/builds/{id}", s.getBuild)
-	mux.HandleFunc("GET /api/builds/{id}/execution-graph", s.getBuildExecutionGraph)
-	mux.HandleFunc("GET /api/builds/{id}/automation-runs", s.getBuildAutomationRuns)
+	mux.HandleFunc("GET /api/products/{id}/versions", s.withAuth(s.getProductVersions, roleViewer))
+	mux.HandleFunc("GET /api/builds", s.withAuth(s.listBuilds, roleViewer))
+	mux.HandleFunc("POST /api/builds", s.withAuth(s.createBuild, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/builds/{id}", s.withAuth(s.getBuild, roleViewer))
+	mux.HandleFunc("GET /api/builds/{id}/execution-graph", s.withAuth(s.getBuildExecutionGraph, roleViewer))
+	mux.HandleFunc("GET /api/builds/{id}/automation-runs", s.withAuth(s.getBuildAutomationRuns, roleViewer))
 	mux.HandleFunc("POST /api/builds/{id}/automation-runs/{nodeId}/execute", s.withAuth(s.executeAutomationNode, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/builds/{id}/lock", s.getBuildLock)
-	mux.HandleFunc("GET /api/builds/{id}/release-check", s.getBuildReleaseCheck)
-	mux.HandleFunc("GET /api/builds/{id}/reproducibility-report", s.getBuildReproducibilityReport)
+	mux.HandleFunc("GET /api/builds/{id}/lock", s.withAuth(s.getBuildLock, roleViewer))
+	mux.HandleFunc("GET /api/builds/{id}/release-check", s.withAuth(s.getBuildReleaseCheck, roleViewer))
+	mux.HandleFunc("GET /api/builds/{id}/reproducibility-report", s.withAuth(s.getBuildReproducibilityReport, roleViewer))
 	mux.HandleFunc("GET /api/builds/{id}/runner-e2e-evidence", s.withAuth(s.getRunnerE2EEvidence, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/builds/{id}/release-evidence/archive", s.withAuth(s.exportBuildReleaseEvidenceArchive, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/builds/{id}/download", s.downloadBuild)
-	mux.HandleFunc("POST /api/builds/{id}/approve", s.withAuth(s.approveBuild, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/builds/{id}/reject", s.withAuth(s.rejectBuild, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/builds/{id}/validate-preview", s.withAuth(s.validatePreviewBuild, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/builds/{id}/publish", s.withAuth(s.publishBuild, roleAdmin))
-	mux.HandleFunc("POST /api/builds/{id}/retry", s.withAuth(s.retryBuild, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/builds/{id}/cancel", s.withAuth(s.cancelBuild, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/builds/{id}/logs", s.getBuildLogs)
-	mux.HandleFunc("GET /api/builds/{id}/logs/stream", s.streamBuildLogs)
+	mux.HandleFunc("POST /api/builds/{id}/approve", s.withAuth(s.approveBuild, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/builds/{id}/reject", s.withAuth(s.rejectBuild, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/builds/{id}/retry", s.withAuth(s.retryBuild, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/builds/{id}/cancel", s.withAuth(s.cancelBuild, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/builds/{id}/logs", s.withAuth(s.getBuildLogs, roleViewer))
+	mux.HandleFunc("GET /api/builds/{id}/logs/stream", s.withAuth(s.streamBuildLogs, roleViewer))
 	mux.HandleFunc("POST /api/builds/{id}/logs", s.withAuth(s.appendBuildLog, roleRunner, roleAdmin))
 	mux.HandleFunc("POST /api/runner/tasks/claim", s.withAuth(s.claimRunnerTask, roleRunner, roleAdmin)) // auth-disabled compatibility only
 	mux.HandleFunc("POST /api/runner/tasks/{id}/claim", s.withAuth(s.claimRunnerTask, roleRunner, roleAdmin))
@@ -263,8 +277,8 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/runner/tasks/{id}/inputs/{uploadId}/download", s.withAuth(s.downloadRunnerInput, roleRunner, roleAdmin))
 	mux.HandleFunc("GET /api/runner/tasks/{id}/components/{componentId}/download", s.withAuth(s.downloadRunnerComponent, roleRunner, roleAdmin))
 	mux.HandleFunc("POST /api/runner/heartbeat", s.withAuth(s.runnerHeartbeat, roleRunner, roleAdmin)) // auth-disabled compatibility only
-	mux.HandleFunc("GET /api/runners", s.listRunners)
-	mux.HandleFunc("POST /api/uploads", s.withAuth(s.uploadArtifact, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/runners", s.withAuth(s.listRunners, roleViewer))
+	mux.HandleFunc("POST /api/uploads", s.withAuth(s.uploadArtifact, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/uploads", s.withAuth(s.listUploads, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/uploads/{id}/download", s.downloadUpload)
 	mux.HandleFunc("GET /api/audit-events", s.withAuth(s.listAuditEvents, roleViewer, roleOperator, roleAdmin))
@@ -590,7 +604,9 @@ func (s Server) recordBuildDownloadAudit(r *http.Request, build domain.Build, li
 
 func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 	var request domain.BuildRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "", nil)
 		return
 	}
@@ -599,6 +615,10 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 			{Field: "productId", Message: "productId is required"},
 			{Field: "target", Message: "target is required"},
 		})
+		return
+	}
+	if request.Kind != "" && request.Kind != domain.BuildKindCandidate {
+		writeAPIError(w, http.StatusConflict, "BUILD_KIND_NOT_ELIGIBLE", "only candidate builds can be created directly", nil)
 		return
 	}
 
@@ -611,6 +631,7 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	build := domain.Build{
 		ID:                randomID(),
+		Kind:              domain.BuildKindCandidate,
 		ProductID:         request.ProductID,
 		Target:            request.Target,
 		Profile:           request.Profile,
@@ -622,7 +643,10 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 		ComponentVersions: request.ComponentVersions,
 		CreatedAt:         now,
 		UpdatedAt:         now,
-		Logs:              []domain.BuildLog{logEntryForRequest(r, "system", "build request created and waiting for approval")},
+		Logs:              []domain.BuildLog{logEntryForRequest(r, "system", "candidate build request created")},
+	}
+	if !product.CandidateApprovalRequired {
+		build.Status = domain.BuildDispatching
 	}
 	build.Logs[0].Time = now
 	if workflow, found, workflowErr := s.store.ReadAutomationWorkflow(); workflowErr != nil {
@@ -682,6 +706,13 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
+	if !product.CandidateApprovalRequired {
+		build, err = s.queueCandidateBuild(r, build, product, domain.BuildDispatching, false)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusAccepted, withReleaseCheckSummary(build))
 }
 
@@ -700,7 +731,22 @@ func (s Server) getBuildReleaseCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, buildReleaseCheck(build))
+	channel := firstNonEmpty(strings.TrimSpace(r.URL.Query().Get("channel")), domain.ReleaseChannelStable)
+	if err := domain.ValidateReleaseChannel(channel); err != nil {
+		writeError(w, http.StatusBadRequest, apperr.Validation("VALIDATION_INVALID_REQUEST", err.Error()))
+		return
+	}
+	check := buildReleaseCheckForChannel(build, channel)
+	for _, id := range []string{build.ArtifactUploadID, build.ChecksumUploadID} {
+		upload, err := s.store.ReadUpload(id)
+		if err != nil || !uploadAvailable(&upload, time.Now().UTC()) {
+			check.Checks = append(check.Checks, releaseCheckItem("preview.output-available", "preview", "候选输出未过期且可下载", false, "candidate output is missing or expired"))
+			check.PreviewReady, check.ReleaseReady = false, false
+			check.BlockingCount++
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, check)
 }
 
 func (s Server) getBuildReproducibilityReport(w http.ResponseWriter, r *http.Request) {
@@ -709,7 +755,12 @@ func (s Server) getBuildReproducibilityReport(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.reproducibilityReport(build, time.Now().UTC()))
+	report, err := s.reproducibilityReport(build, time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 // getRunnerE2EEvidence exposes the minimum, non-secret control-plane evidence
@@ -746,7 +797,11 @@ func (s Server) exportBuildReleaseEvidenceArchive(w http.ResponseWriter, r *http
 		return
 	}
 	generatedAt := time.Now().UTC()
-	report := s.reproducibilityReport(build, generatedAt)
+	report, err := s.reproducibilityReport(build, generatedAt)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	deliveries, err := s.store.ListNotificationDeliveries(domain.NotificationDeliveryFilter{BuildID: build.ID, Limit: 200})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -803,14 +858,17 @@ func (s Server) exportBuildReleaseEvidenceArchive(w http.ResponseWriter, r *http
 }
 
 func (s Server) approveBuild(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	current, err := s.store.ReadBuild(id)
+	current, err := s.store.ReadBuild(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
+	if err := requireCandidateBuild(current); err != nil {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
 	if current.Status != domain.BuildPendingApproval && current.Status != domain.BuildRejected {
-		writeAPIError(w, http.StatusConflict, "BUILD_STATE_CONFLICT", "only pending or rejected builds can be approved", nil)
+		writeAPIError(w, http.StatusConflict, "BUILD_STATE_CONFLICT", "only pending or rejected candidates can be approved", nil)
 		return
 	}
 	product, err := s.store.ReadProduct(current.ProductID)
@@ -818,73 +876,19 @@ func (s Server) approveBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-
-	secretRefs := secret.SecretRefs(current)
-	if err := s.enforceSecretReferenceGovernance(secretRefs, time.Now().UTC()); err != nil {
-		s.recordBuildSecretGovernanceAudit(r, current, secretRefs, "approve", err)
-		writeError(w, http.StatusConflict, err)
-		return
-	}
-	s.recordBuildSecretGovernanceAudit(r, current, secretRefs, "approve", nil)
-	prepared, capability, err := s.prepareDispatch(id, current.Status)
+	updated, err := s.queueCandidateBuild(r, current, product, current.Status, true)
 	if err != nil {
-		writeError(w, http.StatusConflict, err)
+		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	jobID, schedulerLog, err := s.scheduler.Submit(prepared, product, capability)
-	if err != nil {
-		s.recordSecretResolutionAudit(r, current, secretRefs, "approve", "failed")
-		failedBuild, _ := s.failDispatch(id, prepared, schedulerLog, err, "approval failed")
-		if failedBuild.ID != "" {
-			s.writeGitLabBuildStatus(r, failedBuild, "failed", "vela/preview", "Vela could not schedule the preview build")
-			s.recordBuildNotification("build.scheduler_failed", "critical", "构建调度失败",
-				buildNotificationMessage(failedBuild, "审批通过后提交 Runner 调度失败，需要检查调度器或 Runner 配置。"),
-				failedBuild, map[string]string{"error": err.Error()})
-		}
-		writeAPIErrorWithCause(w, http.StatusBadGateway, "SCHEDULER_SUBMIT_FAILED", "", []domain.APIErrorDetail{
-			{Message: "scheduler failed to submit build"},
-		}, err)
-		return
-	}
-	s.recordSecretResolutionAudit(r, current, secretRefs, "approve", "success")
-
-	now := time.Now().UTC()
-	updated, err := s.store.UpdateBuild(id, func(build *domain.Build) error {
-		if build.Status != domain.BuildDispatching || build.Attempt != prepared.Attempt || build.ExecutionJTI != prepared.ExecutionJTI {
-			return buildStateConflict("dispatch was superseded")
-		}
-		build.Status = domain.BuildQueued
-		build.NomadJobID = jobID
-		build.SchedulerLog = schedulerLog
-		build.ApprovedAt = &now
-		build.UpdatedAt = now
-		build.Logs = append(build.Logs, logEntryForRequest(r, "system", "approved and queued for runner"))
-		return nil
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	s.recordAudit(r, domain.AuditEvent{
-		Action:       "build.approve",
-		ResourceType: "build",
-		ResourceID:   updated.ID,
-		BuildID:      updated.ID,
-		ProductID:    updated.ProductID,
-		Status:       "success",
-		Summary:      "build approved and queued",
-		Metadata: map[string]string{
-			"nomadJobId": updated.NomadJobID,
-			"target":     updated.Target,
-		},
-	})
-	s.writeGitLabBuildStatus(r, updated, "pending", "vela/preview", "Vela preview is queued")
-	go s.executeAutoAutomationNodes(updated.ID)
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
 func (s Server) rejectBuild(w http.ResponseWriter, r *http.Request) {
 	updated, err := s.store.UpdateBuild(r.PathValue("id"), func(build *domain.Build) error {
+		if err := requireCandidateBuild(*build); err != nil {
+			return err
+		}
 		if build.Status != domain.BuildPendingApproval {
 			return buildStateConflict("only pending builds can be rejected")
 		}
@@ -910,105 +914,15 @@ func (s Server) rejectBuild(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
 
-func (s Server) validatePreviewBuild(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().UTC()
-	updated, err := s.store.UpdateBuild(r.PathValue("id"), func(build *domain.Build) error {
-		if build.Status != domain.BuildSucceeded {
-			return buildStateConflict("only succeeded preview builds can be validated")
-		}
-		check := buildReleaseCheck(*build)
-		if !check.PreviewReady {
-			return releaseGateError("BUILD_PREVIEW_NOT_READY", "", check, "preview")
-		}
-		build.Status = domain.BuildPreviewValidated
-		build.ReleaseChannel = "preview"
-		build.ValidatedAt = &now
-		build.UpdatedAt = now
-		build.Logs = append(build.Logs, logEntryForRequest(r, "system", "preview artifact validated"))
-		return nil
-	})
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	s.recordAudit(r, domain.AuditEvent{
-		Action:       "build.validate_preview",
-		ResourceType: "build",
-		ResourceID:   updated.ID,
-		BuildID:      updated.ID,
-		ProductID:    updated.ProductID,
-		Status:       "success",
-		Summary:      "preview artifact validated",
-	})
-	s.recordBuildNotification("build.preview_validated", "info", "Preview 已验证",
-		buildNotificationMessage(updated, "该构建已通过 Preview 验证，可以进入 Release 门禁检查。"),
-		updated, nil)
-	s.writeGitLabBuildStatus(r, updated, "success", "vela/preview", "Vela preview was validated")
-	go s.executeAutoAutomationNodes(updated.ID)
-	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
-}
-
-func (s Server) publishBuild(w http.ResponseWriter, r *http.Request) {
-	if r.Body != nil && r.ContentLength != 0 {
-		var request struct {
-			ArtifactURI string `json:"artifactUri"`
-			DownloadURL string `json:"downloadUrl"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "", nil)
-			return
-		}
-		if strings.TrimSpace(request.ArtifactURI) != "" || strings.TrimSpace(request.DownloadURL) != "" {
-			writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_REQUEST", "published artifact is immutable", nil)
-			return
-		}
-	}
-
-	now := time.Now().UTC()
-	updated, err := s.store.UpdateBuild(r.PathValue("id"), func(build *domain.Build) error {
-		if build.Status != domain.BuildPreviewValidated && build.Status != domain.BuildPublished {
-			return buildStateConflict("only validated preview builds can be published")
-		}
-		check := buildReleaseCheck(*build)
-		if !check.ReleaseReady {
-			return releaseGateError("BUILD_RELEASE_GATE_BLOCKED", "", check, "")
-		}
-		build.Status = domain.BuildPublished
-		build.ReleaseChannel = "release"
-		build.PublishedAt = &now
-		build.UpdatedAt = now
-		build.Logs = append(build.Logs, logEntryForRequest(r, "system", "validated preview promoted to release"))
-		return nil
-	})
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	s.recordAudit(r, domain.AuditEvent{
-		Action:       "build.publish",
-		ResourceType: "build",
-		ResourceID:   updated.ID,
-		BuildID:      updated.ID,
-		ProductID:    updated.ProductID,
-		Status:       "success",
-		Summary:      "validated preview promoted to release",
-		Metadata: map[string]string{
-			"artifactUri": updated.ArtifactURI,
-			"downloadUrl": updated.DownloadURL,
-		},
-	})
-	s.recordBuildNotification("build.published", "success", "Release 已发布",
-		buildNotificationMessage(updated, "验证通过的 Preview 已提升为 Release。"),
-		updated, map[string]string{"artifactUri": updated.ArtifactURI, "downloadUrl": updated.DownloadURL})
-	s.writeGitLabBuildStatus(r, updated, "success", "vela/release", "Vela release was published")
-	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
-}
-
 func (s Server) retryBuild(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	current, err := s.store.ReadBuild(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	if err := requireCandidateBuild(current); err != nil {
+		writeError(w, http.StatusConflict, err)
 		return
 	}
 	if current.Status != domain.BuildFailed && current.Status != domain.BuildCanceled {
@@ -1075,6 +989,10 @@ func (s Server) cancelBuild(w http.ResponseWriter, r *http.Request) {
 	current, err := s.store.ReadBuild(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	if err := requireCandidateBuild(current); err != nil {
+		writeError(w, http.StatusConflict, err)
 		return
 	}
 	if current.NomadJobID != "" && (current.Status == domain.BuildQueued || current.Status == domain.BuildRunning) {
@@ -1239,6 +1157,9 @@ func (s Server) prepareDispatch(id, expectedState string) (domain.Build, string,
 	prepared, err = s.store.UpdateBuild(id, func(build *domain.Build) error {
 		if build.Status != expectedState {
 			return buildStateConflict("build is no longer dispatchable")
+		}
+		if build.Kind == domain.BuildKindReleaseRepackage && build.Attempt != 0 {
+			return buildStateConflict("repackage task has already been dispatched")
 		}
 		resetAttemptOutput(build, now)
 		build.OutputProviderID = outputProviderID
@@ -1570,13 +1491,14 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	}
 	var verifiedAt time.Time
 	var verifiedFinal domain.UploadRecord
+	var integrityErr error
 	if status == domain.BuildSucceeded {
 		build, err := s.store.ReadBuild(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err)
 			return
 		}
-		if s.authEnabled() || build.ArtifactUploadID != "" || build.ChecksumUploadID != "" {
+		if s.authEnabled() || build.Kind == domain.BuildKindReleaseRepackage || build.ArtifactUploadID != "" || build.ChecksumUploadID != "" {
 			if err := s.verifyRunnerOutputs(id); err != nil {
 				writeErrorText(w, http.StatusConflict, err.Error())
 				return
@@ -1593,6 +1515,28 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	updated, err := s.store.UpdateBuild(id, func(build *domain.Build) error {
 		if build.Status != domain.BuildRunning {
 			return buildStateConflict("only running builds can be completed")
+		}
+		if status == domain.BuildSucceeded && build.Kind == domain.BuildKindReleaseRepackage {
+			lockHash, err := domain.CanonicalBuildLockHash(build.BuildLock)
+			if err != nil {
+				return err
+			}
+			docsHash := ""
+			if build.ReleaseDocs != nil {
+				docsHash, err = build.ReleaseDocs.CanonicalSHA256()
+				if err != nil {
+					return err
+				}
+			}
+			if request.BuildLockHash != lockHash || docsHash == "" || request.ReleaseDocsSHA256 != docsHash || docsHash != build.ReleaseDocsSHA256 || !request.SmokeVerified || verifiedFinal.ID == "" {
+				integrityErr = apperr.Business("REPACKAGE_INTEGRITY_MISMATCH", "repackage lock, document, smoke or verified output evidence did not match")
+				status = domain.BuildFailed
+				request.Error = "REPACKAGE_INTEGRITY_MISMATCH"
+			}
+			if integrityErr == nil {
+				build.BuildLockHash = request.BuildLockHash
+				build.SmokeVerified = true
+			}
 		}
 		build.Status = status
 		build.Error = request.Error
@@ -1623,7 +1567,11 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if updated.Status == domain.BuildSucceeded {
+	if err := s.CompleteProductReleaseRepackage(updated); err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	if updated.Status == domain.BuildSucceeded && candidateBuild(updated) {
 		s.recordBuildNotification("build.preview_ready", "info", "Preview 已生成",
 			buildNotificationMessage(updated, "Runner 已生成 Preview 制品，等待人工验证。"),
 			updated, map[string]string{"artifactUri": updated.ArtifactURI, "downloadUrl": updated.DownloadURL})
@@ -1637,6 +1585,10 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 		s.writeGitLabBuildStatus(r, updated, "success", "vela/preview", "Vela preview artifact is ready for validation")
 	} else {
 		s.writeGitLabBuildStatus(r, updated, "failed", "vela/preview", "Vela preview build failed")
+	}
+	if integrityErr != nil {
+		writeError(w, http.StatusUnprocessableEntity, integrityErr)
+		return
 	}
 	writeJSON(w, http.StatusOK, withReleaseCheckSummary(updated))
 }
@@ -1724,6 +1676,18 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 	}
 	if locked.Source.Kind == "component-version" {
 		s.serveLockedCatalogComponent(w, r, *locked)
+		return
+	}
+	if locked.Source.Kind == "oci-image" {
+		if err := s.ociService().ServeComponent(w, r, *locked); err != nil {
+			writeError(w, http.StatusBadGateway, err)
+			return
+		}
+		s.recordAudit(r, domain.AuditEvent{
+			Action: "runner.component.download", ResourceType: "component", ResourceID: locked.ID,
+			BuildID: build.ID, Status: "success", Summary: "runner downloaded digest-locked OCI component through conductor",
+			Metadata: map[string]string{"providerId": locked.SourceIdentity.ProviderID, "sha256": locked.SHA256},
+		})
 		return
 	}
 	componentStore, ok := s.artifacts.(resolvedComponentStore)
@@ -2424,22 +2388,56 @@ type errorSpec struct {
 }
 
 var errorSpecs = map[string]errorSpec{
-	"COMPONENT_REQUEST_CONFLICT":          {Code: "COMPONENT_REQUEST_CONFLICT", MessageKey: "errors.component.requestConflict", Message: "component request revision or state changed", Severity: "warning", Category: "business"},
-	"COMPONENT_VERSION_CONFLICT":          {Code: "COMPONENT_VERSION_CONFLICT", MessageKey: "errors.component.versionConflict", Message: "component version has different content, location or provenance", Severity: "error", Category: "business"},
-	"COMPONENT_VERSION_NOT_VERIFIED":      {Code: "COMPONENT_VERSION_NOT_VERIFIED", MessageKey: "errors.component.notVerified", Message: "component version is not verified", Severity: "error", Category: "business"},
-	"COMPONENT_STORAGE_PATH_INVALID":      {Code: "COMPONENT_STORAGE_PATH_INVALID", MessageKey: "errors.component.pathInvalid", Message: "component path is outside the configured scope", Severity: "error", Category: "validation"},
-	"COMPONENT_STORAGE_UNAVAILABLE":       {Code: "COMPONENT_STORAGE_UNAVAILABLE", MessageKey: "errors.component.storageUnavailable", Message: "fixed component storage is unavailable", Severity: "error", Category: "dependency"},
-	"COMPONENT_STORAGE_NOT_FOUND":         {Code: "COMPONENT_STORAGE_NOT_FOUND", MessageKey: "errors.component.objectMissing", Message: "component object has not arrived", Severity: "warning", Category: "resource"},
-	"COMPONENT_OUTPUT_INTEGRITY_MISMATCH": {Code: "COMPONENT_OUTPUT_INTEGRITY_MISMATCH", MessageKey: "errors.component.integrityMismatch", Message: "component size or SHA-256 does not match", Severity: "error", Category: "business"},
-	"COMPONENT_STORAGE_LIMIT_EXCEEDED":    {Code: "COMPONENT_STORAGE_LIMIT_EXCEEDED", MessageKey: "errors.component.limitExceeded", Message: "component storage resource limit exceeded", Severity: "error", Category: "resource"},
-	"COMPONENT_MANIFEST_INVALID":          {Code: "COMPONENT_MANIFEST_INVALID", MessageKey: "errors.component.manifestInvalid", Message: "component manifest does not match the expected output contract", Severity: "error", Category: "validation"},
-	"COMPONENT_SOURCE_MISMATCH":           {Code: "COMPONENT_SOURCE_MISMATCH", MessageKey: "errors.component.sourceMismatch", Message: "component execution differs from the fixed source", Severity: "error", Category: "business"},
-	"COMPONENT_OUTPUTS_TIMEOUT":           {Code: "COMPONENT_OUTPUTS_TIMEOUT", MessageKey: "errors.component.outputsTimeout", Message: "component request expired before complete verification", Severity: "error", Category: "business"},
-	"COMPONENT_SUBMISSION_UNKNOWN":        {Code: "COMPONENT_SUBMISSION_UNKNOWN", MessageKey: "errors.component.submissionUnknown", Message: "pipeline submission result is unknown; automatic resubmission is disabled", Severity: "warning", Category: "business"},
-	"COMPONENT_SUBMISSION_AMBIGUOUS":      {Code: "COMPONENT_SUBMISSION_AMBIGUOUS", MessageKey: "errors.component.submissionAmbiguous", Message: "no unique matching pipeline could be confirmed", Severity: "warning", Category: "business"},
-	"COMPONENT_SUBMISSION_FAILED":         {Code: "COMPONENT_SUBMISSION_FAILED", MessageKey: "errors.component.submissionFailed", Message: "administrator closed an unresolved pipeline submission", Severity: "error", Category: "business"},
-	"COMPONENT_PIPELINE_FAILED":           {Code: "COMPONENT_PIPELINE_FAILED", MessageKey: "errors.component.pipelineFailed", Message: "component pipeline did not succeed", Severity: "error", Category: "business"},
-	"COMPONENT_BUILD_FORBIDDEN":           {Code: "COMPONENT_BUILD_FORBIDDEN", MessageKey: "errors.component.buildForbidden", Message: "component build is not allowed by the configured policy", Severity: "warning", Category: "security"},
+	"GITLAB_PROJECT_ALREADY_MANAGED":       {Code: "GITLAB_PROJECT_ALREADY_MANAGED", MessageKey: "errors.gitlab.projectAlreadyManaged", Message: "GitLab project is already managed", Severity: "warning", Category: "business"},
+	"GITLAB_PROJECT_IDENTITY_IMMUTABLE":    {Code: "GITLAB_PROJECT_IDENTITY_IMMUTABLE", MessageKey: "errors.gitlab.projectIdentityImmutable", Message: "managed project identity cannot be changed", Severity: "warning", Category: "validation"},
+	"GITLAB_PROJECT_DISABLED":              {Code: "GITLAB_PROJECT_DISABLED", MessageKey: "errors.gitlab.projectDisabled", Message: "managed project is disabled", Severity: "warning", Category: "business"},
+	"GITLAB_PIPELINE_VARIABLE_FORBIDDEN":   {Code: "GITLAB_PIPELINE_VARIABLE_FORBIDDEN", MessageKey: "errors.gitlab.pipelineVariableForbidden", Message: "pipeline variable is not permitted", Severity: "warning", Category: "security"},
+	"GITLAB_PIPELINE_IDENTITY_MISMATCH":    {Code: "GITLAB_PIPELINE_IDENTITY_MISMATCH", MessageKey: "errors.gitlab.pipelineIdentityMismatch", Message: "pipeline does not belong to the managed project", Severity: "error", Category: "security"},
+	"GITLAB_JOB_IDENTITY_MISMATCH":         {Code: "GITLAB_JOB_IDENTITY_MISMATCH", MessageKey: "errors.gitlab.jobIdentityMismatch", Message: "job does not belong to the managed pipeline", Severity: "error", Category: "security"},
+	"GITLAB_HUB_ALREADY_RUNNING":           {Code: "GITLAB_HUB_ALREADY_RUNNING", MessageKey: "errors.gitlab.hubAlreadyRunning", Message: "GitLab project coordinator is already running", Severity: "warning", Category: "business"},
+	"RELEASE_NOT_FOUND":                    {Code: "RELEASE_NOT_FOUND", MessageKey: "errors.release.notFound", Message: "product release was not found", Severity: "warning", Category: "resource"},
+	"RELEASE_ALREADY_OPEN":                 {Code: "RELEASE_ALREADY_OPEN", MessageKey: "errors.release.alreadyOpen", Message: "an unfinished release already exists for this version and channel", Severity: "warning", Category: "business"},
+	"RELEASE_STATE_CONFLICT":               {Code: "RELEASE_STATE_CONFLICT", MessageKey: "errors.release.stateConflict", Message: "release state does not allow this action", Severity: "warning", Category: "business"},
+	"RELEASE_REVISION_CONFLICT":            {Code: "RELEASE_REVISION_CONFLICT", MessageKey: "errors.release.revisionConflict", Message: "release changed; reload before editing", Severity: "warning", Category: "business"},
+	"RELEASE_ENGINEERING_NOTES_INCOMPLETE": {Code: "RELEASE_ENGINEERING_NOTES_INCOMPLETE", MessageKey: "errors.release.engineeringNotesIncomplete", Message: "engineering notes require migration and compatibility declarations", Severity: "warning", Category: "validation"},
+	"RELEASE_DRIFT_UNACKNOWLEDGED":         {Code: "RELEASE_DRIFT_UNACKNOWLEDGED", MessageKey: "errors.release.driftUnacknowledged", Message: "component drift requires engineering acknowledgement", Severity: "warning", Category: "business"},
+	"RELEASE_APPROVAL_SOD_VIOLATION":       {Code: "RELEASE_APPROVAL_SOD_VIOLATION", MessageKey: "errors.release.sodViolation", Message: "stable approval must be independent of creator and QA verifier", Severity: "warning", Category: "security"},
+	"REPACKAGE_ALREADY_RUNNING":            {Code: "REPACKAGE_ALREADY_RUNNING", MessageKey: "errors.release.repackageRunning", Message: "a repackage task is already running", Severity: "warning", Category: "business"},
+	"REPACKAGE_INTEGRITY_MISMATCH":         {Code: "REPACKAGE_INTEGRITY_MISMATCH", MessageKey: "errors.release.integrityMismatch", Message: "repackage lock, documents, smoke or output evidence did not match", Severity: "error", Category: "business"},
+	"BUILD_IN_USE_BY_RELEASE":              {Code: "BUILD_IN_USE_BY_RELEASE", MessageKey: "errors.release.buildInUse", Message: "candidate is referenced by a release", Severity: "warning", Category: "business"},
+	"BUILD_KIND_NOT_ELIGIBLE":              {Code: "BUILD_KIND_NOT_ELIGIBLE", MessageKey: "errors.release.buildKindNotEligible", Message: "only candidate builds permit this action", Severity: "warning", Category: "business"},
+	"CHANNEL_POINTER_NOT_FOUND":            {Code: "CHANNEL_POINTER_NOT_FOUND", MessageKey: "errors.release.channelNotFound", Message: "channel has no published artifact", Severity: "warning", Category: "resource"},
+	"CHANNEL_ROLLBACK_TARGET_INVALID":      {Code: "CHANNEL_ROLLBACK_TARGET_INVALID", MessageKey: "errors.release.rollbackInvalid", Message: "rollback target must be an available historical channel artifact", Severity: "warning", Category: "business"},
+	"CHANNEL_TOKEN_INVALID":                {Code: "CHANNEL_TOKEN_INVALID", MessageKey: "errors.release.channelTokenInvalid", Message: "release distribution token is missing or invalid", Severity: "warning", Category: "security"},
+	"OCI_REGISTRY_NOT_FOUND":               {Code: "OCI_REGISTRY_NOT_FOUND", MessageKey: "errors.oci.notFound", Message: "OCI registry was not found", Severity: "warning", Category: "resource"},
+	"OCI_REGISTRY_INVALID":                 {Code: "OCI_REGISTRY_INVALID", MessageKey: "errors.oci.invalid", Message: "OCI registry configuration is invalid", Severity: "warning", Category: "validation"},
+	"OCI_SOURCE_INVALID":                   {Code: "OCI_SOURCE_INVALID", MessageKey: "errors.oci.sourceInvalid", Message: "OCI source is invalid", Severity: "warning", Category: "validation"},
+	"OCI_LOCK_INVALID":                     {Code: "OCI_LOCK_INVALID", MessageKey: "errors.oci.lockInvalid", Message: "locked OCI source identity is invalid or changed", Severity: "error", Category: "business"},
+	"OCI_REGISTRY_CONFLICT":                {Code: "OCI_REGISTRY_CONFLICT", MessageKey: "errors.oci.conflict", Message: "OCI registry changed concurrently", Severity: "warning", Category: "business"},
+	"OCI_REGISTRY_DISABLED":                {Code: "OCI_REGISTRY_DISABLED", MessageKey: "errors.oci.disabled", Message: "OCI registry is disabled", Severity: "warning", Category: "business"},
+	"OCI_REPOSITORY_NOT_ALLOWED":           {Code: "OCI_REPOSITORY_NOT_ALLOWED", MessageKey: "errors.oci.repositoryNotAllowed", Message: "OCI repository is outside the allowlist", Severity: "warning", Category: "security"},
+	"OCI_REGISTRY_AUTH_FAILED":             {Code: "OCI_REGISTRY_AUTH_FAILED", MessageKey: "errors.oci.authFailed", Message: "OCI registry authentication failed", Severity: "error", Category: "dependency"},
+	"OCI_REGISTRY_FAILED":                  {Code: "OCI_REGISTRY_FAILED", MessageKey: "errors.oci.failed", Message: "OCI registry request failed", Severity: "error", Category: "dependency"},
+	"OCI_MANIFEST_INVALID":                 {Code: "OCI_MANIFEST_INVALID", MessageKey: "errors.oci.manifestInvalid", Message: "OCI manifest is invalid", Severity: "error", Category: "dependency"},
+	"OCI_DIGEST_MISMATCH":                  {Code: "OCI_DIGEST_MISMATCH", MessageKey: "errors.oci.digestMismatch", Message: "OCI content digest or size does not match", Severity: "error", Category: "dependency"},
+	"OCI_PLATFORM_MISMATCH":                {Code: "OCI_PLATFORM_MISMATCH", MessageKey: "errors.oci.platformMismatch", Message: "OCI image does not match the requested platform", Severity: "warning", Category: "business"},
+	"OCI_IMAGE_TOO_LARGE":                  {Code: "OCI_IMAGE_TOO_LARGE", MessageKey: "errors.oci.imageTooLarge", Message: "OCI image exceeds the configured limit", Severity: "warning", Category: "business"},
+	"COMPONENT_REQUEST_CONFLICT":           {Code: "COMPONENT_REQUEST_CONFLICT", MessageKey: "errors.component.requestConflict", Message: "component request revision or state changed", Severity: "warning", Category: "business"},
+	"COMPONENT_VERSION_CONFLICT":           {Code: "COMPONENT_VERSION_CONFLICT", MessageKey: "errors.component.versionConflict", Message: "component version has different content, location or provenance", Severity: "error", Category: "business"},
+	"COMPONENT_VERSION_NOT_VERIFIED":       {Code: "COMPONENT_VERSION_NOT_VERIFIED", MessageKey: "errors.component.notVerified", Message: "component version is not verified", Severity: "error", Category: "business"},
+	"COMPONENT_STORAGE_PATH_INVALID":       {Code: "COMPONENT_STORAGE_PATH_INVALID", MessageKey: "errors.component.pathInvalid", Message: "component path is outside the configured scope", Severity: "error", Category: "validation"},
+	"COMPONENT_STORAGE_UNAVAILABLE":        {Code: "COMPONENT_STORAGE_UNAVAILABLE", MessageKey: "errors.component.storageUnavailable", Message: "fixed component storage is unavailable", Severity: "error", Category: "dependency"},
+	"COMPONENT_STORAGE_NOT_FOUND":          {Code: "COMPONENT_STORAGE_NOT_FOUND", MessageKey: "errors.component.objectMissing", Message: "component object has not arrived", Severity: "warning", Category: "resource"},
+	"COMPONENT_OUTPUT_INTEGRITY_MISMATCH":  {Code: "COMPONENT_OUTPUT_INTEGRITY_MISMATCH", MessageKey: "errors.component.integrityMismatch", Message: "component size or SHA-256 does not match", Severity: "error", Category: "business"},
+	"COMPONENT_STORAGE_LIMIT_EXCEEDED":     {Code: "COMPONENT_STORAGE_LIMIT_EXCEEDED", MessageKey: "errors.component.limitExceeded", Message: "component storage resource limit exceeded", Severity: "error", Category: "resource"},
+	"COMPONENT_MANIFEST_INVALID":           {Code: "COMPONENT_MANIFEST_INVALID", MessageKey: "errors.component.manifestInvalid", Message: "component manifest does not match the expected output contract", Severity: "error", Category: "validation"},
+	"COMPONENT_SOURCE_MISMATCH":            {Code: "COMPONENT_SOURCE_MISMATCH", MessageKey: "errors.component.sourceMismatch", Message: "component execution differs from the fixed source", Severity: "error", Category: "business"},
+	"COMPONENT_OUTPUTS_TIMEOUT":            {Code: "COMPONENT_OUTPUTS_TIMEOUT", MessageKey: "errors.component.outputsTimeout", Message: "component request expired before complete verification", Severity: "error", Category: "business"},
+	"COMPONENT_SUBMISSION_UNKNOWN":         {Code: "COMPONENT_SUBMISSION_UNKNOWN", MessageKey: "errors.component.submissionUnknown", Message: "pipeline submission result is unknown; automatic resubmission is disabled", Severity: "warning", Category: "business"},
+	"COMPONENT_SUBMISSION_AMBIGUOUS":       {Code: "COMPONENT_SUBMISSION_AMBIGUOUS", MessageKey: "errors.component.submissionAmbiguous", Message: "no unique matching pipeline could be confirmed", Severity: "warning", Category: "business"},
+	"COMPONENT_SUBMISSION_FAILED":          {Code: "COMPONENT_SUBMISSION_FAILED", MessageKey: "errors.component.submissionFailed", Message: "administrator closed an unresolved pipeline submission", Severity: "error", Category: "business"},
+	"COMPONENT_PIPELINE_FAILED":            {Code: "COMPONENT_PIPELINE_FAILED", MessageKey: "errors.component.pipelineFailed", Message: "component pipeline did not succeed", Severity: "error", Category: "business"},
+	"COMPONENT_BUILD_FORBIDDEN":            {Code: "COMPONENT_BUILD_FORBIDDEN", MessageKey: "errors.component.buildForbidden", Message: "component build is not allowed by the configured policy", Severity: "warning", Category: "security"},
 	"AUTH_REQUIRED": {
 		Code:          "AUTH_REQUIRED",
 		MessageKey:    "errors.auth.required",
@@ -2648,7 +2646,7 @@ var errorDetailKeys = map[string]struct {
 	"preview.build-lock":                 {"release.check.previewBuildLock.title", "release.check.previewBuildLock.reason"},
 	"preview.lock-identity":              {"release.check.previewLockIdentity.title", "release.check.previewLockIdentity.reason"},
 	"preview.required-components":        {"release.check.previewRequiredComponents.title", "release.check.previewRequiredComponents.reason"},
-	"release.preview-validated":          {"release.check.previewValidated.title", "release.check.previewValidated.reason"},
+	"release.qa-eligible":                {"release.check.qaEligible.title", "release.check.qaEligible.reason"},
 	"release.fixed-version":              {"release.check.fixedVersion.title", "release.check.fixedVersion.reason"},
 	"release.exact-component-uris":       {"release.check.exactComponentUris.title", "release.check.exactComponentUris.reason"},
 	"release.fixed-component-versions":   {"release.check.fixedComponentVersions.title", "release.check.fixedComponentVersions.reason"},
@@ -2656,6 +2654,7 @@ var errorDetailKeys = map[string]struct {
 	"release.gitlab-job-artifact-policy": {"release.check.gitlabJobArtifactPolicy.title", "release.check.gitlabJobArtifactPolicy.reason"},
 	"release.gitlab-image-digest":        {"release.check.gitlabImageDigest.title", "release.check.gitlabImageDigest.reason"},
 	"release.gitlab-image-policy":        {"release.check.gitlabImagePolicy.title", "release.check.gitlabImagePolicy.reason"},
+	"release.oci-source-identity":        {"release.check.ociSourceIdentity.title", "release.check.ociSourceIdentity.reason"},
 	"release.artifact":                   {"release.check.releaseArtifact.title", "release.check.releaseArtifact.reason"},
 	"release.no-build-error":             {"release.check.noBuildError.title", "release.check.noBuildError.reason"},
 }
@@ -2721,22 +2720,6 @@ func appErrorDetails(err *apperr.AppError) []domain.APIErrorDetail {
 		Message: err.Message,
 		Params:  err.Params,
 	}}
-}
-
-func releaseGateError(code string, message string, check domain.ReleaseCheckResult, stage string) error {
-	details := []domain.APIErrorDetail{}
-	for _, item := range check.Checks {
-		if item.Status != "blocked" || (stage != "" && item.Stage != stage) {
-			continue
-		}
-		details = append(details, domain.APIErrorDetail{
-			Code:    item.ID,
-			Stage:   item.Stage,
-			Title:   item.Title,
-			Message: item.Reason,
-		})
-	}
-	return apperr.Business(code, message).WithDetails(details)
 }
 
 func buildStateConflict(message string) error {
@@ -2967,7 +2950,7 @@ func mergeRunnerBuild(status *domain.RunnerStatus, build domain.Build) {
 		status.RunningBuilds++
 		status.CurrentBuildID = build.ID
 		status.CurrentBuildState = build.Status
-	case domain.BuildSucceeded, domain.BuildPreviewValidated, domain.BuildPublished:
+	case domain.BuildSucceeded:
 		status.CompletedBuilds++
 	case domain.BuildFailed:
 		status.FailedBuilds++
@@ -3424,8 +3407,8 @@ func (w *statusResponseWriter) Flush() {
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,X-Request-Id,X-Correlation-Id")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Request-Id,X-Correlation-Id,X-Release-Token,X-Runner-Execution")
+		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -3435,56 +3418,60 @@ func cors(next http.Handler) http.Handler {
 }
 
 func buildReleaseCheck(build domain.Build) domain.ReleaseCheckResult {
+	return buildReleaseCheckForChannel(build, domain.ReleaseChannelStable)
+}
+
+func buildReleaseCheckForChannel(build domain.Build, channel string) domain.ReleaseCheckResult {
 	components := build.BuildLock.Components
 	if len(components) == 0 {
 		components = build.Components
 	}
+	qualified := build.QAQualification != nil && build.QAQualification.Status == domain.QAQualificationReleaseEligible
 	checks := []domain.ReleaseCheckItem{
-		releaseCheckItem("preview.succeeded", "preview", "Preview 构建已成功", previewStatusReady(build), "only succeeded preview builds can be validated"),
-		releaseCheckItem("preview.channel", "preview", "构建通道为 Preview", build.ReleaseChannel == "preview" || build.Status == domain.BuildPublished, "preview validation requires preview channel"),
-		releaseCheckItem("preview.artifact", "preview", "Preview 制品已验证", build.ArtifactUploadID != "" && build.ChecksumUploadID != "" && build.ArtifactVerifiedAt != nil, "preview requires a verified runner artifact binding"),
+		releaseCheckItem("preview.kind", "preview", "候选构建", candidateBuild(build), "only candidate builds can receive QA qualification"),
+		releaseCheckItem("preview.succeeded", "preview", "候选构建已成功", build.Status == domain.BuildSucceeded, "candidate build must succeed before QA qualification"),
+		releaseCheckItem("preview.channel", "preview", "候选通道为 Preview", build.ReleaseChannel == "preview", "candidate must use the preview channel"),
+		releaseCheckItem("preview.artifact", "preview", "候选制品已验证", build.ArtifactUploadID != "" && build.ChecksumUploadID != "" && build.ArtifactVerifiedAt != nil && build.ArtifactVerificationStatus == "verified", "candidate requires server-verified final and checksum bindings"),
 		releaseCheckItem("preview.build-lock", "preview", "Build Lock 已生成", build.BuildLock.BuildID != "", "Build Lock is not available"),
 		releaseCheckItem("preview.lock-identity", "preview", "Build Lock 与构建参数一致", buildLockMatchesBuild(build), "Build Lock does not match build target, profile, or version"),
-		releaseCheckItem("preview.required-components", "preview", "必需组件已锁定 URI", requiredComponentsLocked(components), "preview requires locked required component URIs"),
-		releaseCheckItem("release.preview-validated", "release", "Preview 已验证", build.Status == domain.BuildPreviewValidated || build.Status == domain.BuildPublished, "only validated preview builds can be published"),
-		releaseCheckItem("release.fixed-version", "release", "构建版本固定", build.Version != "" && build.Version != "latest", "release requires a fixed build version"),
-		releaseCheckItem("release.exact-component-uris", "release", "组件 URI 精确", componentURIsExact(components), "release requires exact component URIs without wildcards"),
-		releaseCheckItem("release.fixed-component-versions", "release", "组件版本固定", componentVersionsFixed(components), "release requires fixed component versions"),
-		releaseCheckItem("release.gitlab-source-identity", "release", "GitLab 组件来源不可变", gitLabSourceIdentitiesLocked(components), "release requires complete GitLab source identity and sha256"),
-		releaseCheckItem("release.gitlab-job-artifact-policy", "release", "Release 来源使用长期制品", gitLabJobArtifactsPromoted(components), "release requires GitLab job artifacts to be promoted to a Generic Package or controlled long-term storage"),
-		releaseCheckItem("release.gitlab-image-digest", "release", "容器镜像已锁定 digest 与平台", gitLabContainerImagesDigestLocked(components), "release requires GitLab container images to lock an exact digest, repository, and platform"),
-		releaseCheckItem("release.gitlab-image-policy", "release", "容器镜像满足安全策略", gitLabContainerImagePoliciesPassed(components), "release requires GitLab container images to pass size, platform, signature, and vulnerability policy"),
-		releaseCheckItem("release.artifact", "release", "Release 制品已验证", build.ArtifactUploadID != "" && build.ChecksumUploadID != "" && build.ArtifactVerifiedAt != nil, "release requires a verified runner artifact binding"),
+		releaseCheckItem("preview.required-components", "preview", "必需组件已锁定 URI", requiredComponentsLocked(components), "candidate requires locked required component URIs"),
+		releaseCheckItem("release.qa-eligible", "release", "QA 已准入目标通道", qualified && containsString(build.QAQualification.EligibleChannels, channel), "QA qualification must include the requested release channel"),
 		releaseCheckItem("release.no-build-error", "release", "构建无错误记录", strings.TrimSpace(build.Error) == "", "release requires a build without errors"),
 	}
-	previewReady := true
-	releaseReady := true
-	blockingCount := 0
-	for _, check := range checks {
-		if check.Status != "blocked" {
+	if channel == domain.ReleaseChannelStable {
+		checks = append(checks,
+			releaseCheckItem("release.fixed-version", "release", "构建版本固定", strings.TrimSpace(build.Version) != "" && !strings.EqualFold(strings.TrimSpace(build.Version), "latest"), "stable requires a fixed build version"),
+			releaseCheckItem("release.exact-component-uris", "release", "组件 URI 精确", componentURIsExact(components), "stable requires exact component URIs without wildcards"),
+			releaseCheckItem("release.fixed-component-versions", "release", "组件版本固定", componentVersionsFixed(components), "stable requires fixed component versions"),
+			releaseCheckItem("release.gitlab-source-identity", "release", "GitLab 组件来源不可变", gitLabSourceIdentitiesLocked(components), "stable requires complete GitLab source identity and sha256"),
+			releaseCheckItem("release.gitlab-job-artifact-policy", "release", "Stable 使用长期制品", gitLabJobArtifactsPromoted(components), "GitLab job artifacts must be promoted to controlled long-term storage"),
+			releaseCheckItem("release.gitlab-image-digest", "release", "GitLab 镜像锁定 digest 与平台", gitLabContainerImagesDigestLocked(components), "stable requires exact image digest, repository and platform"),
+			releaseCheckItem("release.gitlab-image-policy", "release", "GitLab 镜像满足安全策略", gitLabContainerImagePoliciesPassed(components), "stable requires image size, platform, signature and vulnerability policy"),
+			releaseCheckItem("release.oci-source-identity", "release", "OCI 镜像来源不可变", ociSourceIdentitiesLocked(components), "stable requires endpoint-bound OCI digest, repository, platform and manifest evidence"),
+		)
+	}
+	check := domain.ReleaseCheckResult{BuildID: build.ID, Stage: "preview", PreviewReady: true, ReleaseReady: true, Checks: checks}
+	if qualified {
+		check.Stage = "release"
+	}
+	for _, item := range checks {
+		if item.Status != "blocked" {
 			continue
 		}
-		blockingCount++
-		if check.Stage == "preview" {
-			previewReady = false
+		check.BlockingCount++
+		if item.Stage == "preview" {
+			check.PreviewReady = false
 		}
-		releaseReady = false
+		check.ReleaseReady = false
 	}
-	stage := "preview"
-	if build.Status == domain.BuildPreviewValidated || build.Status == domain.BuildPublished {
-		stage = "release"
-	}
-	return domain.ReleaseCheckResult{
-		BuildID:       build.ID,
-		Stage:         stage,
-		PreviewReady:  previewReady,
-		ReleaseReady:  releaseReady,
-		BlockingCount: blockingCount,
-		Checks:        checks,
-	}
+	return check
 }
 
-func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time) domain.ReproducibilityReport {
+func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time) (domain.ReproducibilityReport, error) {
+	lineage, err := s.releaseLineageEvidence(&build)
+	if err != nil {
+		return domain.ReproducibilityReport{}, err
+	}
 	check := buildReleaseCheck(build)
 	components := build.BuildLock.Components
 	if len(components) == 0 {
@@ -3508,19 +3495,21 @@ func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time)
 		DownloadURL:        build.DownloadURL,
 		VerificationStatus: verificationStatus(build),
 	}
-	if uploadID := build.ArtifactUploadID; uploadID != "" {
-		if record, err := s.store.ReadUpload(uploadID); err == nil {
-			now := generatedAt
-			record = normalizeUploadRecord(record, now)
-			output.UploadID = record.ID
-			output.SHA256 = record.SHA256
-			output.Size = record.Size
-			output.ContentType = record.ContentType
-			output.DownloadPolicy = record.DownloadPolicy
-			output.RetentionStatus = record.RetentionStatus
-			createdAt := record.CreatedAt
-			output.CreatedAt = &createdAt
+	for _, record := range lineage.Uploads {
+		if record.ID != build.ArtifactUploadID {
+			continue
 		}
+		record = normalizeUploadRecord(record, generatedAt)
+		output.UploadID = record.ID
+		output.SHA256 = record.SHA256
+		output.Size = record.Size
+		output.ContentType = record.ContentType
+		output.DownloadPolicy = record.DownloadPolicy
+		output.RetentionStatus = record.RetentionStatus
+		output.Location = record.Location
+		createdAt := record.CreatedAt
+		output.CreatedAt = &createdAt
+		break
 	}
 	return domain.ReproducibilityReport{
 		GeneratedAt:     generatedAt,
@@ -3537,6 +3526,7 @@ func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time)
 		BuildLock:       build.BuildLock,
 		SourceArtifacts: sourceArtifacts,
 		OutputArtifact:  output,
+		ReleaseLineage:  lineage,
 		Runner: domain.ReproducibilityRunner{
 			RunnerID:   build.RunnerID,
 			NomadJobID: build.NomadJobID,
@@ -3548,7 +3538,7 @@ func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time)
 			PublishedAt: build.PublishedAt,
 			UpdatedAt:   build.UpdatedAt,
 		},
-	}
+	}, nil
 }
 
 func verificationStatus(build domain.Build) string {
@@ -3639,12 +3629,6 @@ func releaseCheckItem(id string, stage string, title string, ok bool, reason str
 	return item
 }
 
-func previewStatusReady(build domain.Build) bool {
-	return build.Status == domain.BuildSucceeded ||
-		build.Status == domain.BuildPreviewValidated ||
-		build.Status == domain.BuildPublished
-}
-
 func buildLockMatchesBuild(build domain.Build) bool {
 	lock := build.BuildLock
 	if lock.BuildID == "" {
@@ -3720,6 +3704,23 @@ func gitLabSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
 func gitLabJobArtifactsPromoted(components []domain.ResolvedComponent) bool {
 	for _, component := range components {
 		if component.Source.Kind == "gitlab-job-artifact" {
+			return false
+		}
+	}
+	return true
+}
+
+func ociSourceIdentitiesLocked(components []domain.ResolvedComponent) bool {
+	for _, component := range components {
+		if component.Source.Kind != "oci-image" {
+			continue
+		}
+		identity := component.SourceIdentity
+		if identity == nil || identity.ProviderID == "" || identity.OCIRegistryEndpoint == "" || identity.ImageRepository == "" || !validLockedImageDigest(identity.ImageDigest) || identity.Platform == "" || identity.MediaType == "" || identity.ImageSize <= 0 || identity.ComponentSize <= 0 || (identity.DeliveryMode != "reference" && identity.DeliveryMode != "tarball") {
+			return false
+		}
+		endpoint := strings.TrimPrefix(strings.TrimPrefix(identity.OCIRegistryEndpoint, "https://"), "http://")
+		if component.URI != "docker://"+endpoint+"/"+identity.ImageRepository+"@"+identity.ImageDigest || component.SHA256 != strings.TrimPrefix(identity.ImageDigest, "sha256:") {
 			return false
 		}
 	}

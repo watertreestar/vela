@@ -115,8 +115,12 @@ func newComponentExecutionFixture(t *testing.T) (Server, *artifact.Manager, *com
 	}
 	st, _ := newTestServerStore(t)
 	now := time.Now().UTC()
-	if err := st.CreateSecretReference(domain.SecretReference{ID:"input",Name:"Component input",SecretRef:"secret:input",Status:"enabled",CreatedAt:now,UpdatedAt:now,LastCheckAt:&now,LastSuccessAt:&now}); err != nil {t.Fatal(err)}
-	server := NewServerWithOptions(st, &fakeScheduler{}, manager, ServerOptions{Auth: testAuthConfig(), RunnerExecutionHMACKey: "test-runner-execution-key", GitLabAutomationRules: []GitLabAutomationRule{{ProviderID: "corp", Project: "42", Refs: []string{"main"}, AllowTrigger: true, ComponentIDs: []string{"ui", "api"}, Platforms: []string{"linux"}, VariableKeys: []string{"MODE"}}}})
+	if err := st.CreateSecretReference(domain.SecretReference{ID: "input", Name: "Component input", SecretRef: "secret:input", Status: "enabled", CreatedAt: now, UpdatedAt: now, LastCheckAt: &now, LastSuccessAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	auth := testAuthConfig()
+	auth.QAToken = "qa-token"
+	server := NewServerWithOptions(st, &fakeScheduler{}, manager, ServerOptions{Auth: auth, RunnerExecutionHMACKey: "test-runner-execution-key", GitLabAutomationRules: []GitLabAutomationRule{{ProviderID: "corp", Project: "42", Refs: []string{"main"}, AllowTrigger: true, ComponentIDs: []string{"ui", "api"}, Platforms: []string{"linux"}, VariableKeys: []string{"MODE"}}}})
 	return server, manager, fixture, cfg
 }
 func createFixtureComponentRequest(t *testing.T, server Server, version string) domain.ComponentBuildRequest {
@@ -187,11 +191,13 @@ func TestComponentPullAdoptsCompleteSetAndSurvivesDefaultSwitch(t *testing.T) {
 	if completed.Status != "succeeded" || len(rows) != 2 {
 		t.Fatalf("completion=%s rows=%d", completed.Status, len(rows))
 	}
-	response := doRequestWithHeaders(t, server.Routes(), "GET", "/api/component-versions/"+rows[0].ID+"/download", "", bearer("viewer-token"))
+	response := doRequestWithHeaders(t, server.Routes(), "GET", "/api/component-versions/"+rows[0].ID+"/download", "", bearer("qa-token"))
 	assertStatus(t, response, 200)
 	if response.Body.String() != rows[0].Output.ComponentID+"-bytes" || response.Header().Get("X-Artifact-Sha256") != rows[0].Output.SHA256 {
 		t.Fatal("fixed verified download changed")
 	}
+	response = doRequestWithHeaders(t, server.Routes(), "GET", "/api/component-versions/"+rows[0].ID+"/download", "", bearer("viewer-token"))
+	assertStatus(t, response, http.StatusForbidden)
 	response = doRequest(t, server.Routes(), "GET", "/api/component-versions/"+rows[0].ID+"/download", "")
 	assertStatus(t, response, 401)
 }

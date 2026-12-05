@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import {
+  canonicalValueSHA256, canonicalBuildLockHash, releaseDocsSHA256, releaseDocumentFiles,
+  safeTemplatePath, renderTemplate, verifyLinuxReleaseArchive, verifyWindowsExecutable,
+  type ReleaseDocsSnapshot,
+} from "./repackage.ts";
+import { renderWorkloadFiles } from "./dagger/linux-package.ts";
 import {
   loadRunnerBearer,
   loadExecutionCapability,
@@ -14,6 +22,8 @@ import {
   setRunnerBearerForTest,
   upload,
   verifyOCIArchive,
+  runPackaging,
+  type RunnerBuild,
 } from "./package-runner.ts";
 
 const originalFetch = globalThis.fetch;
@@ -339,5 +349,169 @@ describe("runner bearer delivery", () => {
     await request("/api/runner/tasks/claim", { method: "POST", body: "{}" });
     expect(headers?.get("Authorization")).toBeNull();
     expect(headers?.get("X-Runner-Execution")).toBeNull();
+  });
+});
+
+describe("controlled repackage", () => {
+  const docs: ReleaseDocsSnapshot = {
+    productReleaseId: "release-1", version: "2.0", targetChannel: "beta", releaseTitle: "Release 2.0",
+    releaseNotesMarkdown: "**Changes**", noMigrationRequired: true, noBreakingChanges: true,
+    generatedAt: "2026-12-04T00:00:00Z",
+  };
+
+  test("canonical stream matches Go numeric and UTF8 contract", () => {
+    const stream = "o2:s1:aa5:ztfn3ff8000000000000n0000000000000000s2:és6:<>&\u2028";
+    expect(canonicalValueSHA256({ "é": "<>&\u2028", a: [null, true, false, 1.5, -0] }))
+      .toBe(createHash("sha256").update(stream).digest("hex"));
+    expect(() => canonicalValueSHA256(Number.MAX_SAFE_INTEGER + 1)).toThrow("interoperable range");
+    expect(() => canonicalValueSHA256(Infinity)).toThrow("interoperable range");
+  });
+
+  test("lock hash normalizes ordering but includes template contents", () => {
+    const lock = { productId: "p", components: [{ id: "b" }, { id: "a", sourceIdentity: { resolvedAt: "today" } }], templates: { "setup.iss": "v1" } };
+    const digest = canonicalBuildLockHash(lock);
+    expect(canonicalBuildLockHash({ ...lock, components: [{ id: "a", sourceIdentity: { resolvedAt: "tomorrow" } }, { id: "b" }] })).toBe(digest);
+    expect(canonicalBuildLockHash({ ...lock, templates: { "setup.iss": "v2" } }) === digest).toBe(false);
+  });
+
+  test("documents preserve source QA lineage and reject tampering", () => {
+    const digest = releaseDocsSHA256(docs);
+    expect(releaseDocsSHA256({ ...docs, generatedAt: "2026-12-05T00:00:00Z" })).toBe(digest);
+    const files = releaseDocumentFiles(docs, "qa-build", "a".repeat(64), digest);
+    expect(Object.keys(files)).toHaveLength(5);
+    expect(files["RELEASE_NOTES.txt"].startsWith("\uFEFF")).toBe(true);
+    expect(JSON.parse(files["release-info.json"]).sourceQaBuildId).toBe("qa-build");
+    expect(() => releaseDocumentFiles({ ...docs, releaseNotesMarkdown: "tampered" }, "qa-build", "a".repeat(64), digest)).toThrow("sha256 mismatch");
+  });
+
+  test("templates reject unsafe paths, unknown values and secrets", () => {
+    expect(renderTemplate("{{version}} {{customer.name}} {{ports.web}}", { version: "2.0", customer: { name: "Acme" }, ports: { web: 8080 } })).toBe("2.0 Acme 8080");
+    for (const name of ["../escape", "C:\\escape", "/escape", "release-docs/info", "config/../escape", "config/%2e%2e", "nul.txt"]) {
+      expect(() => safeTemplatePath(name)).toThrow();
+    }
+    expect(() => renderTemplate("{{missing}}", {})).toThrow("unknown template variable");
+    expect(() => renderTemplate("{{password}}", { password: "secret" })).toThrow("not permitted");
+    expect(() => renderTemplate("{{public}}", { public: "secret://credential" })).toThrow("public scalar");
+  });
+
+  test("archive smoke verifies actual five documents, metadata and compose", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-release-smoke-"));
+    const file = path.join(directory, "release.tar.gz");
+    const files = releaseDocumentFiles(docs, "qa-build", "a".repeat(64), releaseDocsSHA256(docs));
+    const entries = Object.entries(files).map(([name, content]) => tarEntry(`./release-docs/${name}`, content));
+    try {
+      await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
+      await verifyLinuxReleaseArchive(file, files);
+      await writeFile(file, gzipSync(Buffer.concat([...entries.slice(1), tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
+      await expect(verifyLinuxReleaseArchive(file, files)).rejects.toThrow("missing compose or release documents");
+      await writeFile(file, gzipSync(Buffer.concat([...entries.filter((_entry, index) => index !== 4), tarEntry("./release-docs/release-info.json", "{}"), tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
+      await expect(verifyLinuxReleaseArchive(file, files)).rejects.toThrow("document mismatch");
+      await writeFile(file, "not an archive");
+      await expect(verifyLinuxReleaseArchive(file, files)).rejects.toThrow();
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  test("repackage rejects forged hashes before fetching or packaging", async () => {
+    const build: RunnerBuild = { id: "repackage", kind: "release_repackage", productId: "p", target: "linux", version: "2.0",
+      parentBuildId: "qa", productReleaseId: docs.productReleaseId, buildLock: { productId: "p", target: "linux", version: "2.0" },
+      buildLockHash: "f".repeat(64), releaseDocs: docs, releaseDocsSha256: releaseDocsSHA256(docs) };
+    setMockFetch(async () => { throw new Error("must not fetch"); });
+    await expect(runPackaging(build)).rejects.toThrow("integrity mismatch");
+  });
+
+  test("OCI reference proxy cannot substitute image identity or platform", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-oci-reference-"));
+    const digest = `sha256:${"a".repeat(64)}`;
+    const component = { id: "api", uri: `docker://registry.test/team/api@${digest}`, sha256: "a".repeat(64),
+      source: { kind: "oci-image" }, sourceIdentity: { providerId: "registry", imageRepository: "team/api",
+        imageDigest: digest, deliveryMode: "reference", platform: "linux/amd64", mediaType: "application/vnd.oci.image.manifest.v1+json", imageSize: 100 } };
+    const response = { image: component.uri, digest, platform: "linux/amd64", mediaType: component.sourceIdentity.mediaType, manifestSize: 100 };
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      setMockFetch(async () => Response.json(response));
+      await downloadComponents({ id: "r", kind: "release_repackage", buildLock: { components: [component] } }, directory);
+      const manifest = await readFile(path.join(directory, "context", "rendered", "components.json"), "utf8");
+      expect(manifest.includes(`registry.test/team/api@${digest}`)).toBe(true);
+      setMockFetch(async () => Response.json({ ...response, platform: "linux/arm64" }));
+      await expect(downloadComponents({ id: "r", kind: "release_repackage", buildLock: { components: [component] } }, directory)).rejects.toThrow("does not match lock");
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  test("Linux runtime keeps locked compose template at archive root", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-compose-template-"));
+    const compose = "services:\n  api:\n    image: registry.test/api@sha256:locked\n";
+    try {
+      await writeFile(path.join(directory, "docker-compose.yml"), compose);
+      await renderWorkloadFiles({ schemaVersion: "packaging.dagger/v1", kind: "release_repackage", buildId: "b", productId: "p", target: "linux", version: "2" }, directory);
+      expect(await readFile(path.join(directory, "docker-compose.yml"), "utf8")).toBe(compose);
+      expect(await readFile(path.join(directory, "rendered", "docker-compose.yml"), "utf8")).toBe(compose);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  test("Linux repackage returns evidence only after real tar smoke and scoped uploads", async () => {
+    const previousDagger = process.env.USE_DAGGER_FOR_LINUX;
+    const previousPackager = process.env.LINUX_PACKAGER_CMD;
+    const previousDaggerPackager = process.env.DAGGER_LINUX_PACKAGE_CMD;
+    process.env.USE_DAGGER_FOR_LINUX = "false";
+    delete process.env.LINUX_PACKAGER_CMD;
+    delete process.env.DAGGER_LINUX_PACKAGE_CMD;
+    const id = `runner-release-${Date.now()}`;
+    const lock = { productId: "p", target: "linux", version: "2.0", config: {}, components: [], workloads: [], templates: {} };
+    const uploads: string[] = [];
+    const scopedBuild: RunnerBuild = { id, kind: "release_repackage", productId: "p", target: "linux", version: "2.0",
+      productReleaseId: docs.productReleaseId, parentBuildId: "qa-build", buildLock: lock,
+      buildLockHash: canonicalBuildLockHash(lock), releaseDocs: docs, releaseDocsSha256: releaseDocsSHA256(docs) };
+    setMockFetch(async (url, options) => {
+      const address = String(url);
+      if (address.includes("/artifacts/")) {
+        expect(options?.body instanceof FormData).toBe(true);
+        uploads.push(address);
+        return Response.json({ uri: `local-upload://artifact/${uploads.length}` });
+      }
+      return Response.json({});
+    });
+    try {
+      const result = await runPackaging(scopedBuild);
+      expect(result).toEqual({ status: "succeeded", buildLockHash: scopedBuild.buildLockHash,
+        releaseDocsSha256: scopedBuild.releaseDocsSha256, smokeVerified: true });
+      expect(uploads).toHaveLength(2);
+      expect(uploads.every((url) => url.includes(`/api/runner/tasks/${id}/artifacts/`))).toBe(true);
+    } finally {
+      const directory = path.join(os.tmpdir(), `packaging-${id}`);
+      // Restore write permission on immutable input docs before removing the test workspace.
+      await chmod(path.join(directory, "context", "release-docs"), 0o755);
+      for (const name of ["RELEASE_NOTES.md", "RELEASE_NOTES.txt", "MIGRATION_GUIDE.md", "BREAKING_CHANGES.md", "release-info.json"]) {
+        await chmod(path.join(directory, "context", "release-docs", name), 0o644);
+      }
+      await rm(directory, { recursive: true, force: true });
+      if (previousDagger === undefined) delete process.env.USE_DAGGER_FOR_LINUX;
+      else process.env.USE_DAGGER_FOR_LINUX = previousDagger;
+      if (previousPackager === undefined) delete process.env.LINUX_PACKAGER_CMD;
+      else process.env.LINUX_PACKAGER_CMD = previousPackager;
+      if (previousDaggerPackager === undefined) delete process.env.DAGGER_LINUX_PACKAGE_CMD;
+      else process.env.DAGGER_LINUX_PACKAGE_CMD = previousDaggerPackager;
+    }
+  });
+
+  test("repackage never substitutes unlocked component list or wildcard sources", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-locked-only-"));
+    const payload = "locked";
+    const digest = createHash("sha256").update(payload).digest("hex");
+    const urls: string[] = [];
+    setMockFetch(async (url) => { urls.push(String(url)); return new Response(payload); });
+    try {
+      await mkdir(path.join(directory, "context", "components"), { recursive: true });
+      await mkdir(path.join(directory, "context", "rendered"), { recursive: true });
+      const locked = { id: "engine", uri: "https://example.test/locked", sha256: digest };
+      await downloadComponents({ id: "repackage", kind: "release_repackage", components: [{ id: "forged", uri: "https://example.test/forged" }], buildLock: { components: [locked] } }, directory);
+      expect(urls.some((url) => url.includes("forged"))).toBe(false);
+      expect(urls.some((url) => url === locked.uri)).toBe(true);
+      await expect(downloadComponents({ id: "r", kind: "release_repackage", buildLock: { components: [{ ...locked, uri: "s3://bucket/*" }] } }, directory)).rejects.toThrow("not exactly locked");
+      await expect(downloadComponents({ id: "r", kind: "release_repackage", buildLock: { components: [{ ...locked, sha256: "" }] } }, directory)).rejects.toThrow("not exactly locked");
+      const executable = path.join(directory, "fake.exe");
+      await writeFile(executable, "Vela Windows setup placeholder");
+      await expect(verifyWindowsExecutable(executable)).rejects.toThrow("PE executable");
+    } finally { await rm(directory, { recursive: true, force: true }); }
   });
 });

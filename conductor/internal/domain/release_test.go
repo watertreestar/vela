@@ -53,7 +53,8 @@ func TestProductReleaseValidationAndDerivedStates(t *testing.T) {
 		t.Fatalf("unexpected partial states: artifacts=%s repackage=%s", rel.ArtifactsStatus, rel.RepackageStatus)
 	}
 
-	rel.DocsStatus = ReleaseDocsApproved
+	rel.ProductNotes = &ProductReleaseProductNotes{Confirmed: true}
+	rel.EngineeringNotes = &ProductReleaseEngineeringNotes{Confirmed: true}
 	rel.BoundBuilds[0].RepackageStatus = ReleaseRepackageSucceeded
 	rel.BoundBuilds[0].RepackagedBuildID = "bld_win_repack_1"
 	rel.BoundBuilds[0].FinalUploadID = "upl_win_1"

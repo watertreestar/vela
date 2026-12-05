@@ -230,6 +230,7 @@ create table if not exists product_releases (
 
 create index if not exists product_releases_product_channel_idx on product_releases(product_id, target_channel, created_at desc);
 create index if not exists product_releases_status_idx on product_releases(release_status, updated_at desc);
+create unique index if not exists product_releases_open_version_channel_idx on product_releases(product_id, version, target_channel) where release_status in ('open', 'pending_final_approval');
 
 create table if not exists channel_pointers (
   product_id text not null,
@@ -244,7 +245,7 @@ create table if not exists channel_pointers (
 );
 
 create index if not exists channel_pointers_product_idx on channel_pointers(product_id, channel);
-`)
+`+GitLabHubDDL+OCIRegistrySchema)
 	return err
 }
 
@@ -769,18 +770,29 @@ on conflict (id) do update set
 }
 
 func (s *PostgresStore) DeleteUploadRecord(id string) error {
-	result, err := s.db.Exec(`delete from uploads where id = $1`, id)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	count, err := result.RowsAffected()
-	if err != nil {
+	defer tx.Rollback()
+	var payload []byte
+	if err := tx.QueryRow(`select payload from uploads where id = $1 for update`, id).Scan(&payload); err != nil {
+		if err == sql.ErrNoRows {
+			return apperr.NotFound("upload", id)
+		}
 		return err
 	}
-	if count == 0 {
-		return apperr.NotFound("upload", id)
+	var record domain.UploadRecord
+	if err := json.Unmarshal(payload, &record); err != nil {
+		return err
 	}
-	return nil
+	if record.RetentionHold || len(record.HeldByReleaseIDs) > 0 || len(record.HeldByBuildIDs) > 0 {
+		return apperr.Conflict("BUILD_IN_USE_BY_RELEASE", "upload is retained by a QA build or release")
+	}
+	if _, err := tx.Exec(`delete from uploads where id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) ListUploads() ([]domain.UploadRecord, error) {

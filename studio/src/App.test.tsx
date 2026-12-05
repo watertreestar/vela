@@ -20,6 +20,7 @@ interface MockCall {
 
 interface MockApiState {
   builds: MockBuild[];
+  product: Product;
   calls: MockCall[];
   detailDelays: Record<string, Promise<void> | undefined>;
   dryRunResult: { valid: boolean; errors: string[]; buildLock?: MockBuild["buildLock"] };
@@ -57,9 +58,9 @@ const lock: MockBuild["buildLock"] = {
 };
 
 const initialBuilds: MockBuild[] = [
-  { ...lock, id: "build-pending", productId: "lsap", target: "linux", profile: "qa", version: "latest", status: "pending_approval", finalConfig: product.config, buildLock: lock, updatedAt: "2026-05-28T06:00:00Z", logs: [] },
-  { ...lock, id: "build-success", productId: "lsap", target: "windows", profile: "prod", version: "1.0.0", status: "succeeded", artifactUri: "s3://artifacts/setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success", version: "1.0.0" }, updatedAt: "2026-05-28T06:10:00Z", logs: [] },
-  { ...lock, id: "build-gated", productId: "lsap", target: "linux", profile: "qa", version: "latest", status: "preview_validated", artifactUri: "s3://artifacts/latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", version: "latest", components: [{ id: "guard", version: "latest", uri: "s3://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z", logs: [] },
+  { ...lock, kind: "candidate", qaQualification: { status: "unverified" }, id: "build-pending", productId: "lsap", target: "linux", profile: "qa", version: "latest", status: "pending_approval", finalConfig: product.config, buildLock: lock, updatedAt: "2026-05-28T06:00:00Z", logs: [] },
+  { ...lock, kind: "candidate", qaQualification: { status: "unverified" }, id: "build-success", productId: "lsap", target: "windows", profile: "prod", version: "1.0.0", status: "succeeded", artifactUri: "s3://artifacts/setup.exe", finalConfig: product.config, buildLock: { ...lock, buildId: "build-success", version: "1.0.0" }, updatedAt: "2026-05-28T06:10:00Z", logs: [] },
+  { ...lock, kind: "candidate", qaQualification: { status: "release_eligible", eligibleChannels: ["stable"], summary: "QA 通过" }, id: "build-gated", productId: "lsap", target: "linux", profile: "qa", version: "latest", status: "succeeded", artifactUri: "s3://artifacts/latest.tar.gz", finalConfig: product.config, buildLock: { ...lock, buildId: "build-gated", version: "latest", components: [{ id: "guard", version: "latest", uri: "s3://guard/latest/*.tar.gz" }] }, updatedAt: "2026-05-28T06:20:00Z", logs: [] },
 ];
 
 const response = (body: unknown, status = 200): Promise<Response> =>
@@ -67,7 +68,7 @@ const response = (body: unknown, status = 200): Promise<Response> =>
 
 function release(build: MockBuild) {
   const ready =
-    build.status === "preview_validated" &&
+    build.status === "succeeded" && build.qaQualification?.status === "release_eligible" &&
     build.version !== "latest" &&
     !build.buildLock.components.some((c) => c.version === "latest" || Boolean(c.uri?.includes("*")));
   return {
@@ -78,7 +79,7 @@ function release(build: MockBuild) {
       firstBlockedTitle: ready ? "" : "版本必须固定",
       firstBlockedReason: ready
         ? ""
-        : build.status === "preview_validated"
+        : build.qaQualification?.status === "release_eligible"
           ? "版本仍为 latest，不能发布 Release。"
           : "尚未进入 Release 阶段。",
     },
@@ -92,12 +93,12 @@ function setupApi(): MockApiState {
     const method = options.method || "GET";
     state.calls.push({ path, method, body: options.body });
     if (method === "GET" && path === "/api/health") return response({ status: "ok" });
-    if (method === "GET" && path === "/api/products") return response([product]);
+    if (method === "GET" && path === "/api/products") return response([state.product]);
     if (method === "GET" && path === "/api/builds") return response(state.builds.map(release));
     if (method === "GET" && path === "/api/uploads") return response([{ id: "expired", fileName: "expired.tar.gz", retentionStatus: "expired", downloadPolicy: "platform" }]);
     if (method === "GET" && path === "/api/runners") return response(state.runners);
     if (method === "GET" && path === "/api/notifications") return response(state.notifications);
-    if (method === "GET" && path === "/api/products/lsap/manifest") return response(product);
+    if (method === "GET" && path === "/api/products/lsap/manifest") return response(state.product);
     if (method === "GET" && path.endsWith("/manifest/revisions")) return response([]);
     if (method === "GET" && path.endsWith("/overlays/profiles")) return response(state.overlays.profiles);
     if (method === "GET" && path.endsWith("/overlays/customers")) return response([]);
@@ -110,6 +111,7 @@ function setupApi(): MockApiState {
       const created: MockBuild = {
         ...initialBuilds[0],
         id: "build-created",
+        status: state.product.candidateApprovalRequired ? "pending_approval" : "queued",
         customer: payload.customer,
         finalConfig: payload.configOverrides,
         buildLock: { ...lock, buildId: "build-created", config: payload.configOverrides },
@@ -117,7 +119,14 @@ function setupApi(): MockApiState {
       state.builds.unshift(created);
       return response(release(created), 202);
     }
-    const match = path.match(/^\/api\/builds\/([^/]+)\/(approve|reject|cancel|validate-preview|publish|logs|lock|execution-graph|release-check|reproducibility-report)$/);
+    const qualificationMatch = path.match(/^\/api\/builds\/([^/]+)\/qa-qualification$/);
+    if (method === "PUT" && qualificationMatch) {
+      const build = state.builds.find((entry) => entry.id === qualificationMatch[1]);
+      if (!build) return response({ error: "Unknown build" }, 404);
+      build.qaQualification = JSON.parse(String(options.body || "{}")) as NonNullable<BuildRecord["qaQualification"]>;
+      return response(release(build));
+    }
+    const match = path.match(/^\/api\/builds\/([^/]+)\/(approve|reject|cancel|logs|lock|execution-graph|release-check|reproducibility-report)$/);
     if (match) {
       const [, id, action] = match;
       const build = state.builds.find((b) => b.id === id);
@@ -148,7 +157,7 @@ function setupApi(): MockApiState {
                   stage: "release",
                   status: "blocked",
                   title: "版本必须固定",
-                  reason: build.status === "preview_validated" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。",
+                  reason: build.qaQualification?.status === "release_eligible" ? "版本仍为 latest，不能发布 Release。" : "尚未进入 Release 阶段。",
                 },
               ],
         });
@@ -157,8 +166,6 @@ function setupApi(): MockApiState {
         approve: "queued",
         reject: "rejected",
         cancel: "canceled",
-        "validate-preview": "preview_validated",
-        publish: "published",
       };
       Object.assign(build, { status: statusMap[action] });
       return response(release(build));
@@ -212,6 +219,7 @@ function setupApi(): MockApiState {
 
   const state: MockApiState = {
     builds: initialBuilds.map((b) => structuredClone(b)),
+    product: structuredClone(product),
     calls: [],
     detailDelays: {},
     dryRunResult: { valid: true, errors: [], buildLock: lock },
@@ -305,13 +313,14 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "构建记录" })).toBeInTheDocument();
     expect(screen.getByLabelText("搜索构建 ID、产品、状态")).toHaveValue("gated");
-    expect(screen.getByRole("button", { name: /发布阻塞 1/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /发布阻塞 2/ })).toHaveAttribute("aria-pressed", "true");
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     expect(within(drawer).getByRole("tab", { name: "发布门禁" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("创建构建提交完整 configOverrides payload", async () => {
+  it.each([false, true])("创建构建提交完整 configOverrides payload，candidateApprovalRequired=%s", async (candidateApprovalRequired) => {
     const state = setupApi();
+    state.product.candidateApprovalRequired = candidateApprovalRequired;
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
@@ -331,6 +340,7 @@ describe("AntD 控制台业务合约", () => {
       componentOverrides: {},
       configOverrides: { ports: { web: 49100 }, installDir: "/opt/lsap", modules: { map: true } },
     });
+    expect(state.builds.find((build) => build.id === "build-created")).toMatchObject({ kind: "candidate", status: candidateApprovalRequired ? "pending_approval" : "queued", qaQualification: { status: "unverified" } });
   }, 15000);
 
   it("拒绝非法端口且不创建构建", async () => {
@@ -367,15 +377,36 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.getByDisplayValue("C:\\Program Files\\LSAP")).toBeInTheDocument();
   });
 
-  it("待审批构建可通过，成功构建可验证", async () => {
+  it.each(["qa", "admin"])("%s 可通过 QA 表单验收成功候选，审批仍独立", async (role) => {
+    const state = setupApi();
+    // rc-util reuses "test-id" in tests; collapsed menu tooltip IDs then shadow the drawer title.
+    localStorage.setItem("packaging.sidebarCollapsed", "false");
+    localStorage.setItem("packaging.auth", JSON.stringify({ token: `${role}-test`, role }));
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "构建记录");
-    await action(user, "build-pending", "审批通过");
-    expect(await screen.findByText("排队中")).toBeInTheDocument();
-    await action(user, "build-success", "验证 Preview");
-    expect((await screen.findAllByText("Preview 已验证")).length).toBeGreaterThan(0);
+    if (role === "admin") {
+      await action(user, "build-pending", "审批通过");
+      expect(await screen.findByText("排队中")).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("button", { name: "build-success" }));
+    const drawer = await screen.findByRole("dialog", { name: "构建详情" });
+    await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
+    expect(await within(drawer).findByRole("heading", { name: "QA 资格" })).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("combobox", { name: "允许通道" }));
+    await user.click(await screen.findByText("stable", { selector: ".ant-select-item-option-content" }));
+    await user.type(within(drawer).getByLabelText("测试摘要 / 拒绝原因"), "Windows 安装与回归通过");
+    await user.type(within(drawer).getByLabelText("测试报告 URL"), "https://qa.example.test/report");
+    await user.type(within(drawer).getByLabelText("已知问题"), "无");
+    await user.click(within(drawer).getByRole("button", { name: "保存 QA 资格" }));
+    await waitFor(() => expect(state.calls.some((call) => call.path === "/api/builds/build-success/qa-qualification" && call.method === "PUT")).toBe(true));
+    const call = state.calls.find((entry) => entry.path === "/api/builds/build-success/qa-qualification" && entry.method === "PUT");
+    expect(JSON.parse(String(call?.body))).toEqual({ status: "release_eligible", eligibleChannels: ["stable"], summary: "Windows 安装与回归通过", testReportUrl: "https://qa.example.test/report", knownIssues: "无" });
+    expect(state.builds.find((build) => build.id === "build-success")).toMatchObject({ status: "succeeded", qaQualification: { status: "release_eligible" } });
+    expect(state.calls.some((entry) => /\/(validate-preview|publish)$/.test(entry.path))).toBe(false);
+    expect(within(drawer).queryByRole("button", { name: "验证 Preview" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
   });
 
   it("在构建详情内完成主操作并保持当前上下文", async () => {
@@ -393,7 +424,7 @@ describe("AntD 控制台业务合约", () => {
     expect(within(drawer).getByText("排队中")).toBeInTheDocument();
   });
 
-  it("详情中就地解释 Release 阻塞并禁用发布", async () => {
+  it("详情中就地解释 Release 阻塞且不提供旧发布操作", async () => {
     localStorage.setItem("packaging.sidebarCollapsed", "false");
     const user = userEvent.setup();
     render(<App />);
@@ -403,7 +434,7 @@ describe("AntD 控制台业务合约", () => {
     await user.click(within(row).getByRole("button", { name: "build-gated" }));
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     expect(await within(drawer).findByText("版本仍为 latest，不能发布 Release。")).toBeInTheDocument();
-    expect(within(drawer).getByRole("button", { name: "发布 Release" })).toBeDisabled();
+    expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
   });
 
   it("切换详情时清空上一构建数据并展示加载状态", async () => {
@@ -439,14 +470,22 @@ describe("AntD 控制台业务合约", () => {
     await waitFor(() => expect(state.calls.some((c) => c.path.endsWith("/build-pending/cancel"))).toBe(true));
   });
 
-  it("发布门禁阻塞时发布操作被禁用", async () => {
+  it("operator 不能验收候选且门禁阻塞不提供旧发布操作", async () => {
+    const state = setupApi();
+    localStorage.setItem("packaging.sidebarCollapsed", "false");
+    localStorage.setItem("packaging.auth", JSON.stringify({ token: "operator-test", role: "operator" }));
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "构建记录");
-    const row = screen.getByRole("row", { name: /build-gated/ });
-    await user.click(within(row).getByRole("button", { name: /操\s*作/ }));
-    expect(await screen.findByRole("menuitem", { name: "发布 Release" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "build-gated" }));
+    const drawer = await screen.findByRole("dialog", { name: "构建详情" });
+    await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
+    expect(within(drawer).getByRole("button", { name: "保存 QA 资格" })).toBeDisabled();
+    expect(within(drawer).getByText("只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。")).toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "发布 Release" })).not.toBeInTheDocument();
+    expect(state.calls.some((entry) => /\/(qa-qualification|validate-preview|publish)$/.test(entry.path))).toBe(false);
   });
 
   it("viewer 令牌禁用受保护的创建和审批操作", async () => {

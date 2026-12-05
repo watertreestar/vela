@@ -240,10 +240,6 @@ func (s Server) listSourceProviderPackageFiles(w http.ResponseWriter, r *http.Re
 }
 
 func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
-	if s.artifacts == nil {
-		writeAPIError(w, http.StatusServiceUnavailable, "SOURCE_PROVIDER_UNAVAILABLE", "Component source resolver is unavailable", nil)
-		return
-	}
 	var request domain.ComponentSourceResolveRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -266,7 +262,7 @@ func (s Server) resolveComponentSource(w http.ResponseWriter, r *http.Request) {
 	}
 	resolution, handled, err := s.resolveDependencies().ResolveArtifactSource(request.Source, strings.TrimSpace(request.Version))
 	if err != nil {
-		writeAPIErrorWithCause(w, http.StatusUnprocessableEntity, "COMPONENT_SOURCE_RESOLVE_FAILED", "Component source could not be resolved", nil, err)
+		writeError(w, http.StatusUnprocessableEntity, err)
 		return
 	}
 	if !handled {

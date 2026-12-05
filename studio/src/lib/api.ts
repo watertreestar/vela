@@ -64,6 +64,8 @@ export const OIDC_CONFIG: OIDCConfig = {
   roleClaim: import.meta.env.VITE_OIDC_ROLE_CLAIM || "roles",
   adminRole: import.meta.env.VITE_OIDC_ADMIN_ROLE || "admin",
   operatorRole: import.meta.env.VITE_OIDC_OPERATOR_ROLE || "operator",
+  qaRole: import.meta.env.VITE_OIDC_QA_ROLE || "qa",
+  productRole: import.meta.env.VITE_OIDC_PRODUCT_ROLE || "product",
   viewerRole: import.meta.env.VITE_OIDC_VIEWER_ROLE || "viewer",
 };
 
@@ -273,6 +275,8 @@ export function mergeRuntimeOIDCConfig(
     roleClaim: "roles",
     adminRole: "admin",
     operatorRole: "operator",
+    qaRole: "qa",
+    productRole: "product",
     viewerRole: "viewer",
     ...dynamic,
   };
@@ -383,6 +387,8 @@ export function roleFromJWT(token: string, config: Partial<OIDCConfig> = OIDC_CO
   const values = claimValues(claims?.[config.roleClaim || "roles"]);
   if (values.includes(config.adminRole || "admin")) return "admin";
   if (values.includes(config.operatorRole || "operator")) return "operator";
+  if (values.includes(config.qaRole || "qa")) return "qa";
+  if (values.includes(config.productRole || "product")) return "product";
   if (values.includes(config.viewerRole || "viewer")) return "viewer";
   return "";
 }
@@ -515,7 +521,7 @@ function cleanOIDCCallbackURL(): void {
   window.history.replaceState({}, document.title, `${window.location.pathname}${search ? `?${search}` : ""}`);
 }
 
-async function request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   const customHeaders = options.headers && !Array.isArray(options.headers) && !(options.headers instanceof Headers)
     ? (options.headers as Record<string, string>)
     : {};
@@ -971,16 +977,6 @@ export function rejectBuild(id: string): Promise<BuildRecord> {
   return request<BuildRecord>(`/api/builds/${id}/reject`, { method: "POST" });
 }
 
-export function validatePreviewBuild(id: string): Promise<BuildRecord> {
-  return request<BuildRecord>(`/api/builds/${id}/validate-preview`, { method: "POST" });
-}
-
-export function publishBuild(id: string, input: JSONObject = {}): Promise<BuildRecord> {
-  return request<BuildRecord>(`/api/builds/${id}/publish`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
 
 export function retryBuild(id: string): Promise<BuildRecord> {
   return request<BuildRecord>(`/api/builds/${id}/retry`, { method: "POST" });
@@ -1090,8 +1086,8 @@ export function getBuildLock(id: string): Promise<BuildLock> {
   return request<BuildLock>(`/api/builds/${id}/lock`);
 }
 
-export function getBuildReleaseCheck(id: string): Promise<ReleaseCheckResult> {
-  return request<ReleaseCheckResult>(`/api/builds/${id}/release-check`);
+export function getBuildReleaseCheck(id: string, channel?: "beta" | "rc" | "stable"): Promise<ReleaseCheckResult> {
+  return request<ReleaseCheckResult>(`/api/builds/${id}/release-check${channel ? `?channel=${channel}` : ""}`);
 }
 
 export function getBuildReproducibilityReport(id: string): Promise<JSONObject> {

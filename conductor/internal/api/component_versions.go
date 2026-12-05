@@ -12,21 +12,21 @@ import (
 )
 
 func (s Server) registerComponentRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/settings/component-storage", s.withAuth(s.getComponentStorageSettings, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/settings/component-storage", s.withAuthExact(s.getComponentStorageSettings, roleViewer, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("PUT /api/settings/component-storage", s.withAuth(s.setComponentStorageSettings, roleAdmin))
 	mux.HandleFunc("POST /api/settings/component-storage/test", s.withAuth(s.setComponentStorageSettings, roleAdmin))
-	mux.HandleFunc("GET /api/component-build-policy", s.withAuth(s.getComponentBuildPolicy, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/component-build-requests", s.withAuth(s.listComponentBuildRequests, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/component-build-requests", s.withAuth(s.createComponentBuildRequest, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/component-build-requests/{id}", s.withAuth(s.getComponentBuildRequest, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/component-build-requests/{id}/cancel", s.withAuth(s.cancelComponentBuildRequest, roleOperator, roleAdmin))
-	mux.HandleFunc("POST /api/component-build-requests/{id}/retry", s.withAuth(s.retryComponentBuildRequest, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-build-policy", s.withAuthExact(s.getComponentBuildPolicy, roleViewer, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-build-requests", s.withAuthExact(s.listComponentBuildRequests, roleViewer, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/component-build-requests", s.withAuth(s.createComponentBuildRequest, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-build-requests/{id}", s.withAuthExact(s.getComponentBuildRequest, roleViewer, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/component-build-requests/{id}/cancel", s.withAuth(s.cancelComponentBuildRequest, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/component-build-requests/{id}/retry", s.withAuth(s.retryComponentBuildRequest, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/component-build-requests/{id}/bind-pipeline", s.withAuth(s.bindComponentBuildPipeline, roleAdmin))
 	mux.HandleFunc("POST /api/component-build-requests/{id}/fail", s.withAuth(s.failComponentBuildRequest, roleAdmin))
-	mux.HandleFunc("GET /api/component-versions", s.withAuth(s.listComponentVersions, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/component-versions/{id}/download", s.withAuth(s.downloadComponentVersion, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/component-storage/objects", s.withAuth(s.listComponentStorageObjects, roleViewer, roleOperator, roleAdmin))
-	mux.HandleFunc("GET /api/component-storage/download", s.withAuth(s.downloadComponentStorageObject, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-versions", s.withAuthExact(s.listComponentVersions, roleViewer, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-versions/{id}/download", s.withAuthExact(s.downloadComponentVersion, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-storage/objects", s.withAuthExact(s.listComponentStorageObjects, roleViewer, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/component-storage/download", s.withAuthExact(s.downloadComponentStorageObject, roleQA, roleOperator, roleAdmin))
 }
 
 func (s Server) listComponentVersions(w http.ResponseWriter, r *http.Request) {

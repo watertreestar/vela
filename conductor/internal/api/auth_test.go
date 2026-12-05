@@ -335,3 +335,200 @@ func signTestJWT(t *testing.T, key *rsa.PrivateKey, kid string, claims map[strin
 	}
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature)
 }
+
+func TestStaticQAAndProductRoles(t *testing.T) {
+	auth := testAuthConfig()
+	auth.QAToken = "qa-token"
+	auth.ProductToken = "product-token"
+	server := Server{auth: auth}
+	for _, role := range []string{roleQA, roleProduct} {
+		t.Run(role, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			request.Header.Set("Authorization", "Bearer "+role+"-token")
+			principal, ok := server.authenticate(request)
+			if !ok || principal.ID != role || principal.Role != role {
+				t.Fatalf("unexpected principal: %#v authenticated=%v", principal, ok)
+			}
+			for _, action := range []struct {
+				name  string
+				exact bool
+				roles []string
+				want  int
+			}{
+				{"general read", false, []string{roleViewer}, http.StatusNoContent},
+				{"operator write", false, []string{roleOperator}, http.StatusForbidden},
+				{"admin write", false, []string{roleAdmin}, http.StatusForbidden},
+				{"runner write", false, []string{roleRunner}, http.StatusForbidden},
+				{"exact viewer", true, []string{roleViewer}, http.StatusForbidden},
+				{"own action", true, []string{role}, http.StatusNoContent},
+			} {
+				t.Run(action.name, func(t *testing.T) {
+					handler := func(w http.ResponseWriter, r *http.Request) {
+						if authActor(r) != role || authPrincipalFromRequest(r).Role != role {
+							t.Error("authenticated role was not propagated to the handler")
+						}
+						w.WriteHeader(http.StatusNoContent)
+					}
+					protected := server.withAuth(handler, action.roles...)
+					if action.exact {
+						protected = server.withAuthExact(handler, action.roles...)
+					}
+					response := httptest.NewRecorder()
+					protected(response, request)
+					if response.Code != action.want {
+						t.Fatalf("expected %d, got %d: %s", action.want, response.Code, response.Body.String())
+					}
+					if action.want == http.StatusForbidden && !strings.Contains(response.Body.String(), `"code":"AUTH_FORBIDDEN"`) {
+						t.Fatalf("missing stable authorization error: %s", response.Body.String())
+					}
+					if strings.Contains(response.Body.String(), role+"-token") {
+						t.Error("authorization response exposed a token")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestExactComponentDownloadRoleBoundary(t *testing.T) {
+	auth := testAuthConfig()
+	auth.QAToken, auth.ProductToken = "qa-token", "product-token"
+	handler := Server{auth: auth}.withAuthExact(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}, roleOperator, roleQA)
+	for _, role := range []string{roleAdmin, roleOperator, roleQA, roleProduct, roleViewer, roleRunner, "unknown"} {
+		t.Run(role, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/component/download", nil)
+			request.Header.Set("Authorization", "Bearer "+role+"-token")
+			response := httptest.NewRecorder()
+			handler(response, request)
+			want := http.StatusForbidden
+			if role == roleAdmin || role == roleOperator || role == roleQA {
+				want = http.StatusNoContent
+			} else if role == "unknown" {
+				want = http.StatusUnauthorized
+			}
+			if response.Code != want {
+				t.Fatalf("expected %d, got %d: %s", want, response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
+func TestOIDCRolePrecedenceIndependentOfClaimOrder(t *testing.T) {
+	config := AuthConfig{
+		OIDCAdminRole: "platform-admin", OIDCOperatorRole: "platform-operator",
+		OIDCQARole: "platform-qa", OIDCProductRole: "platform-product", OIDCViewerRole: "platform-viewer",
+	}.oidcConfig()
+	roles := []struct{ claim, role string }{
+		{config.adminRole, roleAdmin}, {config.operatorRole, roleOperator},
+		{config.qaRole, roleQA}, {config.productRole, roleProduct}, {config.viewerRole, roleViewer},
+	}
+	for index, higher := range roles {
+		for _, lower := range roles[index:] {
+			for _, claims := range []any{
+				[]any{lower.claim, 42, "unknown", higher.claim},
+				[]any{higher.claim, lower.claim},
+				lower.claim + ", " + higher.claim,
+				higher.claim + " " + lower.claim,
+			} {
+				role, ok := mapOIDCRole(claims, config)
+				if !ok || role != higher.role {
+					t.Fatalf("expected role %s, got %s authenticated=%v", higher.role, role, ok)
+				}
+			}
+		}
+	}
+	for _, value := range []any{nil, 42, "unknown", []any{"unknown", 42}} {
+		if role, ok := mapOIDCRole(value, config); ok || role != "" {
+			t.Fatalf("unexpected unknown claim mapping: %s authenticated=%v", role, ok)
+		}
+	}
+}
+
+func TestOIDCJWTAuthenticatesQAAndProductRoles(t *testing.T) {
+	key := newTestRSAKey(t)
+	jwks := newTestJWKSServer(t, key, "oidc-key")
+	t.Cleanup(jwks.Close)
+	auth := testOIDCAuthConfig(jwks.URL)
+	auth.OIDCQARole, auth.OIDCProductRole = "packaging-qa", "packaging-product"
+	for _, test := range []struct {
+		role   string
+		claims []string
+	}{
+		{roleQA, []string{"packaging-viewer", "packaging-product", "packaging-qa"}},
+		{roleProduct, []string{"packaging-viewer", "packaging-product"}},
+		{roleOperator, []string{"packaging-qa", "packaging-operator"}},
+		{roleAdmin, []string{"packaging-product", "packaging-admin", "packaging-qa"}},
+	} {
+		t.Run(test.role, func(t *testing.T) {
+			token := signTestJWT(t, key, "oidc-key", map[string]any{
+				"iss": auth.OIDCIssuer, "aud": auth.OIDCAudience, "sub": "alice",
+				"groups": test.claims, "exp": time.Now().Add(time.Hour).Unix(),
+			})
+			request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			principal, ok := Server{auth: auth}.authenticate(request)
+			if !ok || principal.ID != "oidc:alice" || principal.Role != test.role {
+				t.Fatalf("unexpected OIDC principal: %#v authenticated=%v", principal, ok)
+			}
+		})
+	}
+}
+
+func TestSessionTokensPreserveAllUserRoles(t *testing.T) {
+	for _, persisted := range []bool{false, true} {
+		name := "stateless"
+		if persisted {
+			name = "persisted"
+		}
+		t.Run(name, func(t *testing.T) {
+			st, _ := newTestServerStore(t)
+			server := Server{store: st, auth: AuthConfig{Enabled: true, SessionHMACKey: "session-key", SessionTTL: time.Hour, SessionStore: persisted}}
+			now := time.Now().UTC()
+			for _, role := range []string{roleAdmin, roleOperator, roleQA, roleProduct, roleViewer} {
+				t.Run(role, func(t *testing.T) {
+					principal := authPrincipal{ID: "oidc:" + role, Role: role}
+					token, sessionID, expiresAt, err := server.issueSessionToken(principal, now)
+					if err != nil {
+						t.Fatal(err)
+					}
+					actual, ok := server.authenticateSessionToken(token, now.Add(time.Minute))
+					if !ok || actual != principal || !expiresAt.Equal(now.Add(time.Hour)) {
+						t.Fatalf("unexpected session principal: %#v authenticated=%v", actual, ok)
+					}
+					if persisted {
+						session, err := st.ReadAuthSession(sessionID)
+						if err != nil || session.Role != role || session.Subject != principal.ID {
+							t.Fatalf("session role did not persist: %#v err=%v", session, err)
+						}
+					} else if sessionID != "" {
+						t.Error("stateless session unexpectedly has a session ID")
+					}
+					if _, ok := server.authenticateSessionToken(token, now.Add(2*time.Hour)); ok {
+						t.Error("expired session was accepted")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestSessionTokensRejectNonUserRoles(t *testing.T) {
+	server := Server{auth: AuthConfig{Enabled: true, SessionHMACKey: "session-key"}}
+	now := time.Now().UTC()
+	for _, role := range []string{"", roleRunner, "unknown"} {
+		t.Run(role, func(t *testing.T) {
+			if _, _, _, err := server.issueSessionToken(authPrincipal{ID: "alice", Role: role}, now); err == nil {
+				t.Error("issued a session for a non-user role")
+			}
+			token, err := signSessionToken(sessionTokenClaims{Subject: "alice", Role: role, ExpiresAt: now.Add(time.Hour).Unix()}, "session-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := server.authenticateSessionToken(token, now); ok {
+				t.Error("authenticated a session for a non-user role")
+			}
+		})
+	}
+}

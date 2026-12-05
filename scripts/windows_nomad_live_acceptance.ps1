@@ -384,7 +384,10 @@ try {
     Write-Host "Creating and approving an auth-enabled Windows preview build..."
     $build = Invoke-ApiJson -Method Post -BaseUrl $apiBaseUrl -Path "/api/builds" -Token $operatorToken -Body $buildRequest
     $buildId = $build.id
-    $approved = Invoke-ApiJson -Method Post -BaseUrl $apiBaseUrl -Path "/api/builds/$buildId/approve" -Token $operatorToken -Body @{}
+    $approved = $build
+    if ($build.status -eq "pending_approval") {
+        $approved = Invoke-ApiJson -Method Post -BaseUrl $apiBaseUrl -Path "/api/builds/$buildId/approve" -Token $operatorToken -Body @{}
+    }
     $jobId = $approved.nomadJobId
     if (-not $jobId) {
         throw "Approved build did not return a Nomad job ID"
@@ -430,13 +433,17 @@ try {
         throw "Downloaded installer Authenticode evidence did not match the dispatched signing identity"
     }
 
-    $validated = Invoke-ApiJson -Method Post -BaseUrl $apiBaseUrl -Path "/api/builds/$buildId/validate-preview" -Token $operatorToken -Body @{}
-    if ($validated.status -ne "preview_validated") {
-        throw "Preview validation did not reach preview_validated"
+    $qualified = Invoke-ApiJson -Method Put -BaseUrl $apiBaseUrl -Path "/api/builds/$buildId/qa-qualification" -Token $adminToken -Body @{
+        status = "release_eligible"
+        eligibleChannels = @("beta", "rc", "stable")
+        summary = "Isolated Windows acceptance verified downloaded Authenticode and artifact digest."
     }
-    $releaseCheck = Invoke-ApiJson -Method Get -BaseUrl $apiBaseUrl -Path "/api/builds/$buildId/release-check"
+    if ($qualified.status -ne "succeeded" -or $qualified.qaQualification.status -ne "release_eligible") {
+        throw "Candidate QA qualification did not reach release_eligible"
+    }
+    $releaseCheck = Invoke-ApiJson -Method Get -BaseUrl $apiBaseUrl -Path "/api/builds/$buildId/release-check?channel=stable" -Token $operatorToken
     if ($releaseCheck.releaseReady -ne $true) {
-        throw "Release gate did not accept the verified Windows preview"
+        throw "Stable channel gate did not accept the verified Windows candidate"
     }
 
     Write-Host "Windows Nomad live acceptance passed."

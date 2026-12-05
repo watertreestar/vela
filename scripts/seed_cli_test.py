@@ -60,17 +60,17 @@ class FakePackagingApi:
             build["downloadUrl"] = body.get("downloadUrl", "")
             build["error"] = body.get("error", "")
             return build
-        if method == "POST" and path.endswith("/validate-preview"):
+        if method == "PUT" and path.endswith("/qa-qualification"):
             build = self._build(path.split("/")[3])
-            build["status"] = "preview_validated"
+            build["qaQualification"] = body
             return build
         if method == "POST" and path.endswith("/logs"):
             return []
         if method == "GET" and path.endswith("/release-check"):
             build = self._build(path.split("/")[3])
-            release_ready = build["status"] == "preview_validated" and build["version"] != "latest"
+            release_ready = (build.get("qaQualification") or {}).get("status") == "release_eligible" and build["version"] != "latest"
             return {
-                "previewReady": build["status"] in {"succeeded", "preview_validated"},
+                "previewReady": build["status"] == "succeeded",
                 "releaseReady": release_ready,
                 "blockingCount": 0 if release_ready else 1,
             }
@@ -94,7 +94,7 @@ class SeedCliTest(unittest.TestCase):
 
         with (
             patch("seed_cli.request_json", side_effect=fake.request_json),
-            patch("seed_cli.upload_seed_file", return_value={"id": "upload-1", "uri": "local-upload://upload-1/file", "downloadUrl": "http://api.test/file"}),
+            patch("seed_cli.upload_seed_file", return_value={"id": "upload-1", "uri": "local-upload://upload-1/file", "downloadUrl": "http://api.test/file", "sha256": "a" * 64}),
         ):
             result = seed_cli.seed(args)
 
@@ -104,7 +104,7 @@ class SeedCliTest(unittest.TestCase):
         self.assertTrue(any(path.endswith("/approve") for path in paths))
         self.assertIn("/api/runner/tasks/claim", paths)
         self.assertTrue(any(path.endswith("/complete") for path in paths))
-        self.assertTrue(any(path.endswith("/validate-preview") for path in paths))
+        self.assertTrue(any(method == "PUT" and path.endswith("/qa-qualification") for method, path, _ in fake.calls))
 
     def test_seed_stops_when_non_seed_queued_build_could_be_claimed(self):
         fake = FakePackagingApi()

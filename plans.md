@@ -1,5 +1,90 @@
 # Vela Plans
 
+## 当前 Milestone / Phase
+
+当前为 **Milestone MVP：交付外环**；Milestone A（远程 Dagger Engine 实验）、Milestone B（受控研发内环）未开始。规划仅保留 Milestone / Phase 两层；验收使用 static、unit、e2e、live 检查集合，不再另立开发阶段编号。
+
+需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
+
+| Phase | 范围 | 当前证据状态 |
+|---|---|---|
+| 1 | 严格 TypeScript、工程规范、统一验收入口 | 已实现；当前入口迁移 `scripts/verify_cli.py` 三项契约测试通过 |
+| 2 | 发布域模型、双存储、RetentionHold 与事务 | 已实现；本地契约及 PostgreSQL 18 回滚/CAS/outbox 专项通过 |
+| 3 | qa/product、OIDC、候选免审批 | 已实现，本地契约通过；真实 OIDC 待 live |
+| 4 | QA 资格、发布单与文档双签 | 已实现，独立 revision/冲突/双签契约及 API 专项通过 |
+| 5 | 绑定、漂移、重封包调度、SoD、通道/回滚、旧流程收口 | 已实现，本地契约通过；旧写入口及调用方已切换，历史状态只读保留 |
+| 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；正式 Windows 签名待 live |
+| 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实上游待 live |
+| 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 既有实现和专项记录；不自动视为本轮验证通过 |
+| 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现，本地协议契约通过；真实 Registry 部署未验收 |
+| 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 既有实现和专项记录；不自动视为本轮验证通过 |
+| 11 | Studio 双轨发布、QA 与通道工作台 | 已实现，单测/Playwright/桌面及 390px 浏览器核查通过 |
+| 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游接入不由空目录证明 |
+| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入；8 项强制 live 未执行，本 Phase 未完成 |
+
+统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
+
+## 本轮交付与验证证据（2026-12-05）
+
+交付基线为 `2f1198509511214c17d7626b1f541c64dbeade59`，本轮隔离候选补丁覆盖 Phase 3 至 7、9、11 及 Phase 12、13 剩余代码。Phase 1 至 12 的实现及本地契约已交付，不等于 Milestone MVP 或生产就绪。未推送、未部署、未修改生产配置或触发真实通知。
+
+### 验证结果与限制
+
+| 检查 | 观察结果 | 证据边界 |
+|---|---|---|
+| 累计 `e2e`，包含 static/unit | 15 项通过，3 项失败 | 初始报告 `mvp-e2e-report.json` 原样保留，不冒充整套全绿 |
+| 三处失败的修正专项 | 差异空白、Studio 类型及发布单 15 项测试、Conductor API 包全部通过 | QA 测试 fixture 补齐令牌；开关使用精确名称正则；`.env.example` / YAML 明确 LF；未重跑不受影响集合 |
+| 本轮其它通过记录 | Studio 183、Runner 23、Python 139 项测试；Go 非 API 包、核心 race、Fixture Golden | 来自同一隔离候选补丁累计运行；不是生产路径证明 |
+| 本轮 e2e 记录 | Studio 生产构建、Playwright、生命周期及 Runner Auth fixture 通过 | Playwright 含桌面/手机；协议 fixture 不等于真实 Nomad 派发 |
+| PostgreSQL 18 专项 | `TestPostgresReleaseTransactionRollbackCASAndOutbox`、`TestPostgresGitLabHubLedger` 的 4 个子场景通过 | 真实隔离数据库，事务回滚、文档 CAS、outbox、持久化/重启/并发终态领取 |
+| 实际浏览器 | 发布工作区、项目中心及 OCI 配置已打开；发布工作区桌面/390px 检查 | 手机文档宽 390px、表单宽 358px，仅表格内部滚动；发布页无 console error；不声称空目录已接真实上游 |
+| 强制 live | `status=fail ok=0 warn=0 fail=8` | GitLab、OIDC、Object Lock、Nomad、认证 Runner、Windows、保留和通知路由缺少受控环境配置；未把跳过记为通过 |
+| Astrum/RustFS 四组合 | 前一检查点已有真实存储专项 | GitLab 运行事实仍为 HTTP fixture；本轮未重跑四组合，不外推完整部署 |
+
+原始累计报告和 live 报告位于隔离 worktree 的 `.tmp/mvp-e2e-report.json`、`.tmp/mvp-live-report.json`，属于本地证据，不进入源码提交。前一检查点存储专项仍保留于 `conductor/.tmp/artifact-preview/`。代码、HTTP fixture、真实服务专项和完整部署验收分别陈述。
+
+### 复现命令
+
+统一入口 `python scripts/verify_cli.py check --suite e2e --json`，默认累计 static、unit、e2e。三处修正使用以下专项，不为汇总好看而重复整套运行：
+
+```text
+# 仓库根目录
+git diff --check
+# conductor/
+go test ./internal/api -count=1
+# studio/
+npm run typecheck
+npm test -- --run src/components/ProductReleasePage.test.tsx
+# conductor/，先由环境配置隔离数据库 VELA_TEST_POSTGRES_URL，严禁指向生产
+go test ./internal/store -run '^TestPostgres(ReleaseTransactionRollbackCASAndOutbox|GitLabHubLedger)$' -count=1 -v
+```
+
+live 的已执行严格检查为：
+
+```text
+python scripts/verify_cli.py check --suite live --only-suite --live-arg=--skip-local-governance --live-arg=--require-idp-live --live-arg=--require-object-lock-live --live-arg=--require-gitlab-live --live-arg=--require-runner-e2e-live --live-arg=--require-windows-live --live-arg=--require-nomad-live --live-arg=--require-artifact-retention-live --live-arg=--require-notification-routing-live --json
+```
+
+### 变更与回归影响
+
+- 候选默认直接排队，产品显式 `candidateApprovalRequired=true` 才保留审批；QA 与产品角色按动作授权。组件下载现在要求 admin/operator/qa，viewer 禁止单组件下载，既有最终安装包及通道策略另行授权。
+- Build 的主动流程止于 `succeeded`，QA 资格、ProductRelease、Repackage 与通道指针分别治理；旧 `validate-preview` / Build `publish` 写入口和自动化/脚本/Studio 调用方统一切换。历史 `preview_validated` / `published` 只读保留，不回填、不改字节或 BuildLock。
+- 文档双块独立 revision，源 QA 锁及模板快照重用，final/checksum 固定 Provider，发布/回滚和 Hold 原子提交；发布通知采用持久化 at-most-once 派发，不盲目重发不确定结果。
+- GitLab 项目中心、多 OCI Provider、CI 上传模板及发布血缘证据已接入。Registry 凭据只存 SecretRef；跨源 Token Realm 必须显式授权，不信任挑战自动给出的 origin。
+- 未更换 React/Ant Design、未新增依赖或 JS 业务文件，保持 Dagger 0.21.3；未开启 Milestone A/B。历史规划与原始报告保留，不作为当前完成证明。
+
+### 建议隔离环境验收
+
+1. qa 创建候选并验收，product 写产品说明、operator 写研发说明；同块旧 revision 返回 409，另一块草稿不被覆盖，文案变化使原封包失效。
+2. 绑定两个目标，模拟一个 Repackage 失败，重试只处理失败目标；核对源 BuildLock hash、五文件文档、组件字节与 final/checksum，伪造 docs/hash/smoke 必须失败。
+3. stable 使用创建人、QA 验收人和独立管理员分别终审；前两者应被 SoD 拒绝，独立管理员原子切换全部通道，再回滚历史版本并验证授权下载和审计。
+4. 在真实受控 GitLab/Registry 验证 ref 白名单、Pipeline/Job 归属、Webhook 与轮询去重、tag 锁 digest、跨源挑战与凭据隔离；清单最后上传，不借 Pipeline success 绕过组件来源及字节核验。
+5. 跑完 8 项强制 live，附 Nomad Linux/Windows、Inno Setup/SignTool、OIDC、Object Lock、保留和通知路由证据；缺少任一项继续标为未完成，不用 fixture 替代。
+
+## 历史进度记录（非当前规划）
+
+以下保留既有记录原文，不作为当前代码已验证或里程碑完成的证据。当前范围、命名、状态与下一步只以上表和需求双文档为准。
+
 Last updated: 2026-10-28
 
 This file is the current execution plan and status board. It reflects the repository state after the latest frontend, Manifest management, release gate, API automation, runner, AuthN/AuthZ, storage, and secret-management work.

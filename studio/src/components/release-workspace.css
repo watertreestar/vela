@@ -1,0 +1,15 @@
+.vela-release-workspace { min-width: 0; max-width: 100%; }
+.vela-release-toolbar { margin-bottom: 16px; }
+.vela-release-toolbar h3, .vela-release-toolbar h4, .vela-release-section h4 { margin: 0; }
+.vela-release-create { display: grid; grid-template-columns: repeat(4, minmax(130px, 1fr)) auto; gap: 12px; align-items: start; }
+.vela-release-detail { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--vela-border, #e8e8e8); }
+.vela-release-notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 16px 0; }
+.vela-release-notes > section, .vela-release-section { min-width: 0; }
+.vela-release-policy { display: flex; margin-bottom: 12px; }
+.vela-release-policy .ant-select { min-width: 130px; }
+.vela-release-workspace .ant-table-wrapper { max-width: 100%; min-width: 0; margin: 16px 0; }
+.vela-release-workspace .ant-typography code { overflow-wrap: anywhere; }
+.vela-release-workspace .ant-alert { margin: 12px 0; }
+.vela-release-section { padding: 16px 0; }
+@media (max-width: 1100px) { .vela-release-create { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .vela-release-create, .vela-release-notes { grid-template-columns: minmax(0, 1fr); } .vela-release-toolbar { align-items: flex-start; } .vela-release-policy { align-items: stretch; } .vela-release-workspace .ant-space { max-width: 100%; } .vela-release-workspace .ant-input { max-width: 100%; } }

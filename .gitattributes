@@ -2,6 +2,7 @@
 
 .gitattributes text eol=lf
 .gitignore text eol=lf
+.env.example text eol=lf
 *.go text eol=lf
 *.js text eol=lf
 *.jsx text eol=lf
@@ -11,6 +12,7 @@
 *.css text eol=lf
 *.html text eol=lf
 *.yml text eol=lf
+*.yaml text eol=lf
 *.hcl text eol=lf
 *.sql text eol=lf
 Dockerfile text eol=lf

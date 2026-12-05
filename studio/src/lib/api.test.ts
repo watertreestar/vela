@@ -413,6 +413,8 @@ describe("runtime OIDC configuration", () => {
       roleClaim: "roles",
       adminRole: "admin",
       operatorRole: "operator",
+      qaRole: "qa",
+      productRole: "product",
       viewerRole: "viewer",
     });
   });

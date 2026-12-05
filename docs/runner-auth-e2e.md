@@ -3,7 +3,7 @@
 `runner_e2e_cli.py` reports `packaging.runner_e2e.report/v1`. It accepts the human operator/admin bearer only through `PACKAGING_OPERATOR_TOKEN` and the low-privilege Nomad read token only through `NOMAD_TOKEN`; neither credential is accepted on the command line. It never accepts, reads, constructs, prints, or reports `AUTH_RUNNER_TOKEN`, `RUNNER_EXECUTION_HMAC_KEY`, or execution capabilities.
 
 ```bash
-# Deterministic local protocol contract only — this always reports warn, never live success.
+# Deterministic local protocol contract only; this always reports warn, never live success.
 python scripts/runner_e2e_cli.py check --fixture --json
 
 # Run after an approved, auth-enabled Nomad batch allocation has completed.
@@ -25,3 +25,5 @@ Live mode requires the API URL, human operator/admin bearer, build ID, Nomad job
 The report projects only non-secret identifiers and verification outcomes. It excludes execution JTIs, expiry, Runner bearer/capability values, raw logs, scheduler logs, artifact URLs, and raw HTTP payloads. A fixture warning is intentionally not a Nomad deployment proof.
 
 Linux Nomad templates render runner bearer and capability through secure Nomad Variables into `$NOMAD_SECRETS_DIR` with `0400`; Windows `raw_exec` relies on allocation secrets-directory ACLs instead. Both must keep secrets out of `Task.Env`, `runner.env`, logs, reports, and package workspaces. Capability expiry, cancel, failure, and completion fence the attempt; rotate the Conductor-held bearer/HMAC key through the secret manager and dispatch a fresh attempt. Legacy/unverified artifacts remain downloadable where supported but cannot satisfy preview/release verification.
+
+This gate verifies a Runner attempt and output binding, not ProductRelease approval. A candidate remains `succeeded` after `PUT /api/builds/{id}/qa-qualification`; QA eligibility, dual confirmed documents, controlled Repackage, smoke evidence and channel publication are separate gates. Repackage copies the original BuildLock and snapshots release docs. Windows Repackage uses the locked setup.iss and native ISCC, never a fixture or placeholder; if signing is configured it requires real signtool sign and verify /pa. Signed archive releaseLineage records QA, source/final Build lineage, docs hashes, channel history and fixed upload locations without rewriting historical bytes.

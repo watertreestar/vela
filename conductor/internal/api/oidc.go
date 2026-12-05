@@ -57,6 +57,8 @@ type oidcConfig struct {
 	subClaim     string
 	adminRole    string
 	operatorRole string
+	qaRole       string
+	productRole  string
 	viewerRole   string
 }
 
@@ -72,6 +74,8 @@ func (c AuthConfig) oidcConfig() oidcConfig {
 		subClaim:     defaultString(c.OIDCSubClaim, "sub"),
 		adminRole:    defaultString(c.OIDCAdminRole, roleAdmin),
 		operatorRole: defaultString(c.OIDCOperatorRole, roleOperator),
+		qaRole:       defaultString(c.OIDCQARole, roleQA),
+		productRole:  defaultString(c.OIDCProductRole, roleProduct),
 		viewerRole:   defaultString(c.OIDCViewerRole, roleViewer),
 	}
 }
@@ -246,14 +250,18 @@ func numericClaim(value any) (int64, bool) {
 }
 
 func mapOIDCRole(value any, config oidcConfig) (string, bool) {
-	for _, role := range roleClaimValues(value) {
-		switch role {
-		case config.adminRole:
-			return roleAdmin, true
-		case config.operatorRole:
-			return roleOperator, true
-		case config.viewerRole:
-			return roleViewer, true
+	values := roleClaimValues(value)
+	for _, mapping := range [...]struct{ claim, role string }{
+		{config.adminRole, roleAdmin},
+		{config.operatorRole, roleOperator},
+		{config.qaRole, roleQA},
+		{config.productRole, roleProduct},
+		{config.viewerRole, roleViewer},
+	} {
+		for _, value := range values {
+			if value == mapping.claim {
+				return mapping.role, true
+			}
 		}
 	}
 	return "", false

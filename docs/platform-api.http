@@ -9,8 +9,8 @@
 @productId = lsap
 @seedNamespace = flow-validation
 
-### 当前 seed_cli.py 生成的 flow-validation 构建 ID。
-### 如果重新使用不同 namespace 生成数据，请先执行“列出构建”，再替换这些变量。
+### 以下为历史 seed ID，只用于查询。写请求请替换为本轮实际生成并完成核验的候选 ID。
+### 认证开启时配置进程环境 AUTH_ADMIN_TOKEN/AUTH_OPERATOR_TOKEN/AUTH_QA_TOKEN/AUTH_PRODUCT_TOKEN；不要提交凭据。
 @pendingBuildId = 659687058f2b
 @queuedBuildId = ead53f6a0abb
 @succeededPreviewBuildId = 98b5402815f7
@@ -24,6 +24,17 @@
 @oidcCode = replace-with-idp-code
 @oidcCodeVerifier = replace-with-pkce-verifier
 @oidcRedirectUri = http://localhost:5173/
+@adminToken = {{$processEnv AUTH_ADMIN_TOKEN}}
+@operatorToken = {{$processEnv AUTH_OPERATOR_TOKEN}}
+@qaToken = {{$processEnv AUTH_QA_TOKEN}}
+@productToken = {{$processEnv AUTH_PRODUCT_TOKEN}}
+@releaseId = {{createRelease.response.body.$.id}}
+@releaseRevision = {{getRelease.response.body.$.revision}}
+@productNotesRevision = {{getRelease.response.body.$.productNotesRevision}}
+@engineeringNotesRevision = {{getRelease.response.body.$.engineeringNotesRevision}}
+@managedProjectId = {{createManagedProject.response.body.$.id}}
+@pipelineId = {{triggerManagedPipeline.response.body.$.pipelineId}}
+@qaBuildId = {{createCandidate.response.body.$.id}}
 
 ### 健康检查
 GET {{baseUrl}}/api/health
@@ -178,7 +189,7 @@ http client validation artifact
 ### 列出构建
 GET {{baseUrl}}/api/builds
 
-### 查看待审批 Preview 构建
+### 查看历史待审批候选（新候选仅显式 candidateApprovalRequired=true 时停在此状态）
 GET {{baseUrl}}/api/builds/{{pendingBuildId}}
 
 ### 查看排队 Linux 构建
@@ -187,7 +198,7 @@ GET {{baseUrl}}/api/builds/{{queuedBuildId}}
 ### 查看已成功 Preview 构建
 GET {{baseUrl}}/api/builds/{{succeededPreviewBuildId}}
 
-### 查看已验证且可发布 Release 的构建
+### 查看历史候选；新资格请检查 qaQualification，不根据旧状态推断
 GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}
 
 ### 查看 latest 导致 Release 阻塞的构建
@@ -205,24 +216,27 @@ GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/lock
 ### 查看构建日志
 GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/logs
 
-### 查看发布门禁：Release Ready 应通过
-GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/release-check
+### 查看 stable 候选门禁；读取 previewReady 与所选通道 releaseReady
+GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/release-check?channel=stable
 
 ### 导出签名 Release 证据归档：包含 digest/signature/archiveUri
 GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/release-evidence/archive
 
-### 查看发布门禁：latest 应阻塞 Release
-GET {{baseUrl}}/api/builds/{{releaseBlockedLatestBuildId}}/release-check
+### 查看 latest 对 stable 固定身份门禁的阻塞
+GET {{baseUrl}}/api/builds/{{releaseBlockedLatestBuildId}}/release-check?channel=stable
 
 ### 下载构建产物：有 downloadUrl 时会 302 跳转
 GET {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/download
 
-### 创建新的 Linux Preview 构建：pending_approval
-### 注意：如果要重复运行，建议改 seedScenario 或 namespace。
+### 创建 Linux candidate：默认直接 queued；Manifest candidateApprovalRequired=true 才 pending_approval
+### 固定版本。以下候选需真实 Runner 核验 final/checksum，不能用任意 URI 冒充成功。
+# @name createCandidate
 POST {{baseUrl}}/api/builds
+Authorization: Bearer {{qaToken}}
 Content-Type: application/json
 
 {
+  "kind": "candidate",
   "productId": "{{productId}}",
   "target": "linux",
   "profile": "qa",
@@ -272,8 +286,8 @@ Content-Type: application/json
   }
 }
 
-### 审批待审批构建：会进入 queued
-### 使用返回的新 build id 替换变量，或用当前 seed 的 pendingBuildId 测试。
+### 仅显式审批策略的 pending_approval 候选需要此步骤
+### 替换 pendingBuildId 为本次创建返回 ID；默认直接入队时不要调用。
 POST {{baseUrl}}/api/builds/{{pendingBuildId}}/approve
 Content-Type: application/json
 
@@ -309,8 +323,8 @@ Content-Type: application/json
   "message": "http client heartbeat"
 }
 
-### Runner 完成任务：需要 build 当前是 running
-### 如果直接使用 queuedBuildId 失败，先执行 Runner Claim，并把被 claim 的 id 填到这里。
+### Runner 完成任务（协议历史示例，非生产核验证据）
+### 真实完成需系统 bearer、X-Runner-Execution、attempt 范围上传的 final/checksum；不能使用下面任意 URI取得 QA 资格。
 POST {{baseUrl}}/api/runner/tasks/{{queuedBuildId}}/complete
 Content-Type: application/json
 
@@ -320,23 +334,208 @@ Content-Type: application/json
   "downloadUrl": "http://127.0.0.1:8080/api/uploads/http-client/download"
 }
 
-### Preview 验证：succeeded preview 才能通过
-POST {{baseUrl}}/api/builds/{{succeededPreviewBuildId}}/validate-preview
+### QA 资格：仅本次已完成输出核验的 succeeded candidate；Build 状态保持 succeeded
+PUT {{baseUrl}}/api/builds/{{qaBuildId}}/qa-qualification
+Authorization: Bearer {{qaToken}}
 Content-Type: application/json
 
-{}
+{"status":"release_eligible","eligibleChannels":["beta","rc","stable"],"summary":"回归测试通过","testReportUrl":"https://qa.example.com/reports/1.0.0","knownIssues":""}
 
-### 发布 Release：releaseReadyBuildId 应通过并变为 published
-POST {{baseUrl}}/api/builds/{{releaseReadyBuildId}}/publish
+### QA 拒绝/撤销：引用中的合格包返回 BUILD_IN_USE_BY_RELEASE
+PUT {{baseUrl}}/api/builds/{{qaBuildId}}/qa-qualification
+Authorization: Bearer {{qaToken}}
 Content-Type: application/json
 
-{}
+{"status":"rejected","summary":"回归失败，需修复后重新验收"}
 
-### 发布 Release：latest 阻塞示例，应返回 400
-POST {{baseUrl}}/api/builds/{{releaseBlockedLatestBuildId}}/publish
+### 创建发布单（201）；按顺序单独执行，后续每次写前重新执行 getRelease 获取当前 revision
+# @name createRelease
+POST {{baseUrl}}/api/product-releases
+Authorization: Bearer {{operatorToken}}
 Content-Type: application/json
 
-{}
+{"productId":"{{productId}}","version":"1.0.0","targetChannel":"stable","targetPlatforms":["linux"]}
+
+### 查询发布单并刷新所有 revision 变量；异步重封包也会改变 revision
+# @name getRelease
+GET {{baseUrl}}/api/product-releases/{{releaseId}}
+Authorization: Bearer {{qaToken}}
+
+### 产品确认说明，flat body，不包装 productNotes
+PUT {{baseUrl}}/api/product-releases/{{releaseId}}/product-notes
+Authorization: Bearer {{productToken}}
+Content-Type: application/json
+
+{"expectedProductNotesRevision":{{productNotesRevision}},"releaseTitle":"LSAP 1.0.0","releaseNotesMarkdown":"## 更新\n定位刷新问题已修复。","confirmed":true}
+
+### 先刷新 getRelease，再由研发确认说明
+PUT {{baseUrl}}/api/product-releases/{{releaseId}}/engineering-notes
+Authorization: Bearer {{operatorToken}}
+Content-Type: application/json
+
+{"expectedEngineeringNotesRevision":{{engineeringNotesRevision}},"noMigrationRequired":true,"noBreakingChanges":true,"rollbackGuide":"通过通道回滚恢复上一安装包。","baselineComponentCommits":{},"confirmed":true}
+
+### 先刷新 getRelease，再绑定与版本/平台/通道一致的 QA 合格候选
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/bind-build
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}},"buildId":"{{qaBuildId}}"}
+
+### 可选解绑，仅 open；先刷新 getRelease
+DELETE {{baseUrl}}/api/product-releases/{{releaseId}}/bind-build/linux
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}}}
+
+### 仅存在 drift_detected 时确认漂移；先刷新 getRelease
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/acknowledge-drift
+Authorization: Bearer {{operatorToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}},"target":"linux","comment":"已核对兼容性，迁移说明不受影响。"}
+
+### 重封包：docs approved、artifacts ready、无未确认漂移；202 后等待真实 Runner完成
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/repackage
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}}}
+
+### 局部重试仅 failed/not_started target；先刷新 getRelease
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/repackage
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}},"targets":["linux"]}
+
+### stable 全部冒烟通过进入 pending_final_approval；先刷新 getRelease
+### admin 必须不同于创建人与全部源 QA 验证人；beta/rc 可用 operator/qa
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/publish
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}},"comment":"核对文档、原始 QA 锁、成品字节和冒烟证据。"}
+
+### 仅未发布单可取消；不是发布链路的必执行步骤
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/cancel
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}}}
+
+### published 在线文案修订，不改安装包字节或生效指针快照；先刷新 getRelease
+PATCH {{baseUrl}}/api/product-releases/{{releaseId}}/notes
+Authorization: Bearer {{productToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}},"reason":"补充升级备份说明","productNotes":{"releaseTitle":"LSAP 1.0.0","releaseNotesMarkdown":"## 更新\n定位刷新问题已修复，升级前备份配置。","confirmed":true}}
+
+### 将已确认的新说明装入包，仍用原 sourceQaBuildId/BuildLock；stable 要重新终审
+POST {{baseUrl}}/api/product-releases/{{releaseId}}/repackage-notes
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"expectedRevision":{{releaseRevision}}}
+
+### 发布单筛选
+GET {{baseUrl}}/api/product-releases?productId={{productId}}&channel=stable&releaseStatus=published
+Authorization: Bearer {{qaToken}}
+
+### 内部指针与历史（与 secret-free latest 不同）
+# @name channels
+GET {{baseUrl}}/api/products/{{productId}}/channels?channel=stable
+Authorization: Bearer {{qaToken}}
+
+### 管理员替换整套分发策略，此示例保持 platform，不自动启用 public
+PUT {{baseUrl}}/api/products/{{productId}}/channel-policies
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"policies":[{"channel":"beta","accessMode":"platform"},{"channel":"rc","accessMode":"platform"},{"channel":"stable","accessMode":"platform"}]}
+
+### 生效通道公开形状的元数据：无 BuildLock/内网 GitLab URL/SecretRef；按策略鉴权
+GET {{baseUrl}}/api/releases/{{productId}}/linux/stable/latest
+Authorization: Bearer {{qaToken}}
+
+### 下载并对照 X-Artifact-Sha256 计算实际文件摘要
+GET {{baseUrl}}/api/releases/{{productId}}/linux/stable/download
+Authorization: Bearer {{qaToken}}
+
+### 回滚到 channels 响应中的一个真实 history Build（不是源 QA Build）；必须仍可下载
+POST {{baseUrl}}/api/products/{{productId}}/channels/linux/stable/rollback
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"targetBuildId":"{{channels.response.body.$.pointers[0].history[0].buildId}}","reason":"恢复历史已核验安装包"}
+
+### 多 OCI Registry：管理员创建，凭据仅为已治理 SecretRef
+POST {{baseUrl}}/api/oci-registries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"id":"harbor-main","name":"Production Harbor","driver":"harbor","endpoint":"https://registry.example.com","insecure":false,"authMode":"basic","username":"robot$vela","secretRef":"secret:oci/harbor","allowedRepositories":["lsap/*"],"allowedTokenRealmOrigins":[],"enabled":true}
+
+### OCI 列表（所有用户角色）
+GET {{baseUrl}}/api/oci-registries
+Authorization: Bearer {{qaToken}}
+
+### OCI 鉴权连通性（admin）
+POST {{baseUrl}}/api/oci-registries/harbor-main/test
+Authorization: Bearer {{adminToken}}
+
+### OCI 标签页；next 可作为下一次 last
+GET {{baseUrl}}/api/oci-registries/harbor-main/tags?repository=lsap/engine
+Authorization: Bearer {{qaToken}}
+
+### 通用 OCI 精确解析，不混用 GitLab image 的 online/offline
+POST {{baseUrl}}/api/component-sources/resolve
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"source":{"kind":"oci-image","providerId":"harbor-main","imageRepository":"lsap/engine","tag":"1.0.0","platform":"linux/amd64","deliveryMode":"reference"},"version":"1.0.0"}
+
+### 纳管 GitLab 项目：用实际配置的 provider/project；默认不托管 webhook、不外发通知
+# @name createManagedProject
+POST {{baseUrl}}/api/gitlab-projects
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"providerId":"corp-gitlab","projectId":42,"name":"Location engine","stack":"go","componentId":"engine","allowedTriggerRefs":["main","release/*"],"defaultVariables":{},"notificationRouteIds":[],"notifyOn":["success","failed"],"webhookManaged":false,"enabled":true}
+
+### GitLab refs 精确 commit
+GET {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/refs
+Authorization: Bearer {{qaToken}}
+
+### 通用 Pipeline 触发，须同时命中项目与 automation 白名单；不授予组件核验资格
+# @name triggerManagedPipeline
+POST {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/pipelines
+Authorization: Bearer {{qaToken}}
+Content-Type: application/json
+
+{"ref":"main","variables":{}}
+
+### 流水线列表
+GET {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/pipelines
+Authorization: Bearer {{qaToken}}
+
+### 作业列表，可包含失败/运行中作业
+# @name managedJobs
+GET {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/pipelines/{{pipelineId}}/jobs
+Authorization: Bearer {{qaToken}}
+
+### 受限日志尾部
+GET {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/jobs/{{managedJobs.response.body.$[0].id}}/log-tail?lines=200
+Authorization: Bearer {{qaToken}}
+
+### 取消流水线（可选动作）
+POST {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/pipelines/{{pipelineId}}/cancel
+Authorization: Bearer {{qaToken}}
+
+### 重试流水线（可选动作）
+POST {{baseUrl}}/api/gitlab-projects/{{managedProjectId}}/pipelines/{{pipelineId}}/retry
+Authorization: Bearer {{qaToken}}
 
 ### 重试失败构建：failed -> queued
 POST {{baseUrl}}/api/builds/{{failedBuildId}}/retry

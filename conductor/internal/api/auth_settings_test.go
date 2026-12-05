@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,6 +25,7 @@ func TestManagedAuthSettingsAndPublicConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	bootstrap := testAuthConfig()
+	bootstrap.QAToken, bootstrap.ProductToken = "qa-token", "product-token"
 	manager, err := NewAuthManager(bootstrap, secretManager.ResolveRef)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +36,7 @@ func TestManagedAuthSettingsAndPublicConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := NewServerWithOptions(st, nil, nil, ServerOptions{Auth: bootstrap, AuthManager: manager, RunnerExecutionHMACKey: "execution-key"}).Routes()
-	body := `{"enabled":true,"authorizationUrl":"https://idp.example.test/authorize","issuer":"https://idp.example.test","audience":"vela","jwksUrl":"` + jwks.URL + `","tokenUrl":"https://idp.example.test/token","clientId":"vela-studio","scope":"openid profile","responseType":"code","roleClaim":"roles","subjectClaim":"sub","adminRole":"platform-admin","operatorRole":"platform-operator","viewerRole":"platform-viewer","sessionHmacSecretRef":"secret:session-key","sessionTtlSeconds":1800,"sessionStore":true}`
+	body := `{"enabled":true,"authorizationUrl":"https://idp.example.test/authorize","issuer":"https://idp.example.test","audience":"vela","jwksUrl":"` + jwks.URL + `","tokenUrl":"https://idp.example.test/token","clientId":"vela-studio","scope":"openid profile","responseType":"code","roleClaim":"roles","subjectClaim":"sub","adminRole":"platform-admin","operatorRole":"platform-operator","qaRole":"platform-qa","productRole":"platform-product","viewerRole":"platform-viewer","sessionHmacSecretRef":"secret:session-key","sessionTtlSeconds":1800,"sessionStore":true}`
 
 	response := doRequestWithHeaders(t, handler, http.MethodPost, "/api/settings/auth/test", body, bearer("admin-token"))
 	if response.Code != http.StatusOK {
@@ -48,9 +50,34 @@ func TestManagedAuthSettingsAndPublicConfiguration(t *testing.T) {
 	if err != nil || !found || persisted.Origin != "managed" || persisted.SessionHMACSecretRef != "secret:session-key" {
 		t.Fatalf("unexpected persisted settings: found=%v settings=%#v err=%v", found, persisted, err)
 	}
+	if persisted.QARole != "platform-qa" || persisted.ProductRole != "platform-product" {
+		t.Fatalf("role mappings were not persisted: qa=%q product=%q", persisted.QARole, persisted.ProductRole)
+	}
+	reloaded, err := NewAuthManager(bootstrap, secretManager.ResolveRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reloaded.ApplySettings(persisted); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot := reloaded.Snapshot(); snapshot.OIDCQARole != "platform-qa" || snapshot.OIDCProductRole != "platform-product" {
+		t.Error("persisted role mappings were not restored")
+	}
 	response = doRequestWithHeaders(t, handler, http.MethodGet, "/api/auth/config", "", nil)
 	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "session-key") || !strings.Contains(response.Body.String(), `"clientId":"vela-studio"`) {
 		t.Fatalf("unexpected public config: %d %s", response.Code, response.Body.String())
+	}
+	var public publicAuthConfiguration
+	if err := json.Unmarshal(response.Body.Bytes(), &public); err != nil {
+		t.Fatal(err)
+	}
+	if public.QARole != "platform-qa" || public.ProductRole != "platform-product" {
+		t.Fatalf("unexpected public role mappings: qa=%q product=%q", public.QARole, public.ProductRole)
+	}
+	for _, value := range []string{bootstrap.AdminToken, bootstrap.OperatorToken, bootstrap.QAToken, bootstrap.ProductToken, bootstrap.ViewerToken, bootstrap.RunnerToken, strings.Repeat("k", 32)} {
+		if strings.Contains(response.Body.String(), value) {
+			t.Error("public configuration exposed a credential")
+		}
 	}
 	response = doRequestWithHeaders(t, handler, http.MethodPut, "/api/settings/auth", body, bearer("operator-token"))
 	if response.Code != http.StatusForbidden {
@@ -124,5 +151,96 @@ func TestAuthSettingsRejectRawSecretFieldsAndLockout(t *testing.T) {
 	response = doRequestWithHeaders(t, handler, http.MethodPut, "/api/settings/auth", `{"enabled":false,"clientSecret":"raw-secret"}`, nil)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("expected raw secret rejection, got %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAuthManagerQAAndProductRoleDefaultsAndBootstrap(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		qa      string
+		product string
+		wantQA  string
+		wantPM  string
+	}{
+		{"defaults", "", "", roleQA, roleProduct},
+		{"custom", "corp-qa", "corp-product", "corp-qa", "corp-product"},
+		{"trimmed", " corp-qa ", " corp-product ", "corp-qa", "corp-product"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			manager, err := NewAuthManager(AuthConfig{
+				Enabled: true, AdminToken: "admin-token", QAToken: "qa-token", ProductToken: "product-token",
+				OIDCQARole: test.qa, OIDCProductRole: test.product,
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, snapshot := manager.Settings(), manager.Snapshot()
+			if settings.QARole != test.wantQA || settings.ProductRole != test.wantPM ||
+				snapshot.OIDCQARole != test.wantQA || snapshot.OIDCProductRole != test.wantPM {
+				t.Fatalf("unexpected role defaults: qa=%q product=%q", settings.QARole, settings.ProductRole)
+			}
+			legacy := settings
+			legacy.QARole, legacy.ProductRole = "", ""
+			if err := manager.ApplySettings(legacy); err != nil {
+				t.Fatal(err)
+			}
+			if current := manager.Settings(); current.QARole != roleQA || current.ProductRole != roleProduct {
+				t.Fatal("legacy settings without new roles did not receive safe defaults")
+			}
+			if current := manager.Snapshot(); current.QAToken != "qa-token" || current.ProductToken != "product-token" {
+				t.Fatal("managed settings discarded static bootstrap role credentials")
+			}
+		})
+	}
+}
+
+func TestAuthManagerHotUpdatesQAAndProductRoles(t *testing.T) {
+	key := newTestRSAKey(t)
+	jwks := newTestJWKSServer(t, key, "oidc-key")
+	t.Cleanup(jwks.Close)
+	bootstrap := testOIDCAuthConfig(jwks.URL)
+	bootstrap.AdminToken = "admin-token"
+	manager, err := NewAuthManager(bootstrap, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := manager.Settings()
+	settings.QARole, settings.ProductRole = "managed-qa", "managed-product"
+	tested, err := manager.TestSettings(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tested.OIDCQARole != settings.QARole || tested.OIDCProductRole != settings.ProductRole {
+		t.Fatal("settings test did not use the requested role mappings")
+	}
+	if current := manager.Settings(); current.QARole != roleQA || current.ProductRole != roleProduct {
+		t.Fatal("testing settings mutated active role mappings")
+	}
+	server := Server{authManager: manager}
+	for _, role := range []string{roleQA, roleProduct} {
+		t.Run(role, func(t *testing.T) {
+			token := signTestJWT(t, key, "oidc-key", map[string]any{
+				"iss": bootstrap.OIDCIssuer, "aud": bootstrap.OIDCAudience, "sub": "alice",
+				"groups": []string{"managed-" + role}, "exp": time.Now().Add(time.Hour).Unix(),
+			})
+			request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			if _, ok := server.authenticate(request); ok {
+				t.Fatal("inactive managed role mapping was accepted")
+			}
+			if err := manager.ApplySettings(settings); err != nil {
+				t.Fatal(err)
+			}
+			principal, ok := server.authenticate(request)
+			if !ok || principal.Role != role {
+				t.Fatalf("hot role mapping was not applied: %#v authenticated=%v", principal, ok)
+			}
+			if err := manager.ApplySettings(authSettingsFromConfig(bootstrap)); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := server.authenticate(request); ok {
+				t.Fatal("removed role mapping remained active")
+			}
+		})
 	}
 }

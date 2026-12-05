@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import {
   cp,
   copyFile,
@@ -19,13 +19,25 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
+import {
+  canonicalBuildLockHash, releaseDocsSHA256, releaseDocumentFiles, renderTemplate,
+  safeTemplatePath, verifyLinuxReleaseArchive, verifyWindowsExecutable, writeReleaseDocuments,
+  type ReleaseDocsSnapshot,
+} from "./repackage.ts";
+import { renderWorkloadFiles, type PipelinePlan } from "./dagger/linux-package.ts";
 
 export interface ComponentSourceIdentity {
   providerId?: string;
   imageRepository?: string;
   imageDigest?: string;
   deliveryMode?: string;
+  platform?: string;
+  mediaType?: string;
+  imageSize?: number;
+  s3ProviderId?: string;
+  storageLocation?: { providerId: string; backend: string; objectKey: string; versionId?: string };
 }
+
 
 export interface ComponentSource {
   kind?: string;
@@ -38,15 +50,29 @@ export interface RunnerComponent {
   sha256?: string;
   source?: ComponentSource;
   sourceIdentity?: ComponentSourceIdentity;
+  [key: string]: unknown;
 }
 
 export interface RunnerBuildLock {
   components?: RunnerComponent[];
+  productId?: string;
+  target?: string;
+  profile?: string;
+  customer?: string;
+  version?: string;
+  config?: Record<string, unknown>;
+  templates?: Record<string, string>;
   workloads?: unknown[];
 }
 
 export interface RunnerBuild {
   id: string;
+  kind?: "candidate" | "release_repackage";
+  parentBuildId?: string;
+  productReleaseId?: string;
+  buildLockHash?: string;
+  releaseDocsSha256?: string;
+  releaseDocs?: ReleaseDocsSnapshot;
   productId?: string;
   target?: string;
   profile?: string;
@@ -215,6 +241,7 @@ export async function request<T = unknown>(pathname: string, options: RequestIni
   const response = await fetch(`${API_URL}${pathname}`, {
     ...options,
     headers: runnerHeaders(merged),
+    redirect: "error",
   });
   if (response.status === 204) return null;
   const payload = (await response.json().catch(() => null)) as (T & APIErrorPayload) | null;
@@ -249,7 +276,7 @@ function run(command: string, args: string[], cwd: string): CommandResult {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
-    shell: process.platform === "win32",
+    shell: false,
     stdio: "pipe",
   });
   return {
@@ -478,7 +505,7 @@ async function reportCacheSnapshot(build: RunnerBuild, workspace: string, stage:
 
 async function sha256(file: string): Promise<string> {
   const hash = createHash("sha256");
-  hash.update(await readFile(file));
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 }
 
@@ -489,10 +516,12 @@ async function prepareWorkspace(build: RunnerBuild): Promise<string> {
   await mkdir(path.join(dir, "context", "components"), { recursive: true });
   await mkdir(path.join(dir, "context", "rendered"), { recursive: true });
   await mkdir(path.join(dir, "output"), { recursive: true });
-  await copyFile(
-    path.join(RUNNER_DIR, "fixtures", "linux_package_packager.py"),
-    path.join(dir, "context", "rendered", "linux_package_packager.py"),
-  ).catch(() => {});
+  if (build.kind !== "release_repackage") {
+    await copyFile(
+      path.join(RUNNER_DIR, "fixtures", "linux_package_packager.py"),
+      path.join(dir, "context", "rendered", "linux_package_packager.py"),
+    );
+  }
   await writeJSON(path.join(dir, "context", "build-lock.json"), build.buildLock);
   await writeJSON(path.join(dir, "context", "final-config.json"), build.finalConfig);
   await writeJSON(path.join(dir, "context", "build-info.json"), {
@@ -508,7 +537,7 @@ async function prepareWorkspace(build: RunnerBuild): Promise<string> {
     runnerId: RUNNER_ID,
     createdAt: new Date().toISOString(),
   });
-  if (process.env.LSAPCTL_SOURCE_DIR) {
+  if (build.kind !== "release_repackage" && process.env.LSAPCTL_SOURCE_DIR) {
     await cp(process.env.LSAPCTL_SOURCE_DIR, path.join(dir, "context", "lsapctl-src"), {
       recursive: true,
       force: true,
@@ -537,11 +566,11 @@ function s3DownloadURL(uri: string): string {
 }
 
 function downloadHeaders(url: string): Record<string, string> {
-  return url.startsWith(API_URL.replace(/\/$/, "")) ? runnerHeaders({}) : {};
+  return new URL(url).origin === new URL(API_URL).origin ? runnerHeaders({}) : {};
 }
 
 export async function downloadToFile(url: string, target: string): Promise<void> {
-  const response = await fetch(url, { headers: downloadHeaders(url) });
+  const response = await fetch(url, { headers: downloadHeaders(url), redirect: "error" });
   if (!response.ok) {
     throw new Error(`download failed ${response.status}: ${url}`);
   }
@@ -661,22 +690,41 @@ function escapeRegExp(value: string): string {
 export async function downloadComponents(build: RunnerBuild, workspace: string): Promise<void> {
   const componentsDir = path.join(workspace, "context", "components");
   const lockedComponents = new Map((build.buildLock?.components || []).map((component) => [component.id, component]));
+  const repackage = build.kind === "release_repackage";
   const manifest: Array<Record<string, unknown>> = [];
-  for (const component of build.components || []) {
+  const inputs = repackage ? build.buildLock?.components || [] : build.components || [];
+  for (const component of inputs) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(component.id) || component.id === "." || component.id === "..") {
+      throw new Error("component id is not a safe file name");
+    }
+    if (repackage && (!component.uri || /[?*]/.test(component.uri) || !/^[a-f0-9]{64}$/i.test(component.sha256 || ""))) {
+      throw new Error(`repackage component is not exactly locked: ${component.id}`);
+    }
     if (!component.uri) {
       await log(build, `component skipped: ${component.id} has no uri`);
       continue;
     }
     const locked = lockedComponents.get(component.id);
-    const imageSource = locked?.source?.kind === "gitlab-container-image";
+    const imageSource = ["gitlab-container-image", "oci-image"].includes(locked?.source?.kind || "");
+    if (imageSource && locked?.sourceIdentity?.deliveryMode === "reference") {
+      const reference = await request<Record<string, unknown>>(`/api/runner/tasks/${build.id}/components/${encodeURIComponent(component.id)}/download`);
+      if (!reference || reference.image !== locked.uri || reference.digest !== locked.sourceIdentity.imageDigest ||
+          reference.platform !== locked.sourceIdentity.platform || reference.mediaType !== locked.sourceIdentity.mediaType ||
+          reference.manifestSize !== locked.sourceIdentity.imageSize) {
+        throw new Error(`OCI reference does not match lock: ${component.id}`);
+      }
+      manifest.push({ ...component, image: String(locked.uri).replace(/^docker:\/\//, ""), file: null });
+      continue;
+    }
     if (imageSource && locked?.sourceIdentity?.deliveryMode === "online") {
+      if (!/^sha256:[a-f0-9]{64}$/i.test(locked.sourceIdentity.imageDigest || "")) throw new Error("online image is not digest pinned");
       manifest.push({ ...component, image: `${locked.sourceIdentity.imageRepository}@${locked.sourceIdentity.imageDigest}`, file: null });
       await log(build, `container image locked for online delivery: ${component.id}@${locked.sourceIdentity.imageDigest}`);
       continue;
     }
     const target = path.join(componentsDir, imageSource ? `${component.id}.oci.tar` : fileNameForComponent(component));
     const s3Component = component.uri.startsWith("s3://") || component.uri.startsWith("minio://");
-    if (locked?.sourceIdentity?.providerId || (s3Component && locked?.sha256)) {
+    if (locked?.sourceIdentity?.providerId || locked?.sourceIdentity?.s3ProviderId || locked?.sourceIdentity?.storageLocation || (s3Component && locked?.sha256)) {
       await downloadToFile(
         `${API_URL}/api/runner/tasks/${build.id}/components/${encodeURIComponent(component.id)}/download`,
         target,
@@ -712,7 +760,7 @@ export async function downloadComponents(build: RunnerBuild, workspace: string):
   await writeJSON(path.join(workspace, "context", "rendered", "components.json"), manifest);
 }
 
-async function renderConfigs(build: RunnerBuild, workspace: string): Promise<void> {
+export async function renderConfigs(build: RunnerBuild, workspace: string): Promise<void> {
   const renderedDir = path.join(workspace, "context", "rendered");
   await writeJSON(path.join(renderedDir, "install-config.json"), build.finalConfig || {});
   await writeJSON(path.join(renderedDir, "build-lock.json"), build.buildLock || {});
@@ -729,15 +777,22 @@ async function renderConfigs(build: RunnerBuild, workspace: string): Promise<voi
       `RELEASE_CHANNEL=${build.releaseChannel || build.profile || ""}`,
     ].join("\n") + "\n",
   );
+  const values = { ...(build.buildLock?.config || build.finalConfig || {}), version: build.version || "", profile: build.profile || "" };
+  for (const [name, template] of Object.entries(build.buildLock?.templates || {})) {
+    const destination = path.join(workspace, "context", safeTemplatePath(name));
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, renderTemplate(template, values), { flag: "wx" });
+  }
 }
 
-async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{ plan: Record<string, unknown>; planPath: string }> {
-  const plan = {
+async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{ plan: PipelinePlan; planPath: string }> {
+  const plan: PipelinePlan = {
     schemaVersion: "packaging.dagger/v1",
+    kind: build.kind || "candidate",
     buildId: build.id,
-    productId: build.productId,
-    target: build.target,
-    version: build.version,
+    productId: build.productId || "",
+    target: build.target || "",
+    version: build.version || "",
     profile: build.profile || "",
     customer: build.customer || "",
     releaseChannel: build.releaseChannel || build.profile || "",
@@ -749,18 +804,12 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
     installToolsCommand:
       process.env.DAGGER_LINUX_INSTALL_TOOLS ||
       "apk add --no-cache tar gzip coreutils bash",
-    lsapctlBuildCommand: process.env.LSAPCTL_BUILD_CMD || "",
-    lsapctlSourceDir: process.env.LSAPCTL_SOURCE_DIR ? "lsapctl-src" : "",
+    lsapctlBuildCommand: build.kind === "release_repackage" ? "" : process.env.LSAPCTL_BUILD_CMD || "",
+    lsapctlSourceDir: build.kind !== "release_repackage" && process.env.LSAPCTL_SOURCE_DIR ? "lsapctl-src" : "",
     packageCommand: process.env.DAGGER_LINUX_PACKAGE_CMD || process.env.LINUX_PACKAGER_CMD || "",
-    contextFiles: [
-      "build-lock.json",
-      "final-config.json",
-      "build-info.json",
-      "components/",
-      "rendered/",
-    ],
     components: build.components || [],
-    workloads: build.workloads || build.buildLock?.workloads || [],
+    contextFiles: ["build-lock.json", "final-config.json", "build-info.json", "components/", "rendered/", ...(build.kind === "release_repackage" ? ["release-docs/", "docker-compose.yml"] : [])],
+    workloads: build.workloads as PipelinePlan["workloads"] || build.buildLock?.workloads as PipelinePlan["workloads"] || [],
     config: build.finalConfig || {},
   };
   const planPath = path.join(workspace, "context", "rendered", "pipeline-plan.json");
@@ -792,20 +841,11 @@ function daggerPipelinePath(): string {
 
 async function packageLinuxWithDagger(build: RunnerBuild, workspace: string, planPath: string): Promise<string> {
   const outputDir = path.join(workspace, "output");
-  const command = [
-    "dagger",
-    "run",
-    "--",
-    "bun",
-    shellArg(daggerPipelinePath()),
-    "--context",
-    shellArg(path.join(workspace, "context")),
-    "--output-dir",
-    shellArg(outputDir),
-    "--plan",
-    shellArg(planPath),
-  ].join(" ");
-  const result = runShell(command, workspace);
+  const result = run("dagger", [
+    "run", "--", "bun", daggerPipelinePath(),
+    "--context", path.join(workspace, "context"),
+    "--output-dir", outputDir, "--plan", planPath,
+  ], workspace);
   if (!result.ok) {
     throw new Error(result.output || "dagger linux packaging failed");
   }
@@ -825,32 +865,41 @@ async function packageLinux(build: RunnerBuild, workspace: string): Promise<stri
   return output;
 }
 
-async function packageWindows(build: RunnerBuild, workspace: string): Promise<string> {
+export async function packageWindows(build: RunnerBuild, workspace: string): Promise<string> {
   const name = `${build.productId}-${build.target}-${build.version}-${build.id}-setup.exe`;
   const output = path.join(workspace, "output", name);
   const custom = process.env.WINDOWS_PACKAGER_CMD;
-  if (custom) {
+  if (build.kind !== "release_repackage" && custom) {
     const result = runShell(custom, workspace, { OUTPUT: output });
-    if (!result.ok) {
-      throw new Error(result.output || "windows packaging failed");
-    }
+    if (!result.ok) throw new Error(result.output || "windows packaging failed");
     return output;
   }
-
-  await writeFile(
-    output,
-    [
-      "Vela Windows setup placeholder.",
-      "Set WINDOWS_PACKAGER_CMD to run Inno Setup or WiX on a Windows runner.",
-      `Build: ${build.id}`,
-    ].join("\n"),
-  );
+  if (process.platform !== "win32") throw new Error("real Inno Setup packaging requires a Windows runner");
+  const template = path.join(workspace, "context", "setup.iss");
+  let source = await readFile(template, "utf8");
+  if (!/^\s*\[Setup\]\s*$/im.test(source)) throw new Error("Inno template requires [Setup]");
+  const innoPath = (value: string) => value.replaceAll("/", "\\").replaceAll('"', '""');
+  source = source.replace(/^\s*(InfoBeforeFile|OutputDir|OutputBaseFilename)\s*=.*$/gim, "");
+  source = source.replace(/^\s*\[Setup\]\s*$/im, `[Setup]\nOutputDir=${innoPath(path.dirname(output))}\nOutputBaseFilename=${path.basename(output, ".exe")}`);
+  if (build.kind === "release_repackage") {
+    source = source.replace(/^\s*\[Setup\]\s*$/im, `[Setup]\nInfoBeforeFile=${innoPath(path.join(workspace, "context", "release-docs", "RELEASE_NOTES.txt"))}`);
+    source += `\n[Files]\nSource: "${innoPath(path.join(workspace, "context", "release-docs", "*"))}"; DestDir: "{app}\\docs"; Flags: ignoreversion\n`;
+  }
+  const script = path.join(workspace, "context", "setup.controlled.iss");
+  await writeFile(script, source);
+  const result = run(process.env.INNO_SETUP_COMPILER || "ISCC.exe", [script], workspace);
+  if (!result.ok) throw new Error(result.output || "Inno Setup compilation failed");
+  await verifyWindowsExecutable(output);
   return output;
 }
 
 async function signWindowsArtifact(build: RunnerBuild, workspace: string, output: string): Promise<void> {
   const command = process.env.WINDOWS_SIGNING_CMD;
-  if (!command) {
+  if (build.kind === "release_repackage" && command &&
+      (!/\bsigntool(?:\.exe)?(?:["']|\s)+sign\b/i.test(command) || /fixture/i.test(command))) {
+    throw new Error("release repackage signing must execute signtool sign");
+  }
+  if (!command?.trim()) {
     await log(build, "windows signing skipped: WINDOWS_SIGNING_CMD is not set");
     return;
   }
@@ -865,11 +914,33 @@ async function signWindowsArtifact(build: RunnerBuild, workspace: string, output
   if (!result.ok) {
     throw new Error(result.output || "windows signing failed");
   }
+  if (build.kind === "release_repackage") {
+    const verified = run(process.env.WINDOWS_SIGNTOOL || "signtool.exe", ["verify", "/pa", output], workspace);
+    if (!verified.ok) throw new Error(verified.output || "signtool verify failed");
+  }
   await log(build, "windows artifact signed");
 }
 
-async function runPackaging(build: RunnerBuild): Promise<UploadResponse> {
-  const runtimeBuild = await resolveBuildSecrets(build);
+export async function runPackaging(build: RunnerBuild): Promise<Record<string, unknown>> {
+  const repackage = build.kind === "release_repackage";
+  if (build.kind && !["candidate", "release_repackage"].includes(build.kind)) throw new Error("unsupported build kind");
+  if (repackage && /fixture|linux_package_packager\.py/i.test(process.env.DAGGER_LINUX_PACKAGE_CMD || process.env.LINUX_PACKAGER_CMD || "")) {
+    throw new Error("release repackage cannot use fixture packaging");
+  }
+  let docsFiles: Record<string, string> | undefined;
+  let buildLockHash = "";
+  if (repackage) {
+    if (!build.buildLock || !build.releaseDocs || !build.releaseDocsSha256 || !build.parentBuildId ||
+        build.releaseDocs.productReleaseId !== build.productReleaseId || build.releaseDocs.version !== build.version ||
+        build.buildLock.productId !== build.productId || build.buildLock.target !== build.target || build.buildLock.version !== build.version) {
+      throw new Error("repackage lineage or release docs are incomplete");
+    }
+    buildLockHash = canonicalBuildLockHash(build.buildLock);
+    if (buildLockHash !== build.buildLockHash || releaseDocsSHA256(build.releaseDocs) !== build.releaseDocsSha256) throw new Error("repackage integrity mismatch");
+    docsFiles = releaseDocumentFiles(build.releaseDocs, build.parentBuildId, buildLockHash, build.releaseDocsSha256);
+  }
+  const pinnedBuild = repackage ? { ...build, finalConfig: build.buildLock?.config, components: build.buildLock?.components, workloads: build.buildLock?.workloads } : build;
+  const runtimeBuild = await resolveBuildSecrets(pinnedBuild);
   const workspace = await prepareWorkspace(runtimeBuild);
   await heartbeat(runtimeBuild, "workspace prepared");
   await log(runtimeBuild, `workspace prepared at ${workspace}`);
@@ -877,18 +948,24 @@ async function runPackaging(build: RunnerBuild): Promise<UploadResponse> {
   await downloadComponents(runtimeBuild, workspace);
   await reportCacheSnapshot(runtimeBuild, workspace, "components");
   await renderConfigs(runtimeBuild, workspace);
+  if (docsFiles) await writeReleaseDocuments(path.join(workspace, "context"), docsFiles);
 
-  const { planPath } = await writeDaggerPlan(runtimeBuild, workspace);
+  const { plan, planPath } = await writeDaggerPlan(runtimeBuild, workspace);
+  if (runtimeBuild.target === "linux") await renderWorkloadFiles(plan, path.join(workspace, "context"));
   const useDagger = process.env.USE_DAGGER_FOR_LINUX !== "false";
   let output: string;
   if (runtimeBuild.target === "windows") {
-    await compileLsapctl(runtimeBuild, workspace);
+    if (!repackage) await compileLsapctl(runtimeBuild, workspace);
     output = await packageWindows(runtimeBuild, workspace);
     await signWindowsArtifact(runtimeBuild, workspace, output);
   } else {
     output = useDagger
       ? await packageLinuxWithDagger(runtimeBuild, workspace, planPath)
       : await packageLinuxWithoutDagger(runtimeBuild, workspace);
+  }
+  if (docsFiles) {
+    if (runtimeBuild.target === "linux") await verifyLinuxReleaseArchive(output, docsFiles);
+    else await verifyWindowsExecutable(output);
   }
   const digest = await sha256(output);
   const checksumFile = `${output}.sha256`;
@@ -900,17 +977,14 @@ async function runPackaging(build: RunnerBuild): Promise<UploadResponse> {
   const checksum = await upload(checksumFile, runtimeBuild.id, "checksum");
   await log(runtimeBuild, `uploaded checksum: ${checksum.uri}`);
   await log(runtimeBuild, `uploaded artifact: ${uploaded.uri}`);
-  return uploaded;
+  return { status: "succeeded", ...(repackage ? { buildLockHash, releaseDocsSha256: build.releaseDocsSha256, smokeVerified: true } : {}) };
 }
 
 async function packageLinuxWithoutDagger(build: RunnerBuild, workspace: string): Promise<string> {
-  await compileLsapctl(build, workspace);
+  if (build.kind !== "release_repackage") await compileLsapctl(build, workspace);
   return packageLinux(build, workspace);
 }
 
-function shellArg(value: unknown): string {
-  return `"${String(value).replaceAll('"', '\\"')}"`;
-}
 
 export async function main(): Promise<void> {
   const authRequired = process.env.RUNNER_AUTH_REQUIRED === "true";
@@ -941,9 +1015,9 @@ export async function main(): Promise<void> {
         console.warn(`heartbeat failed: ${errorMessageOf(err)}`);
       });
     }, Number(process.env.HEARTBEAT_INTERVAL_MS || 30000));
-    await runPackaging(build);
+    const result = await runPackaging(build);
     clearInterval(heartbeatTimer);
-    const completion = runnerTaskRequest({ operation: "complete", buildID: build.id, completion: { status: "succeeded" } });
+    const completion = runnerTaskRequest({ operation: "complete", buildID: build.id, completion: result });
     await request(completion.pathname, {
       method: "POST",
       body: JSON.stringify(completion.body),

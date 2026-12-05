@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"vela/conductor/internal/domain"
@@ -24,8 +25,8 @@ func (s Server) retryNotificationDelivery(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	if delivery.Status != "failed" {
-		writeAPIError(w, http.StatusConflict, "NOTIFICATION_DELIVERY_NOT_RETRYABLE", "Only failed notification deliveries can be retried", nil)
+	if strings.HasPrefix(delivery.ID, "release_ntd_") || delivery.Status != "failed" {
+		writeAPIError(w, http.StatusConflict, "NOTIFICATION_DELIVERY_NOT_RETRYABLE", "Only failed non-release notification deliveries can be retried", nil)
 		return
 	}
 	notification, err := s.store.ReadNotification(delivery.NotificationID)

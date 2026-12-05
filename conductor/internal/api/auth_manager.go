@@ -73,6 +73,8 @@ func (m *AuthManager) configForSettings(settings domain.AuthSettings) (AuthConfi
 	config.OIDCSubClaim = strings.TrimSpace(settings.SubjectClaim)
 	config.OIDCAdminRole = strings.TrimSpace(settings.AdminRole)
 	config.OIDCOperatorRole = strings.TrimSpace(settings.OperatorRole)
+	config.OIDCQARole = strings.TrimSpace(settings.QARole)
+	config.OIDCProductRole = strings.TrimSpace(settings.ProductRole)
 	config.OIDCViewerRole = strings.TrimSpace(settings.ViewerRole)
 	config.SessionTTL = time.Duration(settings.SessionTTLSeconds) * time.Second
 	config.SessionStore = settings.SessionStore
@@ -122,7 +124,8 @@ func authSettingsFromConfig(config AuthConfig) domain.AuthSettings {
 		Audience: config.OIDCAudience, JWKSURL: config.OIDCJWKSURL, TokenURL: config.OIDCTokenURL,
 		ClientID: config.OIDCClientID, Scope: config.OIDCScope, ResponseType: config.OIDCResponseType,
 		RoleClaim: config.OIDCRoleClaim, SubjectClaim: config.OIDCSubClaim, AdminRole: config.OIDCAdminRole,
-		OperatorRole: config.OIDCOperatorRole, ViewerRole: config.OIDCViewerRole,
+		OperatorRole: config.OIDCOperatorRole, QARole: config.OIDCQARole,
+		ProductRole: config.OIDCProductRole, ViewerRole: config.OIDCViewerRole,
 		SessionTTLSeconds: int64(config.SessionTTL / time.Second), SessionStore: config.SessionStore,
 		BootstrapRecovery: strings.TrimSpace(config.AdminToken) != "", Origin: "bootstrap",
 	})
@@ -147,6 +150,8 @@ func normalizeAuthSettings(settings domain.AuthSettings) domain.AuthSettings {
 	if settings.OperatorRole == "" {
 		settings.OperatorRole = roleOperator
 	}
+	settings.QARole = defaultString(settings.QARole, roleQA)
+	settings.ProductRole = defaultString(settings.ProductRole, roleProduct)
 	if settings.ViewerRole == "" {
 		settings.ViewerRole = roleViewer
 	}

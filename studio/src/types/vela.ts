@@ -29,6 +29,8 @@ export interface OIDCConfig {
   roleClaim: string;
   adminRole: string;
   operatorRole: string;
+  qaRole?: string;
+  productRole?: string;
   viewerRole: string;
   [key: string]: unknown;
 }
@@ -274,6 +276,7 @@ export interface ComponentSourceIdentity {
   expiresAt?: string;
   registryRepositoryId?: number;
   imageRepository?: string;
+  ociRegistryEndpoint?: string;
   imageTag?: string;
   imageDigest?: string;
   platform?: string;
@@ -331,6 +334,7 @@ export interface ProductComponent {
   type?: string;
   version?: string;
   required?: boolean;
+  targets?: string[];
   source?: ComponentSource;
 }
 
@@ -362,6 +366,7 @@ export interface Product {
   id: string;
   name: string;
   description?: string;
+  candidateApprovalRequired?: boolean;
   targets?: string[];
   targetConfig?: Record<string, TargetConfig>;
   profiles?: string[];
@@ -506,6 +511,8 @@ export interface AuthSettings {
   subjectClaim?: string;
   adminRole?: string;
   operatorRole?: string;
+  qaRole?: string;
+  productRole?: string;
   viewerRole?: string;
   sessionHmacSecretRef?: string;
   sessionTtlSeconds?: number;
@@ -682,6 +689,7 @@ export interface BuildLock {
   config?: JSONObject;
   components?: ResolvedComponent[];
   workloads?: Workload[];
+  templates?: Record<string, string>;
   gitlabPipeline?: {
     providerId?: string;
     projectId?: number;
@@ -703,6 +711,13 @@ export interface BuildRecord {
   version: string;
   releaseChannel?: string;
   status: string;
+  kind?: "candidate" | "release_repackage";
+  qaQualification?: BuildQAQualification;
+  productReleaseId?: string;
+  parentBuildId?: string;
+  buildLockHash?: string;
+  releaseDocsSha256?: string;
+  smokeVerified?: boolean;
   attempt?: number;
   runnerId?: string;
   nomadJobId?: string;
@@ -829,4 +844,14 @@ export interface OverlayRecord {
   name: string;
   kind?: string;
   data?: JSONObject;
+}
+
+export interface BuildQAQualification {
+  status: "unverified" | "release_eligible" | "rejected";
+  eligibleChannels?: string[];
+  summary?: string;
+  testReportUrl?: string;
+  knownIssues?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
 }

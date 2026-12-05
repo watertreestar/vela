@@ -59,15 +59,15 @@ func projectAutomationNodeRuns(build domain.Build) []domain.AutomationNodeRun {
 				run.Status = "running"
 			}
 		case "preview_validation":
-			if build.ValidatedAt != nil {
-				run.Status, run.CompletedAt = "succeeded", build.ValidatedAt
+			if build.QAQualification != nil && build.QAQualification.Status == domain.QAQualificationReleaseEligible {
+				run.Status, run.CompletedAt = "succeeded", timeRef(build.QAQualification.VerifiedAt)
 			} else if build.Status == domain.BuildSucceeded && run.Status == "pending" {
 				run.Status = "running"
 			}
 		case "release_gate":
 			if buildReleaseCheck(build).ReleaseReady {
 				run.Status = "succeeded"
-			} else if build.Status == domain.BuildPreviewValidated {
+			} else if build.QAQualification != nil && build.QAQualification.Status == domain.QAQualificationReleaseEligible {
 				run.Status = "blocked"
 			}
 		}

@@ -9,9 +9,13 @@ import (
 )
 
 type Store interface {
+	GitLabHubStore
+	OCIRegistryStore
+	ReleaseTransaction(update func(*ReleaseTransaction) error) error
 	ListProducts() ([]domain.Product, error)
 	ReadProduct(id string) (domain.Product, error)
 	ReadProductManifest(id string) (json.RawMessage, error)
+	ReadProductTemplate(productID string, name string) (string, error)
 	WriteProductManifest(id string, raw json.RawMessage) (domain.Product, error)
 	ListManifestRevisions(productID string) ([]domain.ManifestRevision, error)
 	ReadManifestRevision(productID string, revisionID string) (domain.ManifestRevision, error)

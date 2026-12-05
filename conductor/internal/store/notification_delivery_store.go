@@ -78,6 +78,9 @@ func (s *JSONStore) ListNotificationDeliveries(filter domain.NotificationDeliver
 }
 
 func (s *JSONStore) readNotificationDeliveriesLocked() ([]domain.NotificationDelivery, error) {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
 	content, err := os.ReadFile(s.notificationDeliveriesFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return []domain.NotificationDelivery{}, nil

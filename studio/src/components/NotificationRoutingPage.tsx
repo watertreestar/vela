@@ -37,8 +37,10 @@ const eventOptions = [
   "build.failed",
   "build.scheduler_failed",
   "build.preview_ready",
-  "build.preview_validated",
-  "build.published",
+  "build.qa_qualify",
+  "build.qa_reject",
+  "product_release.published",
+  "product_release.pending_final_approval",
   "storage.unavailable",
 ].map((value) => ({ value, label: value }));
 const severityOptions = ["critical", "error", "warning", "info", "success"].map((value) => ({ value, label: value }));
@@ -183,7 +185,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
     {
       title: "操作",
       render: (_value, row) =>
-        row.status === "failed" ? (
+        row.status === "failed" && !row.id.startsWith("release_ntd_") ? (
           <Button
             size="small"
             disabled={!canManage}

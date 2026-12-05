@@ -1,19 +1,19 @@
 # Vela 统一架构与改造任务清单：ProductRelease 双轨发布 + BuildLock Repackage + GitLab 项目中心
 
-> **状态（2026-12-04）**：已实现独立 Astrum / S3 组件输入、清单拉取与核验目录、最终包输出及控制台接入；L0、L1、L2 已执行通过，真实 Astrum / RustFS 四组合与 PostgreSQL 持久化验证通过。GitLab 来源事实仍为 HTTP fixture，完整 L3 未通过；本轮不包含新发布流程、项目中心或通用 OCI Provider。工程前置基线为 `ac3993b`。
+> **当前里程碑：Milestone MVP（进行中，2026-12-05）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，8 项强制 live 仍未执行。隔离候选补丁的 3 项失败经根因修正后对应专项通过，原始累计失败报告保留，不宣称整套重跑全绿。总进度、验证命令与证据边界见 [plans.md](../../plans.md#本轮交付与验证证据2026-12-05)。
 > **需求双文档（权威口径）**：
 > - 精简版（给人看）：[release-and-gitlab-hub.human.md](../requirements/release-and-gitlab-hub.human.md)
 > - 详细版（给 AI 与研发执行）：[release-and-gitlab-hub.ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)
-> **适用范围**：Vela 控制面（`conductor/`）、Web 控制台（`studio/`，严格 TypeScript）、执行器（`runner/`，严格 TypeScript）与多 Level 自动验收体系（`scripts/`）
+> **适用范围**：Conductor、严格 TypeScript 的 Studio / Runner 与统一自动验收入口。规划只保留 Milestone / Phase；后续里程碑为 Milestone A、Milestone B。
 
 ---
 
 ## 一、已锁定产品与架构决策
 
-以下决策均已确认，作为后续各 Slice 实现的唯一权威基线：
+以下决策作为 Milestone MVP 各 Phase 的实现基线：
 
 1. **研发内环 vs 交付外环职责分离与多 Registry 架构**：
-   - **GitLab 仅专注代码与 CI 执行**：摆脱单一 GitLab Registry 权限束缚；**内环 Super-Agent 延后至后续独立阶段**，当前聚焦 Vela 交付外环主线。
+   - **GitLab 仅专注代码与 CI 执行**；独立受控研发内环属于 Milestone B，Milestone MVP 只建设 Vela 交付外环。
    - **文件制品双后端与 OCI 分离**：
      - 通用二进制/压缩包组件采用 **Astrum hosted raw / S3 raw file + Vela `ComponentVersion` 目录**。CI 先上传文件、最后上传 `vela.component-outputs/v1` 清单，Vela 按持久化请求的精确位置主动拉取，核对 GitLab 运行事实、真实大小和 SHA-256 后收录；不建设 CI `register` 回调或登记令牌；
      - Vela 最终安装包与 checksum 同样支持 **Astrum / S3**，复用 `UploadRecord`、派发时固定输出 Provider 和既有上传/校验/授权下载链路。输入、输出仓库及凭据独立，允许混合后端，现有本地输出保留；
@@ -31,12 +31,12 @@
        - `beta` / `rc`：由 `qa` / `operator` / `admin` 一键原子切换 `ChannelPointer`；
        - `stable`：进入 `pending_final_approval`，由独立 `admin` 对**最终成品 SHA-256 + 源 QA 血缘证据 + 完整文档**签发（开启认证时强制 `终审人 != 创建人` 且 `!= QA 验收人` 职责分离），批准瞬间原子切换 `ChannelPointer` 并永久保留制品；
      - 对外通道查询/下载支持按通道配置 `platform`（默认 `viewer+`）/ `token`（只读分发令牌）/ `public`（公开只读）。
-   - **发布后文档修订**：支持两种显式模式——（1）仅修订在线展示文案（`PATCH /notes`，留痕 `notesRevisions[]`，不动安装包）；（2）显式触发新的文档修订重封包（生成新不可变 Repackage Build，绝不原地覆写旧字节）。
+   - **发布后文档修订**：支持仅修在线文案（留痕，不动包）与显式文档修订重封包（新不可变 Build，绝不覆写旧字节）。
    - **单组件自助下载**：Vela 展示 Astrum / S3 已核验组件目录及来源证据，受限原始浏览结果单独标注，不因文件存在而允许组装。历史产物通过既有接口按原记录读取；Vela 不做直连测试机 SSH 部署。
 3. **跨平台单单多目标**：一张 `ProductRelease` 支持挂接同产品、同主版本的 1..N 个不同 target（如同时发 `windows` + `linux`，或单平台发版），每个 target 至多 1 个 Build。
 4. **代码与验收工程规范**：
    - `studio/` 与 `runner/` 所有新增代码与测试统一使用 **TypeScript**（`strict`），旧 `.js/.jsx/.mjs` 渐进迁移；
-   - 建立 **L0 / L1 / L2 / L3 多 Level 自动验收体系**（`scripts/verify_levels_cli.py`）。
+   - 自动验收使用 `scripts/verify_cli.py` 的 static、unit、e2e、live 检查集合；不再用验收编号表示开发阶段。
 
 ---
 
@@ -45,9 +45,9 @@
 ```mermaid
 flowchart TB
   subgraph GL["内网所有 GitLab 项目 (devops/ci-library 统一模板)"]
-    MR["MR 提交: L1 静态 + L2 单测/E2E/变异/安全 -> 合并队列"]
+    MR["MR 提交：静态、单测、端到端与安全检查 -> 合并队列"]
     CompCI["受控分支 / Vela 触发构建 -> Astrum / S3 文件及清单；OCI 镜像独立推送"]
-    MR -->|"MR 事件"| Router["极薄 Super-Agent Router (钉钉 Stream / 研发内环)"]
+    MR -->|"Milestone B，未开始"| Router["独立 Super-Agent Router / 钉钉 Stream"]
   end
 
   subgraph Hub["Vela GitLab 项目中心"]
@@ -122,39 +122,48 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
 
 ---
 
-## 四、多 Level 自动验收体系设计
+## 四、Phase 的验收属性
 
-统一由 `python scripts/verify_levels_cli.py check --level <l0|l1|l2|l3> [--json]` 调度，分级职责清晰、禁止跨级冒充：
+统一入口：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> [--only-suite] [--json]`。默认按顺序累计；单独运行不能代替其余检查。Schema 为 `vela.verify.report/v1`，报告包含 `targetSuite`、`onlySuite`、`suitesExecuted` 与每项 `suite`。
 
-| Level | 名称 | 检查项 | 适用时机 |
-|---|---|---|---|
-| **L0** | 静态与契约快检 | `git diff --check`；`conductor`: `go vet ./...`；`studio`: `npm run typecheck`（`tsc --noEmit`）；`runner`: `bun build` 校验；**TypeScript 棘轮门禁**（拦截 `studio/src/` 与 `runner/` 新增 `.js/.jsx/.mjs` 文件）；Prometheus/Alertmanager 规则校验 | 每次提交前 / PR 必跑（秒级） |
-| **L1** | 单元与并发契约 | 包含 L0 + `conductor`: `go test ./...` 与核心包 `-race` 并发测试；`studio`: `npm test -- --run`；`runner`: `bun test`；`scripts`: Python `unittest`；`fixture_golden_cli.py check` | 每个 Slice 完成与检查点提交必跑 |
-| **L2** | 本地端到端与浏览器沙箱 | 包含 L1 + `studio`: `npm run build` + `npm run test:e2e`（Playwright 桌面 + 窄屏）；`lifecycle_cli.py check`；`runner_e2e_cli.py` 协议夹具验收 | UI / API 关键切片完成前必跑 |
-| **L3** | 受控外部隔离环境 Live 验收 | 调用 `scripts/production_readiness_cli.py`（支持 `--require-gitlab-live`、`--require-windows-live`、`--require-nomad-live`、`--require-object-lock-live`、`--require-idp-live`） | 发布前在授权隔离环境执行；无外部环境时显式输出阻塞/警告 |
+| suite | 保留的检查内容 | 使用时机 |
+|---|---|---|
+| `static` | Git diff 空白、Conductor/lsapctl vet、Studio typecheck、Runner 类型/Bun bundle、TS 棘轮、Prometheus/Alertmanager | 所有变更 |
+| `unit` | Go 全量与核心 race、Studio Vitest、Runner Bun、Python unittest、Fixture Golden；默认累计 static | 每个 Phase 检查点 |
+| `e2e` | Studio 生产构建、桌面/手机 Playwright、Nomad lifecycle 和 Runner Auth fixture；默认累计 unit/static | UI、Runner 协议或打包变更 |
+| `live` | 受控隔离环境真实服务验收；默认累计 e2e/unit/static，额外参数通过 `--live-arg` 传递 | Milestone MVP 完成前；缺环境须记录阻塞 |
 
----
-
-## 五、分切片改造路线（最小、可验证、可回滚）
-
-每个 Slice 结束均运行对应 Level 验收并创建 `[WIP]` 检查点提交：
-
-| Slice | 目标与范围 | 核心交付物 | 最低验收门禁 |
-|---|---|---|---|
-| **Slice 0（本次先行落地）** | 工程规范、TypeScript 基础设施与多 Level 自动验收基线 | 更新 `AGENTS.md`；新增 `studio/tsconfig.json` 与 `typecheck` 脚本；实现 `scripts/verify_levels_cli.py`（含 JS 棘轮检查与单测）；落地本架构文档 | L0 + L1 通过 |
-| **Slice 1（紧接开工）** | 发布域模型、Store 双存储（PG + JSON）与 Retention Hold | `domain/release.go`、`Build` QA 验收与 Repackage 字段、`UploadRecord` Hold；`store` 接口 + `PostgresStore`（DDL & 单事务原子发布/回滚）+ `JSONStore`；高覆盖单元与 `-race` 并发测试 | L0 + L1（含 `-race`）通过 |
-| **Slice 2** | RBAC（`qa`/`product`）、`ProductRelease` 双轨 API、漂移检测与 `ChannelPointer` 分发 | 扩展 `auth.go`；实现 Build QA 验收标记 API、`ProductRelease` 创建/分块填写（产品/研发独立乐观锁）/文档审批/绑定 Build + 漂移检测/触发 Repackage/终审原子发布/仅修文案/通道查询与回滚/对外 `/api/releases/.../{latest,download}`；同步 OpenAPI | L0 + L1 + API 负面/权限/并发测试 |
-| **Slice 3** | Runner `BuildLock Repackage` 执行与跨平台配置模板渲染 | `Product.Components` 支持 `targets` 过滤；激活 `TargetConfig.Templates`；Runner 支持 `kind=release_repackage`（严格禁重解析、注入只读 `context/release-docs/`、Inno Setup `InfoBeforeFile` + 正式签名 + 封包冒烟验证）；补齐 Runner TS 契约测试 | L0 + L1 + L2（含 Fixture/Golden） |
-| **Slice 4** | Vela GitLab 项目中心与 Astrum / S3 文件制品交付 | 按详细规范 **Step 4.1** 交付项目/Pipeline 管理；**Step 4.2a** 交付持久化组件请求、清单拉取协调器、来源/字节核验和组件目录/下载；**Step 4.2b** 独立交付 OCI Provider；**Step 4.2c** 交付最终包双后端输出、固定位置与历史读取回归。每步单独验收，不先移除原链路再等待后续补齐 | 4.1/4.2a/4.2b 为 L0 + L1 + HTTP Fixture；4.2c 为 L0 + L1 + L2；Live 另行记录 |
-| **Slice 5** | Studio 全新 TypeScript 工作台（严格 `.ts/.tsx`） | GitLab 项目中心、组件请求与失败原因、Astrum / S3 输入输出独立配置、已核验组件目录与原始浏览区分、历史只读入口、`ProductRelease` 协作台及通道回滚；补齐 Vitest、Playwright E2E 和真实浏览器核查，不更换 React/Ant Design | L0 + L1 + L2 + 真实浏览器检查 |
-| **Slice 6** | CI 清单上传模板、证据整合与隔离环境 Live 验收 | 提供 Astrum / S3 先文件后清单模板，将发布血缘和固定存储位置纳入证据；验证两种输入、两种输出四种组合、真实权限分离、保留及重启恢复，历史字节/记录不变；无授权环境时记录阻塞，不代填 Live 结果 | L0 + L1 + L2 + L3 报告 |
+检查内容与安全门禁不因改名减少。历史原始报告不转换，引用时按检查名称说明，不把 fixture 当真实部署。
 
 ---
 
-## 六、后续演进 Roadmap（Post-MVP）
+## 五、Milestone MVP 的 Phase
 
-详见需求双文档第 7 节（[human.md](../requirements/release-and-gitlab-hub.human.md) / [ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)）：
+详细范围、排除项及异常验收以[详细规范第 6 节](../requirements/release-and-gitlab-hub.ai-spec.md#6-milestone-mvp-的-phase-与验收契约)为准。此处不再维护另一套拆分编号。
 
-1. **当前主线（Step 2.1 ~ Step 6）**：保持 `runner` 在稳定版 `@dagger.io/dagger@0.21.3`（不追 Dagger 1.0 Beta），仅低成本吸收「测试级失败精准复现命令（`verify_levels_cli.py`）」与「Linux 打包 `CacheVolume` / 基础镜像 `@sha256` 固定」。
-2. **Post-MVP 阶段 A（Dagger 1.0 GA 后）**：针对最慢的高频 Go 仓库开展内网自建远程 Dagger Engine 对照实验，验证缓存与测试级反馈收益。
-3. **Post-MVP 阶段 B（研发内环独立立项）**：落地轻量团队 Super-Agent（去 n8n：极薄 Router + 钉钉 Stream + 复用 Linux Docker Runner / 自建 Dagger Engine 的 2 次熔断隔离修补 Worker），与 Vela 交付外环保持严格解耦。
+| Phase | 交付范围 | 当前状态 |
+|---|---|---|
+| Phase 1 | 严格 TypeScript、工程规范、统一验收 | 已实现 |
+| Phase 2 | 发布域模型、双存储与 RetentionHold | 已实现 |
+| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现，本地契约通过；真实 OIDC 待 live |
+| Phase 4 | QA 资格、发布单与文档双签 | 已实现，本地及 PostgreSQL 事务/CAS 专项通过 |
+| Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现，本地契约通过；旧写入口与调用方已切换 |
+| Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约通过；正式签名待 live |
+| Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现，HTTP fixture、race 及 PostgreSQL 专项通过 |
+| Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现 |
+| Phase 9 | 通用多 OCI Registry Provider | 已实现，本地协议契约通过；真实 Registry 部署未验收 |
+| Phase 10 | Astrum/S3 最终包输出及历史恢复 | 已实现 |
+| Phase 11 | Studio 双轨发布与通道工作台 | 已实现，单测/Playwright/桌面及手机浏览器核查通过 |
+| Phase 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游待隔离环境验收 |
+| Phase 13 | CI 模板、证据归档与真实隔离验收 | 代码已接入，live 未完成 |
+
+各 Phase 独立提交与验收。先完成替代链路再统一迁移旧调用方，不通过删掉旧入口等待后续补齐来制造不可用窗口。仅当全部 Phase 满足各自契约时，Milestone MVP 才完成。
+
+---
+
+## 六、后续 Milestone
+
+- **Milestone A：远程 Dagger Engine 实验，未开始**。Phase 1 确定代表性仓库、权限和对照基线；Phase 2 在 Dagger 1.0 GA 与实际高频 CI 需求成立后部署内网 Engine 并测量；Phase 3 按缓存、复跑、调试和资源实测决定采用或撤回。
+- **Milestone B：受控研发内环，未开始**。Phase 1 定义信任根/审批和 CI 模板/Bot 权限；Phase 2 独立 Router 接 GitLab 与钉钉 Stream；Phase 3 隔离 Worker 修复并按每 MR 2 次熔断；Phase 4 验收权限、重放、人工接管和信任根审批。
+
+Milestone B 可以复用现有 Linux Docker Runner，不依赖 Milestone A。两者均须各自需求双文档，不进入 MVP 控制面的发布决策。MVP 保持 `@dagger.io/dagger@0.21.3`，不追 Beta。

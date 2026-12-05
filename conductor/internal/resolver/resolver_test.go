@@ -12,6 +12,7 @@ type fakeOverlayStore struct {
 	overlays  map[string]map[string]any
 	uploads   map[string]domain.UploadRecord
 	artifacts map[string]domain.ArtifactResolution
+	templates map[string]string
 }
 
 func (s fakeOverlayStore) ReadOverlay(productID string, kind string, name string) (map[string]any, error) {
@@ -20,6 +21,10 @@ func (s fakeOverlayStore) ReadOverlay(productID string, kind string, name string
 
 func (s fakeOverlayStore) ReadUpload(id string) (domain.UploadRecord, error) {
 	return s.uploads[id], nil
+}
+
+func (s fakeOverlayStore) ReadProductTemplate(productID string, name string) (string, error) {
+	return s.templates[name], nil
 }
 
 func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error) {
@@ -36,7 +41,7 @@ func (s fakeOverlayStore) ResolveArtifactSource(source domain.ComponentSource, v
 	if source.Kind == "gitlab-job-artifact" {
 		key = source.ArtifactPath
 	}
-	if source.Kind == "gitlab-container-image" {
+	if source.Kind == "gitlab-container-image" || source.Kind == "oci-image" {
 		key = source.ImageRepository + ":" + source.Tag
 	}
 	resolution, ok := s.artifacts[key+"@"+version]
@@ -407,5 +412,56 @@ func TestResolveBuildResolvesWorkloadsFromModuleFlags(t *testing.T) {
 	}
 	if !lock.Workloads[1].Enabled {
 		t.Fatalf("push workload should be enabled: %#v", lock.Workloads[1])
+	}
+}
+
+func TestResolveBuildFiltersTargetsBeforeResolvingAndSnapshotsTemplates(t *testing.T) {
+	product := domain.Product{
+		ID: "product", Config: map[string]any{},
+		TargetConfig: map[string]domain.TargetConfig{
+			"linux": {Templates: map[string]string{"docker-compose.yml": "linux/compose.template.yml"}},
+		},
+		Components: []domain.Component{
+			{ID: "windows-only", Targets: []string{"windows"}, Source: domain.ComponentSource{Kind: "managed", SourceRef: "unavailable"}},
+			{ID: "shared", Source: domain.ComponentSource{Kind: "fixed-url", URL: "https://example.test/shared"}},
+		},
+		Workloads: []domain.Workload{{ID: "windows-service", Component: "windows-only", Runtime: "systemd"}},
+	}
+	reader := fakeOverlayStore{templates: map[string]string{"linux/compose.template.yml": "services: {{version}}"}}
+	_, components, lock, err := ResolveBuild(product, domain.BuildRequest{Target: "linux", Version: "2.0"}, "build", reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(components) != 1 || components[0].ID != "shared" || len(lock.Workloads) != 0 {
+		t.Fatalf("target filtering failed: %#v", lock)
+	}
+	reader.templates["linux/compose.template.yml"] = "changed"
+	if lock.Templates["docker-compose.yml"] != "services: {{version}}" {
+		t.Fatal("template snapshot changed")
+	}
+	product.TargetConfig["linux"] = domain.TargetConfig{Templates: map[string]string{"../escape": "linux/compose.template.yml"}}
+	if _, _, _, err := ResolveBuild(product, domain.BuildRequest{Target: "linux"}, "build", reader); err == nil {
+		t.Fatal("unsafe template output was accepted")
+	}
+}
+
+func TestResolveBuildPinsOCIImageWithoutFallback(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	source := domain.ComponentSource{Kind: "oci-image", ProviderID: "registry", ImageRepository: "team/api", Tag: "2", Platform: "linux/amd64", DeliveryMode: "tarball"}
+	product := domain.Product{ID: "p", Components: []domain.Component{{ID: "api", Source: source}}, Workloads: []domain.Workload{{ID: "api", Runtime: "docker", Component: "api"}}}
+	request := domain.BuildRequest{Target: "linux", Version: "2"}
+	if _, _, _, err := ResolveBuild(product, request, "build", fakeOverlayStore{}); err == nil {
+		t.Fatal("OCI resolution fell back to an unpinned URI")
+	}
+	reader := fakeOverlayStore{artifacts: map[string]domain.ArtifactResolution{"team/api:2@2": {
+		URI: "docker://registry.test/team/api@" + digest, SHA256: strings.Repeat("a", 64),
+		SourceIdentity: &domain.ComponentSourceIdentity{ProviderID: "registry", ImageRepository: "team/api", ImageDigest: digest, DeliveryMode: "tarball", Platform: "linux/amd64"},
+	}}}
+	_, _, lock, err := ResolveBuild(product, request, "build", reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lock.Workloads[0].Docker["image"] != "registry.test/team/api@"+digest || lock.Workloads[0].Docker["imageArchive"] != "components/api.oci.tar" {
+		t.Fatalf("OCI workload not pinned: %#v", lock.Workloads)
 	}
 }

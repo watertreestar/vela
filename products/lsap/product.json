@@ -11,8 +11,7 @@
       "installDir": "/opt/lsap",
       "packageName": "lsap-linux-x86_64",
       "templates": {
-        "compose": "linux/compose.template.yml",
-        "manifest": "linux/manifest.template.json"
+        "lsap-version.txt": "linux/version.template.txt"
       },
       "config": {
         "runtime": "docker-compose"
@@ -22,7 +21,8 @@
       "installDir": "C:\\Program Files\\LSAP",
       "packageName": "lsap-windows-x64-setup",
       "templates": {
-        "installer": "windows/setup.template.iss"
+        "lsap-version.txt": "windows/version.template.txt",
+        "setup.iss": "windows/setup.template.iss"
       },
       "config": {
         "installer": "inno"

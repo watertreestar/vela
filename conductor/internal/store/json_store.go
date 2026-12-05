@@ -42,7 +42,7 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
-	return &JSONStore{
+	s := &JSONStore{
 		dataDir:                    dataDir,
 		productsDir:                productsDir,
 		buildsFile:                 filepath.Join(dataDir, "builds.json"),
@@ -61,7 +61,11 @@ func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
 		automationWorkflowFile:     filepath.Join(dataDir, "automation_workflow.json"),
 		productReleasesFile:        filepath.Join(dataDir, "product_releases.json"),
 		channelPointersFile:        filepath.Join(dataDir, "channel_pointers.json"),
-	}, nil
+	}
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *JSONStore) ReadAutomationWorkflow() (domain.AutomationWorkflow, bool, error) {
@@ -685,6 +689,9 @@ func (s *JSONStore) DeleteUploadRecord(id string) error {
 		if records[index].ID != id {
 			continue
 		}
+		if records[index].RetentionHold || len(records[index].HeldByReleaseIDs) > 0 || len(records[index].HeldByBuildIDs) > 0 {
+			return apperr.Conflict("BUILD_IN_USE_BY_RELEASE", "upload is retained by a QA build or release")
+		}
 		records = append(records[:index], records[index+1:]...)
 		return s.writeUploadsLocked(records)
 	}
@@ -936,6 +943,9 @@ func (s *JSONStore) PruneReadNotificationsBefore(before time.Time) (int, error) 
 }
 
 func (s *JSONStore) readBuildsLocked() ([]domain.Build, error) {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
 	content, err := os.ReadFile(s.buildsFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return []domain.Build{}, nil
@@ -951,6 +961,9 @@ func (s *JSONStore) readBuildsLocked() ([]domain.Build, error) {
 }
 
 func (s *JSONStore) writeBuildsLocked(builds []domain.Build) error {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return err
+	}
 	content, err := json.MarshalIndent(builds, "", "  ")
 	if err != nil {
 		return err
@@ -1003,6 +1016,9 @@ func (s *JSONStore) writeManifestRevisionsLocked(revisions []domain.ManifestRevi
 }
 
 func (s *JSONStore) readUploadsLocked() ([]domain.UploadRecord, error) {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
 	content, err := os.ReadFile(s.uploadsFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return []domain.UploadRecord{}, nil
@@ -1018,6 +1034,9 @@ func (s *JSONStore) readUploadsLocked() ([]domain.UploadRecord, error) {
 }
 
 func (s *JSONStore) writeUploadsLocked(records []domain.UploadRecord) error {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return err
+	}
 	content, err := json.MarshalIndent(records, "", "  ")
 	if err != nil {
 		return err
@@ -1026,6 +1045,9 @@ func (s *JSONStore) writeUploadsLocked(records []domain.UploadRecord) error {
 }
 
 func (s *JSONStore) readAuditEventsLocked() ([]domain.AuditEvent, error) {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
 	content, err := os.ReadFile(s.auditFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return []domain.AuditEvent{}, nil
@@ -1041,6 +1063,9 @@ func (s *JSONStore) readAuditEventsLocked() ([]domain.AuditEvent, error) {
 }
 
 func (s *JSONStore) writeAuditEventsLocked(events []domain.AuditEvent) error {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return err
+	}
 	content, err := json.MarshalIndent(events, "", "  ")
 	if err != nil {
 		return err
@@ -1072,6 +1097,9 @@ func (s *JSONStore) writeAuthSessionsLocked(sessions []domain.AuthSession) error
 }
 
 func (s *JSONStore) readNotificationsLocked() ([]domain.Notification, error) {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
 	content, err := os.ReadFile(s.notificationsFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return []domain.Notification{}, nil
@@ -1087,6 +1115,9 @@ func (s *JSONStore) readNotificationsLocked() ([]domain.Notification, error) {
 }
 
 func (s *JSONStore) writeNotificationsLocked(notifications []domain.Notification) error {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return err
+	}
 	content, err := json.MarshalIndent(notifications, "", "  ")
 	if err != nil {
 		return err

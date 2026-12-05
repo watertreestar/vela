@@ -49,9 +49,9 @@ func buildExecutionGraph(build domain.Build) domain.ExecutionGraph {
 			executionNode("artifact", "artifact", "上传最终制品", artifactStatus, artifactSummary, packageCreatedAt, build.ArtifactVerifiedAt, ""),
 			executionNode("checksum", "checksum", "上传校验和", checksumStatus, checksumSummary, packageCreatedAt, build.ArtifactVerifiedAt, ""),
 			executionNode("verification", "verification", "服务端读回校验", verificationStatus, verificationSummary, build.ArtifactVerifiedAt, build.ArtifactVerifiedAt, ""),
-			executionNode("preview", "preview", "Preview 验证", previewStatus, previewSummary, build.ArtifactVerifiedAt, build.ValidatedAt, ""),
-			executionNode("release", "release", "Release Gate", releaseStatus, releaseSummary, build.ValidatedAt, releaseCompletionTime(build), ""),
-			executionNode("publish", "publish", "发布 Release", publishStatus, publishSummary, build.ValidatedAt, build.PublishedAt, ""),
+			executionNode("preview", "preview", "QA 验收", previewStatus, previewSummary, build.ArtifactVerifiedAt, qaQualificationTime(build), ""),
+			executionNode("release", "release", "通道准入门禁", releaseStatus, releaseSummary, qaQualificationTime(build), releaseCompletionTime(build), ""),
+			executionNode("publish", "publish", "发布单治理", publishStatus, publishSummary, qaQualificationTime(build), nil, ""),
 		},
 		Edges: []domain.ExecutionGraphEdge{
 			{ID: "request-approval", Source: "request", Target: "approval"},
@@ -107,7 +107,7 @@ func executionRunnerState(build domain.Build) (string, string) {
 	switch build.Status {
 	case domain.BuildRunning:
 		return "running", "Runner 正在执行，并持续回传日志与心跳。"
-	case domain.BuildSucceeded, domain.BuildPreviewValidated, domain.BuildPublished:
+	case domain.BuildSucceeded:
 		return "succeeded", "Runner 已报告构建成功。"
 	case domain.BuildFailed:
 		return "failed", firstNonEmpty(build.Error, "Runner 报告构建失败。")
@@ -174,45 +174,46 @@ func executionVerificationState(build domain.Build) (string, string) {
 }
 
 func executionPreviewState(build domain.Build) (string, string) {
+	if build.QAQualification != nil {
+		switch build.QAQualification.Status {
+		case domain.QAQualificationReleaseEligible:
+			return "succeeded", "QA 已验收，可按准入通道绑定发布单。"
+		case domain.QAQualificationRejected:
+			return "failed", firstNonEmpty(build.QAQualification.Summary, "QA 未通过。")
+		}
+	}
 	switch build.Status {
-	case domain.BuildPreviewValidated, domain.BuildPublished:
-		return "succeeded", "Preview 已通过验证。"
 	case domain.BuildSucceeded:
-		return "pending", "Preview 已生成，等待人工或自动验证。"
-	case domain.BuildFailed:
-		return "skipped", "构建失败，无法进行 Preview 验证。"
-	case domain.BuildCanceled, domain.BuildRejected:
-		return "skipped", "构建未进入 Preview 验证阶段。"
+		return "pending", "候选包已生成，等待 QA 回归验收。"
+	case domain.BuildFailed, domain.BuildCanceled, domain.BuildRejected:
+		return "skipped", "构建未完成，无法进行 QA 验收。"
 	default:
-		return "pending", "等待可验证的 Preview 制品。"
+		return "pending", "等待候选制品。"
 	}
 }
 
 func executionReleaseState(build domain.Build) (string, string) {
 	check := buildReleaseCheck(build)
-	if build.Status == domain.BuildPublished {
-		return "succeeded", "Release Gate 已通过，Release 已发布。"
-	}
 	if check.ReleaseReady {
-		return "succeeded", "所有 Release Gate 检查均已通过。"
+		return "succeeded", "候选包满足 QA 资格及 stable 来源门禁；发布由独立发布单管理。"
 	}
 	if build.Status == domain.BuildFailed || build.Status == domain.BuildCanceled || build.Status == domain.BuildRejected {
-		return "skipped", "构建未满足进入 Release Gate 的前置条件。"
+		return "skipped", "构建未满足通道准入条件。"
 	}
-	return "blocked", firstNonEmpty(releaseCheckSummary(check).FirstBlockedReason, "等待 Preview 验证和 Release Gate 检查。")
+	return "blocked", firstNonEmpty(releaseCheckSummary(check).FirstBlockedReason, "等待 QA 验收及通道门禁检查。")
 }
 
 func executionPublishState(build domain.Build) (string, string) {
-	if build.Status == domain.BuildPublished {
-		return "succeeded", "Release 已发布，可按下载策略分发。"
-	}
 	if build.Status == domain.BuildFailed || build.Status == domain.BuildCanceled || build.Status == domain.BuildRejected {
-		return "skipped", "构建未进入发布阶段。"
+		return "skipped", "构建未进入发布单治理。"
 	}
-	if buildReleaseCheck(build).ReleaseReady {
-		return "pending", "Release Gate 已通过，等待管理员发布。"
+	if len(build.ReleaseRefs) > 0 {
+		return "pending", "候选包已关联发布单；重封包、终审与通道状态请查看发布单。"
 	}
-	return "blocked", "需要先通过 Preview 验证与 Release Gate。"
+	if build.QAQualification != nil && build.QAQualification.Status == domain.QAQualificationReleaseEligible {
+		return "pending", "QA 已验收，等待绑定独立发布单。"
+	}
+	return "blocked", "需要先完成 QA 验收。"
 }
 
 func executionLogTime(build domain.Build, phrase string) (*time.Time, bool) {
@@ -229,7 +230,7 @@ func executionLogTime(build domain.Build, phrase string) (*time.Time, bool) {
 
 func terminalCompletionTime(build domain.Build) *time.Time {
 	switch build.Status {
-	case domain.BuildSucceeded, domain.BuildPreviewValidated, domain.BuildPublished, domain.BuildFailed, domain.BuildCanceled, domain.BuildRejected:
+	case domain.BuildSucceeded, domain.BuildFailed, domain.BuildCanceled, domain.BuildRejected:
 		return timeRef(build.UpdatedAt)
 	default:
 		return nil
@@ -237,13 +238,17 @@ func terminalCompletionTime(build domain.Build) *time.Time {
 }
 
 func releaseCompletionTime(build domain.Build) *time.Time {
-	if build.Status == domain.BuildPublished {
-		return build.PublishedAt
-	}
-	if build.ValidatedAt != nil && buildReleaseCheck(build).ReleaseReady {
-		return build.ValidatedAt
+	if buildReleaseCheck(build).ReleaseReady {
+		return qaQualificationTime(build)
 	}
 	return nil
+}
+
+func qaQualificationTime(build domain.Build) *time.Time {
+	if build.QAQualification == nil {
+		return nil
+	}
+	return timeRef(build.QAQualification.VerifiedAt)
 }
 
 func timeRef(value time.Time) *time.Time {

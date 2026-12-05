@@ -1,0 +1,11 @@
+.oci-workspace { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: 100%; overflow: auto; overscroll-behavior: contain; padding: 16px; }
+.oci-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.oci-heading h2 { margin: 0; font-size: 22px; }
+.oci-workspace h3 { font-size: 17px; margin: 8px 0 12px; }
+.oci-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.oci-form-grid .ant-form-item { margin-bottom: 12px; min-width: 0; }
+.oci-form-grid .ant-select, .oci-form-grid .ant-select-auto-complete { width: 100%; }
+.oci-exact { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0; }
+.oci-source-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.oci-source-editor > .ant-btn { align-self: flex-start; }
+@media (max-width: 640px) { .oci-form-grid { grid-template-columns: minmax(0, 1fr); } .oci-workspace { padding: 12px; } }

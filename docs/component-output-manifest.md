@@ -2,7 +2,7 @@
 
 状态：组件请求 API、拉取协调器、GitLab commit/Pipeline/Job 核验、真实对象摘要/大小核验和已核验组件目录已接入实现。组件输入和最终安装包分别支持 Astrum raw / S3 raw file，仓库和凭据独立；本地输出仍可用。CI 不调用 `register` 回调。历史制品和记录保持不动，不自动升级为已核验。
 
-Schema：[component-output-manifest.schema.json](component-output-manifest.schema.json)。Go 契约：`conductor/internal/domain/component_catalog.go`、`component_requests.go`；协调器：`conductor/internal/api/component_build_requests.go`；HTTP 契约：[api.md](api.md)、[openapi.yaml](openapi.yaml)。本轮 L0、L1、L2 均已执行通过；真实存储与完整 L3 的区别见文末验收记录，不声明 Step 5.2 或 Step 6 全部完成。
+Schema：[component-output-manifest.schema.json](component-output-manifest.schema.json)。Go 契约：`conductor/internal/domain/component_catalog.go`、`component_requests.go`；协调器：`conductor/internal/api/component_build_requests.go`；HTTP 契约：[api.md](api.md)、[openapi.yaml](openapi.yaml)。2026-12-04 的 static、unit、e2e 已执行通过；真实存储专项与完整 live 的区别见文末验收记录，不声明整个 Milestone MVP 或生产验收完成。
 
 
 ```json
@@ -68,9 +68,9 @@ python scripts/component_output_cli.py --backend astrum \
 
 ## 本轮验收记录（2026-12-04）
 
-- L0 8 项、L1 6 项、L2 4 项门禁通过；Studio 97 个、Runner 13 个、Python 139 个单测通过。组件交付 E2E 另覆盖标签切换与安全空态；桌面和手机布局已在 Kettu 浏览器检查。
+- static 8 项、unit 6 项、e2e 4 项门禁通过；Studio 97 个、Runner 13 个、Python 139 个单测通过。这些是本记录对应版本的历史证据，不代表后续修改自动通过。组件交付 E2E 另覆盖标签切换与安全空态；桌面和手机布局已在 Kettu 浏览器检查。
 - 实际 Astrum hosted raw 与 RustFS S3 的四种输入输出组合通过：Python 工具上传组件及清单，Vela 核验收录，真实 Bun Runner 组装，Conductor 写入固定 final/checksum 位置，viewer 授权下载核对摘要与包内组件字节。切换默认输入输出并恢复 Provider 后仍使用原位置，目录记录不变。输入只读身份禁止 PUT，CI 身份不能访问输出仓库。
 - 实际 PostgreSQL 18 的组件请求与目录契约 9 个场景通过，涵盖幂等、重启、取消并发、整集合采纳、失败回滚、历史不改写和输入输出独立。专项命令：设置隔离环境 `VELA_TEST_POSTGRES_URL` 后执行 `go test ./internal/store -run '^TestPostgresComponentDeliveryLedger$' -count=1 -v`。
 - 四组合测试中的 GitLab commit/Pipeline/Job 使用 HTTP fixture；Runner 直接以 Bun 启动，不是 Nomad 派发，也未验证 Dagger 或正式签名。临时矩阵脚本已删除，结果不是生产验收。
-- 完整 L3 要求的 GitLab、Nomad、Windows 签名、OIDC、Object Lock、保留及通知路由 Live 检查未执行，强制门禁报告失败而非跳过后成功。执行记录位于本地 `conductor/.tmp/artifact-preview/` 的 `l0-report.json`、`l1-report.json`、`l2-report.json`、`l3-report.json` 和 `live-blockers.json`；临时目录不进入提交。
+- 完整 live 要求的 GitLab、Nomad、Windows 签名、OIDC、Object Lock、保留及通知路由检查未执行，强制门禁报告失败而非跳过后成功。执行记录位于本地 `conductor/.tmp/artifact-preview/` 的 `l0-report.json`、`l1-report.json`、`l2-report.json`、`l3-report.json` 和 `live-blockers.json`；这些是未转换的历史报告原文件名，临时目录不进入提交。
 - Astrum 镜像固定记录：`globalartltd/astrum-repository@sha256:2be8e0a80cb388848d1c654ade5d3884a4906057deeb417f5ab43b9c5d368ed5`；S3：`rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c`。这些是本次验证镜像，不是生产版本选型。

@@ -141,3 +141,24 @@ func TestValidateProductAcceptsManagedSourceReference(t *testing.T) {
 		t.Fatalf("expected missing sourceRef validation error, got %#v", errors)
 	}
 }
+
+func TestTemplatePathsRejectTraversalAndReservedContexts(t *testing.T) {
+	for _, name := range []string{"../setup.iss", "/setup.iss", "C:\\setup.iss", "release-docs/info.json", "components/file", "build-lock.json", "a//b", "a/%2e%2e/b", "a/../b"} {
+		if ValidTemplatePath(name) {
+			t.Errorf("accepted unsafe path %q", name)
+		}
+	}
+	for _, name := range []string{"setup.iss", "linux/compose.template.yml", "config/runtime.json"} {
+		if !ValidTemplatePath(name) {
+			t.Errorf("rejected safe path %q", name)
+		}
+	}
+}
+
+func TestValidateProductRejectsComponentTargetsOutsideProduct(t *testing.T) {
+	raw := json.RawMessage(`{"id":"p","name":"P","targets":["linux"],"targetConfig":{"linux":{"installDir":"/opt/p","packageName":"p"}},"profiles":["qa"],"versions":["1"],"config":{},"components":[{"id":"c","type":"archive","targets":["windows","windows"],"source":{"kind":"fixed-url","url":"https://example.test/c"}}]}`)
+	_, errors := ValidateProduct(raw)
+	if !strings.Contains(strings.Join(errors, " "), "targets") {
+		t.Fatalf("expected component target error, got %#v", errors)
+	}
+}

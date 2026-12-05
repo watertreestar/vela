@@ -1,0 +1,59 @@
+# Include from a reviewed copy of this Vela repository at a protected immutable ref.
+# This example packages the real Python uploader as component-output-cli/linux-amd64.
+# Configure the component request's expected version and COMPONENT_VERSION identically.
+# Vela injects VELA_COMPONENT_REQUEST_ID, VELA_COMPONENT_OUTPUT_PREFIX and
+# VELA_COMPONENT_OUTPUTS. Do not replace them or append CI_PIPELINE_ID yourself.
+# Required non-secret protected CI variables:
+# COMPONENT_UPLOAD_BACKEND=astrum|s3, COMPONENT_UPLOAD_ENDPOINT, COMPONENT_VERSION;
+# Astrum: COMPONENT_UPLOAD_REPOSITORY; S3: COMPONENT_UPLOAD_BUCKET, AWS_DEFAULT_REGION.
+# Required masked/protected, environment-scoped upload-only credentials:
+# Astrum: ASTRUM_TOKEN OR ASTRUM_USERNAME and ASTRUM_PASSWORD, never both;
+# S3: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, optional AWS_SESSION_TOKEN.
+# No credential defaults, Vela bearer, registration token or callback are used.
+# Restrict egress to the configured upload endpoint. Repository ACL/IAM must confine
+# CI writes to this project's allocated request prefixes and deny final-package
+# output access. Conductor input reads, CI uploads and Conductor final-package
+# output writes use three distinct least-privilege identities. Validate isolation
+# against the actual GitLab and storage deployment; this template is not live proof.
+
+.vela-component-output:
+  image: python:3.13-slim
+  stage: build
+  retry: 0
+  before_script:
+    - 'test -n "$COMPONENT_VERSION" && test -n "$COMPONENT_UPLOAD_ENDPOINT"'
+    - 'test -n "$VELA_COMPONENT_REQUEST_ID" && test -n "$VELA_COMPONENT_OUTPUT_PREFIX" && test -n "$VELA_COMPONENT_OUTPUTS"'
+    - python -c "from pathlib import Path; Path('dist').mkdir(exist_ok=True)"
+    - python -m zipfile -c dist/component-output-cli.zip scripts/component_output_cli.py
+  # The CLI hashes all regular files, uploads each file, then publishes outputs.json
+  # last. A failed PUT stops without retrying or declaring the request successful.
+  # It adds the actual CI_PIPELINE_ID below the request prefix and records GitLab's
+  # CI_PROJECT_ID, full CI_COMMIT_SHA, CI_PIPELINE_ID and this CI_JOB_ID.
+
+component-output-astrum:
+  extends: .vela-component-output
+  rules:
+    - if: '$VELA_COMPONENT_REQUEST_ID && $COMPONENT_UPLOAD_BACKEND == "astrum"'
+    - when: never
+  script:
+    - >-
+      python scripts/component_output_cli.py
+      --backend astrum
+      --endpoint "$COMPONENT_UPLOAD_ENDPOINT"
+      --repository "$COMPONENT_UPLOAD_REPOSITORY"
+      --output component-output-cli "$COMPONENT_VERSION" linux-amd64 dist/component-output-cli.zip
+
+component-output-s3:
+  extends: .vela-component-output
+  rules:
+    - if: '$VELA_COMPONENT_REQUEST_ID && $COMPONENT_UPLOAD_BACKEND == "s3"'
+    - when: never
+  script:
+    - 'test -n "$AWS_DEFAULT_REGION"'
+    - >-
+      python scripts/component_output_cli.py
+      --backend s3
+      --endpoint "$COMPONENT_UPLOAD_ENDPOINT"
+      --bucket "$COMPONENT_UPLOAD_BUCKET"
+      --region "$AWS_DEFAULT_REGION"
+      --output component-output-cli "$COMPONENT_VERSION" linux-amd64 dist/component-output-cli.zip

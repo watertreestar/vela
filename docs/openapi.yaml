@@ -42,6 +42,12 @@ tags:
     description: Authenticated GitLab pipeline deliveries, traceability, and asynchronous triggers.
   - name: Builds
     description: Build lifecycle, release gates, artifacts, logs, and evidence.
+  - name: Product Releases
+    description: QA qualification, dual-track release documents, controlled Repackage and atomic channel pointers.
+  - name: OCI Registries
+    description: Multi-instance OCI providers with governed credential references.
+  - name: GitLab Project Hub
+    description: Managed projects, pipeline observations and controlled execution without component verification authority.
   - name: Uploads
     description: Artifact upload metadata and governed downloads.
   - name: Runners
@@ -181,7 +187,7 @@ paths:
       tags: [Artifact Storage]
       operationId: getComponentStorageSettings
       summary: Read independent input settings
-      description: Viewer, operator, or admin.
+      description: Viewer, qa, operator, or admin.
       security: [{bearerAuth: []}]
       responses:
         '200':
@@ -234,7 +240,7 @@ paths:
       tags: [Artifact Storage]
       operationId: getComponentBuildPolicy
       summary: Read controlled build rules
-      description: Viewer, operator, or admin.
+      description: Viewer, qa, operator, or admin.
       security: [{bearerAuth: []}]
       responses:
         '200':
@@ -250,7 +256,7 @@ paths:
       tags: [Artifact Storage]
       operationId: listComponentBuildRequests
       summary: List all requests
-      description: Viewer, operator, or admin.
+      description: Viewer, qa, operator, or admin.
       security: [{bearerAuth: []}]
       responses:
         '200':
@@ -265,7 +271,7 @@ paths:
       tags: [Artifact Storage]
       operationId: createComponentBuildRequest
       summary: Persist controlled request
-      description: Operator or admin. Locks commit and input Provider with 24-hour deadline. No blind resubmission.
+      description: Qa, operator or admin. Locks commit and input Provider with 24-hour deadline. No blind resubmission.
       security: [{bearerAuth: []}]
       parameters:
         - {name: Idempotency-Key, in: header, schema: {type: string, maxLength: 200}, description: Optional actor-scoped key. Same normalized payload replays; different payload conflicts. Use a fresh key for a new retry execution.}
@@ -286,7 +292,7 @@ paths:
       tags: [Artifact Storage]
       operationId: getComponentBuildRequest
       summary: Read request
-      description: Viewer, operator, or admin.
+      description: Viewer, qa, operator, or admin.
       security: [{bearerAuth: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -304,7 +310,7 @@ paths:
       tags: [Artifact Storage]
       operationId: cancelComponentBuildRequest
       summary: cancel request
-      description: Operator or admin. Nonterminal only. Cancellation persists before external call; cancellationError records failure.
+      description: Qa, operator or admin. Nonterminal only. Cancellation persists before external call; cancellationError records failure.
       security: [{bearerAuth: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -322,7 +328,7 @@ paths:
       tags: [Artifact Storage]
       operationId: retryComponentBuildRequest
       summary: retry request
-      description: Operator or admin. Failed or canceled only. Creates new request and resolves ref again.
+      description: Qa, operator or admin. Failed or canceled only. Creates new request and resolves ref again.
       security: [{bearerAuth: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -383,7 +389,7 @@ paths:
       tags: [Artifact Storage]
       operationId: listComponentVersions
       summary: List catalog including history
-      description: Viewer, operator, or admin.
+      description: Viewer, qa, operator, or admin may browse.
       security: [{bearerAuth: []}]
       parameters:
         - {name: componentId, in: query, schema: {type: string}}
@@ -405,7 +411,7 @@ paths:
       tags: [Artifact Storage]
       operationId: downloadComponentVersion
       summary: Download verified component
-      description: Viewer, operator, or admin. Historical declarations return COMPONENT_VERSION_NOT_VERIFIED. Rechecks saved digest and size.
+      description: Qa, operator, or admin. Historical declarations return COMPONENT_VERSION_NOT_VERIFIED. Rechecks saved digest and size.
       security: [{bearerAuth: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
@@ -426,7 +432,7 @@ paths:
       tags: [Artifact Storage]
       operationId: listComponentStorageObjects
       summary: Browse unverified input objects
-      description: Viewer, operator, or admin.
+      description: Viewer, qa, operator, or admin may browse.
       security: [{bearerAuth: []}]
       parameters:
         - {name: prefix, in: query, schema: {type: string}}
@@ -444,7 +450,7 @@ paths:
       tags: [Artifact Storage]
       operationId: downloadComponentStorageObject
       summary: Download unverified input object
-      description: Viewer, operator, or admin. Enforces prefix and calculates digest; does not grant verification.
+      description: Qa, operator, or admin. Enforces prefix and calculates digest; does not grant verification.
       security: [{bearerAuth: []}]
       parameters:
         - {name: key, in: query, required: true, schema: {type: string}}
@@ -1038,7 +1044,7 @@ paths:
           description: Duplicate delivery recognized without repeating side effects.
           content: {application/json: {schema: {$ref: '#/components/schemas/GitLabIntegrationEvent'}}}
         '202':
-          description: Delivery recorded as ignored, candidate, or Preview pending approval.
+          description: Delivery recorded as ignored, candidate, or a candidate Build using the product approval policy.
           content: {application/json: {schema: {$ref: '#/components/schemas/GitLabIntegrationEvent'}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -1296,14 +1302,16 @@ paths:
       tags: [Notifications]
       operationId: listNotificationDeliveries
       summary: List notification delivery evidence
+      description: Release notification and route snapshots are committed with the release transaction. Dispatch attempts are at-most-once; a crash after sending is fenced as delivery_unknown and never automatically retried.
       responses:
-        '200': {description: Delivery records, content: {application/json: {schema: {type: array, items: {type: object}}}}}
+        '200': {description: Delivery records including sending and delivery_unknown., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/NotificationDelivery'}}}}}
   /api/notification-deliveries/{id}/retry:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     post:
       tags: [Notifications]
       operationId: retryNotificationDelivery
       summary: Retry a failed notification delivery
+      description: Eligible non-release failed deliveries only. Immutable release notification route snapshots (release_ntd_ IDs) return NOTIFICATION_DELIVERY_NOT_RETRYABLE even when failed; delivery_unknown is never resent.
       security: [{bearerAuth: []}]
       responses:
         '202': {description: Retry accepted, content: {application/json: {schema: {type: object}}}}
@@ -1350,7 +1358,8 @@ paths:
     post:
       tags: [Builds]
       operationId: createBuild
-      summary: Create a Preview Build pending approval
+      summary: Create a candidate Build, queued by default
+      description: Admin/operator/qa only. Product candidateApprovalRequired=true retains pending_approval; otherwise creation resolves the BuildLock and queues/schedules immediately. User-created release_repackage is forbidden.
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -1359,7 +1368,7 @@ paths:
             schema: {$ref: '#/components/schemas/BuildRequest'}
       responses:
         '202':
-          description: Build was resolved and saved with status `pending_approval`.
+          description: Candidate resolved and saved as queued, or pending_approval under the explicit product approval policy.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Build'}
@@ -1432,7 +1441,10 @@ paths:
     get:
       tags: [Builds]
       operationId: getBuildReleaseCheck
-      summary: Evaluate Preview and Release gate checks
+      summary: Evaluate candidate byte readiness and QA channel eligibility
+      description: previewReady retains byte/output/BuildLock readiness. releaseReady additionally requires QA release_eligible for the selected channel; stable requires fixed immutable identities. This is not ProductRelease publication approval.
+      parameters:
+        - {name: channel, in: query, schema: {type: string, enum: [beta, rc, stable], default: stable}}
       responses:
         '200':
           description: Server-authoritative release gate status.
@@ -1509,7 +1521,7 @@ paths:
     post:
       tags: [Builds]
       operationId: approveBuild
-      summary: Approve a pending/rejected Build and schedule it
+      summary: Approve a pending candidate and schedule it
       security: [{bearerAuth: []}]
       responses:
         '200':
@@ -1542,47 +1554,24 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/builds/{id}/validate-preview:
+  /api/builds/{id}/qa-qualification:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
-    post:
-      tags: [Builds]
-      operationId: validatePreviewBuild
-      summary: Mark a successful Preview Build as validated if Preview gates pass
-      security: [{bearerAuth: []}]
-      responses:
-        '200':
-          description: Preview-validated Build.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Build'}
-        '400': {$ref: '#/components/responses/BadRequest'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '422': {$ref: '#/components/responses/PreviewGateBlocked'}
-  /api/builds/{id}/publish:
-    parameters: [{$ref: '#/components/parameters/BuildId'}]
-    post:
-      tags: [Builds]
-      operationId: publishBuild
-      summary: Promote a validated Preview Build to Release
-      description: Requires admin. Artifact URLs may optionally be replaced in the body before the server commits publication.
+    put:
+      tags: [Product Releases]
+      operationId: qualifyCandidateBuild
+      summary: Qualify or reject a succeeded candidate without changing Build status
+      description: Admin/qa only. Eligible channels apply retention holds; stable reruns fixed-identity and GitLab provenance gates. Repackage builds are ineligible. Revocation/removal of a referenced channel returns BUILD_IN_USE_BY_RELEASE.
       security: [{bearerAuth: []}]
       requestBody:
-        required: false
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/PublishBuildRequest'}
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/QAQualificationInput'}}}
       responses:
-        '200':
-          description: Published Build with `releaseChannel=release`.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Build'}
+        '200': {description: Updated succeeded candidate., content: {application/json: {schema: {$ref: '#/components/schemas/Build'}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/BuildStateConflict'}
         '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
   /api/builds/{id}/retry:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
@@ -1866,6 +1855,443 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '500': {$ref: '#/components/responses/InternalError'}
+  /api/product-releases:
+    get:
+      tags: [Product Releases]
+      operationId: listProductReleases
+      summary: List releases for any human platform role
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: productId, in: query, schema: {type: string}}
+        - {name: channel, in: query, schema: {$ref: '#/components/schemas/ReleaseChannel'}}
+        - {name: releaseStatus, in: query, schema: {type: string}}
+        - {name: docsStatus, in: query, schema: {type: string}}
+        - {name: buildId, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Matching releases., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ProductRelease'}}}}}
+    post:
+      tags: [Product Releases]
+      operationId: createProductRelease
+      summary: Create or clone a release (admin/operator/qa)
+      description: One open/final-approval release per product/version/channel. Clone must retain product/version and resets both document confirmations.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ProductReleaseCreate'}}}
+      responses:
+        '201': {$ref: '#/components/responses/ProductReleaseResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/product-releases/{id}:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [Product Releases]
+      operationId: getProductRelease
+      summary: Read release states, lineage and current revisions
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/product-releases/{id}/product-notes:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    put:
+      tags: [Product Releases]
+      operationId: putProductReleaseProductNotes
+      summary: Edit or confirm product notes (admin/product)
+      description: Unpublished releases only. Flat notes body. Saving invalidates existing packages; current productNotesRevision is required.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/ProductNotes'}
+                - {type: object, required: [expectedProductNotesRevision], properties: {expectedProductNotesRevision: {type: integer, minimum: 0}}}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/product-releases/{id}/engineering-notes:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    put:
+      tags: [Product Releases]
+      operationId: putProductReleaseEngineeringNotes
+      summary: Edit or confirm engineering notes (admin/operator)
+      description: Unpublished releases only. Flat notes body. Confirm migration or noMigrationRequired, and breakingChanges or noBreakingChanges, mutually exclusively.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/EngineeringNotes'}
+                - {type: object, required: [expectedEngineeringNotesRevision], properties: {expectedEngineeringNotesRevision: {type: integer, minimum: 0}}}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+        '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
+  /api/product-releases/{id}/bind-build:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Product Releases]
+      operationId: bindProductReleaseBuild
+      summary: Bind a matching QA candidate (admin/qa)
+      description: Open releases only; candidate must be succeeded, QA release_eligible for the channel and match product/version/target. Rebinding invalidates packages and updates holds.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: '#/components/schemas/ReleaseAction'}, {type: object, required: [buildId], properties: {buildId: {type: string}}}]}}}}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+        '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
+  /api/product-releases/{id}/bind-build/{target}:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {name: target, in: path, required: true, schema: {type: string, enum: [linux, windows]}}
+    delete:
+      tags: [Product Releases]
+      operationId: unbindProductReleaseBuild
+      summary: Unbind an open release target (admin/qa)
+      security: [{bearerAuth: []}]
+      requestBody: {$ref: '#/components/requestBodies/ReleaseAction'}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/product-releases/{id}/acknowledge-drift:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Product Releases]
+      operationId: acknowledgeProductReleaseDrift
+      summary: Acknowledge detected drift with comment (admin/operator)
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: '#/components/schemas/ReleaseAction'}, {type: object, required: [comment], properties: {comment: {type: string, minLength: 1}, target: {type: string, enum: [linux, windows]}}}]}}}}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/product-releases/{id}/repackage:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Product Releases]
+      operationId: repackageProductRelease
+      summary: Schedule controlled Repackage or failed-target retry (admin/operator/qa)
+      description: Requires open, approved documents, all targets bound and drift acknowledged. Omitted targets selects unfinished targets; explicit targets may select only failed/not_started. Copies source BuildLocks and snapshots docs, never resolves new sources.
+      security: [{bearerAuth: []}]
+      requestBody: {$ref: '#/components/requestBodies/ReleaseAction'}
+      responses:
+        '202': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+        '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
+        '502': {$ref: '#/components/responses/SchedulerSubmitFailed'}
+  /api/product-releases/{id}/publish:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Product Releases]
+      operationId: publishProductRelease
+      summary: Atomically publish all target pointers and retention holds
+      description: Beta/rc requires open and admin/operator/qa. Stable requires pending_final_approval and admin; with auth enabled actor must differ from creator and every source QA verifier (RELEASE_APPROVAL_SOD_VIOLATION). All docs, bindings, integrity and smoke checks must pass. Stable final/checksum become permanent; source candidates remain succeeded.
+      security: [{bearerAuth: []}]
+      requestBody: {$ref: '#/components/requestBodies/ReleaseAction'}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+        '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
+  /api/product-releases/{id}/cancel:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Product Releases]
+      operationId: cancelProductRelease
+      summary: Cancel an unpublished release (admin/operator/qa)
+      description: Open/pending_final_approval only; published releases cannot be canceled.
+      security: [{bearerAuth: []}]
+      requestBody: {$ref: '#/components/requestBodies/ReleaseAction'}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/product-releases/{id}/notes:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    patch:
+      tags: [Product Releases]
+      operationId: patchProductReleaseNotes
+      summary: Revise published online notes without changing package bytes
+      description: Admin may edit both blocks, product only productNotes, operator only engineeringNotes. At least one block and reason required; appends notesRevisions. Active pointer docs remain the packaged snapshot until repackage-notes completes.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PublishedNotesPatch'}}}
+      responses:
+        '200': {$ref: '#/components/responses/ProductReleaseResult'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/product-releases/{id}/repackage-notes:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Product Releases]
+      operationId: repackagePublishedNotes
+      summary: Package changed confirmed docs using original QA locks (admin/operator/qa)
+      description: Published only, latest docs must differ from last packaged snapshot. Never changes sourceQaBuildId/buildLockHash. Beta/rc refresh after smoke success; stable requires final approval again. Old packages remain rollback history.
+      security: [{bearerAuth: []}]
+      requestBody: {$ref: '#/components/requestBodies/ReleaseAction'}
+      responses:
+        '202': {$ref: '#/components/responses/ProductReleaseResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/products/{id}/channels:
+    parameters: [{$ref: '#/components/parameters/ProductId'}]
+    get:
+      tags: [Product Releases]
+      operationId: listProductChannels
+      summary: Read internal pointers, history and policies (all human roles)
+      security: [{bearerAuth: []}]
+      parameters: [{name: channel, in: query, schema: {$ref: '#/components/schemas/ReleaseChannel'}}]
+      responses:
+        '200': {description: Internal channel management view., content: {application/json: {schema: {type: object, properties: {pointers: {type: array, items: {$ref: '#/components/schemas/ChannelPointer'}}, policies: {type: array, items: {$ref: '#/components/schemas/ChannelAccessPolicy'}}}}}}}
+  /api/products/{id}/channel-policies:
+    parameters: [{$ref: '#/components/parameters/ProductId'}]
+    put:
+      tags: [Product Releases]
+      operationId: putProductChannelPolicies
+      summary: Replace product channel policies (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [policies], properties: {policies: {type: array, items: {$ref: '#/components/schemas/ChannelAccessPolicy'}}}}}}
+      responses:
+        '200': {description: Saved policy set, never token values., content: {application/json: {schema: {type: object, properties: {policies: {type: array, items: {$ref: '#/components/schemas/ChannelAccessPolicy'}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/products/{productId}/channels/{target}/{channel}/rollback:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string}}
+      - {name: target, in: path, required: true, schema: {type: string, enum: [linux, windows]}}
+      - {name: channel, in: path, required: true, schema: {$ref: '#/components/schemas/ReleaseChannel'}}
+    post:
+      tags: [Product Releases]
+      operationId: rollbackProductChannel
+      summary: Activate an available history entry with audited reason (admin)
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [targetBuildId, reason], properties: {targetBuildId: {type: string, minLength: 1}, reason: {type: string, minLength: 2, maxLength: 500}}}}}
+      responses:
+        '200': {description: Updated pointer; bytes and original Builds unchanged., content: {application/json: {schema: {$ref: '#/components/schemas/ChannelPointer'}}}}
+        '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
+  /api/releases/{productId}/{target}/{channel}/latest:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string}}
+      - {name: target, in: path, required: true, schema: {type: string, enum: [linux, windows]}}
+      - {name: channel, in: path, required: true, schema: {$ref: '#/components/schemas/ReleaseChannel'}}
+    get:
+      tags: [Product Releases]
+      operationId: getPublicChannelLatest
+      summary: Read active channel metadata under its access policy
+      description: Default platform requires human auth. Token accepts human auth or scoped X-Release-Token/Bearer; public permits anonymous. Returns only allowlisted public metadata and packaged docs, never BuildLock, provider location, internal GitLab URL or SecretRef.
+      security: [{bearerAuth: []}, {releaseToken: []}, {}]
+      responses:
+        '200': {description: Secret-free active release., content: {application/json: {schema: {$ref: '#/components/schemas/PublicChannelLatest'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/releases/{productId}/{target}/{channel}/download:
+    parameters:
+      - {name: productId, in: path, required: true, schema: {type: string}}
+      - {name: target, in: path, required: true, schema: {type: string, enum: [linux, windows]}}
+      - {name: channel, in: path, required: true, schema: {$ref: '#/components/schemas/ReleaseChannel'}}
+    get:
+      tags: [Product Releases]
+      operationId: downloadPublicChannel
+      summary: Download pinned active final bytes under channel policy
+      security: [{bearerAuth: []}, {releaseToken: []}, {}]
+      responses:
+        '200':
+          description: Pinned package; verify downloaded SHA-256 against header/latest. Never redirects to credential-bearing management URLs.
+          headers: {X-Artifact-Sha256: {schema: {type: string}}}
+          content: {application/octet-stream: {schema: {type: string, format: binary}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '410': {$ref: '#/components/responses/ArtifactExpired'}
+  /api/oci-registries:
+    get:
+      tags: [OCI Registries]
+      operationId: listOCIRegistries
+      summary: List safe registry configuration (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Registry configurations with references, never credential values., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/OCIRegistryProvider'}}}}}
+    post:
+      tags: [OCI Registries]
+      operationId: createOCIRegistry
+      summary: Add a registry (admin)
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OCIRegistryProvider'}}}}
+      responses:
+        '201': {$ref: '#/components/responses/OCIRegistryResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+  /api/oci-registries/{id}:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [OCI Registries]
+      operationId: getOCIRegistry
+      summary: Read a registry (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/OCIRegistryResult'}
+    put:
+      tags: [OCI Registries]
+      operationId: updateOCIRegistry
+      summary: Replace registry configuration (admin)
+      description: Send last updatedAt for optimistic concurrency. All credentials are governed SecretRefs; unknown/plaintext fields rejected.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/OCIRegistryProvider'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/OCIRegistryResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+    delete:
+      tags: [OCI Registries]
+      operationId: deleteOCIRegistry
+      summary: Delete a registry configuration (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted.}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+  /api/oci-registries/{id}/test:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [OCI Registries]
+      operationId: testOCIRegistry
+      summary: Probe v2 connectivity and governed authentication (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Ready., content: {application/json: {schema: {$ref: '#/components/schemas/SettingsReadiness'}}}}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+  /api/oci-registries/{id}/tags:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [OCI Registries]
+      operationId: listOCITags
+      summary: List allowed repository tags (all human roles)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: repository, in: query, required: true, schema: {type: string}}
+        - {name: last, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Tag page., content: {application/json: {schema: {type: object, required: [repository, tags], properties: {repository: {type: string}, tags: {type: array, items: {type: string}}, next: {type: string}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/gitlab-projects:
+    get:
+      tags: [GitLab Project Hub]
+      operationId: listManagedGitLabProjects
+      summary: List managed projects (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Projects., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ManagedGitLabProject'}}}}}
+    post:
+      tags: [GitLab Project Hub]
+      operationId: createManagedGitLabProject
+      summary: Manage a governed GitLab project (admin)
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ManagedGitLabProject'}}}}
+      responses:
+        '201': {$ref: '#/components/responses/ManagedGitLabProjectResult'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/gitlab-projects/{id}:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [GitLab Project Hub]
+      operationId: getManagedGitLabProject
+      summary: Read managed project (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/ManagedGitLabProjectResult'}
+    put:
+      tags: [GitLab Project Hub]
+      operationId: updateManagedGitLabProject
+      summary: Replace managed project (admin)
+      description: providerId/projectId immutable; canonical projectPath is resolved server-side. Route IDs must exist; default variable keys must be permitted by controlled automation rules.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ManagedGitLabProject'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/ManagedGitLabProjectResult'}
+        '409': {$ref: '#/components/responses/ReleaseConflict'}
+    delete:
+      tags: [GitLab Project Hub]
+      operationId: deleteManagedGitLabProject
+      summary: Remove managed project and its managed webhook (admin)
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Deleted.}
+  /api/gitlab-projects/{id}/refs:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [GitLab Project Hub]
+      operationId: gitLabHubRefs
+      summary: List branches and tags with exact commits (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Ref catalogs., content: {application/json: {schema: {$ref: '#/components/schemas/GitLabHubRefs'}}}}
+  /api/gitlab-projects/{id}/pipelines:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [GitLab Project Hub]
+      operationId: listGitLabHubPipelines
+      summary: List persisted pipeline observations (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Pipeline observations., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/PipelineRun'}}}}}
+    post:
+      tags: [GitLab Project Hub]
+      operationId: triggerGitLabHubPipeline
+      summary: Trigger allowed ref and variables (admin/operator/qa)
+      description: Both project and automation allowlists apply, including defaults. Successful pipeline alone never grants verified component or release eligibility.
+      security: [{bearerAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [ref], properties: {ref: {type: string}, variables: {type: object, maxProperties: 50, additionalProperties: {type: string}}}}}}}
+      responses:
+        '202': {$ref: '#/components/responses/PipelineRunResult'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/gitlab-projects/{id}/pipelines/{pipelineId}/cancel:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {name: pipelineId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    post:
+      tags: [GitLab Project Hub]
+      operationId: cancelGitLabHubPipeline
+      summary: Cancel an owned allowed pipeline (admin/operator/qa)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/PipelineRunResult'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/gitlab-projects/{id}/pipelines/{pipelineId}/retry:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {name: pipelineId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    post:
+      tags: [GitLab Project Hub]
+      operationId: retryGitLabHubPipeline
+      summary: Retry an owned allowed pipeline (admin/operator/qa)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/PipelineRunResult'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/gitlab-projects/{id}/pipelines/{pipelineId}/jobs:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {name: pipelineId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    get:
+      tags: [GitLab Project Hub]
+      operationId: gitLabHubJobs
+      summary: List pipeline jobs (all human roles)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Jobs with current statuses., content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GitLabJob'}}}}}
+  /api/gitlab-projects/{id}/jobs/{jobId}/log-tail:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {name: jobId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    get:
+      tags: [GitLab Project Hub]
+      operationId: gitLabHubLogTail
+      summary: Read bounded job log tail (all human roles)
+      security: [{bearerAuth: []}]
+      parameters: [{name: lines, in: query, schema: {type: integer, default: 200}}]
+      responses:
+        '200': {description: Bounded log tail., content: {application/json: {schema: {type: object, properties: {jobId: {type: integer, format: int64}, pipelineId: {type: integer, format: int64}, lines: {type: integer}, tail: {type: string}, truncated: {type: boolean}}}}}}
 components:
   securitySchemes:
     bearerAuth:
@@ -1875,7 +2301,15 @@ components:
       description: |
         Required where declared when `AUTH_ENABLED=true`. The runtime recognizes configured
         static tokens, validated RS256 OIDC tokens, and broker-issued platform session tokens.
-        Roles are enforced server-side: viewer, operator, admin; the runner role is internal-only.
+        Roles are action-specific: admin, operator, qa, product, viewer; runner is internal-only.
+        OIDC precedence is admin > operator > qa > product > viewer, not permission inheritance.
+        QA qualification/binding requires admin/qa, product notes admin/product, engineering
+        notes/drift admin/operator, beta/rc publication admin/operator/qa, stable admin with SoD.
+    releaseToken:
+      type: apiKey
+      in: header
+      name: X-Release-Token
+      description: Read-only token scoped to configured product/channel latest and download only; never a management credential. Bearer transport is also accepted.
   headers:
     RequestId:
       description: Server-generated or client-provided request correlation identifier.
@@ -1983,6 +2417,21 @@ components:
       in: query
       schema: {type: string}
   responses:
+    ProductReleaseResult:
+      description: ProductRelease with current revisions and derived states.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ProductRelease'}}}
+    ReleaseConflict:
+      description: State or optimistic revision conflict; inspect stable error.code (including RELEASE_STATE_CONFLICT, RELEASE_REVISION_CONFLICT or REPACKAGE_ALREADY_RUNNING).
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    OCIRegistryResult:
+      description: Safe provider metadata and credential references, never credential values.
+      content: {application/json: {schema: {$ref: '#/components/schemas/OCIRegistryProvider'}}}
+    ManagedGitLabProjectResult:
+      description: Managed project with server-resolved identity.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ManagedGitLabProject'}}}
+    PipelineRunResult:
+      description: Persisted pipeline observation, not verified component evidence.
+      content: {application/json: {schema: {$ref: '#/components/schemas/PipelineRun'}}}
     BadRequest:
       description: Invalid JSON, invalid input, invalid state/action, or failed validation.
       headers:
@@ -2026,13 +2475,8 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
-    PreviewGateBlocked:
-      description: Preview validation checks are blocked. Inspect `error.details`.
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/ErrorResponse'}
     ReleaseGateBlocked:
-      description: Release promotion checks are blocked. Inspect `error.details`.
+      description: QA channel or controlled release integrity checks are blocked. Inspect stable error codes and details.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -2056,7 +2500,299 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
+  requestBodies:
+    ReleaseAction:
+      required: true
+      content: {application/json: {schema: {$ref: '#/components/schemas/ReleaseAction'}}}
   schemas:
+    ReleaseChannel:
+      type: string
+      enum: [beta, rc, stable]
+    QAQualificationInput:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [release_eligible, rejected]}
+        eligibleChannels: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/ReleaseChannel'}}
+        summary: {type: string, description: Required and nonempty for rejected.}
+        testReportUrl: {type: string}
+        knownIssues: {type: string}
+    QAQualification:
+      type: object
+      properties:
+        status: {type: string, enum: [unverified, release_eligible, rejected]}
+        eligibleChannels: {type: array, items: {$ref: '#/components/schemas/ReleaseChannel'}}
+        summary: {type: string}
+        testReportUrl: {type: string}
+        knownIssues: {type: string}
+        verifiedBy: {type: string, readOnly: true}
+        verifiedRole: {type: string, readOnly: true}
+        verifiedAt: {type: string, format: date-time, readOnly: true}
+    ProductReleaseCreate:
+      type: object
+      additionalProperties: false
+      required: [productId, version, targetChannel, targetPlatforms]
+      properties:
+        productId: {type: string}
+        version: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$', description: Must not equal latest case-insensitively.}
+        targetChannel: {$ref: '#/components/schemas/ReleaseChannel'}
+        targetPlatforms: {type: array, minItems: 1, uniqueItems: true, items: {type: string, enum: [linux, windows]}}
+        cloneFromReleaseId: {type: string}
+    ReleaseAction:
+      type: object
+      required: [expectedRevision]
+      properties:
+        expectedRevision: {type: integer, minimum: 1, description: Current release revision from a fresh response; conflict never overwrites concurrent work.}
+        targets: {type: array, items: {type: string, enum: [linux, windows]}}
+        comment: {type: string}
+    ProductNotes:
+      type: object
+      properties:
+        releaseTitle: {type: string, maxLength: 120}
+        releaseNotesMarkdown: {type: string, description: Confirmed notes require nonempty title and 1..65536 UTF-8 bytes.}
+        changeItems: {type: array, items: {type: object, properties: {type: {type: string, enum: [feature, fix, improvement, breaking, security]}, text: {type: string}}}}
+        upgradeNotice: {type: string}
+        audience: {type: string}
+        confirmed: {type: boolean, default: false}
+        updatedBy: {type: string, readOnly: true}
+        updatedAt: {type: string, format: date-time, readOnly: true}
+    EngineeringNotes:
+      type: object
+      properties:
+        migrationGuide: {type: string}
+        noMigrationRequired: {type: boolean}
+        breakingChanges: {type: array, items: {type: string, minLength: 1}}
+        noBreakingChanges: {type: boolean}
+        rollbackGuide: {type: string}
+        minDependencies: {type: string}
+        baselineComponentCommits: {type: object, additionalProperties: {type: string}, description: Component fingerprints with commit/digest/sha256/version prefix.}
+        confirmed: {type: boolean, default: false}
+        updatedBy: {type: string, readOnly: true}
+        updatedAt: {type: string, format: date-time, readOnly: true}
+    PublishedNotesPatch:
+      type: object
+      required: [expectedRevision, reason]
+      anyOf: [{required: [productNotes]}, {required: [engineeringNotes]}]
+      properties:
+        expectedRevision: {type: integer, minimum: 1}
+        reason: {type: string, minLength: 2, maxLength: 500}
+        productNotes: {$ref: '#/components/schemas/ProductNotes'}
+        engineeringNotes: {$ref: '#/components/schemas/EngineeringNotes'}
+    ReleaseDocsSnapshot:
+      type: object
+      properties:
+        productReleaseId: {type: string}
+        version: {type: string}
+        targetChannel: {$ref: '#/components/schemas/ReleaseChannel'}
+        releaseTitle: {type: string}
+        releaseNotesMarkdown: {type: string}
+        releaseNotesPlain: {type: string}
+        changeItems: {type: array, items: {type: object, properties: {type: {type: string}, text: {type: string}}}}
+        migrationGuide: {type: string}
+        noMigrationRequired: {type: boolean}
+        breakingChanges: {type: array, items: {type: string}}
+        noBreakingChanges: {type: boolean}
+        rollbackGuide: {type: string}
+        upgradeNotice: {type: string}
+        generatedAt: {$ref: '#/components/schemas/DateTime'}
+    BuildReleaseRef:
+      type: object
+      properties:
+        productReleaseId: {type: string}
+        channel: {$ref: '#/components/schemas/ReleaseChannel'}
+        releaseStatus: {type: string}
+        role: {type: string, enum: [source_qa, final_repackage]}
+        isCurrentChannel: {type: boolean}
+        publishedAt: {$ref: '#/components/schemas/DateTime'}
+    ReleaseBoundBuild:
+      type: object
+      required: [target, sourceQaBuildId, sourceQaSha256, buildLockHash, boundBy, boundAt, driftStatus, repackageStatus]
+      properties:
+        target: {type: string, enum: [linux, windows]}
+        sourceQaBuildId: {type: string}
+        sourceQaSha256: {type: string}
+        buildLockHash: {type: string}
+        boundBy: {type: string}
+        boundAt: {$ref: '#/components/schemas/DateTime'}
+        driftStatus: {type: string, enum: [none, drift_detected, drift_acknowledged]}
+        driftDiffs: {type: array, items: {type: object, properties: {componentId: {type: string}, fromRef: {type: string}, toRef: {type: string}, changeType: {type: string, enum: [added, changed, removed]}}}}
+        driftAcknowledgedBy: {type: string}
+        driftAcknowledgedAt: {$ref: '#/components/schemas/DateTime'}
+        driftAcknowledgementComment: {type: string}
+        repackageStatus: {type: string, enum: [not_started, running, succeeded, failed]}
+        repackagedBuildId: {type: string}
+        finalUploadId: {type: string}
+        finalChecksumUploadId: {type: string}
+        finalArtifactUri: {type: string}
+        finalSha256: {type: string}
+        finalSize: {type: integer, format: int64}
+        displayFileName: {type: string}
+        smokeVerifiedAt: {$ref: '#/components/schemas/DateTime'}
+        repackageError: {type: string}
+    ProductRelease:
+      type: object
+      required: [id, productId, version, targetChannel, targetPlatforms, createdBy, docsStatus, artifactsStatus, repackageStatus, releaseStatus, revision, productNotesRevision, engineeringNotesRevision, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        productId: {type: string}
+        version: {type: string}
+        targetChannel: {$ref: '#/components/schemas/ReleaseChannel'}
+        targetPlatforms: {type: array, items: {type: string, enum: [linux, windows]}}
+        createdBy: {type: string}
+        createdRole: {type: string}
+        docsStatus: {type: string, enum: [drafting, pending_review, approved]}
+        artifactsStatus: {type: string, enum: [unbound, partially_bound, ready]}
+        repackageStatus: {type: string, enum: [not_started, running, succeeded, failed]}
+        releaseStatus: {type: string, enum: [open, pending_final_approval, published, canceled]}
+        productNotes: {$ref: '#/components/schemas/ProductNotes'}
+        productNotesRevision: {type: integer, minimum: 0}
+        engineeringNotes: {$ref: '#/components/schemas/EngineeringNotes'}
+        engineeringNotesRevision: {type: integer, minimum: 0}
+        docsReviewedBy: {type: string}
+        docsReviewedAt: {$ref: '#/components/schemas/DateTime'}
+        boundBuilds: {type: array, items: {$ref: '#/components/schemas/ReleaseBoundBuild'}}
+        finalApproval: {type: object, properties: {decidedBy: {type: string}, decidedRole: {type: string}, decidedAt: {$ref: '#/components/schemas/DateTime'}, decision: {type: string, enum: [approved, rejected, auto_published]}, comment: {type: string}}}
+        notesRevisions: {type: array, items: {type: object, properties: {revision: {type: integer}, editedBy: {type: string}, editedAt: {$ref: '#/components/schemas/DateTime'}, reason: {type: string}, productNotes: {$ref: '#/components/schemas/ProductNotes'}, engineeringNotes: {$ref: '#/components/schemas/EngineeringNotes'}}}}
+        evidenceArchiveUri: {type: string}
+        notesRepackagePending: {type: boolean}
+        revision: {type: integer, minimum: 1}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        publishedAt: {$ref: '#/components/schemas/DateTime'}
+    ChannelAccessPolicy:
+      type: object
+      required: [channel, accessMode]
+      properties:
+        productId: {type: string, description: Set from request path on write.}
+        channel: {$ref: '#/components/schemas/ReleaseChannel'}
+        target: {type: string, enum: [linux, windows]}
+        accessMode: {type: string, enum: [platform, token, public], default: platform}
+        tokenSecretRef: {type: string, description: Required only for token; forbidden for platform/public. Never contains a token value.}
+        updatedBy: {type: string, readOnly: true}
+        updatedAt: {type: string, format: date-time, readOnly: true}
+    ChannelPointerHistory:
+      type: object
+      properties:
+        productReleaseId: {type: string}
+        buildId: {type: string}
+        sourceQaBuildId: {type: string}
+        version: {type: string}
+        uploadId: {type: string}
+        checksumUploadId: {type: string}
+        artifactUri: {type: string}
+        sha256: {type: string}
+        size: {type: integer, format: int64}
+        displayFileName: {type: string}
+        releaseDocs: {$ref: '#/components/schemas/ReleaseDocsSnapshot'}
+        releaseDocsSha256: {type: string}
+        action: {type: string, enum: [publish, rollback]}
+        reason: {type: string}
+        actorId: {type: string}
+        activatedAt: {$ref: '#/components/schemas/DateTime'}
+        replacedAt: {$ref: '#/components/schemas/DateTime'}
+    ChannelPointer:
+      type: object
+      properties:
+        productId: {type: string}
+        target: {type: string}
+        channel: {$ref: '#/components/schemas/ReleaseChannel'}
+        currentProductReleaseId: {type: string}
+        currentBuildId: {type: string}
+        sourceQaBuildId: {type: string}
+        currentVersion: {type: string}
+        uploadId: {type: string}
+        checksumUploadId: {type: string}
+        artifactUri: {type: string}
+        sha256: {type: string}
+        size: {type: integer, format: int64}
+        displayFileName: {type: string}
+        updatedBy: {type: string}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        history: {type: array, items: {$ref: '#/components/schemas/ChannelPointerHistory'}}
+        releaseDocs: {$ref: '#/components/schemas/ReleaseDocsSnapshot'}
+        releaseDocsSha256: {type: string}
+    PublicChannelLatest:
+      type: object
+      additionalProperties: false
+      required: [productId, target, channel, version, fileName, sha256, size, releaseDocsSha256, updatedAt]
+      properties:
+        productId: {type: string}
+        target: {type: string}
+        channel: {$ref: '#/components/schemas/ReleaseChannel'}
+        version: {type: string}
+        fileName: {type: string}
+        sha256: {type: string}
+        size: {type: integer, format: int64}
+        releaseDocsSha256: {type: string}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        releaseTitle: {type: string}
+        releaseNotesMarkdown: {type: string}
+        migrationGuide: {type: string}
+        noMigrationRequired: {type: boolean}
+        breakingChanges: {type: [array, 'null'], items: {type: string}}
+        noBreakingChanges: {type: boolean}
+        rollbackGuide: {type: string}
+        upgradeNotice: {type: string}
+    OCIRegistryProvider:
+      type: object
+      additionalProperties: false
+      required: [id, name, driver, endpoint, insecure, authMode, allowedRepositories, enabled]
+      properties:
+        id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}
+        name: {type: string, minLength: 1, maxLength: 256}
+        driver: {type: string, enum: [harbor, zot, registry-v2, nexus, gitlab]}
+        endpoint: {type: string, format: uri, description: HTTPS without credentials/query/fragment. Explicit insecure HTTP allowed only for loopback tests.}
+        insecure: {type: boolean, default: false}
+        authMode: {type: string, enum: [anonymous, basic, bearer-robot]}
+        username: {type: string}
+        secretRef: {type: string, pattern: '^secret:[A-Za-z0-9][A-Za-z0-9_./-]*$', description: Authenticated modes require username/reference; anonymous rejects both.}
+        allowedRepositories: {type: array, items: {type: string}, description: Exact repository or prefix ending /*; empty permits any valid repository.}
+        allowedTokenRealmOrigins: {type: array, items: {type: string, format: uri}, description: Explicit exact HTTPS scheme/host/port origins for cross-origin token realm. Default same-origin only; challenges never grant trust.}
+        enabled: {type: boolean}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+    ManagedGitLabProject:
+      type: object
+      required: [providerId, projectId, name, stack, allowedTriggerRefs, defaultVariables, notificationRouteIds, notifyOn, webhookManaged, enabled]
+      properties:
+        id: {type: string, readOnly: true}
+        providerId: {type: string}
+        projectId: {type: integer, format: int64, minimum: 1}
+        projectPath: {type: string, readOnly: true}
+        name: {type: string}
+        stack: {type: string, enum: [go, node, python, java, mixed]}
+        componentId: {type: string}
+        allowedTriggerRefs: {type: array, items: {type: string}}
+        defaultVariables: {type: object, additionalProperties: {type: string}}
+        notificationRouteIds: {type: array, items: {type: string}}
+        notifyOn: {type: array, items: {type: string, enum: [success, failed, canceled]}, default: [success, failed]}
+        webhookManaged: {type: boolean}
+        enabled: {type: boolean}
+        updatedAt: {type: string, format: date-time, readOnly: true}
+    PipelineRun:
+      type: object
+      properties:
+        managedProjectId: {type: string}
+        providerId: {type: string}
+        projectId: {type: integer, format: int64}
+        pipelineId: {type: integer, format: int64}
+        projectPath: {type: string}
+        ref: {type: string}
+        commitSha: {type: string}
+        status: {type: string}
+        webUrl: {type: string}
+        source: {type: string}
+        triggeredBy: {type: string}
+        jobsSummary: {type: object, additionalProperties: {type: integer}}
+        failedJobs: {type: array, items: {$ref: '#/components/schemas/GitLabJob'}}
+        notifiedTerminalStatus: {type: string}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        observedAt: {$ref: '#/components/schemas/DateTime'}
+    GitLabHubRefs:
+      type: object
+      properties:
+        branches: {type: array, items: {type: object, properties: {name: {type: string}, commitSha: {type: string}}}}
+        tags: {type: array, items: {type: object, properties: {name: {type: string}, commitSha: {type: string}}}}
     Health:
       type: object
       required: [status]
@@ -2372,6 +3108,8 @@ components:
         subjectClaim: {type: string}
         adminRole: {type: string}
         operatorRole: {type: string}
+        qaRole: {type: string}
+        productRole: {type: string}
         viewerRole: {type: string}
         sessionHmacSecretRef: {type: string, pattern: '^secret:(//)?[^ ]+$'}
         sessionTtlSeconds: {type: integer, minimum: 1}
@@ -2412,6 +3150,8 @@ components:
         roleClaim: {type: string}
         adminRole: {type: string}
         operatorRole: {type: string}
+        qaRole: {type: string}
+        productRole: {type: string}
         viewerRole: {type: string}
     SettingsReadiness:
       type: object
@@ -2478,7 +3218,7 @@ components:
       properties:
         token: {type: string, description: Treat as secret; never log or persist in product data.}
         tokenType: {type: string, const: Bearer}
-        role: {type: string, enum: [viewer, operator, admin]}
+        role: {type: string, enum: [viewer, product, qa, operator, admin]}
         subject: {type: string}
         sessionId: {type: string}
         expiresAt: {$ref: '#/components/schemas/DateTime'}
@@ -2494,6 +3234,7 @@ components:
       required: [id, name, description, targets, targetConfig, profiles, versions, artifacts, components, workloads, config]
       properties:
         id: {type: string}
+        candidateApprovalRequired: {type: boolean, default: false, description: Explicit opt-in manual approval gate for candidate creation; false queues immediately.}
         name: {type: string}
         description: {type: string}
         targets:
@@ -2528,6 +3269,7 @@ components:
         packageName: {type: string}
         templates:
           type: object
+          description: Safe output-relative path to UTF-8 source-relative path under the product directory; resolver snapshots contents into BuildLock.templates. Repackage reads only that snapshot, never current product files.
           additionalProperties: {type: string}
         config:
           type: object
@@ -2540,13 +3282,14 @@ components:
         type: {type: string}
         version: {type: string, description: Optional component default version; falls back to the product build version.}
         required: {type: boolean}
+        targets: {type: array, items: {type: string, enum: [linux, windows]}, description: Empty means all targets; nonempty filters resolution by selected target.}
         source: {$ref: '#/components/schemas/ComponentSource'}
     ComponentSource:
       type: object
       properties:
         kind:
           type: string
-          enum: [managed, component-version, artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
+          enum: [managed, component-version, oci-image, artifact-repository, gitlab-package, gitlab-job-artifact, gitlab-container-image, manual-upload, fixed-url, previous-build]
         sourceRef: {type: string, description: Logical binding for managed; immutable verified catalog ID for component-version. component-version rejects uri and url.}
         repository: {type: string}
         path: {type: string}
@@ -2556,7 +3299,7 @@ components:
         accept:
           type: array
           items: {type: string}
-        providerId: {type: string, description: Server-configured GitLab provider; defaults to the configured provider.}
+        providerId: {type: string, description: Governed provider identity; required OCIRegistryProvider ID for oci-image.}
         project: {type: string, description: GitLab project ID or path.}
         packageName: {type: string}
         packageVersion: {type: string, description: Exact version or a template using component version.}
@@ -2567,11 +3310,11 @@ components:
         jobId: {type: integer, format: int64, minimum: 1}
         artifactPath: {type: string, description: Exact normalized file path inside a GitLab Job Artifact ZIP; wildcards are rejected.}
         registryRepositoryId: {type: integer, format: int64, minimum: 1, description: GitLab Container Registry repository ID owned by the selected project.}
-        imageRepository: {type: string, description: Exact registry host and repository path returned by GitLab.}
+        imageRepository: {type: string, description: For oci-image an exact registry-relative repository allowed by its provider; for gitlab-container-image the exact host/repository returned by GitLab.}
         tag: {type: string, description: Mutable selector resolved to an immutable platform manifest digest.}
         digest: {type: string, pattern: '^sha256:[a-fA-F0-9]{64}$', description: Optional already-pinned image manifest digest.}
         platform: {type: string, description: Catalog platform identity; container images support linux/amd64 or linux/arm64.}
-        deliveryMode: {type: string, enum: [online, offline]}
+        deliveryMode: {type: string, enum: [reference, tarball, online, offline], description: oci-image uses reference/tarball; existing gitlab-container-image uses online/offline.}
         sbomUri: {type: string, format: uri}
         provenanceUri: {type: string, format: uri}
     SourceProvider:
@@ -2703,7 +3446,7 @@ components:
         pipelineId: {type: integer, format: int64}
         name: {type: string}
         stage: {type: string}
-        status: {type: string, const: success}
+        status: {type: string, description: Catalog endpoints return success only; managed hub job observations include pending/running/failed/canceled states.}
         ref: {type: string}
         commitSha: {type: string}
         artifactFileName: {type: string}
@@ -2802,7 +3545,7 @@ components:
         pipelineId: {type: integer, format: int64}
         pipelineStatus: {type: string}
         pipelineUrl: {type: string, format: uri}
-        state: {type: string, enum: [rejected, ignored, candidate_registered, preview_pending_approval, failed]}
+        state: {type: string, enum: [rejected, ignored, candidate_registered, preview_queued, preview_pending_approval, failed], description: Auto candidates report preview_queued by default; explicit candidateApprovalRequired reports preview_pending_approval. Persisted historical labels are not rewritten.}
         buildId: {type: string}
         productId: {type: string}
         compatibilityId: {type: string}
@@ -2958,6 +3701,7 @@ components:
       required: [productId, target]
       properties:
         productId: {type: string}
+        kind: {type: string, const: candidate, default: candidate, description: release_repackage is internal-only.}
         target: {type: string, enum: [linux, windows]}
         profile: {type: string}
         customer: {type: string}
@@ -2978,12 +3722,6 @@ components:
         componentVersions:
           type: object
           additionalProperties: {type: string}
-    PublishBuildRequest:
-      type: object
-      description: Optional artifact field updates recognized by the current publish handler.
-      properties:
-        artifactUri: {type: string}
-        downloadUrl: {type: string}
     BuildAttempt:
       type: object
       description: Archived previous packaging attempt; not current release authority. Upload records remain addressable.
@@ -3034,6 +3772,16 @@ components:
         - logs
       properties:
         id: {type: string}
+        kind: {type: string, enum: [candidate, release_repackage], description: Missing on untouched historical records means candidate.}
+        qaQualification: {$ref: '#/components/schemas/QAQualification'}
+        parentBuildId: {type: string}
+        productReleaseId: {type: string}
+        releaseDocs: {$ref: '#/components/schemas/ReleaseDocsSnapshot'}
+        releaseDocsSha256: {type: string}
+        buildLockHash: {type: string}
+        smokeVerified: {type: boolean}
+        smokeVerifiedAt: {$ref: '#/components/schemas/DateTime'}
+        releaseRefs: {type: array, items: {$ref: '#/components/schemas/BuildReleaseRef'}}
         productId: {type: string}
         target: {type: string, enum: [linux, windows]}
         profile: {type: string}
@@ -3042,7 +3790,8 @@ components:
         releaseChannel: {type: string, enum: [preview, release]}
         status:
           type: string
-          enum: [pending_approval, queued, running, succeeded, preview_validated, failed, rejected, published, canceled]
+          enum: [pending_approval, queued, running, succeeded, failed, rejected, canceled]
+          description: Active states only. Untouched historical records may still contain preview_validated/published; these are read-only legacy values, never new transitions.
         attempt: {type: integer, minimum: 0}
         outputProviderId:
           type: string
@@ -3078,8 +3827,8 @@ components:
           type: array
           items: {$ref: '#/components/schemas/BuildLog'}
         approvedAt: {$ref: '#/components/schemas/DateTime'}
-        validatedAt: {$ref: '#/components/schemas/DateTime'}
-        publishedAt: {$ref: '#/components/schemas/DateTime'}
+        validatedAt: {type: string, format: date-time, deprecated: true, description: Historical preview validation timestamp only.}
+        publishedAt: {type: string, format: date-time, deprecated: true, description: Historical Build publication timestamp only; new publication belongs to ProductRelease.}
         canceledAt: {$ref: '#/components/schemas/DateTime'}
         releaseCheckSummary: {$ref: '#/components/schemas/ReleaseCheckSummary'}
     ExecutionGraph:
@@ -3135,6 +3884,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ResolvedWorkload'}
         gitlabPipeline: {$ref: '#/components/schemas/GitLabPipelineIdentity'}
+        templates: {type: object, additionalProperties: {type: string}, description: Output-relative paths mapped to snapshotted template contents, not source filenames.}
     GitLabPipelineIdentity:
       type: object
       required: [providerId, deliveryId, projectId, ref, commitSha, pipelineId]
@@ -3187,7 +3937,7 @@ components:
         platform: {type: string}
         mediaType: {type: string}
         imageSize: {type: integer, format: int64, minimum: 0}
-        deliveryMode: {type: string, enum: [online, offline]}
+        deliveryMode: {type: string, enum: [reference, tarball, online, offline], description: Generic OCI uses reference/tarball; legacy GitLab container image uses online/offline.}
         sbomUri: {type: string, format: uri}
         provenanceUri: {type: string, format: uri}
         signatureStatus: {type: string, enum: [verified, not-required, failed, unknown]}
@@ -3265,6 +4015,14 @@ components:
       required: [id, fileName, uri, downloadUrl, sha256, size, downloadPolicy, retentionDays, retentionStatus, createdAt]
       properties:
         location: {$ref: '#/components/schemas/UploadLocation'}
+        retentionHold: {type: boolean}
+        heldByBuildIds: {type: array, items: {type: string}}
+        heldByReleaseIds: {type: array, items: {type: string}}
+        buildId: {type: string}
+        attempt: {type: integer}
+        runnerId: {type: string}
+        parentUploadId: {type: string}
+        kind: {type: string}
         id: {type: string}
         fileName: {type: string}
         uri: {type: string}
@@ -3395,6 +4153,7 @@ components:
         outputArtifact: {$ref: '#/components/schemas/ReproducibilityArtifact'}
         runner: {$ref: '#/components/schemas/ReproducibilityRunner'}
         lifecycle: {$ref: '#/components/schemas/ReproducibilityLifecycle'}
+        releaseLineage: {$ref: '#/components/schemas/ReleaseLineageEvidence'}
         configFingerprint:
           type: object
           additionalProperties: {type: string}
@@ -3412,6 +4171,7 @@ components:
         uri: {type: string}
         sha256: {type: string}
         required: {type: boolean}
+        sourceIdentity: {$ref: '#/components/schemas/ComponentSourceIdentity'}
     ReproducibilityArtifact:
       type: object
       required: [uri, downloadUrl]
@@ -3425,6 +4185,8 @@ components:
         downloadPolicy: {type: string}
         retentionStatus: {type: string}
         createdAt: {$ref: '#/components/schemas/DateTime'}
+        location: {$ref: '#/components/schemas/UploadLocation'}
+        verificationStatus: {type: string}
     ReproducibilityRunner:
       type: object
       properties:
@@ -3439,6 +4201,56 @@ components:
         validatedAt: {$ref: '#/components/schemas/DateTime'}
         publishedAt: {$ref: '#/components/schemas/DateTime'}
         updatedAt: {$ref: '#/components/schemas/DateTime'}
+    NotificationDelivery:
+      type: object
+      properties:
+        id: {type: string}
+        notificationId: {type: string}
+        buildId: {type: string}
+        automationNodeId: {type: string}
+        routeId: {type: string}
+        routeName: {type: string}
+        kind: {type: string}
+        status: {type: string, enum: [queued, sending, sent, failed, delivery_unknown]}
+        attempt: {type: integer}
+        httpStatus: {type: integer}
+        error: {type: string}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        lastAttemptAt: {$ref: '#/components/schemas/DateTime'}
+        deliveredAt: {$ref: '#/components/schemas/DateTime'}
+    ReleaseLineageEvidence:
+      type: object
+      description: Atomically captured internal evidence snapshot covered by the containing archive digest/signature, not a publication authority or public latest payload. No historical record rewriting.
+      required: [kind, smokeVerified]
+      properties:
+        kind: {type: string, enum: [candidate, release_repackage]}
+        parentBuildId: {type: string}
+        productReleaseId: {type: string}
+        buildLockHash: {type: string}
+        releaseDocsSha256: {type: string}
+        smokeVerified: {type: boolean}
+        qaQualification: {$ref: '#/components/schemas/QAQualification'}
+        releases: {type: array, items: {$ref: '#/components/schemas/ProductRelease'}}
+        channelPointers: {type: array, items: {$ref: '#/components/schemas/ChannelPointer'}}
+        builds: {type: array, items: {$ref: '#/components/schemas/ReleaseBuildEvidence'}}
+        uploads: {type: array, items: {$ref: '#/components/schemas/UploadRecord'}, description: Fixed locations and all retention holds are captured, never inferred from current defaults.}
+    ReleaseBuildEvidence:
+      type: object
+      properties:
+        buildId: {type: string}
+        kind: {type: string}
+        parentBuildId: {type: string}
+        status: {type: string}
+        buildLock: {$ref: '#/components/schemas/BuildLock'}
+        buildLockHash: {type: string}
+        releaseDocsSha256: {type: string}
+        smokeVerified: {type: boolean}
+        qaQualification: {$ref: '#/components/schemas/QAQualification'}
+        artifactUploadId: {type: string}
+        checksumUploadId: {type: string}
+        artifactSha256: {type: string}
+        artifactVerifiedAt: {$ref: '#/components/schemas/DateTime'}
     ReleaseEvidenceArchive:
       type: object
       required: [schemaVersion, generatedAt, buildId, productId, reproducible, report, digestAlgorithm, digest]

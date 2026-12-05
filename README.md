@@ -5,7 +5,7 @@ Internal packaging control plane for Linux and Windows installer builds.
 ## Structure
 
 - `conductor/` - Go API service.
-- `studio/` - React, Radix Themes, and Tailwind CSS web console.
+- `studio/` - Strict TypeScript React / Ant Design web console.
 - `products/` - Product manifests.
 - `infra/nomad/` - Nomad job templates and examples.
 - `infra/dagger/` - Dagger packaging workflow example.
@@ -13,6 +13,11 @@ Internal packaging control plane for Linux and Windows installer builds.
 - `docs/` - Architecture and phase plans.
 
 Key docs:
+
+- [Current Milestone / Phase board](plans.md)
+- [MVP requirement summary](docs/requirements/release-and-gitlab-hub.human.md)
+- [Detailed MVP contract](docs/requirements/release-and-gitlab-hub.ai-spec.md)
+- [Unified verification](docs/plan/product-release-and-gitlab-hub-architecture.md#四phase-的验收属性): `python scripts/verify_cli.py check --suite <static|unit|e2e|live>`; checks accumulate by default, `--only-suite` runs one collection only.
 
 - [Architecture](docs/architecture.md)
 - [Operation Guide](docs/operation-guide.md)

@@ -629,7 +629,7 @@ def approve_build(api_url: str, build_id: str) -> dict[str, Any]:
     except Exception as exc:
         time.sleep(1)
         current = request_json(api_url, "GET", f"/api/builds/{build_id}")
-        if isinstance(current, dict) and current.get("status") in {"queued", "running", "succeeded", "preview_validated"}:
+        if isinstance(current, dict) and current.get("status") in {"queued", "running", "succeeded"}:
             print(f"    {light('warn')} approve response interrupted; continuing with status={current['status']}")
             return current
         raise exc
@@ -706,18 +706,14 @@ def assert_build_status(api_url: str, build_id: str, expected: str) -> dict[str,
     return build
 
 
-def validate_preview(api_url: str, build_id: str) -> dict[str, Any]:
-    try:
-        build = request_json(api_url, "POST", f"/api/builds/{build_id}/validate-preview", {})
-    except Exception as exc:
-        time.sleep(1)
-        current = request_json(api_url, "GET", f"/api/builds/{build_id}")
-        if isinstance(current, dict) and current.get("status") == "preview_validated":
-            print(f"    {light('warn')} validate response interrupted; continuing with status=preview_validated")
-            return current
-        raise exc
+def qualify_candidate(api_url: str, build_id: str) -> dict[str, Any]:
+    build = request_json(api_url, "PUT", f"/api/builds/{build_id}/qa-qualification", {
+        "status": "release_eligible",
+        "eligibleChannels": ["beta", "rc", "stable"],
+        "summary": "Local acceptance: downloaded candidate artifact and checksum verified.",
+    })
     if not isinstance(build, dict):
-        raise RuntimeError(f"unexpected validate-preview response: {build!r}")
+        raise RuntimeError(f"unexpected QA qualification response: {build!r}")
     return build
 
 
@@ -791,8 +787,9 @@ def run_acceptance(args: argparse.Namespace) -> int:
         build = create_build(args, component_overrides(args, uploads))
         print(f"    buildId={build['id']} status={build['status']}")
 
-        progress.step("Approve preview build")
-        build = approve_build(args.api_url, build["id"])
+        progress.step("Queue candidate build (approve only when configured)")
+        if build.get("status") == "pending_approval":
+            build = approve_build(args.api_url, build["id"])
         print(f"    buildId={build['id']} status={build['status']} nomadJobId={build.get('nomadJobId', '')}")
 
         progress.step("Run Docker runner")
@@ -805,10 +802,10 @@ def run_acceptance(args: argparse.Namespace) -> int:
         progress.step("Verify artifact download")
         verify_artifact_download(args, build)
 
-        progress.step("Validate Preview")
-        build = validate_preview(args.api_url, build["id"])
-        if build.get("status") != "preview_validated":
-            raise RuntimeError(f"expected preview_validated, got {build.get('status')}")
+        progress.step("Qualify candidate for release channels")
+        build = qualify_candidate(args.api_url, build["id"])
+        if build.get("status") != "succeeded" or (build.get("qaQualification") or {}).get("status") != "release_eligible":
+            raise RuntimeError(f"expected succeeded QA-qualified candidate, got {build!r}")
 
         progress.step("Check Release gate")
         gate = request_json(args.api_url, "GET", f"/api/builds/{build['id']}/release-check")
@@ -816,7 +813,7 @@ def run_acceptance(args: argparse.Namespace) -> int:
             raise RuntimeError(f"release gate blocked: {json.dumps(gate, ensure_ascii=False)}")
         print_checks(
             [
-                CheckResult("Preview validation", "ok", f"status={build['status']}"),
+                CheckResult("QA qualification", "ok", f"status={build['status']} qualification=release_eligible"),
                 CheckResult("Release gate", "ok", f"blockingCount={gate.get('blockingCount')}"),
                 CheckResult("Build artifact", "ok", build.get("downloadUrl") or build.get("artifactUri", "")),
             ]

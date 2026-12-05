@@ -1,6 +1,7 @@
 import { connect, type Client, type Container } from "@dagger.io/dagger";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 interface DockerWorkloadConfig {
   image?: string;
@@ -11,6 +12,7 @@ interface DockerWorkloadConfig {
   dependsOn?: string[];
   command?: string;
   environment?: Record<string, unknown>;
+  platform?: string;
 }
 
 interface SystemdWorkloadConfig {
@@ -38,8 +40,9 @@ interface PipelineWorkload {
   systemd?: SystemdWorkloadConfig;
 }
 
-interface PipelinePlan {
+export interface PipelinePlan {
   schemaVersion: string;
+  kind?: string;
   buildId: string;
   productId: string;
   target: string;
@@ -56,10 +59,13 @@ interface PipelinePlan {
   lsapctlBuildCommand?: string;
   lsapctlSourceDir?: string;
   packageCommand?: string;
+  components?: unknown[];
+  contextFiles?: string[];
   workloads?: PipelineWorkload[];
   config?: Record<string, unknown>;
 }
 
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 const args = parseArgs(process.argv.slice(2));
 const contextPath = required(args.context, "--context");
 const outputDir = required(args.outputDir || args["output-dir"], "--output-dir");
@@ -90,6 +96,7 @@ await connect(async (client: Client) => {
 
   await container.file(`/workspace/output/${packageName}`).export(path.join(outputDir, packageName));
 });
+}
 
 function resolveBaseContainer(client: Client, currentPlan: PipelinePlan, fallbackImage: string): Container {
   if (currentPlan.baseImageTar) {
@@ -139,7 +146,7 @@ function renderLinuxScript(currentPlan: PipelinePlan, targetPackageName: string)
   return commands.join("\n");
 }
 
-async function renderWorkloadFiles(currentPlan: PipelinePlan, rootContextPath: string): Promise<void> {
+export async function renderWorkloadFiles(currentPlan: PipelinePlan, rootContextPath: string): Promise<void> {
   const renderedDir = path.join(rootContextPath, "rendered");
   const systemdDir = path.join(rootContextPath, "systemd");
   await mkdir(renderedDir, { recursive: true });
@@ -149,11 +156,20 @@ async function renderWorkloadFiles(currentPlan: PipelinePlan, rootContextPath: s
   const dockerWorkloads = workloads.filter((workload) => workload.runtime === "docker");
   const systemdWorkloads = workloads.filter((workload) => workload.runtime === "systemd");
 
-  if (dockerWorkloads.length > 0) {
-    await writeFile(path.join(renderedDir, "docker-compose.yml"), renderCompose(currentPlan, dockerWorkloads));
+  const composeFile = path.join(rootContextPath, "docker-compose.yml");
+  const suppliedCompose = await readFile(composeFile, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return "";
+  });
+  if (!suppliedCompose && (dockerWorkloads.length > 0 || currentPlan.kind === "release_repackage")) {
+    await writeFile(composeFile, dockerWorkloads.length ? renderCompose(currentPlan, dockerWorkloads) : "services: {}\n");
+  }
+  if (suppliedCompose || dockerWorkloads.length > 0 || currentPlan.kind === "release_repackage") {
+    await writeFile(path.join(renderedDir, "docker-compose.yml"), await readFile(composeFile));
   }
   for (const workload of systemdWorkloads) {
     const unitName = workload.systemd?.unitName || `${workload.id}.service`;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._@-]*\.service$/.test(unitName)) throw new Error("systemd unit name must be a safe service file name");
     await writeFile(path.join(systemdDir, unitName), renderSystemdUnit(currentPlan, workload));
   }
 
@@ -169,6 +185,7 @@ function renderCompose(currentPlan: PipelinePlan, workloads: PipelineWorkload[])
     const docker = workload.docker || {};
     lines.push(`  ${workload.id}:`);
     lines.push(`    image: ${templateValue(currentPlan, docker.image || workload.component || workload.id)}`);
+    if (docker.platform) lines.push(`    platform: ${docker.platform}`);
     if (docker.containerName) lines.push(`    container_name: ${templateValue(currentPlan, docker.containerName)}`);
     if (docker.restart) lines.push(`    restart: ${docker.restart}`);
     appendList(lines, "ports", docker.ports, 4, currentPlan);

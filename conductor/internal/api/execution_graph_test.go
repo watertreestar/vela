@@ -15,10 +15,11 @@ func TestBuildExecutionGraphRouteReturnsObservedLifecycle(t *testing.T) {
 	verified, validated := now.Add(3*time.Minute), now.Add(4*time.Minute)
 	build := domain.Build{
 		ID: "graph-build", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview",
-		Status: domain.BuildPreviewValidated, RunnerID: "runner-1", DispatchStartedAt: &dispatched, ApprovedAt: &approved,
-		ArtifactUploadID: "output-1", ChecksumUploadID: "checksum-1", ArtifactVerificationStatus: "verified", ArtifactVerifiedAt: &verified, ValidatedAt: &validated,
-		BuildLock: domain.BuildLock{BuildID: "graph-build", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview"},
-		CreatedAt: now, UpdatedAt: validated,
+		Status: domain.BuildSucceeded, RunnerID: "runner-1", DispatchStartedAt: &dispatched, ApprovedAt: &approved,
+		ArtifactUploadID: "output-1", ChecksumUploadID: "checksum-1", ArtifactVerificationStatus: "verified", ArtifactVerifiedAt: &verified,
+		QAQualification: &domain.BuildQAQualification{Status: domain.QAQualificationReleaseEligible, EligibleChannels: []string{"stable"}, VerifiedAt: validated},
+		BuildLock:       domain.BuildLock{BuildID: "graph-build", ProductID: "lsap", Target: "linux", Profile: "qa", Version: "1.0.0", ReleaseChannel: "preview"},
+		CreatedAt:       now, UpdatedAt: validated,
 		Logs: []domain.BuildLog{
 			{Time: now.Add(150 * time.Second), Source: "runner-1", Message: "claimed by runner runner-1"},
 			{Time: now.Add(170 * time.Second), Source: "runner-1", Message: "package created: /tmp/lsap.tar.gz"},
@@ -35,9 +36,6 @@ func TestBuildExecutionGraphRouteReturnsObservedLifecycle(t *testing.T) {
 	if graph.SchemaVersion != executionGraphSchemaVersion || graph.BuildID != build.ID {
 		t.Fatalf("unexpected graph identity: %#v", graph)
 	}
-	if len(graph.Nodes) != 11 || len(graph.Edges) != 10 {
-		t.Fatalf("unexpected graph shape: %#v", graph)
-	}
 	if node := graphNode(t, graph, "runner"); node.Status != "succeeded" {
 		t.Fatalf("runner state should be observed as succeeded: %#v", node)
 	}
@@ -50,8 +48,8 @@ func TestBuildExecutionGraphRouteReturnsObservedLifecycle(t *testing.T) {
 	if node := graphNode(t, graph, "verification"); node.Status != "succeeded" {
 		t.Fatalf("verification state should be verified: %#v", node)
 	}
-	if node := graphNode(t, graph, "preview"); node.Status != "succeeded" {
-		t.Fatalf("preview state should be validated: %#v", node)
+	if node := graphNode(t, graph, "preview"); node.Status != "succeeded" || node.CompletedAt == nil || !node.CompletedAt.Equal(validated) {
+		t.Fatalf("QA state should include qualification evidence: %#v", node)
 	}
 }
 

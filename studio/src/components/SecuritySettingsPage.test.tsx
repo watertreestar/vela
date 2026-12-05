@@ -87,6 +87,8 @@ describe("SecuritySettingsPage", () => {
   it("tests and applies authentication settings without raw secrets", async () => {
     render(<SecuritySettingsPage canManage />);
     await screen.findByText("OIDC Provider");
+    fireEvent.change(screen.getByLabelText("OIDC 测试角色值"), { target: { value: "release-qa" } });
+    fireEvent.change(screen.getByLabelText("OIDC 产品角色值"), { target: { value: "release-product" } });
     fireEvent.click(screen.getByRole("button", { name: "测试认证配置" }));
     await waitFor(() =>
       expect(testAuthSettings).toHaveBeenCalledWith(
@@ -94,7 +96,7 @@ describe("SecuritySettingsPage", () => {
       ),
     );
     fireEvent.click(screen.getByRole("button", { name: "保存并应用认证配置" }));
-    await waitFor(() => expect(updateAuthSettings).toHaveBeenCalledWith(expect.objectContaining({ enabled: false })));
+    await waitFor(() => expect(updateAuthSettings).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, qaRole: "release-qa", productRole: "release-product" })));
   });
 
   it("discovers OIDC endpoints from the issuer", async () => {

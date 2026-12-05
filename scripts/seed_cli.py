@@ -67,7 +67,7 @@ def request_json(api_url: str, method: str, path: str, body: dict[str, Any] | No
         raise RuntimeError(f"{method} {path} failed: {exc.reason}") from exc
 
 
-def upload_seed_file(api_url: str, filename: str, content: str) -> dict[str, Any]:
+def upload_seed_file(api_url: str, filename: str, content: str, path: str = "/api/uploads") -> dict[str, Any]:
     boundary = f"----packaging-seed-{uuid.uuid4().hex}"
     body = b"".join(
         [
@@ -80,7 +80,7 @@ def upload_seed_file(api_url: str, filename: str, content: str) -> dict[str, Any
         ]
     )
     request = urllib.request.Request(
-        f"{api_url}/api/uploads",
+        f"{api_url}{path}",
         data=body,
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         method="POST",
@@ -177,7 +177,7 @@ def ensure_build(
 
 
 def approve_build(api_url: str, build: dict[str, Any]) -> dict[str, Any]:
-    if build["status"] in {"queued", "running", "succeeded", "preview_validated", "published"}:
+    if build["status"] in {"queued", "running", "succeeded"}:
         return build
     updated = request_json(api_url, "POST", f"/api/builds/{build['id']}/approve", {})
     if not isinstance(updated, dict):
@@ -190,7 +190,7 @@ def append_log(api_url: str, build_id: str, source: str, message: str) -> None:
 
 
 def claim_build(api_url: str, build: dict[str, Any], runner_id: str) -> dict[str, Any]:
-    if build["status"] in {"running", "succeeded", "preview_validated", "published", "failed"}:
+    if build["status"] in {"running", "succeeded", "failed"}:
         return build
     claimed = request_json(
         api_url,
@@ -216,12 +216,12 @@ def complete_build(
     artifact: dict[str, Any] | None = None,
     error: str = "",
 ) -> dict[str, Any]:
-    if build["status"] in {"succeeded", "preview_validated", "published", "failed"}:
+    if build["status"] in {"succeeded", "failed"}:
         return build
     body: dict[str, Any] = {"status": status}
     if status == "succeeded" and artifact:
-        body["artifactUri"] = artifact["uri"]
-        body["downloadUrl"] = artifact["downloadUrl"]
+        final = upload_seed_file(api_url, artifact["fileName"], artifact["content"], f"/api/runner/tasks/{build['id']}/artifacts/final")
+        upload_seed_file(api_url, artifact["fileName"] + ".sha256", f"{final['sha256']}  {artifact['fileName']}\n", f"/api/runner/tasks/{build['id']}/artifacts/checksum")
     if status == "failed":
         body["error"] = error or "seed: component checksum mismatch"
     updated = request_json(api_url, "POST", f"/api/runner/tasks/{build['id']}/complete", body)
@@ -230,12 +230,15 @@ def complete_build(
     return updated
 
 
-def validate_preview(api_url: str, build: dict[str, Any]) -> dict[str, Any]:
-    if build["status"] in {"preview_validated", "published"}:
+def qualify_candidate(api_url: str, build: dict[str, Any]) -> dict[str, Any]:
+    if (build.get("qaQualification") or {}).get("status") == "release_eligible":
         return build
-    updated = request_json(api_url, "POST", f"/api/builds/{build['id']}/validate-preview", {})
+    updated = request_json(api_url, "PUT", f"/api/builds/{build['id']}/qa-qualification", {
+        "status": "release_eligible", "eligibleChannels": ["beta", "rc", "stable"],
+        "summary": "Local control-plane fixture: output readback and checksum verified; not production QA.",
+    })
     if not isinstance(updated, dict):
-        raise RuntimeError(f"validate-preview returned unexpected response for {build['id']}: {updated!r}")
+        raise RuntimeError(f"QA qualification returned unexpected response for {build['id']}: {updated!r}")
     return updated
 
 
@@ -254,8 +257,8 @@ def run_to_terminal_state(
         build = claim_build(api_url, build, runner_id)
     if build["status"] == "running":
         build = complete_build(api_url, build, terminal_status, artifact, error)
-    if validate and build["status"] == "succeeded":
-        build = validate_preview(api_url, build)
+    if validate and build["status"] == "succeeded" and build.get("version") != "latest":
+        build = qualify_candidate(api_url, build)
     return build
 
 
@@ -336,8 +339,8 @@ def seed(args: argparse.Namespace) -> int:
 
     progress.step("Upload validation input files")
     license_upload = upload_seed_file(args.api_url, "validation-license.lic", "license for flow validation")
-    package_upload = upload_seed_file(args.api_url, "preview-package.tar.gz", "preview package payload")
-    windows_upload = upload_seed_file(args.api_url, "windows-setup.exe", "windows setup payload")
+    package_upload = {"fileName": "preview-package.tar.gz", "content": "local control-plane fixture package payload"}
+    windows_upload = {"fileName": "windows-setup.exe", "content": "local control-plane fixture setup payload"}
     overrides = component_overrides(args.api_url, license_upload)
 
     progress.step("Load existing build records")

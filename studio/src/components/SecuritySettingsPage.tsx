@@ -57,6 +57,8 @@ interface AuthSettingsFormState {
   subjectClaim: string;
   adminRole: string;
   operatorRole: string;
+  qaRole: string;
+  productRole: string;
   viewerRole: string;
   sessionHmacSecretRef: string;
   sessionTtlSeconds: number;
@@ -472,6 +474,8 @@ const initialAuth: AuthSettingsFormState = {
   subjectClaim: "sub",
   adminRole: "admin",
   operatorRole: "operator",
+  qaRole: "qa",
+  productRole: "product",
   viewerRole: "viewer",
   sessionHmacSecretRef: "",
   sessionTtlSeconds: 3600,
@@ -814,6 +818,12 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
                 value={settings.operatorRole}
                 onChange={(event) => patch("operatorRole", event.target.value)}
               />
+            </Form.Item>
+            <Form.Item label="测试角色值">
+              <Input aria-label="OIDC 测试角色值" value={settings.qaRole} onChange={(event) => patch("qaRole", event.target.value)} />
+            </Form.Item>
+            <Form.Item label="产品角色值">
+              <Input aria-label="OIDC 产品角色值" value={settings.productRole} onChange={(event) => patch("productRole", event.target.value)} />
             </Form.Item>
             <Form.Item label="只读角色值">
               <Input

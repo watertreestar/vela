@@ -18,7 +18,7 @@ const { Text, Title } = Typography;
 const kindOptions: WorkflowSelectOption[] = [
   ["build_trigger", "Build Trigger"],
   ["approval", "Approval Gate"],
-  ["preview_validation", "Preview Validation"],
+  ["preview_validation", "QA Qualification"],
   ["release_gate", "Release Gate"],
   ["notify", "Notify"],
   ["webhook", "Webhook"],

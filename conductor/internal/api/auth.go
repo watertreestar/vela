@@ -18,6 +18,8 @@ import (
 const (
 	roleAdmin    = "admin"
 	roleOperator = "operator"
+	roleQA       = "qa"
+	roleProduct  = "product"
 	roleViewer   = "viewer"
 	roleRunner   = "runner"
 )
@@ -26,6 +28,8 @@ type AuthConfig struct {
 	Enabled              bool
 	AdminToken           string
 	OperatorToken        string
+	QAToken              string
+	ProductToken         string
 	ViewerToken          string
 	RunnerToken          string
 	OIDCIssuer           string
@@ -41,6 +45,8 @@ type AuthConfig struct {
 	OIDCSubClaim         string
 	OIDCAdminRole        string
 	OIDCOperatorRole     string
+	OIDCQARole           string
+	OIDCProductRole      string
 	OIDCViewerRole       string
 	SessionHMACKey       string
 	SessionTTL           time.Duration
@@ -79,6 +85,21 @@ func (s Server) withAuth(handler http.HandlerFunc, roles ...string) http.Handler
 	}
 }
 
+// withAuthExact applies an action allowlist without general viewer inheritance.
+func (s Server) withAuthExact(handler http.HandlerFunc, roles ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := s.requireAuth(w, r)
+		if !ok {
+			return
+		}
+		if !principalCanExact(principal, roles...) {
+			writeAPIError(w, http.StatusForbidden, "AUTH_FORBIDDEN", "", nil)
+			return
+		}
+		handler(w, r.WithContext(context.WithValue(r.Context(), authPrincipalContextKey{}, principal)))
+	}
+}
+
 func (s Server) requireAuth(w http.ResponseWriter, r *http.Request, roles ...string) (authPrincipal, bool) {
 	principal, authenticated := s.authenticate(r)
 	if !authenticated {
@@ -109,6 +130,14 @@ func (s Server) authenticate(r *http.Request) (authPrincipal, bool) {
 	case auth.OperatorToken:
 		if auth.OperatorToken != "" {
 			return authPrincipal{ID: "operator", Role: roleOperator}, true
+		}
+	case auth.QAToken:
+		if auth.QAToken != "" {
+			return authPrincipal{ID: "qa", Role: roleQA}, true
+		}
+	case auth.ProductToken:
+		if auth.ProductToken != "" {
+			return authPrincipal{ID: "product", Role: roleProduct}, true
 		}
 	case auth.ViewerToken:
 		if auth.ViewerToken != "" {
@@ -167,17 +196,25 @@ func bearerToken(header string) string {
 }
 
 func principalCan(principal authPrincipal, roles ...string) bool {
-	if len(roles) == 0 {
+	if principalCanExact(principal, roles...) {
+		return true
+	}
+	if principal.Role == roleOperator || principal.Role == roleQA || principal.Role == roleProduct {
+		for _, role := range roles {
+			if role == roleViewer {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func principalCanExact(principal authPrincipal, roles ...string) bool {
+	if len(roles) == 0 || principal.Role == roleAdmin {
 		return true
 	}
 	for _, role := range roles {
 		if principal.Role == role {
-			return true
-		}
-		if principal.Role == roleAdmin {
-			return true
-		}
-		if principal.Role == roleOperator && role == roleViewer {
 			return true
 		}
 	}
@@ -209,6 +246,9 @@ type sessionTokenClaims struct {
 }
 
 func (s Server) issueSessionToken(principal authPrincipal, now time.Time) (string, string, time.Time, error) {
+	if !isUserRole(principal.Role) {
+		return "", "", time.Time{}, errInvalidSessionToken
+	}
 	auth := s.authConfig()
 	ttl := auth.SessionTTL
 	if ttl <= 0 {
@@ -296,10 +336,19 @@ func verifySessionToken(token string, key string, now time.Time) (sessionTokenCl
 	if err := decodeJWTJSON(parts[1], &claims); err != nil {
 		return sessionTokenClaims{}, err
 	}
-	if claims.Subject == "" || claims.Role == "" || claims.ExpiresAt <= now.Unix() {
+	if claims.Subject == "" || !isUserRole(claims.Role) || claims.ExpiresAt <= now.Unix() {
 		return sessionTokenClaims{}, errInvalidSessionToken
 	}
 	return claims, nil
+}
+
+func isUserRole(role string) bool {
+	switch role {
+	case roleAdmin, roleOperator, roleQA, roleProduct, roleViewer:
+		return true
+	default:
+		return false
+	}
 }
 
 var errInvalidSessionToken = &sessionTokenError{}

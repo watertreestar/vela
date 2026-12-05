@@ -111,14 +111,12 @@ import {
   listUploads,
   markAllNotificationsRead,
   markNotificationRead,
-  publishBuild,
   rejectBuild,
   restoreProductManifestRevision,
   retryBuild,
   updateProductManifest,
   updateProductOverlay,
   uploadArtifact,
-  validatePreviewBuild,
 } from "./lib/api";
 import { translateError, translateErrorDetail, translateUserAction, type ErrorLike } from "./lib/i18n";
 import type {
@@ -158,6 +156,13 @@ import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
 import { AutomationWorkflowPage } from "./components/AutomationWorkflowPage";
 import { AdvancedWorkloadEditor } from "./components/AdvancedWorkloadEditor";
 import { BuildExecutionGraph } from "./components/BuildExecutionGraph";
+import { ProductReleasePage } from "./components/ProductReleasePage";
+import { BuildQAQualification } from "./components/BuildQAQualification";
+import { GitLabProjectHubPage } from "./components/GitLabProjectHubPage";
+import { OCIRegistryPage } from "./components/OCIRegistryPage";
+import { OCIImageSourceEditor } from "./components/OCIImageSourceEditor";
+import { BuildChannelGate } from "./components/BuildChannelGate";
+import { ManifestComponentSources } from "./components/ManifestComponentSources";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -179,6 +184,8 @@ type PageKey =
   | "overview"
   | "create"
   | "builds"
+  | "releases"
+  | "registries"
   | "runners"
   | "uploads"
   | "products"
@@ -325,6 +332,8 @@ const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
   ["overview", "总览", <DashboardOutlined />],
   ["create", "创建构建", <PlusOutlined />],
   ["builds", "构建记录", <HistoryOutlined />],
+  ["releases", "产品发布", <SafetyCertificateOutlined />],
+  ["registries", "镜像仓库", <DatabaseOutlined />],
   ["runners", "Runner", <BuildOutlined />],
   ["uploads", "制品上传", <CloudUploadOutlined />],
   ["products", "产品配置", <FileTextOutlined />],
@@ -340,9 +349,9 @@ const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
 ];
 
 const pageGroups: ReadonlyArray<readonly [string, ReadonlyArray<PageKey>]> = [
-  ["构建交付", ["overview", "create", "builds", "logs"]],
+  ["构建交付", ["overview", "create", "builds", "releases", "logs"]],
   ["配置", ["products", "overlays", "uploads"]],
-  ["平台", ["runners", "integrations", "storage", "secrets", "security", "notifications", "automation", "audit"]],
+  ["平台", ["runners", "integrations", "registries", "storage", "secrets", "security", "notifications", "automation", "audit"]],
 ];
 
 const pageKeys = new Set<string>(pages.map(([key]) => key));
@@ -405,6 +414,8 @@ const agentPrompts: Record<PageKey, string[]> = {
   overview: ["检查当前工作台的首要风险", "解释下一步为什么优先", "给出今天的构建处理顺序"],
   create: ["检查当前构建输入", "找出构建输入中的风险", "解释这些 Workload 会如何运行"],
   builds: ["分析当前构建队列", "找出最值得先处理的失败", "总结发布门禁状态"],
+  releases: ["检查发布单的文档与产物就绪状态", "解释 stable 职责分离要求", "检查通道回滚历史"],
+  registries: ["检查镜像仓库可用性", "解释镜像 digest 锁定", "检查仓库凭据引用边界"],
   runners: ["检查 Runner 容量与异常", "解释当前调度状态", "给出扩容前检查清单"],
   uploads: ["检查制品保留与下载风险", "找出即将过期的制品", "解释上传策略"],
   products: ["检查 Manifest 的结构风险", "解释当前产品定义", "给出发布前配置检查项"],
@@ -424,8 +435,6 @@ const statusMeta: Record<string, [string, string]> = {
   queued: ["排队中", "blue"],
   running: ["构建中", "processing"],
   succeeded: ["Preview 已生成", "cyan"],
-  preview_validated: ["Preview 已验证", "green"],
-  published: ["Release 已发布", "success"],
   rejected: ["已拒绝", "default"],
   failed: ["失败", "error"],
   canceled: ["已取消", "warning"],
@@ -436,8 +445,6 @@ const statusDescriptions: Record<string, string> = {
   queued: "后端已接受审批并提交调度，正在等待 Runner 领取任务。",
   running: "Runner 已领取任务并持续回传日志与心跳。",
   succeeded: "Preview 制品已生成，下一步需要验证安装与运行结果。",
-  preview_validated: "Preview 已验证；是否能够发布仍以 Release 门禁结果为准。",
-  published: "服务端已将经过验证的 Preview 提升为 Release。",
   rejected: "审批已拒绝；服务端允许重新审批后再次进入队列。",
   failed: "构建、调度或 Runner 执行失败；查看日志后可重试。",
   canceled: "构建已取消；服务端允许重新排队。",
@@ -449,7 +456,6 @@ const permissions: Record<string, string[]> = {
     "build.create",
     "build.approve",
     "build.reject",
-    "build.validate",
     "build.cancel",
     "build.retry",
     "manifest.write",
@@ -461,6 +467,8 @@ const permissions: Record<string, string[]> = {
     "pipeline.trigger",
     "secret.verify",
   ],
+  qa: ["build.create", "build.approve", "build.reject", "build.cancel", "build.retry", "upload.write", "download.platform", "download.restricted", "audit.read", "pipeline.trigger"],
+  product: ["download.platform", "audit.read"],
   viewer: ["download.platform", "audit.read"],
 };
 
@@ -765,9 +773,7 @@ function BuildLifecycle({ build }: { build: BuildRecord }) {
     ["pending_approval", "待审批", "BuildLock 已生成"],
     ["queued", "排队", "等待 Runner 领取"],
     ["running", "执行", "持续回传状态与日志"],
-    ["succeeded", "Preview", "制品已生成"],
-    ["preview_validated", "已验证", "Release 门禁检查"],
-    ["published", "已发布", "Release 可分发"],
+    ["succeeded", "候选完成", "制品已生成，QA 验收独立进行"],
   ];
   const indexByStatus = Object.fromEntries(stages.map((stage, index) => [stage[0], index]));
   const exceptional = ["failed", "rejected", "canceled"].includes(build.status);
@@ -799,12 +805,12 @@ function releaseGateStatus(build: BuildRecord | null | undefined) {
   const summary = build?.releaseCheckSummary || {};
   if (summary.releaseReady || build?.releaseReady) {
     return (
-      <Tooltip title="服务端 Release 门禁已通过；发布操作仍需要管理员权限。">
+      <Tooltip title="候选具备所检查通道的 QA 资格；正式发布还需发布单文案、封包与通道审批。">
         <Tag color="success">可发布</Tag>
       </Tooltip>
     );
   }
-  if (build?.status !== "preview_validated") return <Text type="secondary">尚未进入 Release 检查</Text>;
+  if (build?.status !== "succeeded") return <Text type="secondary">尚未完成候选构建</Text>;
   const reason = summary.firstBlockedReason || summary.firstBlockedTitle || "打开详情查看服务端 checks[] 返回的阻塞项。";
   return (
     <Tooltip title={reason}>
@@ -817,9 +823,9 @@ function buildActionItems(
   build: BuildRecord | null | undefined,
   runAction: RunActionFn,
   busy: boolean,
-  releaseReady = false,
 ): BuildActionItem[] {
   if (!build) return [];
+  if (build.kind === "release_repackage") return [];
   const running = Boolean(busy);
   const action = (
     key: string,
@@ -849,9 +855,7 @@ function buildActionItems(
     case "running":
       return [action("cancel", "取消", cancelBuild, "build.cancel", true)];
     case "succeeded":
-      return [action("validate", "验证 Preview", validatePreviewBuild, "build.validate")];
-    case "preview_validated":
-      return [action("publish", "发布 Release", publishBuild, "build.publish", true, !releaseReady)];
+      return [];
     case "failed":
     case "canceled":
       return [action("retry", "重试", retryBuild, "build.retry")];
@@ -866,13 +870,7 @@ function buildActionContext(
   releaseReady = false,
   loading = false,
 ): BuildActionContextInfo {
-  const blocked = (release.checks || []).find((item) => item.status === "blocked");
-  const blocker =
-    blocked?.reason ||
-    blocked?.title ||
-    build?.releaseCheckSummary?.firstBlockedReason ||
-    build?.releaseCheckSummary?.firstBlockedTitle ||
-    "服务端尚未返回具体阻塞原因。";
+  const blocked = release.checks?.find((item) => item.status === "blocked");
   switch (build?.status) {
     case "pending_approval":
       return {
@@ -897,26 +895,12 @@ function buildActionContext(
       };
     case "succeeded":
       return {
-        tone: "attention",
-        label: "下一步：验证",
-        title: "验证 Preview 的安装与运行结果",
-        description: "验证通过后才会进入 Release 门禁；此操作不会直接发布生产制品。",
+        tone: build.qaQualification?.status === "release_eligible" ? "ready" : "attention",
+        label: build.qaQualification?.status === "release_eligible" ? "QA 已验收" : "下一步：QA 验收",
+        title: build.kind === "release_repackage" ? "发布单封包完成" : "候选构建已完成",
+        description: build.kind === "release_repackage" ? "请在产品发布工作区检查封包完整性与冒烟结果。" : "在发布门禁页填写 QA 资格；已验收的固定版本可在产品发布单按目标平台绑定。",
+        blocker: !releaseReady ? loading ? "正在读取服务端门禁结果…" : blocked?.reason || blocked?.title || build.releaseCheckSummary?.firstBlockedReason || build.releaseCheckSummary?.firstBlockedTitle : undefined,
       };
-    case "preview_validated":
-      return releaseReady
-        ? {
-            tone: "ready",
-            label: "下一步：发布",
-            title: "Release 门禁已通过",
-            description: "确认固定版本、构建证据和下载策略后，可将当前 Preview 提升为 Release。",
-          }
-        : {
-            tone: "blocked",
-            label: "发布受阻",
-            title: "先解除 Release 门禁阻塞",
-            description: "Preview 已验证，但服务端仍拒绝发布。处理阻塞项后重新打开或刷新详情。",
-            blocker: loading ? "正在读取服务端门禁结果…" : blocker,
-          };
     case "failed":
       return {
         tone: "blocked",
@@ -930,13 +914,6 @@ function buildActionContext(
         label: "下一步：恢复",
         title: "确认取消原因后重新排队",
         description: "重试会保留当前 BuildLock，并开始新的执行尝试。",
-      };
-    case "published":
-      return {
-        tone: "ready",
-        label: "流程完成",
-        title: "Release 已发布",
-        description: "当前构建已完成交付，可下载制品或导出 Release 证据。",
       };
     case "rejected":
       return {
@@ -1358,6 +1335,7 @@ export default function App() {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Web 端口必须在 1 到 65535 之间");
     return {
       productId: form.productId,
+      kind: "candidate",
       target: form.target,
       profile: form.profile,
       customer: form.customer,
@@ -1385,7 +1363,7 @@ export default function App() {
       await refresh();
       changePage("builds", { build: created.id });
       await inspect(created, { syncRoute: false, resetTab: true });
-      notice.success("构建请求已创建，等待审批");
+      notice.success(created.status === "pending_approval" ? "构建请求已创建，等待审批" : "构建请求已创建，已进入调度队列");
     } catch (e) {
       setError(toErrorValue(e));
     } finally {
@@ -1475,7 +1453,6 @@ export default function App() {
       const consequences: Record<string, string> = {
         拒绝: "构建不会进入 Runner 队列；BuildLock 与审计记录会保留。",
         取消: "当前排队或执行会停止；之后可基于同一 BuildLock 重试。",
-        "发布 Release": "当前已验证的 Preview 将提升为可分发 Release。",
       };
       Modal.confirm({
         title: `确认${label} ${build.id}`,
@@ -1627,10 +1604,10 @@ export default function App() {
           buildFilter === "all" ||
           (buildFilter === "attention" && ["pending_approval", "failed", "canceled"].includes(b.status)) ||
           (buildFilter === "active" && ["queued", "running"].includes(b.status)) ||
-          (buildFilter === "preview" && b.status === "succeeded") ||
-          (buildFilter === "validated" && b.status === "preview_validated") ||
+          (buildFilter === "preview" && b.status === "succeeded" && b.qaQualification?.status !== "release_eligible") ||
+          (buildFilter === "validated" && b.qaQualification?.status === "release_eligible") ||
           (buildFilter === "releaseReady" && ready) ||
-          (buildFilter === "blocked" && b.status === "preview_validated" && !ready);
+          (buildFilter === "blocked" && b.status === "succeeded" && !ready);
         return matchesSearch && matchesFilter;
       }),
     [builds, search, buildFilter],
@@ -1966,6 +1943,10 @@ export default function App() {
         onRetry={() => detail && void inspect(detail, { syncRoute: false, resetTab: false })}
         onDismissError={() => setDetailError("")}
         onExecuteAutomationNode={executeAutomation}
+        onQASaved={async (updated) => {
+          setBuilds((items) => items.map((item) => item.id === updated.id ? updated : item));
+          if (detailOpen && detail?.id === updated.id) await inspect(updated, { syncRoute: false, resetTab: false });
+        }}
       />
       <Modal title="访问令牌与认证" open={authOpen} onCancel={() => setAuthOpen(false)} footer={null} destroyOnHidden>
         <Alert
@@ -1978,13 +1959,15 @@ export default function App() {
         <Form layout="vertical" initialValues={{ role: auth.role || "operator" }} onFinish={saveAuth}>
           <Form.Item
             name="role"
-            label={<FieldLabel tip="管理员可发布 Release；操作员可创建、审批、重试和编辑配置；只读角色可查看审计并下载平台内制品。">界面角色</FieldLabel>}
+            label={<FieldLabel tip="界面角色仅预判按钮。QA 独立验收候选；产品经理只写产品说明；操作员写研发说明；stable 终审与策略回滚由管理员执行。服务端最终授权。">界面角色</FieldLabel>}
             rules={[{ required: true }]}
           >
             <Select
               options={[
                 { value: "admin", label: "管理员" },
                 { value: "operator", label: "操作员" },
+                { value: "qa", label: "测试工程师" },
+                { value: "product", label: "产品经理" },
                 { value: "viewer", label: "只读" },
               ]}
             />
@@ -2125,6 +2108,8 @@ function Page(props: PageProps) {
   if (page === "overview") return <Overview {...props} />;
   if (page === "create") return <CreateForm {...props} />;
   if (page === "builds") return <BuildTable {...props} />;
+  if (page === "releases") return <ProductReleasePage products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} />;
+  if (page === "registries") return <OCIRegistryPage canManage={can(props.auth, "storage.manage")} />;
   if (page === "runners") return <RunnerTable runners={props.runners} builds={props.allBuilds || props.builds} inspect={props.inspect} />;
   if (page === "uploads") return <Uploads {...props} />;
   if (page === "products") return <Manifest {...props} />;
@@ -2132,7 +2117,7 @@ function Page(props: PageProps) {
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") {
     return (
-      <GitLabIntegrationPage
+      <Tabs items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
         builds={props.allBuilds || props.builds}
         canTrigger={can(props.auth, "pipeline.trigger")}
         canManage={can(props.auth, "integration.manage")}
@@ -2140,10 +2125,10 @@ function Page(props: PageProps) {
           props.changePage("builds", { build: buildId });
           if (build) void props.inspect(build, { syncRoute: false, resetTab: true });
         }}
-      />
+      /> }]} />
     );
   }
-  if (page === "storage") return <ComponentDeliveryPage canManage={can(props.auth, "storage.manage")} canOperate={["operator", "admin"].includes(props.auth.role)} />;
+  if (page === "storage") return <ComponentDeliveryPage canManage={can(props.auth, "storage.manage")} canOperate={can(props.auth, "pipeline.trigger")} />;
   if (page === "secrets") {
     return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
   }
@@ -2170,7 +2155,7 @@ function Overview({
   const active = records.filter((b) => ["queued", "running"].includes(b.status));
   const preview = records.filter((b) => b.status === "succeeded");
   const releaseReady = records.filter((b) => b.releaseCheckSummary?.releaseReady || b.releaseReady);
-  const blocked = records.filter((b) => b.status === "preview_validated" && !(b.releaseCheckSummary?.releaseReady || b.releaseReady));
+  const blocked = records.filter((b) => b.status === "succeeded" && !(b.releaseCheckSummary?.releaseReady || b.releaseReady));
   const metrics: ReadonlyArray<readonly [string, number, BuildFilterKey]> = [
     ["需要处理", attention.length, "attention"],
     ["执行中", active.length, "active"],
@@ -2285,6 +2270,7 @@ function componentSourceLabel(source?: ComponentSource): string {
     "gitlab-package": "GitLab Package",
     "gitlab-job-artifact": "GitLab Job Artifact",
     "gitlab-container-image": "GitLab Container Image",
+    "oci-image": "OCI 镜像",
     "manual-upload": "上传文件",
     "fixed-url": "固定链接",
     "previous-build": "历史构建",
@@ -2308,7 +2294,7 @@ function CreateForm({
   const [stepError, setStepError] = useState("");
   const patch = <K extends keyof BuildFormState>(key: K, value: BuildFormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
-  const components = product?.components || [];
+  const components = (product?.components || []).filter((item) => !item.targets?.length || item.targets.includes(form.target));
   const workloads = product?.workloads || [];
   const overrides = useMemo(() => parseDraftObject<Record<string, ComponentSource>>(form.componentOverridesText), [form.componentOverridesText]);
   const componentVersions = useMemo(() => parseDraftObject<Record<string, string>>(form.componentVersionsText), [form.componentVersionsText]);
@@ -2336,6 +2322,7 @@ function CreateForm({
     if (source.kind === "gitlab-job-artifact") {
       return Boolean(source.providerId && source.project && source.commitSha && source.pipelineId && source.jobId && source.artifactPath);
     }
+    if (source.kind === "oci-image") return Boolean(source.providerId && source.imageRepository && (source.tag || source.digest) && source.platform && source.deliveryMode);
     if (source.kind === "gitlab-container-image") {
       return Boolean(
         source.providerId &&
@@ -2361,6 +2348,7 @@ function CreateForm({
     { label: "固定链接", value: "fixed-url" },
     { label: "GitLab Package", value: "gitlab-package" },
     { label: "GitLab Job Artifact", value: "gitlab-job-artifact" },
+    { label: "OCI 镜像", value: "oci-image" },
     { label: "GitLab Image", value: "gitlab-container-image" },
     { label: "仓库路径", value: "artifact-repository" },
     { label: "历史构建", value: "previous-build" },
@@ -2507,6 +2495,9 @@ function CreateForm({
           onChange={setSource}
         />
       );
+    }
+    if (mode === "oci-image") {
+      editor = <OCIImageSourceEditor value={source} version={componentVersions[component.id] || component.version || form.version} onChange={(next) => updateOverride(component.id, next)} />;
     }
     if (mode === "previous-build") {
       editor = (
@@ -2828,8 +2819,8 @@ function CreateForm({
         className="vela-inline-alert"
         type="info"
         showIcon
-        message="提交不会立即执行"
-        description="构建先进入 pending_approval。审批后才会调度 Runner；成功后仍需验证 Preview，Release 发布由服务端门禁裁决。"
+        message={product?.candidateApprovalRequired ? "提交后等待候选审批" : "提交后自动排队"}
+        description={product?.candidateApprovalRequired ? "本产品要求候选审批。BuildLock 生成后等待 QA 或操作员审批，随后调度 Runner。" : "本产品不要求候选审批。BuildLock 生成后立即排队；成功后由 QA 验收，正式发布在产品发布单完成。"}
       />
     </section>
   );
@@ -2970,10 +2961,10 @@ function BuildTable({
         key === "all" ||
         (key === "attention" && ["pending_approval", "failed", "canceled"].includes(b.status)) ||
         (key === "active" && ["queued", "running"].includes(b.status)) ||
-        (key === "preview" && b.status === "succeeded") ||
-        (key === "validated" && b.status === "preview_validated") ||
+        (key === "preview" && b.status === "succeeded" && b.qaQualification?.status !== "release_eligible") ||
+        (key === "validated" && b.qaQualification?.status === "release_eligible") ||
         (key === "releaseReady" && ready) ||
-        (key === "blocked" && b.status === "preview_validated" && !ready)
+        (key === "blocked" && b.status === "succeeded" && !ready)
       );
     }).length;
 
@@ -3015,7 +3006,6 @@ function BuildTable({
           r,
           runAction,
           Boolean(busy),
-          Boolean(r.releaseCheckSummary?.releaseReady || r.releaseReady),
         ).map((item) => ({
           key: item.key,
           label: item.label,
@@ -3470,8 +3460,12 @@ function Manifest({
             </GuardedButton>
           </Space>
         </div>
+        <Form.Item label="候选构建需要审批" help="关闭时，候选构建创建并锁定输入后直接排队。仅影响新构建。">
+          <Switch aria-label="候选构建需要审批" disabled={!syntax.valid || !can(auth, "manifest.write")} checked={Boolean(syntax.valid && parseObject(manifest, "Manifest").candidateApprovalRequired)} onChange={(checked) => setManifest(asJson({ ...parseObject(manifest, "Manifest"), candidateApprovalRequired: checked }))} />
+        </Form.Item>
         <JsonEditor label="Manifest JSON" rows={22} value={manifest} onChange={setManifest} />
         {syntax.valid && <AdvancedWorkloadEditor manifestText={manifest} onChange={setManifest} disabled={!can(auth, "manifest.write")} />}
+        {syntax.valid && <ManifestComponentSources manifestText={manifest} onChange={setManifest} disabled={!can(auth, "manifest.write")} />}
         {dryRun && (
           <Alert
             className="vela-editor-result"
@@ -3523,7 +3517,7 @@ function Manifest({
                       void restoreProductManifestRevision(product.id, revision.id || revision.revisionId || "").then(() => selectProduct(product));
                     }}
                   >
-                    <Button size="small">恢复为新版本</Button>
+                    <Button size="small" disabled={!can(auth, "manifest.write")}>恢复为新版本</Button>
                   </Popconfirm>,
                 ]}
               >
@@ -3978,6 +3972,7 @@ interface BuildDrawerProps {
   onRetry: () => void;
   onDismissError: () => void;
   onExecuteAutomationNode: (build: BuildRecord, node: AutomationNodeRun) => Promise<void>;
+  onQASaved: (build: BuildRecord) => Promise<void>;
 }
 
 function BuildDrawer({
@@ -3996,12 +3991,13 @@ function BuildDrawer({
   onRetry,
   onDismissError,
   onExecuteAutomationNode,
+  onQASaved,
 }: BuildDrawerProps) {
   const release: Partial<ReleaseCheckResult> = data.release || {};
   const releaseReady = Boolean(release.releaseReady || build?.releaseCheckSummary?.releaseReady || build?.releaseReady);
   const context = buildActionContext(build, release, releaseReady, loading);
-  const actions = buildActionItems(build, runAction, Boolean(busy), releaseReady);
-  const primaryKeys = new Set(["approve", "validate", "publish", "retry"]);
+  const actions = buildActionItems(build, runAction, Boolean(busy));
+  const primaryKeys: Record<string, true> = { approve: true, retry: true };
   const releaseItems = (release.checks || []).map((item) => ({
     key: item.id,
     children: (
@@ -4145,6 +4141,8 @@ function BuildDrawer({
               ) : (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回门禁检查项" />
               )}
+              <BuildQAQualification build={build} auth={auth} onSaved={onQASaved} />
+              <BuildChannelGate buildId={build.id} />
             </div>
           ),
         },
@@ -4265,14 +4263,13 @@ function BuildDrawer({
                   <div className="vela-drawer-actions" aria-label="构建操作">
                     {actions.map((item) => {
                       const allowed = can(auth, item.permission);
-                      const blockedPublish = item.key === "publish" && !releaseReady;
-                      const title = !allowed ? "当前角色没有执行此操作的权限" : blockedPublish ? context.blocker : undefined;
+                      const title = !allowed ? "当前角色没有执行此操作的权限" : undefined;
                       return (
                         <Tooltip key={item.key} title={title}>
                           <span>
                             <Button
                               size="small"
-                              type={primaryKeys.has(item.key) ? "primary" : "default"}
+                              type={primaryKeys[item.key] ? "primary" : "default"}
                               danger={item.danger}
                               disabled={item.disabled || !allowed}
                               loading={busy === `${item.label}-${build.id}`}

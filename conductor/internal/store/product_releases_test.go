@@ -71,7 +71,7 @@ func TestProductReleaseCRUDRestartAndConcurrentCAS(t *testing.T) {
 				return
 			}
 			var appErr *apperr.AppError
-			if errors.As(updateErr, &appErr) && appErr.Code == "PRODUCT_RELEASE_REVISION_CONFLICT" {
+			if errors.As(updateErr, &appErr) && appErr.Code == "RELEASE_REVISION_CONFLICT" {
 				conflicts.Add(1)
 			} else {
 				t.Errorf("unexpected error: %v", updateErr)

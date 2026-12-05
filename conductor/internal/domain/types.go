@@ -6,17 +6,18 @@ import (
 )
 
 type Product struct {
-	ID           string                  `json:"id"`
-	Name         string                  `json:"name"`
-	Description  string                  `json:"description"`
-	Targets      []string                `json:"targets"`
-	TargetConfig map[string]TargetConfig `json:"targetConfig"`
-	Profiles     []string                `json:"profiles"`
-	Versions     []string                `json:"versions"`
-	Artifacts    map[string]string       `json:"artifacts"`
-	Components   []Component             `json:"components"`
-	Workloads    []Workload              `json:"workloads"`
-	Config       map[string]any          `json:"config"`
+	ID                        string                  `json:"id"`
+	Name                      string                  `json:"name"`
+	Description               string                  `json:"description"`
+	Targets                   []string                `json:"targets"`
+	TargetConfig              map[string]TargetConfig `json:"targetConfig"`
+	Profiles                  []string                `json:"profiles"`
+	Versions                  []string                `json:"versions"`
+	Artifacts                 map[string]string       `json:"artifacts"`
+	Components                []Component             `json:"components"`
+	Workloads                 []Workload              `json:"workloads"`
+	Config                    map[string]any          `json:"config"`
+	CandidateApprovalRequired bool                    `json:"candidateApprovalRequired"`
 }
 
 type ManifestRevision struct {
@@ -39,6 +40,7 @@ type Component struct {
 	ID       string          `json:"id"`
 	Type     string          `json:"type"`
 	Version  string          `json:"version,omitempty"`
+	Targets  []string        `json:"targets,omitempty"`
 	Required bool            `json:"required"`
 	Source   ComponentSource `json:"source"`
 }
@@ -117,6 +119,7 @@ type ComponentSourceIdentity struct {
 	StorageLocation      *UploadLocation `json:"storageLocation,omitempty"`
 	S3VersionID          string          `json:"s3VersionId,omitempty"`
 	ProviderID           string          `json:"providerId,omitempty"`
+	OCIRegistryEndpoint  string          `json:"ociRegistryEndpoint,omitempty"`
 	ProjectID            string          `json:"projectId,omitempty"`
 	ProjectPath          string          `json:"projectPath,omitempty"`
 	PackageName          string          `json:"packageName,omitempty"`
@@ -237,6 +240,8 @@ type AuthSettings struct {
 	SubjectClaim         string    `json:"subjectClaim,omitempty"`
 	AdminRole            string    `json:"adminRole,omitempty"`
 	OperatorRole         string    `json:"operatorRole,omitempty"`
+	QARole               string    `json:"qaRole,omitempty"`
+	ProductRole          string    `json:"productRole,omitempty"`
 	ViewerRole           string    `json:"viewerRole,omitempty"`
 	SessionHMACSecretRef string    `json:"sessionHmacSecretRef,omitempty"`
 	SessionTTLSeconds    int64     `json:"sessionTtlSeconds,omitempty"`
@@ -489,10 +494,12 @@ type BuildLock struct {
 	Config         map[string]any          `json:"config"`
 	Components     []ResolvedComponent     `json:"components"`
 	Workloads      []ResolvedWorkload      `json:"workloads"`
+	Templates      map[string]string       `json:"templates,omitempty"`
 	GitLabPipeline *GitLabPipelineIdentity `json:"gitlabPipeline,omitempty"`
 }
 
 type BuildRequest struct {
+	Kind               string                     `json:"kind,omitempty"`
 	ProductID          string                     `json:"productId"`
 	Target             string                     `json:"target"`
 	Profile            string                     `json:"profile"`
@@ -574,6 +581,7 @@ type ReproducibilityReport struct {
 	Lifecycle         ReproducibilityLifecycle        `json:"lifecycle"`
 	ConfigFingerprint map[string]string               `json:"configFingerprint,omitempty"`
 	Metadata          map[string]string               `json:"metadata,omitempty"`
+	ReleaseLineage    *ReleaseLineageEvidence         `json:"releaseLineage,omitempty"`
 }
 
 type ReleaseEvidenceArchive struct {
@@ -610,16 +618,17 @@ type ReproducibilitySourceArtifact struct {
 }
 
 type ReproducibilityArtifact struct {
-	URI                string     `json:"uri"`
-	DownloadURL        string     `json:"downloadUrl"`
-	UploadID           string     `json:"uploadId,omitempty"`
-	SHA256             string     `json:"sha256,omitempty"`
-	Size               int64      `json:"size,omitempty"`
-	ContentType        string     `json:"contentType,omitempty"`
-	DownloadPolicy     string     `json:"downloadPolicy,omitempty"`
-	RetentionStatus    string     `json:"retentionStatus,omitempty"`
-	VerificationStatus string     `json:"verificationStatus"`
-	CreatedAt          *time.Time `json:"createdAt,omitempty"`
+	URI                string          `json:"uri"`
+	DownloadURL        string          `json:"downloadUrl"`
+	UploadID           string          `json:"uploadId,omitempty"`
+	SHA256             string          `json:"sha256,omitempty"`
+	Size               int64           `json:"size,omitempty"`
+	ContentType        string          `json:"contentType,omitempty"`
+	DownloadPolicy     string          `json:"downloadPolicy,omitempty"`
+	RetentionStatus    string          `json:"retentionStatus,omitempty"`
+	VerificationStatus string          `json:"verificationStatus"`
+	CreatedAt          *time.Time      `json:"createdAt,omitempty"`
+	Location           *UploadLocation `json:"location,omitempty"`
 }
 
 type ReproducibilityRunner struct {
@@ -941,6 +950,8 @@ type Build struct {
 	BuildLock                  BuildLock             `json:"buildLock"`
 	ReleaseDocs                *ReleaseDocsSnapshot  `json:"releaseDocs,omitempty"`
 	ReleaseDocsSHA256          string                `json:"releaseDocsSha256,omitempty"`
+	BuildLockHash              string                `json:"buildLockHash,omitempty"`
+	SmokeVerified              bool                  `json:"smokeVerified,omitempty"`
 	QAQualification            *BuildQAQualification `json:"qaQualification,omitempty"`
 	ReleaseRefs                []BuildReleaseRef     `json:"releaseRefs,omitempty"`
 	CreatedAt                  time.Time             `json:"createdAt"`
@@ -1026,10 +1037,13 @@ type ExecutionClaims struct {
 }
 
 type RunnerCompleteRequest struct {
-	Status      string `json:"status"`
-	ArtifactURI string `json:"artifactUri"`
-	DownloadURL string `json:"downloadUrl"`
-	Error       string `json:"error"`
+	Status            string `json:"status"`
+	ArtifactURI       string `json:"artifactUri"`
+	DownloadURL       string `json:"downloadUrl"`
+	Error             string `json:"error"`
+	BuildLockHash     string `json:"buildLockHash"`
+	ReleaseDocsSHA256 string `json:"releaseDocsSha256"`
+	SmokeVerified     bool   `json:"smokeVerified"`
 }
 
 type RunnerHeartbeatRequest struct {
@@ -1124,14 +1138,12 @@ type RunnerStatus struct {
 }
 
 const (
-	BuildPendingApproval  = "pending_approval"
-	BuildDispatching      = "dispatching"
-	BuildQueued           = "queued"
-	BuildRunning          = "running"
-	BuildSucceeded        = "succeeded"
-	BuildPreviewValidated = "preview_validated"
-	BuildFailed           = "failed"
-	BuildRejected         = "rejected"
-	BuildPublished        = "published"
-	BuildCanceled         = "canceled"
+	BuildPendingApproval = "pending_approval"
+	BuildDispatching     = "dispatching"
+	BuildQueued          = "queued"
+	BuildRunning         = "running"
+	BuildSucceeded       = "succeeded"
+	BuildFailed          = "failed"
+	BuildRejected        = "rejected"
+	BuildCanceled        = "canceled"
 )

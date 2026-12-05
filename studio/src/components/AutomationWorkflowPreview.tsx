@@ -4,7 +4,7 @@ import "./automation-workflow-preview.css";
 const labels: Record<string, string> = {
   build_trigger: "Build Trigger",
   approval: "Approval Gate",
-  preview_validation: "Preview Validation",
+  preview_validation: "QA Qualification",
   release_gate: "Release Gate",
   notify: "Notify",
   webhook: "Webhook",

@@ -2,10 +2,12 @@ package resolver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
+	"vela/conductor/internal/manifest"
 )
 
 type OverlayReader interface {
@@ -17,6 +19,10 @@ type ArtifactSourceResolver interface {
 	ResolveArtifactSource(source domain.ComponentSource, version string) (domain.ArtifactResolution, bool, error)
 }
 
+type ProductTemplateReader interface {
+	ReadProductTemplate(productID string, name string) (string, error)
+}
+
 func ResolveBuild(
 	product domain.Product,
 	request domain.BuildRequest,
@@ -24,6 +30,7 @@ func ResolveBuild(
 	overlays OverlayReader,
 ) (map[string]any, []domain.ResolvedComponent, domain.BuildLock, error) {
 	config := map[string]any{}
+	templates := map[string]string{}
 	mergeInto(config, product.Config)
 
 	if target, ok := product.TargetConfig[request.Target]; ok {
@@ -34,6 +41,20 @@ func ResolveBuild(
 			setPath(config, []string{"packageName"}, target.PackageName)
 		}
 		mergeInto(config, target.Config)
+		for name, sourcePath := range target.Templates {
+			if !manifest.ValidTemplatePath(name) || !manifest.ValidTemplatePath(sourcePath) {
+				return nil, nil, domain.BuildLock{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "template paths must be safe relative paths").WithField("targetConfig.templates")
+			}
+			reader, ok := overlays.(ProductTemplateReader)
+			if !ok {
+				return nil, nil, domain.BuildLock{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "product template reader is unavailable").WithField("targetConfig.templates")
+			}
+			content, err := reader.ReadProductTemplate(product.ID, sourcePath)
+			if err != nil {
+				return nil, nil, domain.BuildLock{}, apperr.Wrap(err, apperr.KindDependency, "ARTIFACT_RESOLVE_FAILED", "product template could not be loaded").WithField("targetConfig.templates")
+			}
+			templates[name] = content
+		}
 	}
 
 	if request.Profile != "" && overlays != nil {
@@ -51,7 +72,12 @@ func ResolveBuild(
 
 	components := normalizeComponents(product)
 	resolved := make([]domain.ResolvedComponent, 0, len(components))
+	excluded := map[string]bool{}
 	for _, component := range components {
+		if len(component.Targets) > 0 && !slices.Contains(component.Targets, request.Target) {
+			excluded[component.ID] = true
+			continue
+		}
 		source := component.Source
 		override, overridden := request.ComponentOverrides[component.ID]
 		if overridden {
@@ -80,7 +106,13 @@ func ResolveBuild(
 		}
 		resolved = append(resolved, item)
 	}
-	workloads, err := resolveWorkloads(product.Workloads, config, resolved, request.Target)
+	workloadInputs := make([]domain.Workload, 0, len(product.Workloads))
+	for _, workload := range product.Workloads {
+		if !excluded[workload.Component] {
+			workloadInputs = append(workloadInputs, workload)
+		}
+	}
+	workloads, err := resolveWorkloads(workloadInputs, config, resolved, request.Target)
 	if err != nil {
 		return nil, nil, domain.BuildLock{}, err
 	}
@@ -96,6 +128,7 @@ func ResolveBuild(
 		Config:         config,
 		Components:     resolved,
 		Workloads:      workloads,
+		Templates:      templates,
 	}
 	return config, resolved, lock, nil
 }
@@ -147,15 +180,15 @@ func normalizeComponents(product domain.Product) []domain.Component {
 }
 
 func resolveComponent(component domain.Component, source domain.ComponentSource, version string, uploads OverlayReader) (domain.ResolvedComponent, error) {
-	if source.Kind == "component-version" && (source.URI != "" || source.URL != "") {
-		return domain.ResolvedComponent{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "catalog selection cannot supply a direct URI")
+	if (source.Kind == "component-version" || source.Kind == "oci-image") && (source.URI != "" || source.URL != "") {
+		return domain.ResolvedComponent{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "catalog or OCI selection cannot supply a direct URI")
 	}
 	uri := source.URI
 	sha256 := ""
 	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
 		switch source.Kind {
-		case "artifact-repository", "", "managed", "component-version", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image":
+		case "artifact-repository", "", "managed", "component-version", "gitlab-package", "gitlab-job-artifact", "gitlab-container-image", "oci-image":
 			if resolver, ok := uploads.(ArtifactSourceResolver); ok {
 				resolution, resolved, err := resolver.ResolveArtifactSource(source, version)
 				if err != nil {
@@ -178,6 +211,9 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					}
 					break
 				}
+			}
+			if source.Kind == "oci-image" {
+				return domain.ResolvedComponent{}, apperr.Wrap(fmt.Errorf("OCI provider did not resolve the image"), apperr.KindDependency, "ARTIFACT_RESOLVE_FAILED", "OCI component could not be resolved").WithField("components.source.providerId")
 			}
 			if source.Kind == "component-version" {
 				return domain.ResolvedComponent{}, apperr.Business("COMPONENT_VERSION_NOT_VERIFIED", "verified catalog component could not be resolved")
@@ -295,7 +331,7 @@ func resolveWorkloads(workloads []domain.Workload, config map[string]any, compon
 		docker := workload.Docker
 		if enabled && workload.Component != "" {
 			component := componentsByID[workload.Component]
-			if component.Source.Kind == "gitlab-container-image" {
+			if component.Source.Kind == "gitlab-container-image" || component.Source.Kind == "oci-image" {
 				if target != "linux" {
 					return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("workload %s container image supports linux package targets only", workload.ID)).
 						WithField("target").WithParam("workloadId", workload.ID)
@@ -310,9 +346,12 @@ func resolveWorkloads(workloads []domain.Workload, config map[string]any, compon
 				}
 				docker = cloneAnyMap(workload.Docker)
 				docker["image"] = component.SourceIdentity.ImageRepository + "@" + component.SourceIdentity.ImageDigest
+				if component.Source.Kind == "oci-image" {
+					docker["image"] = strings.TrimPrefix(component.URI, "docker://")
+				}
 				docker["platform"] = component.SourceIdentity.Platform
 				docker["deliveryMode"] = component.SourceIdentity.DeliveryMode
-				if component.SourceIdentity.DeliveryMode == "offline" {
+				if component.SourceIdentity.DeliveryMode == "offline" || component.SourceIdentity.DeliveryMode == "tarball" {
 					docker["imageArchive"] = "components/" + component.ID + ".oci.tar"
 				}
 			}
