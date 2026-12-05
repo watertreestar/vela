@@ -4,7 +4,7 @@
 > **配套详细规范**：[release-and-gitlab-hub.ai-spec.md](file:///C:/Users/Administrator/gearlic/vela/docs/requirements/release-and-gitlab-hub.ai-spec.md)（面向 AI 与研发执行的字段、权限、状态机与异常边界全量规范）  
 > **架构总览**：[product-release-and-gitlab-hub-architecture.md](file:///C:/Users/Administrator/gearlic/vela/docs/plan/product-release-and-gitlab-hub-architecture.md)  
 > **当前里程碑：Milestone MVP（进行中）**。Phase 1 至 12 的代码与本地契约已交付，Phase 13 的 CI 模板和发布血缘证据已接入，完整 live 验收仍未完成。后续里程碑为 Milestone A（远程 Dagger Engine 实验）与 Milestone B（受控研发内环），均未开始。
-> **验收证据边界（2026-12-05）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后的专项均通过，初始失败报告保留。后续真实专项已证明 RustFS GOVERNANCE Object Lock、Nomad Linux ACL/mTLS、Keycloak bearer/角色映射、Conductor 下载/过期 410 和受控本地通知投递；仍不能替代完整部署或正式签名。浏览器登录及可选 broker 未验收；GitLab 真实清单主路径因缺少授权实例及安全主机资源而阻塞，未以 Generic Package 检查代替。Milestone MVP 不标记完成。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
+> **验收证据边界（2026-12-05）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后的专项均通过，初始失败报告保留。后续已补真实 Windows 安装、RustFS Object Lock、Nomad ACL/mTLS、Keycloak HTTPS Code/PKCE 三角色与会话撤销、授权下载/410、受控本地通知、发布/回滚、双目标局部重试及 OCI Basic/Bearer 跨源认证专项。Studio 实际跳转已观察，浏览器回调与退出未验收；GitLab 真实清单主路径、生产可信签名与同一隔离部署的完整验收仍未完成。不同专项不能拼成一次完整通过，Milestone MVP 不标记完成。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
 
 ---
 
@@ -108,13 +108,13 @@ flowchart LR
 |---|---|---|---|
 | **Phase 1** | 严格 TypeScript、自动验收入口及工程规范 | 已实现 | static + unit |
 | **Phase 2** | 发布域模型、PostgreSQL / JSONStore、RetentionHold 与原子发布存储底座 | 已实现 | static + unit，含并发契约 |
-| **Phase 3** | `qa` / `product` 角色、静态令牌、OIDC 映射、Studio 权限及 `candidateApprovalRequired` | 已实现，本地契约及真实 Keycloak bearer/角色映射专项通过；浏览器登录与可选 broker 未验收 | static + unit + e2e；真实浏览器核查 |
+| **Phase 3** | `qa` / `product` 角色、静态令牌、OIDC 映射、Studio 权限及 `candidateApprovalRequired` | 已实现；真实 HTTPS Code/PKCE、三角色与会话撤销的 27 项断言通过；Studio 实际跳转已观察，浏览器回调与退出未验收 | static + unit + e2e；真实浏览器核查 |
 | **Phase 4** | QA 资格标记、发布单建单/克隆/查询、产品与研发文档独立修订及双签 | 已实现，本地契约及 PostgreSQL 事务专项通过 | static + unit；权限、Hold、乐观锁及并发负面场景 |
-| **Phase 5** | 绑定/漂移确认、重封包调度与局部重试、SoD 发布、文案修订、通道策略/分发/回滚及旧发布入口收口 | 已实现，本地契约通过；旧写入口及调用方已切换 | static + unit；原子性、权限及恢复契约 |
+| **Phase 5** | 绑定/漂移确认、重封包调度与局部重试、SoD 发布、文案修订、通道策略/分发/回滚及旧发布入口收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及 Linux/Windows 失败目标局部重试专项通过；完整调度/外部存储部署仍待验收 | static + unit；原子性、权限及恢复契约 |
 | **Phase 6** | Runner 锁定重封包、五文件发布文档、跨平台组件过滤、模板渲染、签名与冒烟回传 | 已实现，本地协议/包内容契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 | static + unit + e2e；真实签名另有 live 证据 |
 | **Phase 7** | 纳管 GitLab 项目、Pipeline/Job 观测与受控触发、Webhook/轮询补偿、终态通知 | 已实现，HTTP fixture、race 与 PostgreSQL 专项通过；真实 GitLab/通知待 live | static + unit；HTTP fixture、双存储和并发契约 |
 | **Phase 8** | Astrum / S3 持久化组件请求、清单回收、来源/字节核验及不可变目录 | 已实现，本地及真实存储专项记录已留存 | static + unit；来源权限的真实 GitLab CI 验收仍待 live |
-| **Phase 9** | 多 OCI Registry Provider 与标准 `oci-image` digest 锁定，保留旧 GitLab 来源读取 | 已实现，本地协议契约通过；真实 Registry 部署未验收 | static + unit；Bearer 挑战、白名单及凭据隔离 |
+| **Phase 9** | 多 OCI Registry Provider 与标准 `oci-image` digest 锁定，保留旧 GitLab 来源读取 | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Bearer/跨源认证的 39 项断言通过，含凭据隔离与 tag 漂移后锁定交付；不代表仓库角色最小权限或 Nomad/Runner 打包 | static + unit；Bearer 挑战、白名单及凭据隔离 |
 | **Phase 10** | Astrum / S3 最终包输出、固定 Provider、切换/重启恢复与历史读取 | 已实现，本地及真实存储专项记录已留存 | static + unit + e2e；仓库侧保留另有 live 证据 |
 | **Phase 11** | Studio 双轨发布工作台、QA 验收、通道看板与回滚 | 已实现，单测、Playwright 及桌面/390px 浏览器核查通过 | static + unit + e2e；桌面/手机与真实浏览器核查 |
 | **Phase 12** | Studio GitLab 项目中心、组件目录、独立输入输出配置与 OCI 管理/选型 | 已实现，单测及浏览器核查通过；空目录不代表真实上游接入 | static + unit + e2e；不能把已交付部分标成整个 Phase 完成 |

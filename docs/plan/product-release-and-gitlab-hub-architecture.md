@@ -145,13 +145,13 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
 |---|---|---|
 | Phase 1 | 严格 TypeScript、工程规范、统一验收 | 已实现 |
 | Phase 2 | 发布域模型、双存储与 RetentionHold | 已实现 |
-| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现，本地契约及真实 Keycloak bearer/角色映射专项通过；浏览器登录与可选 broker 未验收 |
+| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现；真实 HTTPS Code/PKCE、三角色与持久会话撤销的 27 项断言通过；Studio 实际跳转已观察，浏览器回调与退出未验收 |
 | Phase 4 | QA 资格、发布单与文档双签 | 已实现，本地及 PostgreSQL 事务/CAS 专项通过 |
-| Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现，本地契约通过；旧写入口与调用方已切换 |
+| Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及双目标失败局部重试专项通过；完整调度/外部存储部署仍待验收 |
 | Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 |
 | Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现，HTTP fixture、race 及 PostgreSQL 专项通过 |
 | Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现 |
-| Phase 9 | 通用多 OCI Registry Provider | 已实现，本地协议契约通过；真实 Registry 部署未验收 |
+| Phase 9 | 通用多 OCI Registry Provider | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Keycloak/Distribution Bearer 跨源认证的 39 项断言通过；不代表仓库角色最小权限或 Nomad/Runner 打包 |
 | Phase 10 | Astrum/S3 最终包输出及历史恢复 | 已实现 |
 | Phase 11 | Studio 双轨发布与通道工作台 | 已实现，单测/Playwright/桌面及手机浏览器核查通过 |
 | Phase 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游待隔离环境验收 |

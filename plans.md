@@ -10,13 +10,13 @@
 |---|---|---|
 | 1 | 严格 TypeScript、工程规范、统一验收入口 | 已实现；当前入口迁移 `scripts/verify_cli.py` 三项契约测试通过 |
 | 2 | 发布域模型、双存储、RetentionHold 与事务 | 已实现；本地契约及 PostgreSQL 18 回滚/CAS/outbox 专项通过 |
-| 3 | qa/product、OIDC、候选免审批 | 已实现，本地契约及真实 Keycloak bearer/角色映射专项通过；浏览器登录和可选 broker 未验收 |
+| 3 | qa/product、OIDC、候选免审批 | 已实现；真实 Keycloak HTTPS Code/PKCE、operator/qa/product 映射与持久会话撤销的 27 项断言通过；Studio 实际跳转已观察，浏览器回调与退出未验收 |
 | 4 | QA 资格、发布单与文档双签 | 已实现，独立 revision/冲突/双签契约及 API 专项通过 |
-| 5 | 绑定、漂移、重封包调度、SoD、通道/回滚、旧流程收口 | 已实现，本地契约通过；旧写入口及调用方已切换，历史状态只读保留 |
+| 5 | 绑定、漂移、重封包调度、SoD、通道/回滚、旧流程收口 | 已实现；真实本地 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及 Linux/Windows 部分失败仅重试失败目标专项通过；完整外部部署仍待验收 |
 | 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；真实 Windows 安装链路通过，生产可信签名仍阻塞 |
 | 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实上游待 live |
 | 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 既有实现和专项记录；不自动视为本轮验证通过 |
-| 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现，本地协议契约通过；真实 Registry 部署未验收，官方镜像源预检连接超时 |
+| 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Keycloak/Distribution Bearer 跨源认证的 39 项断言通过，含凭据隔离与 tag 漂移后锁定交付；不代表仓库角色最小权限或 Nomad/Runner 打包 |
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 既有实现和专项记录；不自动视为本轮验证通过 |
 | 11 | Studio 双轨发布、QA 与通道工作台 | 已实现，单测/Playwright/桌面及 390px 浏览器核查通过 |
 | 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游接入不由空目录证明 |
@@ -59,7 +59,13 @@
 | Nomad 任务变量路径修正 | Windows 真实派发暴露 `/runner` 子路径无隐式授权；变量创建、模板、清理统一为精确 task 路径 | 新回归已观测旧实现失败；修正后 Nomad 包通过，隔离 HEAD 加同一补丁再通过。真实 Windows 新派发另行记录，不用扩大 ACL 换取通过 |
 | Windows Nomad 1.9.6 真实派发 | Build `b732155ca4ad`、Job `pkg-lsap-b732155ca4ad-a1` 的真实 raw_exec allocation 完成认证 Runner、Inno Setup 7 编译、SignTool 签名、final/checksum 绑定及静默安装；安装 payload 摘要一致；Runner E2E 10 项 OK | allocation 内 Windows gate 通过，配置的 Linux-style Bun cache 路径不存在产生 1 项非失败 warning；仅临时自签身份，未加 Root/TrustedPublisher、未联系时间戳服务，生产可信签名仍阻塞。自有 Job/Variable/node/process/workspace/证书已清理 |
 | Nomad HTTPS 客户端回归 | Runner/Windows 两个验收器按 Nomad CA 和 client identity 连接，不把该身份发送给 Conductor | 真实 TLS 握手正反例及隔离基线红例留存；最终补丁在隔离 HEAD 的 27 项专项测试通过，出现 1 条既有 HTTPError ResourceWarning。该专项不替代生产签名或统一 live 全绿 |
-| OCI Registry 部署预检 | 现有 Docker context 无 Registry 镜像；本机 Docker manifest 请求 TLS 超时，隔离主机直连官方 Registry 443 超时 | 尚未启动真实 Registry，无新资源或凭据；仅说明该镜像源当前不可达，不外推所有上游不可用，不以 HTTP fixture 代替部署验收 |
+| OCI Registry 部署预检 | 最初 Docker Hub manifest/TCP 连接超时，无镜像或新资源；原回执保持失败 | 此后通过可达的 GitHub 官方 Distribution 发布源完成下项部署，不把初始超时外推为所有源不可用 |
+| 发布与回滚真实运行 | 空 JSONStore 上通过 API 建候选，实际 Runner 完成 2 次候选与 7 次 Linux tar 重封包；77 项断言通过，含双文档独立 revision/409、双签、文案失效、五文件与锁/组件摘要、stable 创建人/QA 验收人 SoD 拒绝、独立 admin 发布及回滚历史字节 | 启动器仅改为 loopback 监听；DRY_RUN 仅用于调度，Runner 手动启动并使用隔离 HMAC capability，不证明 Nomad 派发或身份签发。JSON/本地输出，不替代 PostgreSQL、仓库 WORM、Windows 正式签名或多目标失败重试；自有进程、launcher、9 个 workspace 与凭据已清理 |
+| 双 OCI Registry 真实运行 | 官方 Distribution 3.1.3 二进制按发布 SHA-256 与 checksum 核对；两个 HTTPS/Basic 实例、SecretRef-only Provider、readiness/tags、真实 Build dry-run/claim/组件下载、tag 漂移后 digest 锁定交付均通过，共 52 项断言 | 使用真实 Registry/Conductor，非 HTTP fixture；capability 由隔离 HMAC helper 签发，不证明 Nomad 派发或 Runner 打包。未覆盖 Bearer/跨源认证、上游 attestation 签名或镜像扫描；显式子进程 CA，无系统信任变更，自有容器/端口/密钥已清理 |
+| Keycloak HTTPS Code/PKCE 与 broker | 官方 26.4.7 IdP 通过真实登录表单签发一次性 code；operator/qa/product 三角色经 S256 换码、平台会话、受保护 API、设置写权限拒绝、code 复用拒绝、logout/revoked 401 全部通过；错误 verifier/redirect 拒绝，共 27 项断言 | 程序驱动真实 IdP 表单，非假 token/fixture；尚不代表 Studio 浏览器回调已通过。CA 只注入显式 TLS context/子进程，未改 OS 信任。初次 remote env-file 和错误只读权限断言的失败回执保留；自有容器、凭据、CA、隧道及端口已清理 |
+| 多目标部分失败与局部重试 | 实际 Runner 完成 Linux/Windows 候选；Linux 重封包成功，Windows 因子进程 compiler 路径不可用真实失败且无成品上传；成功目标重试返回 409，仅重试 Windows 后真实 Inno 编译通过，Linux Build/attempt/上传 ID 与字节完全不变；35 项断言通过，双目标 beta 下载摘要一致 | JSON/本地输出、手动 Runner 与隔离 capability，不代表 Nomad；Windows 未配置签名，未使用假 signer，正式签名仍阻塞。Windows 文档由真实编译输入/成功编译留证，本专项未运行安装器；自有 5 个 workspace、launcher、凭据与进程已清理 |
+| Studio 实际 OIDC 跳转 | 点击真实界面的 OIDC 登录后进入官方 Keycloak 登录页；观察到 code/S256、非空 state/challenge 及一致 nonce | 仅 loopback HTTP/SSH 浏览器专项，不替代 HTTPS 浏览器验收。人工登录工具两次超时，未收到完成确认；launcher 的 JSON Accept 就绪探针另使 Vite HTML 回退被跳过并退出。实际页面此前已打开；原失败保留，无凭据代填或认证状态注入。回调、角色和退出未验收；自有后端容器/网络/凭据与全部端口已清理，关闭浏览器标签工具超时、结果未知 |
+| OCI Bearer 与跨源 token realm | 官方 Keycloak 26.4.7 Docker endpoint 与 Distribution 3.1.3 验签实际互通；未授权跨源先拒绝，显式放行后 readiness/tags/resolve、Build 锁定和下载成功；错误密码、禁用用户、pull token 推送及错仓库访问拒绝，tag 漂移不改变已锁字节；39 项断言通过 | Registry 3 需将真实 HTTPS JWKS 公钥按 Keycloak Docker `kid` 映射，未改 token 或签名；前两次失败回执保留。内置 mapper 允许请求的 scope，不证明仓库角色最小权限。DRY_RUN/helper capability 不代表 Nomad 派发或 Runner 打包；未验证 attestation/扫描/签名。自有三容器、私密材料及端口已清理，既有镜像保留 |
 
 Nomad Linux 复现命令为 `python scripts/nomad_acl_mtls_acceptance.py --docker-context dev-ubuntu`。Windows 的脱敏结果、源码摘要、原始失败与清理记录保留于 `windows/`；自有 `accept.py`、`probe.py` 等临时探针在留证后删除，不作为持久验收入口。凭据回归可运行 `python -X utf8 -m unittest scripts.production_readiness_cli_test scripts.oidc_check_cli_test scripts.rustfs_check_test`；Nomad 客户端回归为 `python -m unittest discover -s scripts -p '*runner*cli_test.py' -v`。
 
