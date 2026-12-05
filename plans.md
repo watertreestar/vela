@@ -16,7 +16,7 @@
 | 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；真实 Windows 安装链路通过，生产可信签名仍阻塞 |
 | 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实上游待 live |
 | 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 既有实现和专项记录；不自动视为本轮验证通过 |
-| 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现，本地协议契约通过；真实 Registry 部署未验收 |
+| 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现，本地协议契约通过；真实 Registry 部署未验收，官方镜像源预检连接超时 |
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 既有实现和专项记录；不自动视为本轮验证通过 |
 | 11 | Studio 双轨发布、QA 与通道工作台 | 已实现，单测/Playwright/桌面及 390px 浏览器核查通过 |
 | 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游接入不由空目录证明 |
@@ -59,6 +59,7 @@
 | Nomad 任务变量路径修正 | Windows 真实派发暴露 `/runner` 子路径无隐式授权；变量创建、模板、清理统一为精确 task 路径 | 新回归已观测旧实现失败；修正后 Nomad 包通过，隔离 HEAD 加同一补丁再通过。真实 Windows 新派发另行记录，不用扩大 ACL 换取通过 |
 | Windows Nomad 1.9.6 真实派发 | Build `b732155ca4ad`、Job `pkg-lsap-b732155ca4ad-a1` 的真实 raw_exec allocation 完成认证 Runner、Inno Setup 7 编译、SignTool 签名、final/checksum 绑定及静默安装；安装 payload 摘要一致；Runner E2E 10 项 OK | allocation 内 Windows gate 通过，配置的 Linux-style Bun cache 路径不存在产生 1 项非失败 warning；仅临时自签身份，未加 Root/TrustedPublisher、未联系时间戳服务，生产可信签名仍阻塞。自有 Job/Variable/node/process/workspace/证书已清理 |
 | Nomad HTTPS 客户端回归 | Runner/Windows 两个验收器按 Nomad CA 和 client identity 连接，不把该身份发送给 Conductor | 真实 TLS 握手正反例及隔离基线红例留存；最终补丁在隔离 HEAD 的 27 项专项测试通过，出现 1 条既有 HTTPError ResourceWarning。该专项不替代生产签名或统一 live 全绿 |
+| OCI Registry 部署预检 | 现有 Docker context 无 Registry 镜像；本机 Docker manifest 请求 TLS 超时，隔离主机直连官方 Registry 443 超时 | 尚未启动真实 Registry，无新资源或凭据；仅说明该镜像源当前不可达，不外推所有上游不可用，不以 HTTP fixture 代替部署验收 |
 
 Nomad Linux 复现命令为 `python scripts/nomad_acl_mtls_acceptance.py --docker-context dev-ubuntu`。Windows 的脱敏结果、源码摘要、原始失败与清理记录保留于 `windows/`；自有 `accept.py`、`probe.py` 等临时探针在留证后删除，不作为持久验收入口。凭据回归可运行 `python -X utf8 -m unittest scripts.production_readiness_cli_test scripts.oidc_check_cli_test scripts.rustfs_check_test`；Nomad 客户端回归为 `python -m unittest discover -s scripts -p '*runner*cli_test.py' -v`。
 
