@@ -145,7 +145,7 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
 |---|---|---|
 | Phase 1 | 严格 TypeScript、工程规范、统一验收 | 已实现 |
 | Phase 2 | 发布域模型、双存储与 RetentionHold | 已实现 |
-| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现；真实 HTTPS Code/PKCE、三角色与持久会话撤销的 27 项断言通过；Studio 实际跳转已观察，浏览器回调与退出未验收 |
+| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现；真实 HTTPS Code/PKCE 三角色及会话撤销的 27 项断言通过；Studio 实际回调、qa 角色、受保护 API 与退出撤销通过，浏览器专项限 loopback HTTP/SSH |
 | Phase 4 | QA 资格、发布单与文档双签 | 已实现，本地及 PostgreSQL 事务/CAS 专项通过 |
 | Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及双目标失败局部重试专项通过；完整调度/外部存储部署仍待验收 |
 | Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 |

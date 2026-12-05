@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -252,6 +253,7 @@ async function continueBuild(user: UserEventInstance, count = 1): Promise<void> 
 beforeEach(() => {
   window.history.replaceState({}, "", "/overview");
   localStorage.clear();
+  sessionStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     media: "",
@@ -275,6 +277,40 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.getByText("产品定义")).toBeInTheDocument();
     expect(screen.getByText("待验证 Preview")).toBeInTheDocument();
     expect(screen.getAllByText(/发布阻塞/).length).toBeGreaterThan(0);
+  });
+
+  it("completes OIDC once under StrictMode and loads protected data after login", async () => {
+    const state = setupApi();
+    window.sessionStorage.setItem("packaging.oidc.state", "login-state");
+    window.sessionStorage.setItem("packaging.oidc.codeVerifier", "login-verifier");
+    window.history.replaceState({}, "", "/overview?code=login-code&state=login-state");
+    const exchanges: RequestInit[] = [];
+    globalThis.fetch = vi.fn<typeof fetch>(async (url, options = {}) => {
+      const path = new URL(String(url), "http://localhost:8080").pathname;
+      if (path === "/api/auth/config") {
+        return response({ enabled: true, brokerUrl: "/api/auth/oidc/token", clientId: "studio", responseType: "code" });
+      }
+      if (path === "/api/auth/oidc/token") {
+        exchanges.push(options);
+        return exchanges.length === 1
+          ? response({ token: "oidc-session", role: "qa" })
+          : response({ error: { message: "OIDC code already used" } }, 502);
+      }
+      if (path !== "/api/health" && new Headers(options.headers).get("Authorization") !== "Bearer oidc-session") {
+        return response({ error: { message: "Authentication required" } }, 401);
+      }
+      return state.fetchMock(url, options);
+    });
+
+    render(<StrictMode><App /></StrictMode>);
+
+    expect(await screen.findByText("OIDC 登录成功")).toBeInTheDocument();
+    expect(exchanges).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "认证与角色" })).toHaveTextContent("qa 角色");
+    expect(await screen.findByRole("row", { name: /build-pending/ })).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    expect(screen.queryByText("OIDC code already used")).not.toBeInTheDocument();
+    expect(screen.queryByText("Authentication required")).not.toBeInTheDocument();
   });
 
   it("折叠侧栏仍通过状态提示说明 API 可达范围", async () => {

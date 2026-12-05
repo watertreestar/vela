@@ -335,10 +335,23 @@ export type OIDCRedirectResult =
   | { ok: false; error: string }
   | null;
 
+let oidcRedirectInFlight: Promise<OIDCRedirectResult> | null = null;
+
 export async function completeOIDCRedirect(config: Partial<OIDCConfig> = OIDC_CONFIG): Promise<OIDCRedirectResult> {
   if (typeof window === "undefined") return null;
+  if (oidcRedirectInFlight) return oidcRedirectInFlight;
   const params = oidcCallbackParams(window.location.hash, window.location.search);
   if (!params.has("access_token") && !params.has("id_token") && !params.has("code") && !params.has("error")) return null;
+  const completion = finishOIDCRedirect(config, params);
+  oidcRedirectInFlight = completion;
+  try {
+    return await completion;
+  } finally {
+    oidcRedirectInFlight = null;
+  }
+}
+
+async function finishOIDCRedirect(config: Partial<OIDCConfig>, params: URLSearchParams): Promise<OIDCRedirectResult> {
   if (params.has("error")) {
     return { ok: false, error: params.get("error_description") || params.get("error") || "OIDC login failed" };
   }

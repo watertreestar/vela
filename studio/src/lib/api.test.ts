@@ -590,6 +590,36 @@ describe("OIDC browser auth helpers", () => {
     });
   });
 
+  it("shares an in-flight callback exchange and permits a later independent login", async () => {
+    const config = { brokerUrl: "/api/auth/oidc/token", responseType: "code", clientId: "packaging-ui" };
+    window.sessionStorage.setItem("packaging.oidc.state", "state-1");
+    window.sessionStorage.setItem("packaging.oidc.codeVerifier", "verifier-1");
+    window.history.replaceState({}, "", "/overview?code=code-1&state=state-1");
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ token: "session-1", role: "qa" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ token: "session-2", role: "product" }), { status: 200 }));
+    globalThis.fetch = fetchMock;
+
+    const results = await Promise.all([completeOIDCRedirect(config), completeOIDCRedirect(config)]);
+
+    expect(results).toEqual([
+      { ok: true, token: "session-1", role: "qa" },
+      { ok: true, token: "session-1", role: "qa" },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("");
+    expect(await completeOIDCRedirect(config)).toBeNull();
+
+    window.sessionStorage.setItem("packaging.oidc.state", "state-2");
+    window.sessionStorage.setItem("packaging.oidc.codeVerifier", "verifier-2");
+    window.history.replaceState({}, "", "/overview?code=code-2&state=state-2");
+    expect(await completeOIDCRedirect(config)).toEqual({ ok: true, token: "session-2", role: "product" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(window.localStorage.getItem("packaging.auth") || "{}")).toMatchObject({
+      token: "session-2", role: "product", source: "oidc",
+    });
+  });
+
   it("rejects mismatched OIDC callback state before token exchange", async () => {
     window.sessionStorage.setItem("packaging.oidc.state", "expected");
     window.sessionStorage.setItem("packaging.oidc.codeVerifier", "verifier-1");

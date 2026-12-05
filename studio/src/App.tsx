@@ -1191,26 +1191,33 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    Promise.resolve()
-      .then(async () => {
-        let effective = OIDC_CONFIG;
-        try {
-          const dynamic = await getPublicAuthConfig();
-          effective = mergeRuntimeOIDCConfig(dynamic, OIDC_CONFIG);
-          setOIDCConfig(effective);
-        } catch {
-          /* build-time configuration remains the disaster-recovery fallback */
-        }
-        return completeOIDCRedirect(effective);
-      })
-      .then((result) => {
-        if (!result) return;
+    let active = true;
+    const initialize = async () => {
+      let effective = OIDC_CONFIG;
+      try {
+        const dynamic = await getPublicAuthConfig();
+        effective = mergeRuntimeOIDCConfig(dynamic, OIDC_CONFIG);
+        if (!active) return;
+        setOIDCConfig(effective);
+      } catch {
+        /* build-time configuration remains the disaster-recovery fallback */
+      }
+      if (!active) return;
+      const result = await completeOIDCRedirect(effective);
+      if (!active) return;
+      if (result) {
         if (!result.ok) throw new Error(result.error || "OIDC 登录失败");
         setAuth({ ...getAuthState(), role: result.role || "viewer" });
         notice.success("OIDC 登录成功");
-      })
-      .catch((e) => setError(toErrorValue(e)));
+      }
+      await refresh();
+    };
+    void initialize().catch((e) => {
+      if (!active) return;
+      setError(toErrorValue(e));
+      setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {

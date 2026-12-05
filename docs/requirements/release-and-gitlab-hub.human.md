@@ -4,7 +4,7 @@
 > **配套详细规范**：[release-and-gitlab-hub.ai-spec.md](file:///C:/Users/Administrator/gearlic/vela/docs/requirements/release-and-gitlab-hub.ai-spec.md)（面向 AI 与研发执行的字段、权限、状态机与异常边界全量规范）  
 > **架构总览**：[product-release-and-gitlab-hub-architecture.md](file:///C:/Users/Administrator/gearlic/vela/docs/plan/product-release-and-gitlab-hub-architecture.md)  
 > **当前里程碑：Milestone MVP（进行中）**。Phase 1 至 12 的代码与本地契约已交付，Phase 13 的 CI 模板和发布血缘证据已接入，完整 live 验收仍未完成。后续里程碑为 Milestone A（远程 Dagger Engine 实验）与 Milestone B（受控研发内环），均未开始。
-> **验收证据边界（2026-12-05）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后的专项均通过，初始失败报告保留。后续已补真实 Windows 安装、RustFS Object Lock、Nomad ACL/mTLS、Keycloak HTTPS Code/PKCE 三角色与会话撤销、授权下载/410、受控本地通知、发布/回滚、双目标局部重试及 OCI Basic/Bearer 跨源认证专项。Studio 实际跳转已观察，浏览器回调与退出未验收；GitLab 真实清单主路径、生产可信签名与同一隔离部署的完整验收仍未完成。不同专项不能拼成一次完整通过，Milestone MVP 不标记完成。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
+> **验收证据边界（2026-12-05）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后的专项均通过，初始失败报告保留。后续已补真实 Windows 安装、RustFS Object Lock、Nomad ACL/mTLS、Keycloak HTTPS Code/PKCE 三角色与会话撤销、授权下载/410、受控本地通知、发布/回滚、双目标局部重试及 OCI Basic/Bearer 跨源认证专项。Studio 实际回调、qa 角色、受保护 API 与退出撤销已通过，浏览器专项限 loopback HTTP/SSH；GitLab 真实清单主路径、生产可信签名与同一隔离部署的完整验收仍未完成。不同专项不能拼成一次完整通过，Milestone MVP 不标记完成。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
 
 ---
 
@@ -108,7 +108,7 @@ flowchart LR
 |---|---|---|---|
 | **Phase 1** | 严格 TypeScript、自动验收入口及工程规范 | 已实现 | static + unit |
 | **Phase 2** | 发布域模型、PostgreSQL / JSONStore、RetentionHold 与原子发布存储底座 | 已实现 | static + unit，含并发契约 |
-| **Phase 3** | `qa` / `product` 角色、静态令牌、OIDC 映射、Studio 权限及 `candidateApprovalRequired` | 已实现；真实 HTTPS Code/PKCE、三角色与会话撤销的 27 项断言通过；Studio 实际跳转已观察，浏览器回调与退出未验收 | static + unit + e2e；真实浏览器核查 |
+| **Phase 3** | `qa` / `product` 角色、静态令牌、OIDC 映射、Studio 权限及 `candidateApprovalRequired` | 已实现；真实 HTTPS Code/PKCE 三角色及会话撤销的 27 项断言通过；Studio 实际回调、qa 角色、受保护 API 与退出撤销通过，浏览器专项限 loopback HTTP/SSH | static + unit + e2e；真实浏览器核查 |
 | **Phase 4** | QA 资格标记、发布单建单/克隆/查询、产品与研发文档独立修订及双签 | 已实现，本地契约及 PostgreSQL 事务专项通过 | static + unit；权限、Hold、乐观锁及并发负面场景 |
 | **Phase 5** | 绑定/漂移确认、重封包调度与局部重试、SoD 发布、文案修订、通道策略/分发/回滚及旧发布入口收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及 Linux/Windows 失败目标局部重试专项通过；完整调度/外部存储部署仍待验收 | static + unit；原子性、权限及恢复契约 |
 | **Phase 6** | Runner 锁定重封包、五文件发布文档、跨平台组件过滤、模板渲染、签名与冒烟回传 | 已实现，本地协议/包内容契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 | static + unit + e2e；真实签名另有 live 证据 |
