@@ -19,7 +19,7 @@ depends-on: []
 - [Phase 7 执行契约](../../phase7-execution-contract.md)
 - 基线：`6ec7a6f1e8f425e1d7b51c3cdfc016c688b01140`
 - 当前漏洞：Runner 请求未携带 token，动态 Job 所有配置都直接进入 Env。
-- Nomad task workload identity 对 `nomad/jobs/{jobId}/builder/package/...` 变量具隐式访问；template 以 `nomadVar` 渲染到 `secrets/`，且不得 `env=true`。
+- Nomad task workload identity 对精确的 `nomad/jobs/{jobId}/builder/package` 变量具隐式访问，不覆盖其子路径；template 以 `nomadVar` 渲染到 `secrets/`，且不得 `env=true`。
 
 ## Path
 

@@ -42,7 +42,7 @@ job "packaging-${PRODUCT_ID}-${BUILD_ID}" {
       }
 
       template {
-        data            = "{{ with nomadVar \"nomad/jobs/packaging-${PRODUCT_ID}-${BUILD_ID}/builder/package/runner\" }}{{ .runner_bearer }}{{ end }}"
+        data            = "{{ with nomadVar \"nomad/jobs/packaging-${PRODUCT_ID}-${BUILD_ID}/builder/package\" }}{{ .runner_bearer }}{{ end }}"
         destination     = "secrets/vela-runner-auth"
         env             = false
         perms           = "0400"
@@ -51,7 +51,7 @@ job "packaging-${PRODUCT_ID}-${BUILD_ID}" {
       }
 
       template {
-        data            = "{{ with nomadVar \"nomad/jobs/packaging-${PRODUCT_ID}-${BUILD_ID}/builder/package/runner\" }}{{ .execution_capability }}{{ end }}"
+        data            = "{{ with nomadVar \"nomad/jobs/packaging-${PRODUCT_ID}-${BUILD_ID}/builder/package\" }}{{ .execution_capability }}{{ end }}"
         destination     = "secrets/vela-runner-execution"
         env             = false
         perms           = "0400"

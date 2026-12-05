@@ -277,7 +277,13 @@ func TestAuthEnabledJobRendersRunnerBearerFromNomadSecrets(t *testing.T) {
 	if len(task.Templates) != 2 || *task.Templates[0].DestPath != "secrets/vela-runner-auth" || *task.Templates[1].DestPath != "secrets/vela-runner-execution" || *task.Templates[0].Envvars || *task.Templates[1].Envvars {
 		t.Fatalf("runner secret templates incorrect: %#v", task.Templates)
 	}
-	if *task.Templates[0].Perms != "0400" || *task.Templates[1].Perms != "0400" || !strings.Contains(*task.Templates[0].EmbeddedTmpl, runnerVariablePath(*job.ID)) || !strings.Contains(*task.Templates[1].EmbeddedTmpl, "execution_capability") {
+	expectedVariablePath := "nomad/jobs/" + *job.ID + "/" + *job.TaskGroups[0].Name + "/" + task.Name
+	for _, template := range task.Templates {
+		if !strings.Contains(*template.EmbeddedTmpl, `nomadVar "`+expectedVariablePath+`"`) {
+			t.Fatalf("runner variable is outside Nomad's implicit task identity ACL: %s", *template.EmbeddedTmpl)
+		}
+	}
+	if *task.Templates[0].Perms != "0400" || *task.Templates[1].Perms != "0400" || !strings.Contains(*task.Templates[1].EmbeddedTmpl, "execution_capability") {
 		t.Fatalf("runner secret template permissions/path incorrect: %#v", task.Templates[0])
 	}
 	if len(task.Identities) != 1 || !task.Identities[0].File || task.Identities[0].Env {

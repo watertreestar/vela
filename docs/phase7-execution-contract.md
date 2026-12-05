@@ -13,7 +13,7 @@ Phase 7 将构建执行链路收敛为：每次已审批 Build 都由其 Nomad d
 ### Runner 凭据
 
 1. `AUTH_RUNNER_TOKEN` 是第一因子，只由 Conductor 验证，绝不进入 `Task.Env`、Build、审计、Runner workspace 或包。
-2. Conductor 为每个真实 Nomad dispatch 在该 Job 的 task-owned Nomad Variable 路径创建包含 runner bearer 与 execution capability 的小型 Variable。Nomad task workload identity 只读自己的 `nomad/jobs/{jobId}/builder/package/...` 路径。
+2. Conductor 为每个真实 Nomad dispatch 在精确的 `nomad/jobs/{jobId}/builder/package` 路径创建包含 runner bearer 与 execution capability 的小型 Variable。该路径由 Nomad task workload identity 隐式授权；不得追加 `/runner` 子路径或扩大 ACL 来绕过模板取密失败。
 3. Job template 以 `nomadVar` 将两个值渲染到 `$NOMAD_SECRETS_DIR` 下的文件。Linux permissions 为 `0400`；Windows 使用 Nomad allocation secrets directory ACL，不将 `0400` 描述为 Windows ACL。
 4. `RUNNER_EXECUTION_HMAC_KEY` 只由 Conductor 持有，不能复用会话或审计 HMAC key。capability claims 包含 `typ`、`aud`、`buildId`、`attempt`、`target`、`runnerId`、`jti`、`iat` 与 `exp`。
 5. raw capability 不存入 Build、Store、日志、审计或 E2E 报告；Store 只保存 dispatch identity、JTI 和 expiry。

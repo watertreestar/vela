@@ -317,7 +317,7 @@ func jobID(build domain.Build) string {
 }
 
 func runnerVariablePath(jobID string) string {
-	return fmt.Sprintf("nomad/jobs/%s/builder/package/runner", jobID)
+	return fmt.Sprintf("nomad/jobs/%s/builder/package", jobID)
 }
 
 func safeTokenFileName(name string) bool {

@@ -469,7 +469,7 @@ finally {
         Start-Sleep -Seconds 1
     }
     if ($jobId) {
-        $variablePath = "nomad/jobs/$jobId/builder/package/runner"
+        $variablePath = "nomad/jobs/$jobId/builder/package"
         & $NomadExe var purge "-address=$NomadAddr" $variablePath 2>$null | Out-Null
         & $NomadExe job stop "-address=$NomadAddr" -purge -detach -yes $jobId 2>$null | Out-Null
     }
