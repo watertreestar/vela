@@ -343,7 +343,8 @@
 - Phase 1 至 12 的代码与本地契约已交付，包含 qa/product、候选策略、双轨发布与通道治理、Runner 锁定重封包、GitLab 项目中心及多 OCI Provider。旧 Build 发布写入口及调用方已迁移，历史状态只读保留。
 - Phase 13 已接入 CI 上传模板、ProductRelease/QA/Repackage/固定位置证据归档；完整受控隔离环境验收未完成，不能将代码完成等同于 Phase 完成。
 - 本轮隔离候选补丁累计检查为 15 项通过、3 项失败；修正 QA 测试身份、Testing Library 查询类型和文件换行属性后，Conductor API 包、Studio typecheck/发布单 15 项测试、差异空白专项均通过。原始报告保留失败状态，没有再次运行整套累计检查。Studio 183、Runner 23、Python 139 项单测、核心 race、生产构建、Playwright 和协议 fixture 为本轮通过记录。PostgreSQL 18 发布事务/CAS/outbox 与项目中心持久化专项通过。
-- 真实 Astrum/RustFS 输入输出四组合为前一检查点专项，不作为本轮完整部署证明。8 项强制 live（GitLab、OIDC、Object Lock、Nomad、认证 Runner、Windows 正式签名、保留与通知路由）未执行；HTTP fixture、直接 Bun Runner 和可用 PostgreSQL 均不能替代这些验收。
+- 真实 Astrum/RustFS 输入输出四组合为前一检查点专项，不作为本轮完整部署证明。后续真实专项已证明 RustFS GOVERNANCE Object Lock、Nomad Linux ACL/mTLS、Keycloak bearer/角色映射、Conductor 授权下载/过期 410 和受控本地通知投递；浏览器登录及可选 broker 未验收。GitLab 真实清单主路径缺少授权实例及安全主机资源，仍阻塞。Generic Package 检查、HTTP fixture、直接 Bun Runner 或可用 PostgreSQL 均不能替代该路径、正式签名及完整八项部署验收。各项版本、失败保留、清理与证据边界见总进度的补充 live 专项表。
+- Windows Nomad 1.9.6 真实 raw_exec allocation 已完成认证 Runner、Inno Setup 7 编译、临时自签、服务端 final/checksum 绑定与静默安装摘要核对，allocation 内 Windows gate 和 Runner E2E 10 项通过。生产可信签名仍缺 signer credential/受信链，未添加 Root/TrustedPublisher 或访问时间戳服务。自有资源已清理；该专项不是统一 live 全绿。
 - 当前范围、复现命令、回归影响及建议验收见 [总进度](../../plans.md#本轮交付与验证证据2026-12-05)。剩余阻塞仅记录所缺环境与信任前提，不开启 Milestone A/B，不修改生产配置或发送真实通知。
 
 ### 6.2 Phase 交付表
@@ -378,6 +379,12 @@
 | `live` | 现有 production-readiness 受控环境检查；默认包含 e2e/unit/static；具体服务和信任前提均须真实验收，缺环境不能宣称通过 |
 
 每次交付列出变更、纪律自查、回归影响和 3 至 5 条建议验收。证据须区分代码检查、fixture、真实服务专项和完整部署。
+
+生产就绪聚合器仅通过子进程环境变量传递凭据：`OIDC_CHECK_TOKEN`、`OIDC_BROKER_CODE`、`OIDC_BROKER_CODE_VERIFIER`、`RUSTFS_ACCESS_KEY`、`RUSTFS_SECRET_KEY`、`PACKAGING_API_TOKEN`、`GITLAB_PROVIDER_TOKEN`、`PACKAGING_OPERATOR_TOKEN` 和 `NOMAD_TOKEN`。不得将这些值展开到子进程 argv；非敏感配置参数保持原契约。报告脱敏不构成进程参数隔离证据。
+
+RustFS 远端测试通过 SSH 标准输入传递 POSIX 引用的环境导出脚本，SSH argv 不得携带密钥；远端测试仍从环境读取凭据，不放宽存储权限或 TLS。
+
+认证 Runner 的 Nomad Variable 使用任务身份隐式授权的精确路径 `nomad/jobs/{jobId}/builder/package`，其 `runner_bearer` 与 `execution_capability` 由模板读取，提交失败/停止按同一路径清理。不得追加 `/runner` 或为补偿错误路径开放通配符 ACL。任务名与 group 仍为 `package`、`builder`；新 attempt 使用新 jobId，不迁移历史记录或运行中的旧 allocation。
 
 ---
 

@@ -10,17 +10,17 @@
 |---|---|---|
 | 1 | 严格 TypeScript、工程规范、统一验收入口 | 已实现；当前入口迁移 `scripts/verify_cli.py` 三项契约测试通过 |
 | 2 | 发布域模型、双存储、RetentionHold 与事务 | 已实现；本地契约及 PostgreSQL 18 回滚/CAS/outbox 专项通过 |
-| 3 | qa/product、OIDC、候选免审批 | 已实现，本地契约通过；真实 OIDC 待 live |
+| 3 | qa/product、OIDC、候选免审批 | 已实现，本地契约及真实 Keycloak bearer/角色映射专项通过；浏览器登录和可选 broker 未验收 |
 | 4 | QA 资格、发布单与文档双签 | 已实现，独立 revision/冲突/双签契约及 API 专项通过 |
 | 5 | 绑定、漂移、重封包调度、SoD、通道/回滚、旧流程收口 | 已实现，本地契约通过；旧写入口及调用方已切换，历史状态只读保留 |
-| 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；正式 Windows 签名待 live |
+| 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；真实 Windows 安装链路通过，生产可信签名仍阻塞 |
 | 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实上游待 live |
 | 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 既有实现和专项记录；不自动视为本轮验证通过 |
 | 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现，本地协议契约通过；真实 Registry 部署未验收 |
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 既有实现和专项记录；不自动视为本轮验证通过 |
 | 11 | Studio 双轨发布、QA 与通道工作台 | 已实现，单测/Playwright/桌面及 390px 浏览器核查通过 |
 | 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游接入不由空目录证明 |
-| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入；8 项强制 live 未执行，本 Phase 未完成 |
+| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入；部分真实专项通过，GitLab 等完整 live 仍未完成 |
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
@@ -42,6 +42,28 @@
 | Astrum/RustFS 四组合 | 前一检查点已有真实存储专项 | GitLab 运行事实仍为 HTTP fixture；本轮未重跑四组合，不外推完整部署 |
 
 原始累计报告和 live 报告位于隔离 worktree 的 `.tmp/mvp-e2e-report.json`、`.tmp/mvp-live-report.json`，属于本地证据，不进入源码提交。前一检查点存储专项仍保留于 `conductor/.tmp/artifact-preview/`。代码、HTTP fixture、真实服务专项和完整部署验收分别陈述。
+
+### 补充 live 专项证据（2026-12-05）
+
+基线检查点为 `adb1d1695517825f361a5214611c18383477035c`。以下为后续隔离专项，不改写上表初始失败报告，也不将不同环境的专项拼成一次完整部署成功。源文件、镜像/工具版本、实际结果与清理记录保存在 `conductor/.tmp/mvp-live-20261205/`，该本地目录不进入提交。
+
+| 专项 | 已观察到的结果 | 证据边界 |
+|---|---|---|
+| RustFS 1.0.7 Object Lock | 真实写入、读回 GOVERNANCE/1 天与 Legal Hold；自有对象版本及临时 bucket 已删除 | 单项 Go 集成及 S3 读回；不是生产 COMPLIANCE 保留审批；既有测试使用合成 digest，不能据此宣称归档摘要与内容已一致 |
+| Nomad Linux 1.10.5 | ready `linux-packager`、最小权限 ACL、匿名读取拒绝、ACL 管理拒绝、不带客户端证书拒绝均通过 | 首次在启动时联网安装 `iproute2` 导致就绪失败；改为先准备一次性镜像后专项通过。原失败及空资源清理证据保留；不代表 Windows/Runner 派发 |
+| 真实 Conductor 保留与下载 | 匿名 401、restricted viewer 403、授权字节摘要一致；非空 expired 样本返回 410 `ARTIFACT_EXPIRED`，保留 CLI 成功 | 独立 JSONStore 与真实本地字节；只回拨自有测试记录时间，不等于仓库 WORM 或发布 Hold 全量验收 |
+| 真实 Conductor 通知 | 两条 managed route 实际 POST 到受控本地接收端，Outbox `sent`/204；真实缺失字节触发 critical 通知，CLI 实际发送 | 非企业/公网通知；初次 API 报告保留连接重置失败，后续专项成功不改原报告；未修改产品代码来压制重置 |
+| Keycloak 26.4.7 与真实 Conductor | HTTPS discovery/JWKS、真实 RS256 service-account token、外部 operator 角色映射和受保护 API 200；无 token/伪造/篡改签名 401、admin-only 403；生产模式 OIDC 检查 28 项全通过 | 临时 CA 仅注入子进程，未修改系统信任；不含浏览器 Authorization Code/PKCE 或 broker 换码与撤销。容器/网络/凭据/证书/二进制/隧道已清理，端口关闭 |
+| GitLab 真实主路径 | 阻塞；四台可达主机未发现已配置授权的 GitLab 实例或凭据，现有资源不满足安全安装条件 | 未拉取镜像、创建项目或触发 Pipeline；Generic Package 检查不能证明新清单来源核验路径。下一步与负面场景见本地 `gitlab/acceptance-contract.json`，尚未执行 |
+| 凭据传递回归 | 就绪聚合器凭据不进子进程 argv；OIDC code/verifier 环境读取；RustFS SSH 使用 UTF-8 字节标准输入及 POSIX 引用 | 隔离 Python 34 项通过；最终 SSH 字节调整后 RustFS 9 项再次通过。真实 SSH 哨兵值按摘要核对一致；不是八项 live 全绿 |
+| Nomad 任务变量路径修正 | Windows 真实派发暴露 `/runner` 子路径无隐式授权；变量创建、模板、清理统一为精确 task 路径 | 新回归已观测旧实现失败；修正后 Nomad 包通过，隔离 HEAD 加同一补丁再通过。真实 Windows 新派发另行记录，不用扩大 ACL 换取通过 |
+| Windows Nomad 1.9.6 真实派发 | Build `b732155ca4ad`、Job `pkg-lsap-b732155ca4ad-a1` 的真实 raw_exec allocation 完成认证 Runner、Inno Setup 7 编译、SignTool 签名、final/checksum 绑定及静默安装；安装 payload 摘要一致；Runner E2E 10 项 OK | allocation 内 Windows gate 通过，配置的 Linux-style Bun cache 路径不存在产生 1 项非失败 warning；仅临时自签身份，未加 Root/TrustedPublisher、未联系时间戳服务，生产可信签名仍阻塞。自有 Job/Variable/node/process/workspace/证书已清理 |
+| Nomad HTTPS 客户端回归 | Runner/Windows 两个验收器按 Nomad CA 和 client identity 连接，不把该身份发送给 Conductor | 真实 TLS 握手正反例及隔离基线红例留存；最终补丁在隔离 HEAD 的 27 项专项测试通过，出现 1 条既有 HTTPError ResourceWarning。该专项不替代生产签名或统一 live 全绿 |
+
+Nomad Linux 复现命令为 `python scripts/nomad_acl_mtls_acceptance.py --docker-context dev-ubuntu`。Windows 的脱敏结果、源码摘要、原始失败与清理记录保留于 `windows/`；自有 `accept.py`、`probe.py` 等临时探针在留证后删除，不作为持久验收入口。凭据回归可运行 `python -X utf8 -m unittest scripts.production_readiness_cli_test scripts.oidc_check_cli_test scripts.rustfs_check_test`；Nomad 客户端回归为 `python -m unittest discover -s scripts -p '*runner*cli_test.py' -v`。
+
+本轮 live 修正检查点为 `e7ed6251ca`（验收凭据不进 argv）、`707cb48e4c`（Nomad 精确 task 变量路径）、`8a2272bf44`（mTLS 验收器、工具发现及 Linux 准备阶段）。均为本地 `[WIP]` 提交，未推送或触发发布。Windows 使用隔离验收副本，源码摘要差异已核对为 LF/CRLF 形式差异；原记录不改写。
+
 
 ### 复现命令
 

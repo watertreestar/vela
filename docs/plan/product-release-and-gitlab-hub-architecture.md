@@ -1,6 +1,6 @@
 # Vela 统一架构与改造任务清单：ProductRelease 双轨发布 + BuildLock Repackage + GitLab 项目中心
 
-> **当前里程碑：Milestone MVP（进行中，2026-12-05）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，8 项强制 live 仍未执行。隔离候选补丁的 3 项失败经根因修正后对应专项通过，原始累计失败报告保留，不宣称整套重跑全绿。总进度、验证命令与证据边界见 [plans.md](../../plans.md#本轮交付与验证证据2026-12-05)。
+> **当前里程碑：Milestone MVP（进行中，2026-12-05）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，后续真实存储、Nomad Linux/Windows、OIDC bearer 及 Conductor 专项已留证，完整 live 仍未完成。GitLab 主路径缺授权实例和安全资源，Windows 生产可信签名缺 signer credential/受信链。隔离候选补丁的 3 项失败经根因修正后对应专项通过，原始累计失败报告保留，不宣称整套重跑全绿。总进度、验证命令与证据边界见 [plans.md](../../plans.md#补充-live-专项证据2026-12-05)。
 > **需求双文档（权威口径）**：
 > - 精简版（给人看）：[release-and-gitlab-hub.human.md](../requirements/release-and-gitlab-hub.human.md)
 > - 详细版（给 AI 与研发执行）：[release-and-gitlab-hub.ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)
@@ -145,10 +145,10 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
 |---|---|---|
 | Phase 1 | 严格 TypeScript、工程规范、统一验收 | 已实现 |
 | Phase 2 | 发布域模型、双存储与 RetentionHold | 已实现 |
-| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现，本地契约通过；真实 OIDC 待 live |
+| Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现，本地契约及真实 Keycloak bearer/角色映射专项通过；浏览器登录与可选 broker 未验收 |
 | Phase 4 | QA 资格、发布单与文档双签 | 已实现，本地及 PostgreSQL 事务/CAS 专项通过 |
 | Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现，本地契约通过；旧写入口与调用方已切换 |
-| Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约通过；正式签名待 live |
+| Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 |
 | Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现，HTTP fixture、race 及 PostgreSQL 专项通过 |
 | Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现 |
 | Phase 9 | 通用多 OCI Registry Provider | 已实现，本地协议契约通过；真实 Registry 部署未验收 |

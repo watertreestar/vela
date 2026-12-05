@@ -12,6 +12,12 @@
 
 Runner auth E2E is a separate external live gate: its fixture validates protocol shape but is not a Nomad deployment success. Require a real dispatch with `--runner-e2e-live --require-runner-e2e-live --runner-e2e-build-id <id> --runner-e2e-nomad-job-id <job> --nomad-address <url>`. The aggregate passes the human operator/admin bearer and low-privilege Nomad read token only through child-process environment variables, never argv; it cross-checks protected Conductor evidence with the real Nomad job and allocations. The aggregate report redacts headers, JWT/capabilities, tokens, and query secrets.
 
+`runner_e2e_cli.py` 与 `windows_runner_check_cli.py` 的 Nomad HTTPS 请求复用 `nomad_check_cli.tls_context`，从 `NOMAD_CACERT`、`NOMAD_CLIENT_CERT`、`NOMAD_CLIENT_KEY` 加载信任与客户端身份。只向 Nomad 附加该证书，不把 Nomad 身份发送给 Conductor；不关闭服务端证书或主机名验证，不降低 Nomad 的 `verify_https_client`。
+
+所有 live 凭据由受控环境注入：`OIDC_CHECK_TOKEN`、`OIDC_BROKER_CODE`、`OIDC_BROKER_CODE_VERIFIER`、`RUSTFS_ACCESS_KEY`、`RUSTFS_SECRET_KEY`、`PACKAGING_API_TOKEN`、`GITLAB_PROVIDER_TOKEN`、`PACKAGING_OPERATOR_TOKEN`、`NOMAD_TOKEN`。聚合器按专项复制并覆盖子进程环境，不修改父环境，也不将凭据展开到子进程 argv。直接调用专项脚本同样使用环境变量；显式凭据参数虽可用，但会暴露在调用者自己的命令行，不用于受控验收。日志脱敏不能替代这个边界，进程环境也不应作为对宿主机管理员的保密边界。
+
+RustFS 远端集成分支使用 SSH 标准输入传送 UTF-8 字节脚本，凭据经 POSIX 引用后由 shell 内建 `export` 放入远端测试环境。SSH argv 不包含凭据，不使用 Windows 命令行引号规则拼接远端 shell，也不让文本模式把 LF 转为 CRLF 而改变密钥。
+
 聚合门禁入口：
 
 ```bash
@@ -27,12 +33,9 @@ python scripts/production_readiness_cli.py check \
   --oidc-authorization-url "$OIDC_AUTHORIZATION_URL" \
   --oidc-token-url "$OIDC_TOKEN_URL" \
   --oidc-expected-role "$OIDC_OPERATOR_ROLE" \
-  --oidc-token "$OIDC_CHECK_TOKEN" \
   --require-object-lock-live \
   --object-lock-live \
   --rustfs-endpoint rustfs.example.com:9000 \
-  --rustfs-access-key "$RUSTFS_ACCESS_KEY" \
-  --rustfs-secret-key "$RUSTFS_SECRET_KEY" \
   --rustfs-object-lock-bucket packaging-audit-lock \
   --rustfs-retention-mode COMPLIANCE \
   --rustfs-retention-days 3650 \
@@ -73,7 +76,7 @@ python scripts/production_readiness_cli.py check \
 
 Nomad live 验收由 `scripts/nomad_check_cli.py` 完成，会访问 Nomad leader、node stub 和 node detail API，确认至少存在 ready 节点，并可通过 `--require-linux-node` / `--require-windows-node` 要求 `linux-packager`、`windows-packager` node class 均在线。`--require-acl` 还会证明 acceptance token 是非 management client token、匿名 node 读取被拒绝、该 token 不能列举 ACL token；`--require-mtls` 会加载 CA/客户端证书并证明不带客户端证书时 TLS 握手失败。生产发布门禁应同时启用这两个开关。受控内网 HTTP 例外仍可显式使用 `--nomad-allow-http`，但不能与 mTLS 验收同时成立。
 
-隔离复现可运行 `python scripts/nomad_acl_mtls_acceptance.py --docker-context dev-ubuntu`。脚本创建一次性 Nomad 1.10.5 server/client、CA、client identity 和低权限 ACL token，运行同一专项门禁后删除全部容器、网络和 credential volume。
+隔离复现可运行 `python scripts/nomad_acl_mtls_acceptance.py --docker-context dev-ubuntu`。脚本创建一次性 Nomad 1.10.5 server/client、CA、client identity 和低权限 ACL token，运行同一专项门禁后删除全部容器、网络和 credential volume。Linux client 的 `iproute2` 在独立、限时的准备阶段安装进一次性镜像；节点就绪计时不再包含联网安装，客户端直接执行 Nomad；准备失败仍使验收失败，清理同时移除该镜像。
 
 Artifact retention live 验收由 `scripts/artifact_retention_cli.py` 完成，会访问 `/api/uploads` 检查 `sha256`、`downloadUrl`、`downloadPolicy`、`retentionStatus` 元数据契约，统计 expired 数量，并抽样验证 expired 上传的下载入口必须返回 HTTP 410。它验证平台 API 的保留策略行为，不替代 RustFS/MinIO object-lock/WORM 验收。
 
@@ -115,7 +118,6 @@ python scripts/oidc_check_cli.py check \
   --role-claim "$OIDC_ROLE_CLAIM" \
   --subject-claim "$OIDC_SUBJECT_CLAIM" \
   --expected-role "$OIDC_OPERATOR_ROLE" \
-  --token "$OIDC_CHECK_TOKEN" \
   --api-url https://packaging-api.example.com
 ```
 
@@ -157,17 +159,14 @@ python scripts/oidc_check_cli.py check \
   --issuer "$OIDC_ISSUER" \
   --audience "$OIDC_AUDIENCE" \
   --jwks-url "$OIDC_JWKS_URL" \
-  --token "$OIDC_CHECK_TOKEN" \
   --api-url https://packaging-api.example.com \
   --broker-live \
-  --broker-code "$OIDC_BROKER_CODE" \
-  --broker-code-verifier "$OIDC_BROKER_CODE_VERIFIER" \
   --broker-redirect-uri "$OIDC_REDIRECT_URI" \
   --broker-logout \
   --require-session-store
 ```
 
-在 `production_readiness_cli.py` 中启用 broker 门禁时，对应参数是 `--idp-live --broker-live --require-broker`，并传入同样的 `--broker-code`、`--broker-code-verifier`、`--broker-redirect-uri` 和 `--broker-logout --require-session-store`。
+在 `production_readiness_cli.py` 中启用 broker 门禁时，对应参数是 `--idp-live --broker-live --require-broker`；一次性 code 与 PKCE verifier 分别通过 `OIDC_BROKER_CODE`、`OIDC_BROKER_CODE_VERIFIER` 注入。非敏感回调地址及撤销检查使用 `--broker-redirect-uri`、`--broker-logout --require-session-store`。
 
 通过标准：
 
@@ -205,12 +204,10 @@ AUDIT_ARCHIVE_LEGAL_HOLD=true
 验收命令：
 
 ```bash
-python scripts/rustfs_check.py \
+RUSTFS_ACCESS_KEY="$S3_ACCESS_KEY" RUSTFS_SECRET_KEY="$S3_SECRET_KEY" python scripts/rustfs_check.py \
   --production \
   --skip-container-check \
   --endpoint rustfs.example.com:9000 \
-  --access-key "$S3_ACCESS_KEY" \
-  --secret-key "$S3_SECRET_KEY" \
   --use-ssl \
   --object-lock \
   --object-lock-bucket packaging-audit-lock \
@@ -224,8 +221,6 @@ python scripts/rustfs_check.py \
 ```bash
 python scripts/rustfs_check.py \
   --endpoint 127.0.0.1:9000 \
-  --access-key rustfsadmin \
-  --secret-key rustfsadmin \
   --object-lock \
   --object-lock-bucket packaging-audit-lock
 ```

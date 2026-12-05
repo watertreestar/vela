@@ -4,7 +4,7 @@
 > **配套详细规范**：[release-and-gitlab-hub.ai-spec.md](file:///C:/Users/Administrator/gearlic/vela/docs/requirements/release-and-gitlab-hub.ai-spec.md)（面向 AI 与研发执行的字段、权限、状态机与异常边界全量规范）  
 > **架构总览**：[product-release-and-gitlab-hub-architecture.md](file:///C:/Users/Administrator/gearlic/vela/docs/plan/product-release-and-gitlab-hub-architecture.md)  
 > **当前里程碑：Milestone MVP（进行中）**。Phase 1 至 12 的代码与本地契约已交付，Phase 13 的 CI 模板和发布血缘证据已接入，完整 live 验收仍未完成。后续里程碑为 Milestone A（远程 Dagger Engine 实验）与 Milestone B（受控研发内环），均未开始。
-> **验收证据边界（2026-12-05）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后，差异空白、Studio 类型/发布单 15 项测试、Conductor API 包专项均通过。初始失败报告保留，不改写为全绿报告。Studio 183、Runner 23、Python 139 项单测以及生产构建、Playwright、核心 race 已有本轮通过记录；PostgreSQL 18 发布事务与项目中心专项通过。真实 Astrum / RustFS 四组合为前一检查点证据，不等于当前完整部署验证。8 项强制 live 尚未执行，Milestone MVP 不标记完成。详见 [总进度与复现命令](../../plans.md#本轮交付与验证证据2026-12-05)。
+> **验收证据边界（2026-12-05）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后的专项均通过，初始失败报告保留。后续真实专项已证明 RustFS GOVERNANCE Object Lock、Nomad Linux ACL/mTLS、Keycloak bearer/角色映射、Conductor 下载/过期 410 和受控本地通知投递；仍不能替代完整部署或正式签名。浏览器登录及可选 broker 未验收；GitLab 真实清单主路径因缺少授权实例及安全主机资源而阻塞，未以 Generic Package 检查代替。Milestone MVP 不标记完成。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
 
 ---
 
@@ -108,17 +108,17 @@ flowchart LR
 |---|---|---|---|
 | **Phase 1** | 严格 TypeScript、自动验收入口及工程规范 | 已实现 | static + unit |
 | **Phase 2** | 发布域模型、PostgreSQL / JSONStore、RetentionHold 与原子发布存储底座 | 已实现 | static + unit，含并发契约 |
-| **Phase 3** | `qa` / `product` 角色、静态令牌、OIDC 映射、Studio 权限及 `candidateApprovalRequired` | 已实现，本地契约通过；真实 OIDC 待 live | static + unit + e2e；真实浏览器核查 |
+| **Phase 3** | `qa` / `product` 角色、静态令牌、OIDC 映射、Studio 权限及 `candidateApprovalRequired` | 已实现，本地契约及真实 Keycloak bearer/角色映射专项通过；浏览器登录与可选 broker 未验收 | static + unit + e2e；真实浏览器核查 |
 | **Phase 4** | QA 资格标记、发布单建单/克隆/查询、产品与研发文档独立修订及双签 | 已实现，本地契约及 PostgreSQL 事务专项通过 | static + unit；权限、Hold、乐观锁及并发负面场景 |
 | **Phase 5** | 绑定/漂移确认、重封包调度与局部重试、SoD 发布、文案修订、通道策略/分发/回滚及旧发布入口收口 | 已实现，本地契约通过；旧写入口及调用方已切换 | static + unit；原子性、权限及恢复契约 |
-| **Phase 6** | Runner 锁定重封包、五文件发布文档、跨平台组件过滤、模板渲染、签名与冒烟回传 | 已实现，本地协议/包内容契约通过；正式 Windows 签名待 live | static + unit + e2e；真实签名另有 live 证据 |
+| **Phase 6** | Runner 锁定重封包、五文件发布文档、跨平台组件过滤、模板渲染、签名与冒烟回传 | 已实现，本地协议/包内容契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 | static + unit + e2e；真实签名另有 live 证据 |
 | **Phase 7** | 纳管 GitLab 项目、Pipeline/Job 观测与受控触发、Webhook/轮询补偿、终态通知 | 已实现，HTTP fixture、race 与 PostgreSQL 专项通过；真实 GitLab/通知待 live | static + unit；HTTP fixture、双存储和并发契约 |
 | **Phase 8** | Astrum / S3 持久化组件请求、清单回收、来源/字节核验及不可变目录 | 已实现，本地及真实存储专项记录已留存 | static + unit；来源权限的真实 GitLab CI 验收仍待 live |
 | **Phase 9** | 多 OCI Registry Provider 与标准 `oci-image` digest 锁定，保留旧 GitLab 来源读取 | 已实现，本地协议契约通过；真实 Registry 部署未验收 | static + unit；Bearer 挑战、白名单及凭据隔离 |
 | **Phase 10** | Astrum / S3 最终包输出、固定 Provider、切换/重启恢复与历史读取 | 已实现，本地及真实存储专项记录已留存 | static + unit + e2e；仓库侧保留另有 live 证据 |
 | **Phase 11** | Studio 双轨发布工作台、QA 验收、通道看板与回滚 | 已实现，单测、Playwright 及桌面/390px 浏览器核查通过 | static + unit + e2e；桌面/手机与真实浏览器核查 |
 | **Phase 12** | Studio GitLab 项目中心、组件目录、独立输入输出配置与 OCI 管理/选型 | 已实现，单测及浏览器核查通过；空目录不代表真实上游接入 | static + unit + e2e；不能把已交付部分标成整个 Phase 完成 |
-| **Phase 13** | CI 模板、发布证据归档整合及隔离环境验收 | 代码已实现；8 项强制 live 未执行，本 Phase 未完成 | static + unit + e2e + live；fixture 不代替真实部署 |
+| **Phase 13** | CI 模板、发布证据归档整合及隔离环境验收 | 代码已实现；部分真实专项通过，GitLab 等完整 live 仍未完成 | static + unit + e2e + live；fixture 不代替真实部署 |
 
 先改需求双文档，再实现各 Phase；每个 Phase 完成后创建检查点并交付变更、纪律自查、回归影响和验收清单。用户已授权继续实施；不因命名调整改变业务范围、权限、保留与恢复要求。Milestone MVP 只有全部 Phase 达到各自验收要求后才完成。
 
@@ -140,6 +140,8 @@ flowchart LR
 - 同一 Bug 连续尝试 2 次未解决即止损，汇报证据、根因和回滚方案；不顺手重构、不私自引入依赖。
 - Astrum/S3 输入输出四组合须覆盖核验、上传、下载、默认切换、重启、缺清单及重复/迟到产出。历史记录和字节保持不变。
 - Astrum 禁止覆盖不等于禁止删除；RetentionHold 不是仓库侧 WORM。发布及回滚引用须受外部保留策略保护，证据归档不能降级。
+- live 验收的聚合器不得把 OIDC token、一次性 code/PKCE verifier、S3 密钥或 API bearer 展开到子进程命令行；仅通过对应子进程环境变量传递。日志脱敏不能代替进程参数隔离。
+- Runner bearer 与执行 capability 只写 Nomad 任务身份默认可读的精确变量路径 `nomad/jobs/{jobId}/builder/package`，不使用额外 `/runner` 子路径，也不靠扩大 ACL 掩盖模板无法取密的问题。
 
 ---
 
