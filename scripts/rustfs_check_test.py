@@ -1,4 +1,5 @@
 import pathlib
+import shlex
 import sys
 import unittest
 from argparse import Namespace
@@ -109,7 +110,8 @@ class RustFSCheckTest(unittest.TestCase):
 
         def fake_subprocess_run(command, **kwargs):
             calls.append(command)
-            return type("Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""})()
+            stdout, stderr = (b"ok", b"") if command[-2:] == ["sh", "-s"] else ("ok", "")
+            return type("Result", (), {"returncode": 0, "stdout": stdout, "stderr": stderr})()
 
         with (
             patch.object(rustfs_check, "docker_context_host", return_value="ubuntu-a"),
@@ -125,6 +127,30 @@ class RustFSCheckTest(unittest.TestCase):
         self.assertNotEqual(setup_commands[0], setup_commands[1])
         self.assertEqual(len(cleanup_commands), 2)
         self.assertTrue(all("rm -rf /tmp/vela-rustfs-check-" in command for command in cleanup_commands))
+
+    def test_remote_credentials_use_stdin_and_posix_quoting(self):
+        credentials = {
+            "RUSTFS_ACCESS_KEY": "access-key-sentinel",
+            "RUSTFS_SECRET_KEY": "secret ' \" $() ; & sentinel\nsecond-line",
+        }
+        command = ["go", "test", "./internal/artifact", "-run", "TestAuditArchiveObjectLockWithRustFSIntegration"]
+        with (
+            patch.object(rustfs_check, "docker_context_host", return_value="ubuntu-a"),
+            patch.object(rustfs_check.subprocess, "run", return_value=type("Result", (), {"returncode": 0, "stdout": b"ok", "stderr": b""})()) as run,
+        ):
+            result = rustfs_check.remote_go_test(command, credentials, pathlib.Path("repo"), 30)
+        self.assertEqual(result.returncode, 0)
+        for call in run.call_args_list:
+            for value in credentials.values():
+                self.assertNotIn(value, " ".join(call.args[0]))
+        execute = next(call for call in run.call_args_list if call.args[0][-2:] == ["sh", "-s"])
+        script = execute.kwargs["input"]
+        self.assertIsInstance(script, bytes)
+        self.assertFalse(execute.kwargs.get("text", False))
+        tokens = shlex.split(script.decode("utf-8"))
+        expected_exports = [item for key, value in credentials.items() for item in ("export", f"{key}={value}")]
+        self.assertEqual(tokens[2:], ["||", "exit", *expected_exports, "exec", *command])
+        self.assertTrue(tokens[1].startswith("/tmp/vela-rustfs-check-"))
 
     def test_production_mode_requires_valid_retention_policy(self):
         args = Namespace(

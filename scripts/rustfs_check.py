@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import shlex
 import socket
 import subprocess
 import sys
@@ -151,17 +152,17 @@ def remote_go_test(command: list[str], env: dict[str, str], root: pathlib.Path, 
     if copy.returncode != 0:
         subprocess.run(["ssh", host, cleanup_command], text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         return subprocess.CompletedProcess(command, copy.returncode, copy.stdout, copy.stderr)
-    exported = " ".join(f"{key}={subprocess.list2cmdline([value])}" for key, value in env.items())
-    remote_command = f"cd {remote_root}/conductor && {exported} {' '.join(command)}"
+    exports = "\n".join(f"export {shlex.quote(f'{key}={value}')}" for key, value in env.items())
+    remote_script = f"cd {shlex.quote(remote_root + '/conductor')} || exit\n{exports}\nexec {shlex.join(command)}\n"
     result = subprocess.run(
-        ["ssh", host, remote_command],
-        text=True,
+        ["ssh", host, "sh", "-s"],
+        input=remote_script.encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=timeout,
     )
     subprocess.run(["ssh", host, cleanup_command], text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-    return result
+    return subprocess.CompletedProcess(command, result.returncode, result.stdout.decode("utf-8", errors="replace"), result.stderr.decode("utf-8", errors="replace"))
 
 
 def integration_command(args: argparse.Namespace, root: pathlib.Path, command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:

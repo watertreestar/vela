@@ -32,6 +32,7 @@ class JSONHandler(BaseHTTPRequestHandler):
     broker_status = 200
     broker_body = {"token": "pps_session_token", "role": "operator", "subject": "oidc:alice", "sessionId": "ses_1"}
     logout_body = {"status": "ok", "sessionId": "ses_1", "revoked": True}
+    broker_request = None
 
     def do_GET(self):
         if self.path == "/jwks":
@@ -53,7 +54,7 @@ class JSONHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == "/api/auth/oidc/token":
-            _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+            type(self).broker_request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0") or "0")))
             self.send_response(self.broker_status)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -83,6 +84,7 @@ class OIDCCheckCliTest(unittest.TestCase):
         JSONHandler.broker_status = 200
         JSONHandler.broker_body = {"token": "pps_session_token", "role": "operator", "subject": "oidc:alice", "sessionId": "ses_1"}
         JSONHandler.logout_body = {"status": "ok", "sessionId": "ses_1", "revoked": True}
+        JSONHandler.broker_request = None
         self.server = HTTPServer(("127.0.0.1", 0), JSONHandler)
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -324,6 +326,25 @@ class OIDCCheckCliTest(unittest.TestCase):
         self.assertTrue(any(result.name == "Broker logout" and result.status == "ok" for result in results))
         self.assertTrue(any(result.name == "Broker session revocation" and result.status == "ok" for result in results))
 
+    def test_broker_credentials_use_environment_with_explicit_overrides(self):
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit):
+                arguments = [
+                    "check", "--api-url", self.base_url,
+                    "--broker-redirect-uri", "http://localhost:5173/",
+                ]
+                if explicit:
+                    arguments.extend(["--broker-code", "explicit-code", "--broker-code-verifier", "explicit-verifier"])
+                args = oidc_check_cli.build_parser().parse_args(arguments)
+                with patch.dict("os.environ", {"OIDC_BROKER_CODE": "env-code", "OIDC_BROKER_CODE_VERIFIER": "env-verifier"}):
+                    results = oidc_check_cli.validate_broker_live(args)
+                self.assertEqual(oidc_check_cli.result_exit_code(results), 0, results)
+                self.assertEqual(JSONHandler.broker_request, {
+                    "code": "explicit-code" if explicit else "env-code",
+                    "codeVerifier": "explicit-verifier" if explicit else "env-verifier",
+                    "redirectUri": "http://localhost:5173/",
+                })
+
     def test_broker_live_requires_session_id_when_session_store_is_required(self):
         JSONHandler.broker_body = {"token": "pps_session_token", "role": "operator", "subject": "oidc:alice"}
         args = Namespace(
@@ -353,7 +374,8 @@ class OIDCCheckCliTest(unittest.TestCase):
             require_session_store=False,
         )
 
-        results = oidc_check_cli.validate_broker_live(args)
+        with patch.dict("os.environ", {}, clear=True):
+            results = oidc_check_cli.validate_broker_live(args)
 
         self.assertEqual(oidc_check_cli.result_exit_code(results), 1)
         self.assertIn("--broker-code", results[0].detail)

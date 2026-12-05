@@ -114,14 +114,11 @@ def oidc_command(args: argparse.Namespace, root: Path) -> list[str]:
     append_arg(command, "--role-claim", env_or(args.oidc_role_claim, "OIDC_ROLE_CLAIM", "roles"))
     append_arg(command, "--subject-claim", env_or(args.oidc_subject_claim, "OIDC_SUBJECT_CLAIM", "sub"))
     append_arg(command, "--expected-role", env_or(args.oidc_expected_role, "OIDC_EXPECTED_ROLE"))
-    append_arg(command, "--token", env_or(args.oidc_token, "OIDC_CHECK_TOKEN"))
     append_arg(command, "--api-url", env_or(args.api_url, "PACKAGING_API_URL"))
     append_arg(command, "--protected-path", args.protected_path)
     if args.broker_live:
         command.append("--broker-live")
         append_arg(command, "--broker-url", env_or(args.broker_url, "OIDC_BROKER_URL"))
-        append_arg(command, "--broker-code", env_or(args.broker_code, "OIDC_BROKER_CODE"))
-        append_arg(command, "--broker-code-verifier", env_or(args.broker_code_verifier, "OIDC_BROKER_CODE_VERIFIER"))
         append_arg(command, "--broker-redirect-uri", env_or(args.broker_redirect_uri, "OIDC_REDIRECT_URI"))
         if args.broker_logout:
             command.append("--broker-logout")
@@ -130,6 +127,19 @@ def oidc_command(args: argparse.Namespace, root: Path) -> list[str]:
     if args.require_broker and not args.broker_live:
         command.append("--require-broker")
     return command
+
+
+def oidc_env(args: argparse.Namespace) -> dict[str, str]:
+    env = dict(os.environ)
+    for key, value in (
+        ("OIDC_CHECK_TOKEN", args.oidc_token),
+        ("OIDC_BROKER_CODE", args.broker_code),
+        ("OIDC_BROKER_CODE_VERIFIER", args.broker_code_verifier),
+    ):
+        credential = env_or(value, key)
+        if credential:
+            env[key] = credential
+    return env
 
 
 def rustfs_command(args: argparse.Namespace, root: Path) -> list[str]:
@@ -142,8 +152,6 @@ def rustfs_command(args: argparse.Namespace, root: Path) -> list[str]:
     append_arg(command, "--endpoint", env_or(args.rustfs_endpoint, "RUSTFS_ENDPOINT"))
     append_arg(command, "--integration-endpoint", env_or(args.rustfs_integration_endpoint, "RUSTFS_INTEGRATION_ENDPOINT"))
     append_arg(command, "--remote-docker-host", args.rustfs_remote_docker_host)
-    append_arg(command, "--access-key", env_or(args.rustfs_access_key, "RUSTFS_ACCESS_KEY"))
-    append_arg(command, "--secret-key", env_or(args.rustfs_secret_key, "RUSTFS_SECRET_KEY"))
     append_arg(command, "--bucket", env_or(args.rustfs_bucket, "RUSTFS_BUCKET"))
     append_arg(command, "--object-lock-bucket", env_or(args.rustfs_object_lock_bucket, "RUSTFS_OBJECT_LOCK_BUCKET"))
     append_arg(command, "--retention-mode", env_or(args.rustfs_retention_mode, "RUSTFS_OBJECT_LOCK_RETENTION_MODE", "COMPLIANCE"))
@@ -156,6 +164,18 @@ def rustfs_command(args: argparse.Namespace, root: Path) -> list[str]:
     else:
         command.append("--no-legal-hold")
     return command
+
+
+def rustfs_env(args: argparse.Namespace) -> dict[str, str]:
+    env = dict(os.environ)
+    for key, value in (
+        ("RUSTFS_ACCESS_KEY", args.rustfs_access_key),
+        ("RUSTFS_SECRET_KEY", args.rustfs_secret_key),
+    ):
+        credential = env_or(value, key)
+        if credential:
+            env[key] = credential
+    return env
 
 
 def runner_e2e_command(args: argparse.Namespace, root: Path) -> list[str]:
@@ -254,7 +274,6 @@ def nomad_env(args: argparse.Namespace) -> dict[str, str]:
 def artifact_retention_command(args: argparse.Namespace, root: Path) -> list[str]:
     command = [sys.executable, str(root / "scripts" / "artifact_retention_cli.py"), "check"]
     append_arg(command, "--api-url", env_or(args.api_url, "PACKAGING_API_URL", "http://127.0.0.1:8080"))
-    append_arg(command, "--token", env_or(args.artifact_retention_token, "PACKAGING_API_TOKEN"))
     append_arg(command, "--max-expired-artifacts", str(args.artifact_retention_max_expired))
     append_arg(command, "--sample-expired-downloads", str(args.artifact_retention_sample_expired_downloads))
     if args.artifact_retention_skip_download_check:
@@ -262,10 +281,17 @@ def artifact_retention_command(args: argparse.Namespace, root: Path) -> list[str
     return command
 
 
+def artifact_retention_env(args: argparse.Namespace) -> dict[str, str]:
+    env = dict(os.environ)
+    token = env_or(args.artifact_retention_token, "PACKAGING_API_TOKEN")
+    if token:
+        env["PACKAGING_API_TOKEN"] = token
+    return env
+
+
 def notification_routing_command(args: argparse.Namespace, root: Path) -> list[str]:
     command = [sys.executable, str(root / "scripts" / "notification_routing_cli.py"), "check"]
     append_arg(command, "--api-url", env_or(args.api_url, "PACKAGING_API_URL", "http://127.0.0.1:8080"))
-    append_arg(command, "--token", env_or(args.notification_routing_token, "PACKAGING_API_TOKEN"))
     for route in args.notification_route or []:
         append_arg(command, "--route", route)
     for severity in args.notification_require_severity or []:
@@ -274,6 +300,14 @@ def notification_routing_command(args: argparse.Namespace, root: Path) -> list[s
     if args.notification_send:
         command.append("--send")
     return command
+
+
+def notification_routing_env(args: argparse.Namespace) -> dict[str, str]:
+    env = dict(os.environ)
+    token = env_or(args.notification_routing_token, "PACKAGING_API_TOKEN")
+    if token:
+        env["PACKAGING_API_TOKEN"] = token
+    return env
 
 
 def gitlab_command(args: argparse.Namespace, root: Path) -> list[str]:
@@ -363,7 +397,7 @@ def run_checks(args: argparse.Namespace) -> list[CheckResult]:
         )
 
     if args.idp_live:
-        results.append(run_gate("Production IdP live acceptance", oidc_command(args, root), root, args.timeout))
+        results.append(run_gate("Production IdP live acceptance", oidc_command(args, root), root, args.timeout, oidc_env(args)))
     else:
         results.append(skipped_gate("Production IdP live acceptance", args.require_idp_live, "--idp-live"))
         broker_result = skipped_broker_gate(args)
@@ -371,7 +405,7 @@ def run_checks(args: argparse.Namespace) -> list[CheckResult]:
             results.append(broker_result)
 
     if args.object_lock_live:
-        results.append(run_gate("Object-lock bucket live acceptance", rustfs_command(args, root), root, args.timeout))
+        results.append(run_gate("Object-lock bucket live acceptance", rustfs_command(args, root), root, args.timeout, rustfs_env(args)))
     else:
         results.append(skipped_gate("Object-lock bucket live acceptance", args.require_object_lock_live, "--object-lock-live"))
 
@@ -396,7 +430,7 @@ def run_checks(args: argparse.Namespace) -> list[CheckResult]:
         results.append(skipped_gate("Nomad cluster live acceptance", args.require_nomad_live, "--nomad-live"))
 
     if args.artifact_retention_live:
-        results.append(run_gate("Artifact retention live acceptance", artifact_retention_command(args, root), root, args.timeout))
+        results.append(run_gate("Artifact retention live acceptance", artifact_retention_command(args, root), root, args.timeout, artifact_retention_env(args)))
     else:
         results.append(
             skipped_gate(
@@ -407,7 +441,7 @@ def run_checks(args: argparse.Namespace) -> list[CheckResult]:
         )
 
     if args.notification_routing_live:
-        results.append(run_gate("Notification routing live acceptance", notification_routing_command(args, root), root, args.timeout))
+        results.append(run_gate("Notification routing live acceptance", notification_routing_command(args, root), root, args.timeout, notification_routing_env(args)))
     else:
         results.append(
             skipped_gate(
