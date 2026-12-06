@@ -14,13 +14,13 @@
 | 4 | QA 资格、发布单与文档双签 | 已实现，独立 revision/冲突/双签契约及 API 专项通过 |
 | 5 | 绑定、漂移、重封包调度、SoD、通道/回滚、旧流程收口 | 已实现；真实本地 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及 Linux/Windows 部分失败仅重试失败目标专项通过；完整外部部署仍待验收 |
 | 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；真实 Windows 安装链路通过，生产可信签名仍阻塞 |
-| 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实上游待 live |
-| 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 既有实现和专项记录；不自动视为本轮验证通过 |
+| 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实 Pipeline/Job 组件来源核验通过，项目中心 Webhook/轮询去重及通知完整 live 仍待验收 |
+| 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 真实 GitLab CE/RustFS/Conductor 主路径及错 ref、移动 ref、跨 Pipeline Job、摘要/大小拒绝通过；三类存储 IAM 实测隔离，Astrum ACL 路径未覆盖 |
 | 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Keycloak/Distribution Bearer 跨源认证的 39 项断言通过，含凭据隔离与 tag 漂移后锁定交付；不代表仓库角色最小权限或 Nomad/Runner 打包 |
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 既有实现和专项记录；不自动视为本轮验证通过 |
 | 11 | Studio 双轨发布、QA 与通道工作台 | 已实现，单测/Playwright/桌面及 390px 浏览器核查通过 |
 | 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游接入不由空目录证明 |
-| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入；部分真实专项通过，GitLab 等完整 live 仍未完成 |
+| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入，真实 GitLab 组件交付专项通过；完整集成部署与生产可信签名仍未完成 |
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
@@ -66,6 +66,7 @@
 | 多目标部分失败与局部重试 | 实际 Runner 完成 Linux/Windows 候选；Linux 重封包成功，Windows 因子进程 compiler 路径不可用真实失败且无成品上传；成功目标重试返回 409，仅重试 Windows 后真实 Inno 编译通过，Linux Build/attempt/上传 ID 与字节完全不变；35 项断言通过，双目标 beta 下载摘要一致 | JSON/本地输出、手动 Runner 与隔离 capability，不代表 Nomad；Windows 未配置签名，未使用假 signer，正式签名仍阻塞。Windows 文档由真实编译输入/成功编译留证，本专项未运行安装器；自有 5 个 workspace、launcher、凭据与进程已清理 |
 | Studio 实际 OIDC 回调与退出 | 人工登录后首次实际换码 200、重复换码 502，暴露 StrictMode effect 重放；已合并并发换码并改为认证完成后加载数据。修复后点击真实 OIDC 登录，通过现有 IdP SSO 完成一次换码，显示 qa 角色，五个业务 API 均为 200；清除认证后 logout 200/revoked=true，旧会话访问 401，本地凭据及 state/verifier 已清除；类型检查、受影响 62 项测试和生产构建通过 | 官方 Keycloak 与实际 Studio/Conductor，未代填密码/code、伪造 token 或注入认证状态。仅 loopback HTTP/SSH，不替代生产 HTTPS 或所有角色浏览器验收。原始工具超时、HTML/JSON Accept 就绪探针差异及修复前失败回执保留；`oidc-browser2/verified-proof.json` 留存修复后源码摘要，自有容器、网络、私密材料、进程及四个端口已清理 |
 | OCI Bearer 与跨源 token realm | 官方 Keycloak 26.4.7 Docker endpoint 与 Distribution 3.1.3 验签实际互通；未授权跨源先拒绝，显式放行后 readiness/tags/resolve、Build 锁定和下载成功；错误密码、禁用用户、pull token 推送及错仓库访问拒绝，tag 漂移不改变已锁字节；39 项断言通过 | Registry 3 需将真实 HTTPS JWKS 公钥按 Keycloak Docker `kid` 映射，未改 token 或签名；前两次失败回执保留。内置 mapper 允许请求的 scope，不证明仓库角色最小权限。DRY_RUN/helper capability 不代表 Nomad 派发或 Runner 打包；未验证 attestation/扫描/签名。自有三容器、私密材料及端口已清理，既有镜像保留 |
+| GitLab CE/RustFS 组件交付（2026-12-06） | 隔离基线 `a3fa00ef46345b1c9d1a09170c015c4b4a0c5f2c` 构建真实 Conductor，项目 `1` 的 commit `243802dcb500fb594552eb1d4b61a1e8a9196c21` 使用原样 uploader 与仓库 CI 模板。Pipeline `2` 上传 ZIP/清单，核验后登记并授权下载；Pipeline `3/4/5` 上游均成功，但错误大小/摘要及跨 Pipeline Job 分别被拒绝且零登记。错 ref 返回 403，移动 ref 在提交前失败，幂等重放无第二条 Pipeline，重启保留核验目录。独立 CI 写入、输入读取、最终输出写入 IAM 身份实测正反例；含清理的 83 项断言通过 | 仅 S3/RustFS、JSONStore、loopback HTTP/SSH 与固定内网存储转发，不代表 Astrum ACL、真实 Nomad 打包或完整发布部署。两条验收脚本断言错误及启动缺绑定文件、错误健康路径的记录原样保留，产品源码未修改。临时 bucket/对象、三用户/策略、项目变量、管理员/项目 token、转发容器与 Conductor 已清理；安装的 GitLab/Runner、私有项目和真实 Pipeline 历史保留。证据 `.tmp/gitlab-live-20261206/receipt.json`、`job-*.log` 与 `*-outputs.json` |
 
 Nomad Linux 复现命令为 `python scripts/nomad_acl_mtls_acceptance.py --docker-context dev-ubuntu`。Windows 的脱敏结果、源码摘要、原始失败与清理记录保留于 `windows/`；自有 `accept.py`、`probe.py` 等临时探针在留证后删除，不作为持久验收入口。凭据回归可运行 `python -X utf8 -m unittest scripts.production_readiness_cli_test scripts.oidc_check_cli_test scripts.rustfs_check_test`；Nomad 客户端回归为 `python -m unittest discover -s scripts -p '*runner*cli_test.py' -v`。
 

@@ -1,0 +1,67 @@
+name: vela-gitlab-acceptance
+
+services:
+  gitlab:
+    # GitLab CE 19.5.9-ce.0, Linux amd64; temporary constrained test instance.
+    image: gitlab/gitlab-ce@sha256:401d34250d131ea41a424ea2642ace099936c74c08bfec146debac4b35ec8a6c
+    container_name: vela-gitlab-acceptance
+    hostname: gitlab
+    restart: unless-stopped
+    mem_limit: 3g
+    memswap_limit: 4g
+    cpus: 2
+    shm_size: 256m
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    ports:
+      - "127.0.0.1:18929:80"
+    volumes:
+      - ./gitlab.rb:/etc/gitlab/gitlab.rb:ro
+      - gitlab-config:/etc/gitlab
+      - gitlab-logs:/var/log/gitlab
+      - gitlab-data:/var/opt/gitlab
+    networks:
+      control:
+      jobs:
+        aliases:
+          - gitlab
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  runner:
+    # GitLab Runner alpine-v19.5.5, Linux amd64.
+    image: gitlab/gitlab-runner@sha256:0fb1f9e13cfdc3bece51da6f98947373b7d9d61d710643403e3461279bfd9c19
+    container_name: vela-gitlab-acceptance-runner
+    restart: unless-stopped
+    mem_limit: 192m
+    memswap_limit: 256m
+    cpus: 0.5
+    volumes:
+      - ./runner:/etc/gitlab-runner
+      # Only the trusted manager gets the socket. Job containers must not mount it.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - control
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  control:
+    name: vela-gitlab-acceptance-control
+  jobs:
+    name: vela-gitlab-acceptance-jobs
+    internal: true
+    driver_opts:
+      # An ordinary internal bridge still exposes host 0.0.0.0 listeners.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  gitlab-config:
+  gitlab-logs:
+  gitlab-data:

@@ -1988,6 +1988,42 @@ python scripts/acceptance_cli.py run --target windows --rebuild-runner
 
 Windows fixture 验收会默认把 runner 的 `WINDOWS_PACKAGER_CMD` 设置为 `python3 /app/fixtures/windows_setup_packager.py`，把 `WINDOWS_SIGNING_CMD` 设置为 `python3 /app/fixtures/windows_signing_fixture.py`。验收脚本会下载最终制品并校验 `PACKAGING_PLATFORM_WINDOWS_SETUP_FIXTURE_V1`、`PACKAGING_PLATFORM_WINDOWS_SIGNING_FIXTURE_V1` marker 和 build id，确保 Windows 目标没有退回到占位包，也没有跳过签名 hook。使用真实 Inno/WiX/SignTool 命令时可以传入 `--windows-packager-command` 和 `--windows-signing-command`；如果不用内置 fixture，可以配合 `--no-verify-windows-fixture` / `--no-verify-windows-signing-fixture` 关闭 fixture marker 校验。
 
+### 20.1 隔离 GitLab CE 测试实例
+
+`infra/gitlab/docker-compose.yml` 与 `infra/gitlab/gitlab.rb` 固定 Linux amd64 GitLab CE 19.5.9 和 Runner 19.5.5 的镜像摘要。这是小型临时测试实例，不是生产容量配置；GitLab 限制 3 GiB RAM / 4 GiB RAM+swap / 2 CPU，Runner manager 限制 192 MiB RAM，CI 单任务运行。按官方低内存指引启用 swap、降低 Puma/Sidekiq 并发、关闭监控与邮件；不能将其视为通用安装规格已满足。
+
+当前部署目录为 `ubuntu-a:/home/airocov/vela-gitlab-acceptance`。配置文件与仓库副本一致，`runner/config.toml` 含 Runner authentication token，权限必须为 `0600`，不得提交或打印。GitLab config/logs/data 使用本项目命名卷，不共用已有制品服务的数据卷。
+
+```bash
+# 本机访问：保持此 SSH 会话运行，再打开 http://localhost:18929。
+ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+  -L 127.0.0.1:18929:127.0.0.1:18929 ubuntu-a
+
+# 查看服务状态；Docker health 通过不等于 NGINX 已就绪。
+ssh ubuntu-a 'cd /home/airocov/vela-gitlab-acceptance && docker compose ps'
+ssh ubuntu-a 'curl --fail --noproxy "*" -o /dev/null http://127.0.0.1:18929/users/sign_in'
+
+# 停止并保留数据；重新启动不重新注册 Runner。
+ssh ubuntu-a 'cd /home/airocov/vela-gitlab-acceptance && docker compose stop'
+ssh ubuntu-a 'cd /home/airocov/vela-gitlab-acceptance && docker compose up -d'
+```
+
+初始管理员名为 `root`，初始密码位于该实例 config 卷内 `/etc/gitlab/initial_root_password`，仅由管理员在本机终端读取并登录后修改；不要在聊天、日志或验收证据中输出密码。初始密码文件会按 GitLab 自身生命周期删除，之后使用官方密码重置流程。
+
+只发布 `127.0.0.1:18929`，不发布 SSH/HTTPS/Registry 端口。Runner manager 的 Docker socket 属于可信管理面；CI job 不挂载 socket、不启用 privileged，且仅允许预拉取的固定 Python 镜像。作业网络使用 Docker `internal` + `gateway_mode_ipv4=isolated`，桥上没有宿主地址，GitLab 容器同时关闭 IP forwarding，防止访问宿主 `0.0.0.0:2375` Docker API。普通 `internal` 网络不足以隔离宿主监听器，不得退回普通桥或 host 网络。
+
+持久部署的 CI 网络不连接 Astrum/S3，也没有外网。部署冒烟仅证明真实 GitLab checkout、打包及作业网络隔离；不证明组件上传、Conductor 回收、存储 ACL 或完整 live 验收通过。接通存储前必须单独配置最小权限身份和仅到授权存储端点的连通性，不能为方便将作业接入 manager 网络或暴露宿主 Docker API。
+
+回滚部署使用上述 `docker compose stop`，保留数据与现有服务；永久删除须另行确认，仅针对 `vela-gitlab-acceptance` 项目的容器、网络、卷和专用 GitLab 项目。不得运行全局 `docker system prune --volumes` 或删除其他项目数据库卷。
+
+配置依据：[GitLab Docker 安装](https://docs.gitlab.com/install/docker/installation/)、[官方低内存指引](https://docs.gitlab.com/omnibus/settings/memory_constrained_envs/)、[Docker isolated 网关](https://docs.docker.com/engine/network/port-publishing/#gateway-modes)。低内存指引明确提示功能或性能可能降级，部署冒烟不能代替长期稳定性和生产容量验收。
+
+2026-12-06 组件交付专项临时增加固定到 RustFS `9000` 的 TCP 转发容器，无宿主端口、无 IP forwarding、只读文件系统且删除全部 capability。CI 作业仍在 isolated 网络，不直接连接现有制品服务网络。实际 Pipeline `2` 使用原样 `scripts/component_output_cli.py` 与 `infra/ci/component-outputs.gitlab-ci.yml` 完成组件先传、清单最后上传，再由独立 Conductor 核验并登记。Pipeline `3/4/5` 分别验证大小、摘要和跨 Pipeline Job 拒绝，不修改 GitLab 真实状态。
+
+专项 IAM 使用两个专用 bucket 和三套互不复用的凭据：CI 仅可 PUT 自有输入 prefix，Conductor 输入身份仅可 GET 自有输入，最终输出身份仅可读写另一 bucket 的自有输出 prefix。越权 PUT/GET/DELETE 均以实际存储返回 403 为证，不以应用清单校验代替 ACL。Conductor 的 GitLab 凭据为次日到期的项目 bot token，通过 SecretRef 引用；现有受保护 ref 和 Pipeline 变量权限要求该 bot 为项目 Maintainer，不是管理员。CI 中只配置 protected/masked 的输入写凭据，不注入 Conductor 或最终输出凭据。
+
+专项完成后已撤销临时管理员和项目 token，删除本次项目变量、IAM 用户/策略、自有 bucket/对象及固定转发容器，停止自有 Conductor。GitLab/Runner、原有服务和私有项目的真实 Pipeline 历史保留，CI 恢复为无存储连通性。脱敏证据位于 `.tmp/gitlab-live-20261206/`，计划中的通过项限 S3/RustFS 来源和字节核验，不涵盖 Astrum ACL、生产 TLS、真实 Nomad 打包或完整 live 集成部署。
+
 ## 21. 手工推荐验收流程
 
 建议按下面顺序验收：
