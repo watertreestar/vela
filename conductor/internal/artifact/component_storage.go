@@ -299,13 +299,15 @@ func (s *Store) listAstrumObjects(ctx context.Context, prefix string) ([]domain.
 			return nil, err
 		}
 		for _, item := range page.Items {
-			if item.Repository != s.astrum.repository || validateStorageKey(item.Path) != nil || item.Size < 0 {
+			// Astrum's Nexus-compatible asset listing prefixes raw paths with a single leading slash.
+			key := strings.TrimPrefix(item.Path, "/")
+			if item.Repository != s.astrum.repository || validateStorageKey(key) != nil || item.Size < 0 {
 				return nil, storageUnavailable()
 			}
-			if !withinStoragePrefix(item.Path, s.allowedPrefix) || !strings.HasPrefix(item.Path, prefix) {
+			if !withinStoragePrefix(key, s.allowedPrefix) || !strings.HasPrefix(key, prefix) {
 				continue
 			}
-			items = append(items, domain.ComponentStorageObject{Key: item.Path, Size: item.Size})
+			items = append(items, domain.ComponentStorageObject{Key: key, Size: item.Size})
 			if len(items) > 1000 {
 				return nil, storageLimit()
 			}

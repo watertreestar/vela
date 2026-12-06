@@ -244,3 +244,30 @@ func (s *Store) GetGitLabHubJobLogTail(provider, project string, jobID int64, li
 	}
 	return domain.GitLabHubLogTail{JobID: jobID, PipelineID: job.Pipeline.ID, Lines: lines, Tail: raw, Truncated: truncated}, nil
 }
+
+func (m *Manager) currentStoreSnapshot() *Store {
+	m.mu.RLock()
+	current := m.current
+	m.mu.RUnlock()
+	return current
+}
+
+func (m *Manager) ListGitLabHubRefs(provider, project string) (domain.GitLabHubRefs, error) {
+	return m.currentStoreSnapshot().ListGitLabHubRefs(provider, project)
+}
+
+func (m *Manager) GetGitLabHubPipeline(provider, project string, pipelineID int64) (domain.GitLabPipeline, error) {
+	return m.currentStoreSnapshot().GetGitLabHubPipeline(provider, project, pipelineID)
+}
+
+func (m *Manager) ListGitLabHubJobs(provider, project string, pipelineID int64) ([]domain.GitLabJob, error) {
+	return m.currentStoreSnapshot().ListGitLabHubJobs(provider, project, pipelineID)
+}
+
+func (m *Manager) MutateGitLabHubPipeline(provider, project string, pipelineID int64, action string) (domain.GitLabPipeline, error) {
+	return m.currentStoreSnapshot().MutateGitLabHubPipeline(provider, project, pipelineID, action)
+}
+
+func (m *Manager) GetGitLabHubJobLogTail(provider, project string, jobID int64, lines int) (domain.GitLabHubLogTail, error) {
+	return m.currentStoreSnapshot().GetGitLabHubJobLogTail(provider, project, jobID, lines)
+}

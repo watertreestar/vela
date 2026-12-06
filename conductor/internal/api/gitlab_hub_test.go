@@ -228,6 +228,7 @@ func TestGitLabHubProviderGovernanceAndSingleCoordinator(t *testing.T) {
 	}
 }
 
-// Compile-time coverage makes the shared persistence contract explicit.
+// Compile-time coverage makes the shared persistence and manager delegation contracts explicit.
 var _ storepkg.GitLabHubStore = (*storepkg.JSONStore)(nil)
 var _ storepkg.GitLabHubStore = (*storepkg.PostgresStore)(nil)
+var _ gitLabHubProvider = (*artifact.Manager)(nil)

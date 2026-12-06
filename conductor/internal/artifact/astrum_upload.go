@@ -135,7 +135,8 @@ func (s *Store) deleteAstrumUpload(record domain.UploadRecord) error {
 			return err
 		}
 		for _, item := range page.Items {
-			if item.Path != record.Location.ObjectKey || item.Repository != s.astrum.repository {
+			key := strings.TrimPrefix(item.Path, "/")
+			if key != record.Location.ObjectKey || item.Repository != s.astrum.repository {
 				continue
 			}
 			if item.ID == "" || strings.ContainsAny(item.ID, "/\\%\r\n") {

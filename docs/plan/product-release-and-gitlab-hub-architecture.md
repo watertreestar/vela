@@ -149,13 +149,13 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
 | Phase 4 | QA 资格、发布单与文档双签 | 已实现，本地及 PostgreSQL 事务/CAS 专项通过 |
 | Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及双目标失败局部重试专项通过；完整调度/外部存储部署仍待验收 |
 | Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约及真实 Windows 安装链路通过；Windows 生产可信签名暂缓 |
-| Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现，HTTP fixture、race 及 PostgreSQL 专项通过；项目中心 Webhook/通知完整 live 待联调 |
-| Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现；真实 GitLab CE/RustFS 组件交付与三类 IAM 隔离（83 项断言）通过；Astrum ACL 未覆盖 |
+| Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现；真实 GitLab CE/Runner/PG18 项目中心与双通知路由去重专项（50 项断言）通过 |
+| Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现；真实 GitLab CE/RustFS 组件交付（83 项）与真实 Astrum ACL 三角色隔离通过 |
 | Phase 9 | 通用多 OCI Registry Provider | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Keycloak/Distribution Bearer 跨源认证的 39 项断言通过；不代表仓库角色最小权限或 Nomad/Runner 打包 |
-| Phase 10 | Astrum/S3 最终包输出及历史恢复 | 已实现 |
-| Phase 11 | Studio 双轨发布与通道工作台 | 收口中：通道分发下载入口、旧 Preview 文案收口及全站 UI 一致性 |
-| Phase 12 | Studio 项目/组件/存储/OCI 工作台 | 收口中：原始组件存储浏览页签及全站 UI 一致性；真实上游待隔离环境验收 |
-| Phase 13 | CI 模板、证据归档与真实隔离验收 | 代码已接入，多项真实专项通过；完整集成 live 待联调，Windows 正式签名暂缓 |
+| Phase 10 | Astrum/S3 最终包输出及历史恢复 | 已实现；真实 Astrum/RustFS 四组合与 PG18 重启历史 Provider 懒恢复（81 项断言）通过 |
+| Phase 11 | Studio 双轨发布与通道工作台 | 已实现并收口：通道分发下载入口、旧 Preview 文案收口及全站 UI 一致性通过 |
+| Phase 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现并收口：「原始存储」未核验浏览页签及全站 UI 一致性通过 |
+| Phase 13 | CI 模板、证据归档与真实隔离验收 | 代码已接入，累计 `e2e`（18/18）及各子系统真实 live 专项均已通过；单一集成部署 live 待联调，Windows 正式签名暂缓 |
 
 各 Phase 独立提交与验收。先完成替代链路再统一迁移旧调用方，不通过删掉旧入口等待后续补齐来制造不可用窗口。仅当全部 Phase 满足各自契约时，Milestone MVP 才完成。
 

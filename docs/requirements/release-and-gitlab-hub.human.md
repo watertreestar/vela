@@ -4,7 +4,7 @@
 > **配套详细规范**：[release-and-gitlab-hub.ai-spec.md](file:///C:/Users/Administrator/gearlic/vela/docs/requirements/release-and-gitlab-hub.ai-spec.md)（面向 AI 与研发执行的字段、权限、状态机与异常边界全量规范）  
 > **架构总览**：[product-release-and-gitlab-hub-architecture.md](file:///C:/Users/Administrator/gearlic/vela/docs/plan/product-release-and-gitlab-hub-architecture.md)  
 > **当前里程碑：Milestone MVP（进行中，2026-12-06）**。Phase 1 至 12 的代码与本地契约已交付，Phase 13 的 CI 模板和发布血缘证据已接入；当前收口剩余前端能力（原始组件存储只读浏览页签、通道分发下载入口、旧 Preview 文案收口）与全站 Studio UI 一致性修正。**Windows 生产可信代码签名暂缓**（当前无正式签名证书/签名代码，不纳入本轮收口）。后续里程碑为 Milestone A（远程 Dagger Engine 实验）与 Milestone B（受控研发内环），均未开始。
-> **验收证据边界（2026-12-06）**：隔离候选补丁累计检查为 15 项通过、3 项失败；三处根因修正后的专项均通过，初始失败报告保留。后续已补真实 Windows 安装、RustFS Object Lock、Nomad ACL/mTLS、Keycloak HTTPS Code/PKCE 三角色与会话撤销、授权下载/410、受控本地通知、发布/回滚、双目标局部重试、OCI Basic/Bearer 跨源认证及 2026-12-06 真实 GitLab CE/RustFS 组件交付（83 项断言，含来源/字节核验与三类存储 IAM 隔离）专项。Studio 实际回调、qa 角色、受保护 API 与退出撤销已通过（限 loopback HTTP/SSH）；Astrum ACL、同一隔离部署完整联调仍未完成，Windows 生产可信签名已明确暂缓。不同专项不能拼成一次完整通过，完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
+> **验收证据边界（2026-12-06）**：隔离候选补丁累计检查为 15 项通过、3 项失败（初始报告保留）；最新 HEAD 累计 `verify_cli.py check --suite e2e`（static + unit + e2e）**18/18 全部通过**。已补真实隔离 live 专项包括：Windows 安装、RustFS Object Lock、Nomad ACL/mTLS、Keycloak HTTPS Code/PKCE 三角色与会话撤销及 Studio 真实浏览器回调（限 loopback HTTP/SSH）、授权下载/410、发布/回滚、双目标局部重试、OCI Basic/Bearer 跨源认证、GitLab CE/RustFS 组件交付与三类 IAM 隔离（83 项）、**GitLab 项目中心与双通知路由去重/PG18 重启恢复（50 项）**、**Astrum ACL 与 Astrum/S3 四组合矩阵/PG18 历史懒恢复（81 项）**。Windows 生产可信签名已明确暂缓；同一隔离部署串联全部组件的单一集成 live 尚未执行，不同专项不能拼成一次完整部署通过。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
 
 ---
 
@@ -112,13 +112,13 @@ flowchart LR
 | **Phase 4** | QA 资格标记、发布单建单/克隆/查询、产品与研发文档独立修订及双签 | 已实现，本地契约及 PostgreSQL 事务专项通过 | static + unit；权限、Hold、乐观锁及并发负面场景 |
 | **Phase 5** | 绑定/漂移确认、重封包调度与局部重试、SoD 发布、文案修订、通道策略/分发/回滚及旧发布入口收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及 Linux/Windows 失败目标局部重试专项通过；完整调度/外部存储部署仍待验收 | static + unit；原子性、权限及恢复契约 |
 | **Phase 6** | Runner 锁定重封包、五文件发布文档、跨平台组件过滤、模板渲染、签名与冒烟回传 | 已实现，本地协议/包内容契约及真实 Windows 安装链路通过；Windows 生产可信签名暂缓（当前无签名证书） | static + unit + e2e；正式签名暂缓 |
-| **Phase 7** | 纳管 GitLab 项目、Pipeline/Job 观测与受控触发、Webhook/轮询补偿、终态通知 | 已实现，HTTP fixture、race 与 PostgreSQL 专项及真实 Pipeline/Job 来源核验通过；项目中心 Webhook/通知完整 live 待隔离联调 | static + unit；HTTP fixture、双存储和并发契约 |
-| **Phase 8** | Astrum / S3 持久化组件请求、清单回收、来源/字节核验及不可变目录 | 已实现；真实 GitLab CE/RustFS 组件交付与三类 IAM 隔离（83 项断言）通过；Astrum ACL 未覆盖 | static + unit；Astrum ACL 待环境验证 |
+| **Phase 7** | 纳管 GitLab 项目、Pipeline/Job 观测与受控触发、Webhook/轮询补偿、终态通知 | 已实现；真实 GitLab CE/Runner/PG18 项目中心、并发 Webhook+轮询去重、纯轮询补偿及 Webhook/签名钉钉双路由专项（50 项断言）通过 | static + unit；真实 GitLab/PG18/通知去重专项通过 |
+| **Phase 8** | Astrum / S3 持久化组件请求、清单回收、来源/字节核验及不可变目录 | 已实现；真实 GitLab CE/RustFS 组件交付（83 项断言）及真实 Astrum ACL 三角色隔离/原始浏览通过 | static + unit；真实 S3 IAM 与 Astrum ACL 均已实测 |
 | **Phase 9** | 多 OCI Registry Provider 与标准 `oci-image` digest 锁定，保留旧 GitLab 来源读取 | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Bearer/跨源认证的 39 项断言通过，含凭据隔离与 tag 漂移后锁定交付；不代表仓库角色最小权限或 Nomad/Runner 打包 | static + unit；Bearer 挑战、白名单及凭据隔离 |
-| **Phase 10** | Astrum / S3 最终包输出、固定 Provider、切换/重启恢复与历史读取 | 已实现，本地及真实存储专项记录已留存 | static + unit + e2e；仓库侧保留另有 live 证据 |
-| **Phase 11** | Studio 双轨发布工作台、QA 验收、通道看板与回滚 | 进行中收口：补齐通道分发下载/端点入口、旧 Preview 状态文案收口及全站 UI 一致性修正 | static + unit + e2e；桌面/手机与真实浏览器核查 |
-| **Phase 12** | Studio GitLab 项目中心、组件目录/原始浏览、独立输入输出配置与 OCI 管理/选型 | 进行中收口：补齐「原始存储浏览（未核验）」页签与全站 UI 一致性修正；空目录不代表真实上游接入 | static + unit + e2e；核验目录与原始浏览严格分离 |
-| **Phase 13** | CI 模板、发布证据归档整合及隔离环境验收 | 代码已接入，真实 GitLab 组件交付等多项专项通过；完整集成 live 待联调，Windows 正式签名暂缓 | static + unit + e2e + live；fixture 不代替真实部署 |
+| **Phase 10** | Astrum / S3 最终包输出、固定 Provider、切换/重启恢复与历史读取 | 已实现；真实 Astrum/RustFS 四组合及 PG18 重启历史 Provider 懒恢复（81 项断言）通过 | static + unit + e2e；真实四组合与懒恢复专项通过 |
+| **Phase 11** | Studio 双轨发布工作台、QA 验收、通道看板与回滚 | 已实现并收口：补齐通道分发下载/端点入口、旧 Preview 文案收口及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器通过 | static + unit + e2e；桌面/手机与真实浏览器核查 |
+| **Phase 12** | Studio GitLab 项目中心、组件目录/原始浏览、独立输入输出配置与 OCI 管理/选型 | 已实现并收口：补齐「原始存储」只读未核验浏览页签与全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器通过 | static + unit + e2e；核验目录与原始浏览严格分离 |
+| **Phase 13** | CI 模板、发布证据归档整合及隔离环境验收 | 代码已接入，累计 `e2e`（18/18）及全部核心子系统真实 live 专项通过；单一部署全链路集成 live 待联调，Windows 正式签名暂缓 | static + unit + e2e + live；fixture 不代替真实部署 |
 
 先改需求双文档，再实现各 Phase；每个 Phase 完成后创建检查点并交付变更、纪律自查、回归影响和验收清单。用户已授权继续实施；不因命名调整改变业务范围、权限、保留与恢复要求。Milestone MVP 只有全部 Phase 达到各自验收要求后才完成。
 

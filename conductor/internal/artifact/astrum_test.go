@@ -349,3 +349,54 @@ func TestAstrumHistoricalDownloadsShareInputBudget(t *testing.T) {
 	err = m.VerifyComponentObject(context.Background(), domain.UploadLocation{ProviderID: id, Backend: "astrum", ObjectKey: "trusted/file"}, hex.EncodeToString(digest[:]), 8)
 	assertStorageCode(t, err, "COMPONENT_STORAGE_LIMIT_EXCEEDED")
 }
+
+func TestAstrumAssetsLeadingSlashListingAndDeletion(t *testing.T) {
+	deletedID := ""
+	assetPath := "/trusted/uploads/upl-1/app-1.0.tar.gz"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rawRepositoryFixture(w, r) {
+			return
+		}
+		if r.URL.Path == "/service/rest/v1/assets" {
+			json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{{"id": "asset-42", "path": assetPath, "fileSize": 12, "repository": "components"}},
+			})
+			return
+		}
+		if r.Method == http.MethodDelete && r.URL.Path == "/service/rest/v1/assets/asset-42" {
+			deletedID = "asset-42"
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	m, err := NewManager(config.Config{DataDir: t.TempDir(), ArtifactStore: "local"}, func(string) (string, error) { return "secret", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := astrumTestSettings(server.URL)
+	if err := m.CommitInputStorageSettings(settings, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CommitStorageSettings(settings, nil); err != nil {
+		t.Fatal(err)
+	}
+	items, err := m.ListComponentStorageObjects(context.Background(), "trusted")
+	if err != nil || len(items) != 1 || items[0].Key != "trusted/uploads/upl-1/app-1.0.tar.gz" || items[0].Size != 12 {
+		t.Fatalf("leading slash list items=%+v err=%v", items, err)
+	}
+	if err := m.DeleteUploadRecord(domain.UploadRecord{ID: "upl-1", FileName: "app-1.0.tar.gz", Location: &domain.UploadLocation{ProviderID: m.OutputProviderID(), Backend: "astrum", ObjectKey: "trusted/uploads/upl-1/app-1.0.tar.gz"}}); err != nil {
+		t.Fatalf("leading slash delete err=%v", err)
+	}
+	if deletedID != "asset-42" {
+		t.Fatalf("expected asset-42 deleted, got %q", deletedID)
+	}
+	// Double leading slash or traversal must still be rejected.
+	for _, bad := range []string{"//trusted/bad.tar", "/../escape.tar"} {
+		assetPath = bad
+		if _, err := m.ListComponentStorageObjects(context.Background(), "trusted"); err == nil {
+			t.Fatalf("expected invalid asset path %q to be rejected", bad)
+		}
+	}
+}
