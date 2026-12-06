@@ -1,6 +1,6 @@
 # Vela 统一架构与改造任务清单：ProductRelease 双轨发布 + BuildLock Repackage + GitLab 项目中心
 
-> **当前里程碑：Milestone MVP（进行中，2026-12-06）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，后续真实存储、Nomad Linux/Windows、OIDC Code/PKCE 与浏览器回调、OCI Basic/Bearer 及 2026-12-06 真实 GitLab CE/RustFS 组件交付（83 项断言）专项已留证，完整集成 live 仍未完成。**Windows 生产可信签名经确认暂缓**（当前无正式签名证书/签名代码）。当前同步收口剩余 Studio 功能缺口（原始组件浏览页签、通道下载入口、旧 Preview 文案收口）及全站 UI 一致性修正。总进度、验证命令与证据边界见 [plans.md](../../plans.md#补充-live-专项证据2026-12-05)。
+> **当前里程碑：Milestone MVP（MVP 交付外环已闭环 · 2026-12-06，Windows 生产可信签名经用户确认暂缓）**。Phase 1 至 13 的代码、Studio 收口与 UI 一致性修正、最新 HEAD 累计 `e2e`（18/18）及**单部署端到端 MVP 隔离集成 live（87/87 断言，`.tmp/mvp-integrated-live-20261206/receipt.json`）**已全部通过，连同各子系统独立 live 专项（GitLab 组件交付 83 项、GitLab 项目中心与双通知去重 50 项、Astrum ACL 与四组合矩阵 81 项、Keycloak OIDC + Studio 回调、Nomad Linux ACL/mTLS、双 OCI Basic/Bearer 跨源等）完成 MVP 闭环。**Windows 生产可信签名经用户确认暂缓**（当前无正式签名证书/签名代码）。总进度、验证命令与证据边界见 [plans.md](../../plans.md#补充-live-专项证据2026-12-05)。
 > **需求双文档（权威口径）**：
 > - 精简版（给人看）：[release-and-gitlab-hub.human.md](../requirements/release-and-gitlab-hub.human.md)
 > - 详细版（给 AI 与研发执行）：[release-and-gitlab-hub.ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)

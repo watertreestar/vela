@@ -3,8 +3,8 @@
 > **文档角色**：需求对齐与验收权威摘要（面向产品、测试、研发与发布负责人）  
 > **配套详细规范**：[release-and-gitlab-hub.ai-spec.md](file:///C:/Users/Administrator/gearlic/vela/docs/requirements/release-and-gitlab-hub.ai-spec.md)（面向 AI 与研发执行的字段、权限、状态机与异常边界全量规范）  
 > **架构总览**：[product-release-and-gitlab-hub-architecture.md](file:///C:/Users/Administrator/gearlic/vela/docs/plan/product-release-and-gitlab-hub-architecture.md)  
-> **当前里程碑：Milestone MVP（进行中，2026-12-06）**。Phase 1 至 12 的代码与本地契约已交付，Phase 13 的 CI 模板和发布血缘证据已接入；当前收口剩余前端能力（原始组件存储只读浏览页签、通道分发下载入口、旧 Preview 文案收口）与全站 Studio UI 一致性修正。**Windows 生产可信代码签名暂缓**（当前无正式签名证书/签名代码，不纳入本轮收口）。后续里程碑为 Milestone A（远程 Dagger Engine 实验）与 Milestone B（受控研发内环），均未开始。
-> **验收证据边界（2026-12-06）**：隔离候选补丁累计检查为 15 项通过、3 项失败（初始报告保留）；最新 HEAD 累计 `verify_cli.py check --suite e2e`（static + unit + e2e）**18/18 全部通过**。已补真实隔离 live 专项包括：Windows 安装、RustFS Object Lock、Nomad ACL/mTLS、Keycloak HTTPS Code/PKCE 三角色与会话撤销及 Studio 真实浏览器回调（限 loopback HTTP/SSH）、授权下载/410、发布/回滚、双目标局部重试、OCI Basic/Bearer 跨源认证、GitLab CE/RustFS 组件交付与三类 IAM 隔离（83 项）、**GitLab 项目中心与双通知路由去重/PG18 重启恢复（50 项）**、**Astrum ACL 与 Astrum/S3 四组合矩阵/PG18 历史懒恢复（81 项）**。Windows 生产可信签名已明确暂缓；同一隔离部署串联全部组件的单一集成 live 尚未执行，不同专项不能拼成一次完整部署通过。完整命令、版本、清理及边界见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
+> **当前里程碑：Milestone MVP（MVP 交付外环已闭环 · 2026-12-06，Windows 生产可信签名经用户确认暂缓）**。Phase 1 至 13 的代码、本地契约、Studio 收口与 UI 一致性、隔离专项及单部署端到端集成闭环 live 已全部完成。**Windows 生产可信代码签名暂缓**（当前无正式签名证书/签名代码，架构与 Runner 接口已就绪，具备证书后可直接启用）。后续里程碑为 Milestone A（远程 Dagger Engine 实验）与 Milestone B（受控研发内环），均未开始。
+> **验收证据边界（2026-12-06）**：最新 HEAD 累计 `verify_cli.py check --suite e2e`（static + unit + e2e）**18/18 全部通过**（`.tmp/mvp-final-e2e-report.json`）；**单部署端到端 MVP 隔离集成 live 87/87 断言全部通过**（`.tmp/mvp-integrated-live-20261206/receipt.json`），在单一 Conductor + 单一 PG18 中完整串通真实 GitLab CE/Runner、RustFS 输入与 Object Lock (`GOVERNANCE`+`LegalHold=ON`) 输出、Nomad 1.9.6 Windows (`raw_exec`+ACL)、Bun Runner + Inno Setup 7、双角色文档 + 409 冲突、三次重封包、Webhook/签名钉钉双路由通知、独立 Admin 终审、公有/令牌通道下载、通道回滚、签名证据归档与重启持久化，并独立核验远端/本机零残留。其余独立隔离 live 专项（Keycloak HTTPS Code/PKCE + Studio 浏览器回调、Nomad Linux ACL/mTLS、双 OCI Basic/Bearer 跨源、GitLab 项目中心与并发去重 50 项、GitLab CE/RustFS 三类 IAM 隔离 83 项、Astrum ACL 与四组合矩阵 81 项、多目标局部重试 35 项）均保留各自原始回执与边界。Windows 生产可信签名经确认暂缓；初始历史报告原样保留。完整明细见 [总进度](../../plans.md#补充-live-专项证据2026-12-05)。
 
 ---
 
@@ -118,7 +118,7 @@ flowchart LR
 | **Phase 10** | Astrum / S3 最终包输出、固定 Provider、切换/重启恢复与历史读取 | 已实现；真实 Astrum/RustFS 四组合及 PG18 重启历史 Provider 懒恢复（81 项断言）通过 | static + unit + e2e；真实四组合与懒恢复专项通过 |
 | **Phase 11** | Studio 双轨发布工作台、QA 验收、通道看板与回滚 | 已实现并收口：补齐通道分发下载/端点入口、旧 Preview 文案收口及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器通过 | static + unit + e2e；桌面/手机与真实浏览器核查 |
 | **Phase 12** | Studio GitLab 项目中心、组件目录/原始浏览、独立输入输出配置与 OCI 管理/选型 | 已实现并收口：补齐「原始存储」只读未核验浏览页签与全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器通过 | static + unit + e2e；核验目录与原始浏览严格分离 |
-| **Phase 13** | CI 模板、发布证据归档整合及隔离环境验收 | 代码已接入，累计 `e2e`（18/18）及全部核心子系统真实 live 专项通过；单一部署全链路集成 live 待联调，Windows 正式签名暂缓 | static + unit + e2e + live；fixture 不代替真实部署 |
+| **Phase 13** | CI 模板、发布证据归档整合及隔离环境验收 | 已达成 MVP 范围闭环（Windows 生产可信签名经用户确认暂缓）：最新 HEAD 累计 `e2e`（18/18）通过，单部署端到端集成 live（87/87 断言，含真实 GitLab CI → RustFS → Nomad 1.9.6 + Inno Setup 7 → 双轨发布/重封包 → 双路由通知 → 回滚 → Object Lock 证据归档 → PG18 重启持久化）及各项子系统 live 专项均通过 | static + unit + e2e + live；正式签名暂缓，具备证书后补齐 |
 
 先改需求双文档，再实现各 Phase；每个 Phase 完成后创建检查点并交付变更、纪律自查、回归影响和验收清单。用户已授权继续实施；不因命名调整改变业务范围、权限、保留与恢复要求。Milestone MVP 只有全部 Phase 达到各自验收要求后才完成。
 

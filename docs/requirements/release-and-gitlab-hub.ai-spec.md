@@ -6,7 +6,7 @@
 > - `99bc0fb`：严格 TypeScript 与自动验收基线，当前入口统一为 `scripts/verify_cli.py`。
 > - `0f56c2d`：Milestone MVP Phase 2 发布域模型、双存储与 RetentionHold 底座。
 > - `ccdd3b9` & `ac3993b`：`runner/` 与 `studio/` 100% 严格 TypeScript（`allowJs: false`、`allowedLegacyFiles: []`）
-> **当前里程碑：Milestone MVP（进行中，2026-12-06）**。Phase 1 至 12 的代码及本地契约已交付，Phase 13 的 CI 模板与发布血缘证据已接入；2026-12-06 已补真实 GitLab CE/RustFS 组件交付（83 项断言）专项。当前收口剩余 Studio 功能缺口（原始组件存储只读浏览页签、通道分发下载入口、旧 Preview 状态文案收口）与全站 Studio UI 一致性修正，并重跑最新 HEAD 的累计 `e2e`。MVP 保持一键手动触发 Repackage（不实现 `autoRepackage` 自动触发开关）；**Windows 生产可信签名暂缓**（当前无正式签名证书/签名代码）。后续 Milestone A、B 均未开始。历史字节、记录与原始报告不改写。
+> **当前里程碑：Milestone MVP（MVP 交付外环已闭环 · 2026-12-06，Windows 生产可信签名经用户确认暂缓）**。Phase 1 至 13 全部交付项与验证已完成：最新 HEAD 累计 `verify_cli.py check --suite e2e`（static + unit + e2e）**18/18 通过**（`.tmp/mvp-final-e2e-report.json`）；**单部署端到端 MVP 隔离集成 live 87/87 断言通过**（`.tmp/mvp-integrated-live-20261206/receipt.json`），同时保留各子系统独立 live 专项回执（GitLab CE/RustFS 组件交付 83 项、GitLab 项目中心与双路由去重 50 项、Astrum ACL 与四组合矩阵 81 项、Keycloak HTTPS Code/PKCE + Studio 回调、Nomad Linux ACL/mTLS、双 OCI Basic/Bearer 跨源、多目标局部重试）。MVP 保持一键手动触发 Repackage（不实现 `autoRepackage`）；**Windows 生产可信签名经用户确认暂缓**（当前无正式签名证书/签名代码）。后续 Milestone A、B 均未开始。历史字节、记录与原始报告不改写。
 
 ---
 
