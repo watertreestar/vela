@@ -4,6 +4,7 @@ import type {
   ComponentBuildPolicy,
   ComponentBuildRequest,
   ComponentExpectedOutput,
+  ComponentStorageObject,
   ComponentVersion,
   AuditEvent,
   AuthSettings,
@@ -667,6 +668,13 @@ export function listComponentVersions(search: string, offset: number): Promise<{
 }
 export function downloadComponentVersion(id: string, filename: string): Promise<void> {
   return downloadFile(`${API_URL}/api/component-versions/${encodeURIComponent(id)}/download`, filename);
+}
+export function listComponentStorageObjects(prefix = ""): Promise<ComponentStorageObject[]> {
+  const query = prefix.trim() ? `?${new URLSearchParams({ prefix: prefix.trim() })}` : "";
+  return request<ComponentStorageObject[]>(`/api/component-storage/objects${query}`);
+}
+export function downloadComponentStorageObject(key: string, filename: string): Promise<void> {
+  return downloadFile(`${API_URL}/api/component-storage/download?${new URLSearchParams({ key })}`, filename);
 }
 
 export function getSecretBackendSettings(): Promise<SecretBackendSettings> {

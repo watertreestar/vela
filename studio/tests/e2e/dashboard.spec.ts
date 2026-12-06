@@ -313,7 +313,7 @@ test("创建向导提交 configOverrides 而非法端口不发请求", async ({ 
   for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
   await page.getByRole("spinbutton").fill("49100");
   await page.getByRole("button", { name: "保存并继续" }).click();
-  await page.getByRole("button", { name: "发起 Preview 构建" }).click();
+  await page.getByRole("button", { name: "发起候选构建" }).click();
   await expect(page.getByText("构建请求已创建，已进入调度队列")).toBeVisible();
   expect(state.builds[0]).toMatchObject({ id: "build-created", kind: "candidate", status: "queued" });
   expect(state.creates[0]).toMatchObject({ customer: "city-bank", configOverrides: { ports: { web: 49100 } } });
@@ -495,7 +495,7 @@ test("高级构建 JSON 语法错误会阻止发起构建", async ({ page }, tes
   await page.keyboard.press("Escape");
   for (let index = 0; index < 4; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
   await expect(page.getByText("高级 JSON 语法有效")).toBeVisible();
-  await expect(page.getByRole("button", { name: "发起 Preview 构建" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "发起候选构建" })).toBeDisabled();
 });
 
 test("总览待办指标直接进入对应构建队列", async ({ page }) => {
@@ -574,7 +574,7 @@ test("空总览提供创建入口且资源链接保持可用", async ({ page }, 
   state.builds = [];
   await page.goto("/");
   const recent = page.getByRole("region", { name: "最近构建" });
-  await expect(recent.getByText("还没有构建记录，选择产品后发起第一次 Preview 构建。")).toBeVisible();
+  await expect(recent.getByText("还没有构建记录，选择产品后发起第一次候选构建。")).toBeVisible();
   await recent.getByRole("button", { name: "创建构建" }).click();
   await expect(page.getByRole("heading", { name: "选择交付目标" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("create.png"), fullPage: true });

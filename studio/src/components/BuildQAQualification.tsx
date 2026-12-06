@@ -4,6 +4,7 @@ import type { AuthState, BuildQAQualification as Qualification, BuildRecord } fr
 import { qualifyBuild } from "../lib/releaseApi";
 import { canReleaseAction } from "../lib/releasePermissions";
 import { translateError, type ErrorLike } from "../lib/i18n";
+import { getQAStatusMeta } from "../lib/statusLabels";
 
 export function BuildQAQualification({ build, auth, onSaved }: { build: BuildRecord; auth: AuthState; onSaved: (build: BuildRecord) => void | Promise<void> }) {
   const [form] = Form.useForm<Qualification>();
@@ -25,8 +26,9 @@ export function BuildQAQualification({ build, auth, onSaved }: { build: BuildRec
     catch (cause) { if (currentBuildId.current === id) setError(cause as ErrorLike); }
     finally { setBusy(false); }
   }
+  const qaMeta = getQAStatusMeta(build.qaQualification?.status);
   return <section className="vela-release-section">
-    <Space wrap><Typography.Title level={4}>QA 资格</Typography.Title><Tag>{build.qaQualification?.status || "unverified"}</Tag>{build.qaQualification?.verifiedBy && <Typography.Text type="secondary">验收人 {build.qaQualification.verifiedBy}</Typography.Text>}</Space>
+    <Space wrap><Typography.Title level={4}>QA 资格</Typography.Title><Tag color={qaMeta.color}>{qaMeta.label}</Tag>{build.qaQualification?.verifiedBy && <Typography.Text type="secondary">验收人 {build.qaQualification.verifiedBy}</Typography.Text>}</Space>
     {!eligible && <Alert type="info" message="仅成功的候选构建可以进行 QA 验收；重封包构建不能作为 QA 源。" />}
     {!permitted && <Alert type="info" message="只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。" />}
     {error && <Alert type="error" showIcon message={translateError(error)} description={error.code} />}
@@ -36,7 +38,7 @@ export function BuildQAQualification({ build, auth, onSaved }: { build: BuildRec
       <Form.Item noStyle shouldUpdate={(before, after) => before.status !== after.status}>{({ getFieldValue }) => <Form.Item name="summary" label="测试摘要 / 拒绝原因" rules={getFieldValue("status") === "rejected" ? [{ required: true, whitespace: true, message: "请填写拒绝原因" }] : []}><Input.TextArea rows={3} /></Form.Item>}</Form.Item>
       <Form.Item name="testReportUrl" label="测试报告 URL" rules={[{ type: "url", message: "请输入有效 URL" }]}><Input /></Form.Item>
       <Form.Item name="knownIssues" label="已知问题"><Input.TextArea rows={2} /></Form.Item>
-      <Button htmlType="submit" loading={busy} disabled={!eligible || !permitted}>保存 QA 资格</Button>
+      <Button type="primary" htmlType="submit" loading={busy} disabled={!eligible || !permitted}>保存 QA 资格</Button>
     </Form>
   </section>;
 }

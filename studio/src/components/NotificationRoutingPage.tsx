@@ -24,6 +24,7 @@ import {
   testNotificationRoute,
   updateNotificationRoutingSettings,
 } from "../lib/api";
+import { translateError, type ErrorLike } from "../lib/i18n";
 import type {
   NotificationDelivery,
   NotificationRoute,
@@ -56,8 +57,8 @@ const newRoute = (): NotificationRoute => ({
 });
 
 function toErrorMessage(cause: unknown): string {
-  if (cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string" && cause.message) {
-    return cause.message;
+  if (cause && typeof cause === "object") {
+    return translateError(cause as ErrorLike);
   }
   return String(cause);
 }
@@ -404,14 +405,16 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
             ))}
           </div>
           <Card size="small" title="最近投递" style={{ marginTop: 16 }}>
-            <Table<NotificationDelivery>
-              rowKey="id"
-              size="small"
-              dataSource={deliveries}
-              columns={columns}
-              pagination={false}
-              locale={{ emptyText: "尚无外部投递记录" }}
-            />
+            <div className="vela-table-surface">
+              <Table<NotificationDelivery>
+                rowKey="id"
+                size="small"
+                dataSource={deliveries}
+                columns={columns}
+                pagination={false}
+                locale={{ emptyText: "尚无外部投递记录" }}
+              />
+            </div>
           </Card>
         </main>
       </div>

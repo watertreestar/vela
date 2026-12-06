@@ -6,7 +6,7 @@
 > - `99bc0fb`：严格 TypeScript 与自动验收基线，当前入口统一为 `scripts/verify_cli.py`。
 > - `0f56c2d`：Milestone MVP Phase 2 发布域模型、双存储与 RetentionHold 底座。
 > - `ccdd3b9` & `ac3993b`：`runner/` 与 `studio/` 100% 严格 TypeScript（`allowJs: false`、`allowedLegacyFiles: []`）
-> **当前里程碑：Milestone MVP（进行中，2026-12-05）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，完整 live 验收未完成。候选补丁累计检查 15 项通过、3 项失败，三处根因修正后的对应专项均通过，保留原始失败报告而不伪造整套全绿。后续 Milestone A、B 均未开始。历史字节、记录与原始报告不改写。
+> **当前里程碑：Milestone MVP（进行中，2026-12-06）**。Phase 1 至 12 的代码及本地契约已交付，Phase 13 的 CI 模板与发布血缘证据已接入；2026-12-06 已补真实 GitLab CE/RustFS 组件交付（83 项断言）专项。当前收口剩余 Studio 功能缺口（原始组件存储只读浏览页签、通道分发下载入口、旧 Preview 状态文案收口）与全站 Studio UI 一致性修正，并重跑最新 HEAD 的累计 `e2e`。MVP 保持一键手动触发 Repackage（不实现 `autoRepackage` 自动触发开关）；**Windows 生产可信签名暂缓**（当前无正式签名证书/签名代码）。后续 Milestone A、B 均未开始。历史字节、记录与原始报告不改写。
 
 ---
 
@@ -343,8 +343,13 @@
 - Phase 1 至 12 的代码与本地契约已交付，包含 qa/product、候选策略、双轨发布与通道治理、Runner 锁定重封包、GitLab 项目中心及多 OCI Provider。旧 Build 发布写入口及调用方已迁移，历史状态只读保留。
 - Phase 13 已接入 CI 上传模板、ProductRelease/QA/Repackage/固定位置证据归档；完整受控隔离环境验收未完成，不能将代码完成等同于 Phase 完成。
 - 本轮隔离候选补丁累计检查为 15 项通过、3 项失败；修正 QA 测试身份、Testing Library 查询类型和文件换行属性后，Conductor API 包、Studio typecheck/发布单 15 项测试、差异空白专项均通过。原始报告保留失败状态，没有再次运行整套累计检查。Studio 183、Runner 23、Python 139 项单测、核心 race、生产构建、Playwright 和协议 fixture 为本轮通过记录。PostgreSQL 18 发布事务/CAS/outbox 与项目中心持久化专项通过。
-- 真实 Astrum/RustFS 输入输出四组合为前一检查点专项，不作为本轮完整部署证明。后续真实专项已证明 RustFS GOVERNANCE Object Lock、Nomad Linux ACL/mTLS、Keycloak bearer/角色映射、Conductor 授权下载/过期 410 和受控本地通知投递。Keycloak HTTPS Code/PKCE 与 broker 新增 27 项真实断言通过，涵盖 operator/qa/product 映射、持久会话/撤销、code 复用、错误 verifier/redirect 拒绝；程序驱动真实 IdP 表单，不代表 Studio 浏览器回调已通过。GitLab 真实清单主路径缺少授权实例及安全主机资源，仍阻塞。Generic Package 检查、HTTP fixture、直接 Bun Runner 或可用 PostgreSQL 均不能替代该路径、正式签名及完整八项部署验收。各项版本、失败保留、清理与证据边界见总进度的补充 live 专项表。
-- Windows Nomad 1.9.6 真实 raw_exec allocation 已完成认证 Runner、Inno Setup 7 编译、临时自签、服务端 final/checksum 绑定与静默安装摘要核对，allocation 内 Windows gate 和 Runner E2E 10 项通过。生产可信签名仍缺 signer credential/受信链，未添加 Root/TrustedPublisher 或访问时间戳服务。自有资源已清理；该专项不是统一 live 全绿。
+- 真实 Astrum/RustFS 输入输出四组合为前一检查点专项，不作为本轮完整部署证明。后续真实专项已证明 RustFS GOVERNANCE Object Lock、Nomad Linux ACL/mTLS、Keycloak bearer/角色映射、Conductor 授权下载/过期 410 和受控本地通知投递。Keycloak HTTPS Code/PKCE 与 broker 新增 27 项真实断言通过，涵盖 operator/qa/product 映射、持久会话/撤销、code 复用、错误 verifier/redirect 拒绝。2026-12-06 已通过真实 GitLab CE/RustFS 组件交付主路径与负面场景（Pipeline 2–5 大小/摘要/跨 Pipeline 拒绝、错 ref/移动 ref 拒绝、幂等重启、三类存储 IAM 隔离，共 83 项断言）；Astrum ACL、项目中心 Webhook/通知完整联调及同一隔离部署的完整验收仍未完成。
+- Windows Nomad 1.9.6 真实 raw_exec allocation 已完成认证 Runner、Inno Setup 7 编译、临时自签、服务端 final/checksum 绑定与静默安装摘要核对，allocation 内 Windows gate 和 Runner E2E 10 项通过。**Windows 生产可信签名经用户确认暂缓**（当前无正式签名证书/签名代码），未添加 Root/TrustedPublisher 或访问时间戳服务。自有资源已清理；该专项不是统一 live 全绿。
+- 本轮（2026-12-06）MVP 代码与 UI 收口契约：
+  1. **组件存储原始浏览（Phase 12）**：在 `ComponentDeliveryPage` 接入 `GET /api/component-storage/objects?prefix=...`（`viewer+` 可读）与 `GET /api/component-storage/download?key=...`（`qa/operator/admin` 可下载），作为独立「原始存储（未核验）」页签与「组件目录（已核验）」明确分离；每条对象必须显式标注“未核验 / 不可用于组装”，严禁触发目录登记。
+  2. **通道分发下载入口（Phase 11）**：在 `ProductReleasePage` 的「通道与回滚」表格提供对外通道下载与地址复制（`GET /api/releases/{productId}/{target}/{channel}/latest` 及 `.../download`），并按通道访问模式（`platform` / `token` / `public`）明确提示鉴权方式，绝不回显或泄露 `tokenSecretRef` 对应密钥。
+  3. **候选文案收口与手动 Repackage 边界**：收敛构建状态与筛选文案中的旧 `Preview` 残留为候选构建/QA 验收语义；MVP 保持显式一键手动触发 Repackage，不新增 `autoRepackage` 自动触发开关。
+  4. **Studio 全站 UI 一致性基线（保持 React + Ant Design，不增依赖）**：统一 CSS 语义变量（修复未定义的 `--vela-border` / `--color-bg-layout`）；收敛页面标题层级为“壳层 22px `<h1>` + 内部 ~15px 面板标题”并消除双层 padding；统一表格外框（`.vela-table-surface`）、圆角（`var(--vela-radius)`）、日志视图（`.vela-code`）、中文状态标签、统一 `translateError` 错误映射与主按钮 `type="primary"` 语义。
 - Studio 真实浏览器回调与退出专项已通过。初次人工登录实际换码 200 后再次换码 502，定位为 StrictMode 重放挂载 effect 与一次性 code 的并发兑换；已合并在途回调，并将数据加载移到认证完成后。两项新增回归在旧实现均失败，修复后受影响两文件共 62 项测试、类型检查和生产构建通过。真实界面再次发起 code/S256，现有 Keycloak SSO 返回后只换码一次，显示 qa 角色，五个业务 API 均为 200；点击清除认证返回 logout 200/revoked=true，旧会话访问 401，浏览器本地凭据及 state/verifier 清空。仅 loopback HTTP/SSH，不替代生产 TLS 或所有角色浏览器验收；未代填密码/code、伪造 token 或注入认证状态。原始工具超时、就绪探针 Accept 差异及修复前失败回执保留，清理见本地 `oidc-browser2/receipt.json`。
 - 发布与回滚新增真实本地运行证据：API 从空 JSONStore 创建候选，实际 Runner 完成 2 次候选、7 次 Linux tar 重封包；77 项断言通过，包含独立文档 revision/409、双签、文案变更失效、五文件与源锁/组件摘要、stable 创建人及 QA 验收人两条 SoD 拒绝、独立管理员发布、历史包回滚与应用 Hold。另有 35 项双目标断言通过：Linux 成功后 Windows compiler 不可用导致实际 Runner 失败，仅重试 Windows 后真实编译成功，Linux Build/attempt/上传 ID 与字节不变，成功目标重试 409。调度为 DRY_RUN，Runner 手动启动并用隔离 HMAC capability；不证明 Nomad 派发/身份签发、PostgreSQL 完整部署、仓库 WORM 或正式签名。Windows 局部重试为未签名真实编译，本专项未运行安装器。自有运行资源已清理。
 - 多 OCI Provider 新增官方 Distribution 3.1.3 双 HTTPS/Basic Registry 部署证据，52 项断言通过：凭据隔离、SecretRef-only Provider、readiness/tags、真实 Build/claim/组件下载、跨 Build 及未锁组件拒绝、tag 漂移后仍交付原 digest。官方 archive 与 checksum 摘要核对一致；未验证 attestation 签名。隔离 helper capability 不代表 Nomad 派发，Basic 成功不代表 Bearer/跨源认证已通过。原 Docker Hub 超时及首次配置失败回执保留；自有资源已清理。

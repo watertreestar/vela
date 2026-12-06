@@ -41,15 +41,15 @@
   justify-content: space-between;
   gap: 12px;
   padding-top: 10px;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--vela-line);
 }
 
 .vela-gitlab-resolution {
   min-width: 0;
   padding: 12px;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  background: #f9fafb;
+  border: 1px solid var(--vela-line);
+  border-radius: var(--vela-radius);
+  background: var(--vela-subtle);
 }
 
 .vela-gitlab-resolution .ant-descriptions {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
 import type { GitLabJob } from "../types/vela";
 import { translateError } from "../lib/i18n";
+import { getPipelineStatusMeta } from "../lib/statusLabels";
 import { gitlabHubApi, type JobLogTail, type ManagedGitLabProject, type PipelineRun, type ProjectRefs } from "../lib/gitlabHubApi";
 import "./gitlab-project-hub-page.css";
 
@@ -13,7 +14,7 @@ function parseVariables(text: string): Record<string, string> {
   if (!value || Array.isArray(value) || typeof value !== "object" || Object.values(value).some(item => typeof item !== "string")) throw new Error("variables");
   return value as Record<string, string>;
 }
-function status(value?: string) { return <Tag color={value === "failed" ? "error" : value === "success" ? "success" : undefined}>{value || "未知"}</Tag>; }
+function status(value?: string) { const meta = getPipelineStatusMeta(value); return <Tag color={meta.color}>{meta.label}</Tag>; }
 
 // Reuse Studio's compact Ant Design vocabulary; state colour belongs to pipeline facts.
 export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHubPageProps) {
@@ -95,15 +96,17 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
     await mutate(() => gitlabHubApi.action(id, run.pipelineId, action), () => { if (current.current.selected === id) setRefresh(value => value + 1); });
   }
   return <section className="gitlab-project-hub" aria-label="GitLab 项目中心">
-    <div className="gitlab-hub-toolbar"><Typography.Title level={4}>GitLab 项目中心</Typography.Title><Space wrap><Button loading={loading || detailLoading} onClick={() => setRefresh(value => value + 1)}>刷新项目与流水线</Button>{canManage && <Button onClick={() => openEditor("new")}>纳管项目</Button>}</Space></div>
+    <div className="vela-panel-bar gitlab-hub-toolbar"><Typography.Title level={2}>GitLab 项目中心</Typography.Title><Space wrap><Button loading={loading || detailLoading} onClick={() => setRefresh(value => value + 1)}>刷新项目与流水线</Button>{canManage && <Button type="primary" onClick={() => openEditor("new")}>纳管项目</Button>}</Space></div>
     {error && <Alert type="error" showIcon message="GitLab 项目操作失败" description={error} closable onClose={() => setError("")} />}
-    <Table<ManagedGitLabProject> size="small" rowKey="id" loading={loading} dataSource={projects} scroll={{ x: 900 }} pagination={{ pageSize: 5, showSizeChanger: false }} locale={{ emptyText: "尚无纳管项目，请管理员添加 GitLab 项目" }} columns={[
-      { title: "项目", key: "name", render: (_, item) => <Button type={item.id === selected ? "default" : "link"} onClick={() => setSelected(item.id)}>{item.name}</Button> },
-      { title: "GitLab 路径", dataIndex: "projectPath" }, { title: "Provider", dataIndex: "providerId" }, { title: "技术栈", dataIndex: "stack" },
-      { title: "触发白名单", render: (_, item) => item.allowedTriggerRefs.join(", ") || "禁止触发" },
-      { title: "状态", render: (_, item) => <Space>{item.enabled ? "启用" : "停用"}{item.webhookManaged && <Tag>Webhook 托管</Tag>}</Space> },
-      ...(canManage ? [{ title: "管理", key: "actions", render: (_: unknown, item: ManagedGitLabProject) => <Space><Button size="small" disabled={busy} onClick={() => openEditor(item)}>编辑</Button><Popconfirm title={`删除纳管项目 ${item.name}？`} description="删除 Vela 纳管配置，不删除 GitLab 项目。" onConfirm={() => mutate(() => gitlabHubApi.remove(item.id), () => setRefresh(value => value + 1))}><Button size="small" danger disabled={busy}>删除</Button></Popconfirm></Space> }] : []),
-    ]} />
+    <div className="vela-table-surface">
+      <Table<ManagedGitLabProject> size="small" rowKey="id" loading={loading} dataSource={projects} scroll={{ x: 900 }} pagination={{ pageSize: 5, showSizeChanger: false }} locale={{ emptyText: "尚无纳管项目，请管理员添加 GitLab 项目" }} columns={[
+        { title: "项目", key: "name", render: (_, item) => <Button type={item.id === selected ? "default" : "link"} onClick={() => setSelected(item.id)}>{item.name}</Button> },
+        { title: "GitLab 路径", dataIndex: "projectPath" }, { title: "Provider", dataIndex: "providerId" }, { title: "技术栈", dataIndex: "stack" },
+        { title: "触发白名单", render: (_, item) => item.allowedTriggerRefs.join(", ") || "禁止触发" },
+        { title: "状态", render: (_, item) => <Space><Tag color={item.enabled ? "success" : "default"}>{item.enabled ? "启用" : "停用"}</Tag>{item.webhookManaged && <Tag>Webhook 托管</Tag>}</Space> },
+        ...(canManage ? [{ title: "管理", key: "actions", render: (_: unknown, item: ManagedGitLabProject) => <Space><Button size="small" disabled={busy} onClick={() => openEditor(item)}>编辑</Button><Popconfirm title={`删除纳管项目 ${item.name}？`} description="删除 Vela 纳管配置，不删除 GitLab 项目。" onConfirm={() => mutate(() => gitlabHubApi.remove(item.id), () => setRefresh(value => value + 1))}><Button size="small" danger disabled={busy}>删除</Button></Popconfirm></Space> }] : []),
+      ]} />
+    </div>
     {canManage && editing && <div className="gitlab-hub-editor"><Typography.Title level={5}>{editing === "new" ? "纳管 GitLab 项目" : "编辑纳管配置"}</Typography.Title>
       <Form form={form} layout="vertical" onFinish={save} disabled={busy}>
         <div className="gitlab-hub-fields">
@@ -127,7 +130,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
       <div className="gitlab-hub-toolbar"><Select aria-label="流水线 Ref" showSearch loading={detailLoading} value={ref} onChange={setRef} style={{ minWidth: 180, maxWidth: "100%" }} options={[
         { label: "分支", options: refs.branches.map(item => ({ value: item.name, label: item.name })) },
         { label: "标签", options: refs.tags.map(item => ({ value: item.name, label: item.name })) },
-      ]} />{canTrigger && <Button disabled={!ref || !project.enabled || !project.allowedTriggerRefs.length || busy || detailLoading} onClick={() => {
+      ]} />{canTrigger && <Button type="primary" disabled={!ref || !project.enabled || !project.allowedTriggerRefs.length || busy || detailLoading} onClick={() => {
         if (!selected || !ref) return;
         let variables: Record<string, string>;
         try { variables = parseVariables(variablesText); } catch { setError("触发变量必须是 JSON 字符串键值对象"); return; }
@@ -135,17 +138,19 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
         void mutate(() => gitlabHubApi.trigger(id, ref, variables), () => { if (current.current.selected === id) setRefresh(value => value + 1); });
       }}>触发流水线</Button>}</div>
       {canTrigger && <Form layout="vertical"><Form.Item label="本次触发变量（JSON，覆盖项目默认值）"><Input.TextArea value={variablesText} onChange={event => setVariablesText(event.target.value)} rows={2} disabled={busy} /></Form.Item></Form>}
-      <Table<PipelineRun> size="small" rowKey="pipelineId" dataSource={runs} loading={detailLoading} scroll={{ x: 1000 }} pagination={{ pageSize: 8, showSizeChanger: false }} locale={{ emptyText: "此项目尚无已观测流水线" }} columns={[
-        { title: "Pipeline", dataIndex: "pipelineId", render: (id: number) => <Button type="link" onClick={() => { setJob(undefined); setPipeline(id); }}>#{id}</Button> },
-        { title: "状态", render: (_, run) => status(run.status) }, { title: "Ref", dataIndex: "ref" }, { title: "Commit", render: (_, run) => <code>{run.commitSha?.slice(0, 12)}</code> },
-        { title: "Job 汇总", render: (_, run) => Object.entries(run.jobsSummary || {}).map(([key, count]) => `${key}: ${count}`).join(" · ") || "尚未观测" },
-        { title: "失败 Jobs", render: (_, run) => run.failedJobs?.map(item => <Button key={item.id} size="small" type="link" onClick={() => { setPipeline(run.pipelineId); setJob(item.id); }}>{item.name} ({item.stage || "未分阶段"})</Button>) },
-        { title: "来源 / 触发人", render: (_, run) => `${run.source} / ${run.triggeredBy || "-"}` },
-        { title: "操作", render: (_, run) => <Space wrap><Button size="small" onClick={() => { setJob(undefined); setPipeline(run.pipelineId); }}>查看 Jobs</Button>{run.webUrl && <a href={run.webUrl} target="_blank" rel="noreferrer">GitLab</a>}{canTrigger && <><Button size="small" disabled={busy || !["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"].includes(run.status)} onClick={() => pipelineAction(run, "cancel")}>取消</Button><Button size="small" disabled={busy || !["failed", "canceled"].includes(run.status)} onClick={() => pipelineAction(run, "retry")}>重试</Button></>}</Space> },
-      ]} />
-      {pipeline !== undefined && <><Typography.Title level={5}>Pipeline #{pipeline} · Jobs</Typography.Title><Table<GitLabJob> size="small" rowKey="id" loading={jobsLoading} dataSource={jobs} pagination={false} scroll={{ x: 600, y: 280 }} locale={{ emptyText: "此流水线暂无 Jobs" }} columns={[
-        { title: "Job", dataIndex: "name" }, { title: "阶段", dataIndex: "stage" }, { title: "状态", render: (_, item) => status(item.status) }, { title: "操作", render: (_, item) => <Button onClick={() => setJob(item.id)}>查看日志 #{item.id}</Button> },
-      ]} /></>}
+      <div className="vela-table-surface">
+        <Table<PipelineRun> size="small" rowKey="pipelineId" dataSource={runs} loading={detailLoading} scroll={{ x: 1000 }} pagination={{ pageSize: 8, showSizeChanger: false }} locale={{ emptyText: "此项目尚无已观测流水线" }} columns={[
+          { title: "Pipeline", dataIndex: "pipelineId", render: (id: number) => <Button type="link" onClick={() => { setJob(undefined); setPipeline(id); }}>#{id}</Button> },
+          { title: "状态", render: (_, run) => status(run.status) }, { title: "Ref", dataIndex: "ref" }, { title: "Commit", render: (_, run) => <code>{run.commitSha?.slice(0, 12)}</code> },
+          { title: "Job 汇总", render: (_, run) => Object.entries(run.jobsSummary || {}).map(([key, count]) => `${key}: ${count}`).join(" · ") || "尚未观测" },
+          { title: "失败 Jobs", render: (_, run) => run.failedJobs?.map(item => <Button key={item.id} size="small" type="link" onClick={() => { setPipeline(run.pipelineId); setJob(item.id); }}>{item.name} ({item.stage || "未分阶段"})</Button>) },
+          { title: "来源 / 触发人", render: (_, run) => `${run.source} / ${run.triggeredBy || "-"}` },
+          { title: "操作", render: (_, run) => <Space wrap><Button size="small" onClick={() => { setJob(undefined); setPipeline(run.pipelineId); }}>查看 Jobs</Button>{run.webUrl && <a href={run.webUrl} target="_blank" rel="noreferrer">GitLab</a>}{canTrigger && <><Button size="small" disabled={busy || !["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"].includes(run.status)} onClick={() => pipelineAction(run, "cancel")}>取消</Button><Button size="small" disabled={busy || !["failed", "canceled"].includes(run.status)} onClick={() => pipelineAction(run, "retry")}>重试</Button></>}</Space> },
+        ]} />
+      </div>
+      {pipeline !== undefined && <><Typography.Title level={5}>Pipeline #{pipeline} · Jobs</Typography.Title><div className="vela-table-surface"><Table<GitLabJob> size="small" rowKey="id" loading={jobsLoading} dataSource={jobs} pagination={false} scroll={{ x: 600, y: 280 }} locale={{ emptyText: "此流水线暂无 Jobs" }} columns={[
+        { title: "Job", dataIndex: "name" }, { title: "阶段", dataIndex: "stage" }, { title: "状态", render: (_, item) => status(item.status) }, { title: "操作", render: (_, item) => <Button size="small" onClick={() => setJob(item.id)}>查看日志 #{item.id}</Button> },
+      ]} /></div></>}
       {job !== undefined && <section aria-label="Job 日志"><Typography.Title level={5}>Job #{job} · 最近 200 行</Typography.Title>{logLoading ? <Typography.Text>正在读取 Job 日志…</Typography.Text> : <><pre className="gitlab-hub-log">{log?.tail || "暂无日志内容"}</pre>{log?.truncated && <Typography.Text type="secondary">仅显示日志尾部，前文已截断</Typography.Text>}</>}</section>}
     </> : !loading && <Empty description="选择纳管项目后查看流水线与日志" />}
   </section>;

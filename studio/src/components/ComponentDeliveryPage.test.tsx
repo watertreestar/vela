@@ -25,3 +25,25 @@ it("uses empty policy as a hard disabled state for request creation", async () =
   expect(await screen.findByText(/尚未配置组件构建策略/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "创建构建请求" })).toBeDisabled();
 });
+it("separates unverified raw storage browsing from verified catalog and enforces download role", async () => {
+  const requests: string[] = [];
+  globalThis.fetch = vi.fn<typeof fetch>((url) => {
+    const parsed = new URL(String(url));
+    requests.push(`${parsed.pathname}${parsed.search}`);
+    if (parsed.pathname === "/api/component-versions") return response({ items: [], total: 0 });
+    if (parsed.pathname === "/api/component-storage/objects") {
+      return response([{ key: "raw/app-1.0.tar.gz", size: 2048, versionId: "v1", verified: false }]);
+    }
+    return response([]);
+  });
+  const user = userEvent.setup();
+  render(<ComponentDeliveryPage canOperate={false} />);
+  await screen.findByText("尚无组件版本，提交构建后等待清单与文件验证。");
+  expect(requests.some((entry) => entry.startsWith("/api/component-storage/objects"))).toBe(false);
+  await user.click(screen.getByRole("tab", { name: "原始存储" }));
+  expect(await screen.findByText("未核验 · 不可用于组装")).toBeInTheDocument();
+  expect(screen.getByText("raw/app-1.0.tar.gz")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "下载原始对象" })).toBeDisabled();
+  await user.type(screen.getByRole("searchbox", { name: "按前缀浏览原始存储" }), "raw/{enter}");
+  expect(requests).toContain("/api/component-storage/objects?prefix=raw%2F");
+});

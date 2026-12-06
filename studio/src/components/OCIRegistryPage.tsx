@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Form, Input, Popconfirm, Select, Space, Switch, Table, Typography } from "antd";
+import { Alert, Button, Form, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
 import { listSecretReferences } from "../lib/api";
 import type { SecretReference } from "../types/vela";
 import { createOCIRegistry, deleteOCIRegistry, getOCIRegistry, listOCIRegistries, ociErrorText, testOCIRegistry, updateOCIRegistry } from "../lib/ociApi";
@@ -41,18 +41,21 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
     {!canManage && <Alert type="info" message="只读视图，只有管理员可以新增、修改、删除和测试仓库。" />}
     {error && <Alert type="error" showIcon message="仓库操作未完成" description={error} />}
     {result && <Alert type="success" message={result} />}
-    <Table<OCIRegistry> size="small" loading={loading} dataSource={items} rowKey="id" scroll={{ x: 850 }} locale={{ emptyText: "尚未配置 OCI 镜像仓库，请联系管理员添加。" }} columns={[
-      { title: "名称 / ID", render: (_, row) => <><div>{row.name}</div><Typography.Text type="secondary">{row.id}</Typography.Text></> },
-      { title: "驱动 / 地址", render: (_, row) => <><div>{row.driver}</div><div className="oci-exact">{row.endpoint}</div>{row.insecure && <div>TLS 校验已关闭</div>}</> },
-      { title: "认证", dataIndex: "authMode" }, { title: "允许的仓库", render: (_, row) => row.allowedRepositories.join("、") || "未配置规则" },
-      { title: "启用", render: (_, row) => row.enabled ? "已启用" : "已停用" },
-      ...(canManage ? [{ title: "操作", key: "actions", render: (_: unknown, row: OCIRegistry) => <Space wrap>
-        <Button size="small" disabled={busy} onClick={() => void action(async () => { const detail = await getOCIRegistry(row.id); setEditing(true); setDraft(detail); })}>编辑</Button>
-        <Button size="small" disabled={busy} onClick={() => void action(async () => { const check = await testOCIRegistry(row.id); setResult(`${row.name}：${check.status} (${check.checkedAt})`); })}>测试连接</Button>
-        <Popconfirm title={`删除仓库 ${row.name}？`} onConfirm={() => action(async () => { await deleteOCIRegistry(row.id); if (draft?.id === row.id) setDraft(null); await refresh(); })}><Button size="small" danger disabled={busy}>删除</Button></Popconfirm>
-      </Space> }] : []),
-    ]} />
-    {canManage && draft && <Form layout="vertical" disabled={busy} onFinish={() => { if (!valid) return; void action(async () => { const input: OCIRegistry = { ...draft, id: draft.id.trim(), name: draft.name.trim(), endpoint: draft.endpoint.trim(), username: draft.authMode === "basic" ? draft.username?.trim() : undefined, secretRef: draft.authMode === "anonymous" ? undefined : draft.secretRef }; if (editing) await updateOCIRegistry(draft.id, input); else await createOCIRegistry(input); setDraft(null); await refresh(); }); }}>
+    <div className="vela-table-surface">
+      <Table<OCIRegistry> size="small" loading={loading} dataSource={items} rowKey="id" scroll={{ x: 850 }} locale={{ emptyText: "尚未配置 OCI 镜像仓库，请联系管理员添加。" }} columns={[
+        { title: "名称 / ID", render: (_, row) => <><div>{row.name}</div><Typography.Text type="secondary">{row.id}</Typography.Text></> },
+        { title: "驱动 / 地址", render: (_, row) => <><div>{row.driver}</div><div className="oci-exact">{row.endpoint}</div>{row.insecure && <Tag color="warning">TLS 校验已关闭</Tag>}</> },
+        { title: "认证", dataIndex: "authMode" },
+        { title: "允许的仓库", render: (_, row) => row.allowedRepositories.join("、") || "未配置规则" },
+        { title: "状态", render: (_, row) => <Tag color={row.enabled ? "success" : "default"}>{row.enabled ? "已启用" : "已停用"}</Tag> },
+        ...(canManage ? [{ title: "操作", key: "actions", render: (_: unknown, row: OCIRegistry) => <Space wrap>
+          <Button size="small" disabled={busy} onClick={() => void action(async () => { const detail = await getOCIRegistry(row.id); setEditing(true); setDraft(detail); })}>编辑</Button>
+          <Button size="small" disabled={busy} onClick={() => void action(async () => { const check = await testOCIRegistry(row.id); setResult(`${row.name}：${check.status} (${check.checkedAt})`); })}>测试连接</Button>
+          <Popconfirm title={`删除仓库 ${row.name}？`} onConfirm={() => action(async () => { await deleteOCIRegistry(row.id); if (draft?.id === row.id) setDraft(null); await refresh(); })}><Button size="small" danger disabled={busy}>删除</Button></Popconfirm>
+        </Space> }] : []),
+      ]} />
+    </div>
+    {canManage && draft && <div className="oci-form-panel"><Form layout="vertical" disabled={busy} onFinish={() => { if (!valid) return; void action(async () => { const input: OCIRegistry = { ...draft, id: draft.id.trim(), name: draft.name.trim(), endpoint: draft.endpoint.trim(), username: draft.authMode === "basic" ? draft.username?.trim() : undefined, secretRef: draft.authMode === "anonymous" ? undefined : draft.secretRef }; if (editing) await updateOCIRegistry(draft.id, input); else await createOCIRegistry(input); setDraft(null); await refresh(); }); }}>
       <Typography.Title level={3}>{editing ? "编辑仓库" : "新增仓库"}</Typography.Title>
       <div className="oci-form-grid">
         <Form.Item label="仓库 ID" required><Input aria-label="仓库 ID" disabled={editing || busy} value={draft.id} onChange={(event) => patch({ id: event.target.value })} /></Form.Item>
@@ -67,6 +70,6 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
         <Form.Item label="跳过 TLS 校验"><Switch aria-label="跳过 TLS 校验" checked={draft.insecure} onChange={(insecure) => patch({ insecure })} /></Form.Item>
         <Form.Item label="启用仓库"><Switch aria-label="启用仓库" checked={draft.enabled} onChange={(enabled) => patch({ enabled })} /></Form.Item>
       </div><Space><Button type="primary" htmlType="submit" loading={busy} disabled={!valid}>保存仓库</Button><Button disabled={busy} onClick={() => setDraft(null)}>取消编辑</Button></Space>
-    </Form>}
+    </Form></div>}
   </section>;
 }

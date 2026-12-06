@@ -474,6 +474,12 @@ export interface ComponentVersion {
   gitlab?: { projectId: number; commit: string; pipelineId: number; jobId: number };
   verification?: { status: string; verifiedAt: string; manifestKey: string };
 }
+export interface ComponentStorageObject {
+  key: string;
+  size: number;
+  versionId?: string;
+  verified: boolean;
+}
 export interface SecretBackendSettings {
   backend: string;
   secretFile?: string;

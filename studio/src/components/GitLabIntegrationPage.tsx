@@ -528,7 +528,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         <div className="vela-gitlab-events-heading">
           <div>
             <Title id="gitlab-events-title" level={2}>最近 Pipeline 回调</Title>
-            <Text type="secondary">来源身份、失败原因和关联 Preview 均来自服务端审计记录。</Text>
+            <Text type="secondary">来源身份、失败原因和关联候选构建均来自服务端审计记录。</Text>
           </div>
           <Button onClick={load} loading={loading}>刷新</Button>
         </div>

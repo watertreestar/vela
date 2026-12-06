@@ -421,7 +421,7 @@ const agentPrompts: Record<PageKey, string[]> = {
   products: ["检查 Manifest 的结构风险", "解释当前产品定义", "给出发布前配置检查项"],
   overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
   audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
-  integrations: ["检查 GitLab Pipeline 联动失败", "解释候选与 Preview 的区别", "追踪 commit 到 Vela 构建"],
+  integrations: ["检查 GitLab Pipeline 联动失败", "解释组件核验目录与原始浏览的区别", "追踪 commit 到 Vela 构建"],
   storage: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
   secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
   security: ["检查 Secret Backend 配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
@@ -434,7 +434,7 @@ const statusMeta: Record<string, [string, string]> = {
   pending_approval: ["待审批", "orange"],
   queued: ["排队中", "blue"],
   running: ["构建中", "processing"],
-  succeeded: ["Preview 已生成", "cyan"],
+  succeeded: ["候选完成", "cyan"],
   rejected: ["已拒绝", "default"],
   failed: ["失败", "error"],
   canceled: ["已取消", "warning"],
@@ -444,7 +444,7 @@ const statusDescriptions: Record<string, string> = {
   pending_approval: "构建输入已解析并生成 BuildLock，等待操作员审批。",
   queued: "后端已接受审批并提交调度，正在等待 Runner 领取任务。",
   running: "Runner 已领取任务并持续回传日志与心跳。",
-  succeeded: "Preview 制品已生成，下一步需要验证安装与运行结果。",
+  succeeded: "候选制品已生成，下一步由 QA 进行回归验收并标记发布资格。",
   rejected: "审批已拒绝；服务端允许重新审批后再次进入队列。",
   failed: "构建、调度或 Runner 执行失败；查看日志后可重试。",
   canceled: "构建已取消；服务端允许重新排队。",
@@ -890,7 +890,7 @@ function buildActionContext(
       return {
         tone: "active",
         label: "正在执行",
-        title: "Runner 正在生成 Preview",
+        title: "Runner 正在执行构建",
         description: "日志与状态由 Runner 持续回传。只有确认无需继续时才取消构建。",
       };
     case "succeeded":
@@ -2160,14 +2160,14 @@ function Overview({
   const failed = records.filter((b) => ["failed", "canceled"].includes(b.status));
   const attention = [...pending, ...failed];
   const active = records.filter((b) => ["queued", "running"].includes(b.status));
-  const preview = records.filter((b) => b.status === "succeeded");
+  const awaitingQA = records.filter((b) => b.status === "succeeded" && b.qaQualification?.status !== "release_eligible");
   const releaseReady = records.filter((b) => b.releaseCheckSummary?.releaseReady || b.releaseReady);
   const blocked = records.filter((b) => b.status === "succeeded" && !(b.releaseCheckSummary?.releaseReady || b.releaseReady));
   const metrics: ReadonlyArray<readonly [string, number, BuildFilterKey]> = [
     ["需要处理", attention.length, "attention"],
     ["执行中", active.length, "active"],
-    ["待验证 Preview", preview.length, "preview"],
-    ["可发布 Release", releaseReady.length, "releaseReady"],
+    ["待 QA 验收", awaitingQA.length, "preview"],
+    ["具备发布资格", releaseReady.length, "releaseReady"],
     ["发布阻塞", blocked.length, "blocked"],
   ];
   const recent = [...records].sort((a, b) => (Date.parse(b.updatedAt || "") || 0) - (Date.parse(a.updatedAt || "") || 0)).slice(0, 8);
@@ -2225,7 +2225,7 @@ function Overview({
             pagination={false}
             locale={{
               emptyText: (
-                <Empty description="还没有构建记录，选择产品后发起第一次 Preview 构建。" image={Empty.PRESENTED_IMAGE_SIMPLE}>
+                <Empty description="还没有构建记录，选择产品后发起第一次候选构建。" image={Empty.PRESENTED_IMAGE_SIMPLE}>
                   <Button onClick={() => changePage("create")}>创建构建</Button>
                 </Empty>
               ),
@@ -2540,7 +2540,7 @@ function CreateForm({
           <Title level={2}>选择交付目标</Title>
           <Text type="secondary">产品定义决定平台、Profile、组件目录与打包模板。</Text>
         </div>
-        <Tag color="blue">Preview</Tag>
+        <Tag color="blue">候选构建</Tag>
       </div>
       <Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载 Manifest 默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}>
         <Select
@@ -2588,7 +2588,7 @@ function CreateForm({
         <Form.Item label={<FieldLabel tip="填写后会合并同名客户 overlay；留空表示不应用客户覆盖。">客户标识</FieldLabel>}>
           <Input placeholder="可选，例如 city-bank" value={form.customer} onChange={(event) => patch("customer", event.target.value)} />
         </Form.Item>
-        <Form.Item className="is-wide" label={<FieldLabel tip="latest 可用于 Preview，但 Release 门禁要求固定版本。">构建版本</FieldLabel>}>
+        <Form.Item className="is-wide" label={<FieldLabel tip="latest 仅可用于临时调试构建；绑定产品发布单要求固定版本。">构建版本</FieldLabel>}>
           <Input
             list="vela-version-options"
             value={form.version}
@@ -2876,13 +2876,13 @@ function CreateForm({
               <GuardedButton
                 auth={auth}
                 permission="build.create"
-                title="发起 Preview 构建"
+                title="发起候选构建"
                 type="primary"
                 loading={busy === "create"}
                 disabled={!stepReady}
                 onClick={() => void create()}
               >
-                发起 Preview 构建
+                发起候选构建
               </GuardedButton>
             )}
           </Space>
@@ -2955,7 +2955,7 @@ function BuildTable({
     ["all", "全部"],
     ["attention", "待处理"],
     ["active", "执行中"],
-    ["preview", "待验证"],
+    ["preview", "待 QA 验收"],
     ["validated", "已验证"],
     ["releaseReady", "可发布"],
     ["blocked", "发布阻塞"],

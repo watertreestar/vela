@@ -1,6 +1,6 @@
 # Vela 统一架构与改造任务清单：ProductRelease 双轨发布 + BuildLock Repackage + GitLab 项目中心
 
-> **当前里程碑：Milestone MVP（进行中，2026-12-05）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，后续真实存储、Nomad Linux/Windows、OIDC bearer 及 Conductor 专项已留证，完整 live 仍未完成。GitLab 主路径缺授权实例和安全资源，Windows 生产可信签名缺 signer credential/受信链。隔离候选补丁的 3 项失败经根因修正后对应专项通过，原始累计失败报告保留，不宣称整套重跑全绿。总进度、验证命令与证据边界见 [plans.md](../../plans.md#补充-live-专项证据2026-12-05)。
+> **当前里程碑：Milestone MVP（进行中，2026-12-06）**。Phase 1 至 12 的代码及本地契约已交付；Phase 13 的 CI 模板与发布血缘证据已接入，后续真实存储、Nomad Linux/Windows、OIDC Code/PKCE 与浏览器回调、OCI Basic/Bearer 及 2026-12-06 真实 GitLab CE/RustFS 组件交付（83 项断言）专项已留证，完整集成 live 仍未完成。**Windows 生产可信签名经确认暂缓**（当前无正式签名证书/签名代码）。当前同步收口剩余 Studio 功能缺口（原始组件浏览页签、通道下载入口、旧 Preview 文案收口）及全站 UI 一致性修正。总进度、验证命令与证据边界见 [plans.md](../../plans.md#补充-live-专项证据2026-12-05)。
 > **需求双文档（权威口径）**：
 > - 精简版（给人看）：[release-and-gitlab-hub.human.md](../requirements/release-and-gitlab-hub.human.md)
 > - 详细版（给 AI 与研发执行）：[release-and-gitlab-hub.ai-spec.md](../requirements/release-and-gitlab-hub.ai-spec.md)
@@ -148,14 +148,14 @@ Astrum 的 `ALLOW_ONCE` 只防止覆盖，不提供不可删除保证。受发�
 | Phase 3 | qa/product、OIDC 与候选审批开关 | 已实现；真实 HTTPS Code/PKCE 三角色及会话撤销的 27 项断言通过；Studio 实际回调、qa 角色、受保护 API 与退出撤销通过，浏览器专项限 loopback HTTP/SSH |
 | Phase 4 | QA 资格、发布单与文档双签 | 已实现，本地及 PostgreSQL 事务/CAS 专项通过 |
 | Phase 5 | 绑定、漂移、重封包调度、SoD、通道分发/回滚与旧流程收口 | 已实现；真实 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及双目标失败局部重试专项通过；完整调度/外部存储部署仍待验收 |
-| Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约及真实 Windows 安装链路通过；生产可信签名仍阻塞 |
-| Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现，HTTP fixture、race 及 PostgreSQL 专项通过 |
-| Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现 |
+| Phase 6 | Runner 锁定重封包、跨平台模板、签名与冒烟 | 已实现，本地包内容与协议契约及真实 Windows 安装链路通过；Windows 生产可信签名暂缓 |
+| Phase 7 | GitLab 项目/Pipeline 管理与通知 | 已实现，HTTP fixture、race 及 PostgreSQL 专项通过；项目中心 Webhook/通知完整 live 待联调 |
+| Phase 8 | Astrum/S3 清单回收与不可变核验目录 | 已实现；真实 GitLab CE/RustFS 组件交付与三类 IAM 隔离（83 项断言）通过；Astrum ACL 未覆盖 |
 | Phase 9 | 通用多 OCI Registry Provider | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Keycloak/Distribution Bearer 跨源认证的 39 项断言通过；不代表仓库角色最小权限或 Nomad/Runner 打包 |
 | Phase 10 | Astrum/S3 最终包输出及历史恢复 | 已实现 |
-| Phase 11 | Studio 双轨发布与通道工作台 | 已实现，单测/Playwright/桌面及手机浏览器核查通过 |
-| Phase 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游待隔离环境验收 |
-| Phase 13 | CI 模板、证据归档与真实隔离验收 | 代码已接入，live 未完成 |
+| Phase 11 | Studio 双轨发布与通道工作台 | 收口中：通道分发下载入口、旧 Preview 文案收口及全站 UI 一致性 |
+| Phase 12 | Studio 项目/组件/存储/OCI 工作台 | 收口中：原始组件存储浏览页签及全站 UI 一致性；真实上游待隔离环境验收 |
+| Phase 13 | CI 模板、证据归档与真实隔离验收 | 代码已接入，多项真实专项通过；完整集成 live 待联调，Windows 正式签名暂缓 |
 
 各 Phase 独立提交与验收。先完成替代链路再统一迁移旧调用方，不通过删掉旧入口等待后续补齐来制造不可用窗口。仅当全部 Phase 满足各自契约时，Milestone MVP 才完成。
 

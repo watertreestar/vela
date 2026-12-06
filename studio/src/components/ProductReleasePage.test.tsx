@@ -169,7 +169,7 @@ describe("release server authority and action controls", () => {
     expect(await screen.findByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(screen.getByText("stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。")).toBeInTheDocument();
     expect(screen.getByLabelText("发布标题")).toHaveValue("Local draft before final approval");
-    expect(screen.getByText("pending_final_approval", { selector: ".ant-tag" })).toBeInTheDocument();
+    expect(screen.getAllByText("待终审签发", { selector: ".ant-tag" }).length).toBeGreaterThanOrEqual(2);
     await user.type(screen.getByLabelText("发布标题"), " retained");
     expect(screen.getByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(mutations).toEqual([{ path: "/api/product-releases/release-a/publish", method: "POST", body: { expectedRevision: 31, comment: "" } }]);
@@ -205,5 +205,39 @@ describe("release server authority and action controls", () => {
     await userEvent.setup().click(approve);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(http.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+  });
+
+  it("exposes channel download for platform/public channels and token hint without leaking secrets", async () => {
+    const http = vi.fn<typeof fetch>(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/product-releases") return new Response(JSON.stringify([release]), { status: 200 });
+      if (path === "/api/products/product-a/channels") {
+        return new Response(
+          JSON.stringify({
+            pointers: [
+              { productId: product.id, target: "linux", channel: "beta", currentProductReleaseId: release.id, currentBuildId: "repackage-a", currentVersion: "2.4.0", sha256: "c".repeat(64), displayFileName: "app-2.4.0.tar.gz" },
+              { productId: product.id, target: "linux", channel: "stable", currentProductReleaseId: release.id, currentBuildId: "repackage-s", currentVersion: "2.4.0", sha256: "d".repeat(64), displayFileName: "app-2.4.0-stable.tar.gz" },
+            ],
+            policies: [
+              { channel: "beta", accessMode: "public" },
+              { channel: "stable", accessMode: "token", tokenSecretRef: "secret://release/stable-token" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (path === "/api/secret-references") return new Response("[]", { status: 200 });
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", http);
+    const user = userEvent.setup();
+    render(<ProductReleasePage products={[product]} builds={[]} auth={{ token: "viewer-token", role: "viewer" }} />);
+    await user.click(await screen.findByRole("tab", { name: "通道与回滚" }));
+    expect(await screen.findByText("公开只读")).toBeInTheDocument();
+    expect(screen.getByText("分发令牌")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载当前成品" })).toBeEnabled();
+    expect(screen.getByText("需携带 X-Release-Token")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制下载地址" })).toBeEnabled();
+    expect(within(screen.getByRole("table")).queryByText("secret://release/stable-token")).not.toBeInTheDocument();
   });
 });

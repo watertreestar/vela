@@ -275,7 +275,7 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
     expect(screen.getByText("产品定义")).toBeInTheDocument();
-    expect(screen.getByText("待验证 Preview")).toBeInTheDocument();
+    expect(screen.getByText("待 QA 验收")).toBeInTheDocument();
     expect(screen.getAllByText(/发布阻塞/).length).toBeGreaterThan(0);
   });
 
@@ -367,7 +367,7 @@ describe("AntD 控制台业务合约", () => {
     await user.clear(port);
     await user.type(port, "49100");
     await continueBuild(user);
-    await user.click(screen.getByRole("button", { name: "发起 Preview 构建" }));
+    await user.click(screen.getByRole("button", { name: "发起候选构建" }));
     await waitFor(() => expect(state.calls.find((c) => c.path === "/api/builds" && c.method === "POST")).toBeTruthy());
     const call = state.calls.find((c) => c.path === "/api/builds" && c.method === "POST");
     const body = JSON.parse(String(call?.body || "{}")) as Record<string, unknown>;
@@ -531,7 +531,7 @@ describe("AntD 控制台业务合约", () => {
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "创建构建");
     await continueBuild(user, 4);
-    expect(screen.getByRole("button", { name: "发起 Preview 构建" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "发起候选构建" })).toBeDisabled();
     await open(user, "构建记录");
     const row = screen.getByRole("row", { name: /build-pending/ });
     await user.click(within(row).getByRole("button", { name: /操\s*作/ }));

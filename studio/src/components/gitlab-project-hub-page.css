@@ -1,10 +1,10 @@
-.gitlab-project-hub { min-width: 0; max-width: 100%; overflow: hidden; display: flex; flex-direction: column; gap: 12px; }
+.gitlab-project-hub { min-width: 0; max-width: 100%; overflow: hidden; display: flex; flex-direction: column; gap: 14px; }
 .gitlab-project-hub .ant-table-wrapper { min-width: 0; max-width: 100%; }
-.gitlab-project-hub .ant-typography { margin: 0; }
+.gitlab-project-hub h4.ant-typography, .gitlab-project-hub h5.ant-typography { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
 .gitlab-hub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.gitlab-hub-editor { padding: 16px; background: var(--color-bg-layout, #f5f5f5); border-radius: 6px; }
-.gitlab-hub-editor h5 { margin-bottom: 12px !important; }
+.gitlab-hub-editor { padding: 16px; border: 1px solid var(--vela-line); border-radius: var(--vela-radius); background: var(--vela-subtle); }
+.gitlab-hub-editor h4.ant-typography, .gitlab-hub-editor h5.ant-typography { margin-bottom: 12px !important; }
 .gitlab-hub-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); column-gap: 16px; }
 .gitlab-hub-fields .ant-input-number { width: 100%; }
-.gitlab-hub-log { max-width: 100%; max-height: 360px; overflow: auto; padding: 12px; background: #f5f5f5; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-@media (max-width: 640px) { .gitlab-hub-editor { padding: 12px; } .gitlab-hub-toolbar .ant-btn { min-height: 40px; } }
+.gitlab-hub-log { max-width: 100%; max-height: 360px; overflow: auto; padding: 12px; border: 1px solid #17212b; border-radius: var(--vela-radius); background: var(--vela-code-bg); color: #e6edf3; font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; margin: 0; }
+@media (max-width: 640px) { .gitlab-hub-editor { padding: 12px; } .gitlab-hub-toolbar .ant-btn { min-height: 36px; } }

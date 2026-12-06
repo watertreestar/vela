@@ -1,4 +1,4 @@
-import { request } from "./api";
+import { API_URL, downloadFile, request } from "./api";
 import type { BuildQAQualification, BuildRecord } from "../types/vela";
 
 export type ReleaseChannel = "beta" | "rc" | "stable";
@@ -112,3 +112,13 @@ export function rollbackChannel(pointer: ChannelPointer, targetBuildId: string, 
   return request(`/api/products/${encodeURIComponent(pointer.productId)}/channels/${encodeURIComponent(pointer.target)}/${encodeURIComponent(pointer.channel)}/rollback`, { method: "POST", body: JSON.stringify({ targetBuildId, reason }) });
 }
 export function getProductChannels(id: string): Promise<{ pointers: ChannelPointer[]; policies: ChannelPolicy[] }> { return request(`/api/products/${encodeURIComponent(id)}/channels`); }
+export function channelLatestUrl(pointer: Pick<ChannelPointer, "productId" | "target" | "channel">): string {
+  return `${API_URL}/api/releases/${encodeURIComponent(pointer.productId)}/${encodeURIComponent(pointer.target)}/${encodeURIComponent(pointer.channel)}/latest`;
+}
+export function channelDownloadUrl(pointer: Pick<ChannelPointer, "productId" | "target" | "channel">): string {
+  return `${API_URL}/api/releases/${encodeURIComponent(pointer.productId)}/${encodeURIComponent(pointer.target)}/${encodeURIComponent(pointer.channel)}/download`;
+}
+export function downloadChannelRelease(pointer: ChannelPointer): Promise<void> {
+  const fallback = `${pointer.productId}-${pointer.target}-${pointer.currentVersion || pointer.channel}`;
+  return downloadFile(channelDownloadUrl(pointer), pointer.displayFileName || fallback);
+}

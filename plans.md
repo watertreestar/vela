@@ -13,14 +13,14 @@
 | 3 | qa/product、OIDC、候选免审批 | 已实现；真实 Keycloak HTTPS Code/PKCE 三角色及会话撤销的 27 项断言通过；Studio 实际回调、qa 角色、受保护 API 与退出撤销通过，浏览器专项限 loopback HTTP/SSH |
 | 4 | QA 资格、发布单与文档双签 | 已实现，独立 revision/冲突/双签契约及 API 专项通过 |
 | 5 | 绑定、漂移、重封包调度、SoD、通道/回滚、旧流程收口 | 已实现；真实本地 API/Runner 发布、两条 stable SoD 拒绝、历史包回滚及 Linux/Windows 部分失败仅重试失败目标专项通过；完整外部部署仍待验收 |
-| 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；真实 Windows 安装链路通过，生产可信签名仍阻塞 |
+| 6 | Runner 锁定重封包、模板、文档、签名和冒烟 | 已实现，本地包内容及协议契约通过；真实 Windows 安装链路通过，Windows 生产可信签名经确认暂缓（当前无签名证书） |
 | 7 | GitLab 项目中心、Pipeline/Job、Webhook/轮询与通知 | 已实现，HTTP fixture、race 和 PostgreSQL 专项通过；真实 Pipeline/Job 组件来源核验通过，项目中心 Webhook/轮询去重及通知完整 live 仍待验收 |
 | 8 | Astrum/S3 组件请求、清单回收及不可变核验目录 | 真实 GitLab CE/RustFS/Conductor 主路径及错 ref、移动 ref、跨 Pipeline Job、摘要/大小拒绝通过；三类存储 IAM 实测隔离，Astrum ACL 路径未覆盖 |
 | 9 | 多 OCI Registry、digest 锁定与授权代理 | 已实现；双 HTTPS/Basic Registry 的 52 项及真实 Keycloak/Distribution Bearer 跨源认证的 39 项断言通过，含凭据隔离与 tag 漂移后锁定交付；不代表仓库角色最小权限或 Nomad/Runner 打包 |
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 既有实现和专项记录；不自动视为本轮验证通过 |
-| 11 | Studio 双轨发布、QA 与通道工作台 | 已实现，单测/Playwright/桌面及 390px 浏览器核查通过 |
-| 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现，单测及浏览器核查通过；真实上游接入不由空目录证明 |
-| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入，真实 GitLab 组件交付专项通过；完整集成部署与生产可信签名仍未完成 |
+| 11 | Studio 双轨发布、QA 与通道工作台 | 已实现并完成收口：补齐通道分发下载/端点复制、旧 Preview 文案收口及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器核查通过 |
+| 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现并完成收口：补齐「原始存储」只读未核验浏览页签及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器核查通过；真实上游接入不由空目录证明 |
+| 13 | CI 模板、发布证据、隔离环境验收 | 代码已接入，真实 GitLab 组件交付专项与最新 HEAD 累计 `e2e`（18/18）通过；完整集成部署 live 仍未完成，Windows 生产可信签名暂缓 |
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
