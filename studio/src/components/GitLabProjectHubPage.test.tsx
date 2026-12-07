@@ -1,11 +1,22 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitLabProjectHubPage } from "./GitLabProjectHubPage";
 import { gitlabHubApi, type ManagedGitLabProject, type PipelineRun } from "../lib/gitlabHubApi";
-import { ApiError } from "../lib/api";
+import { ApiError, getNotificationRoutingSettings, listSourceProviderProjects, listSourceProviders } from "../lib/api";
 import { translateError } from "../lib/i18n";
 
 vi.mock("../lib/gitlabHubApi", () => ({ gitlabHubApi: { list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), refs: vi.fn(), pipelines: vi.fn(), trigger: vi.fn(), action: vi.fn(), jobs: vi.fn(), log: vi.fn() } }));
+vi.mock("../lib/api", async () => {
+  const actual = await vi.importActual<typeof import("../lib/api")>("../lib/api");
+  return {
+    ...actual,
+    listSourceProviders: vi.fn(),
+    listSourceProviderProjects: vi.fn(),
+    getNotificationRoutingSettings: vi.fn(),
+  };
+});
+
 const project: ManagedGitLabProject = { id: "managed-42", providerId: "corp", projectId: 42, projectPath: "platform/worker", name: "Worker", stack: "go", allowedTriggerRefs: ["main"], defaultVariables: {}, notificationRouteIds: [], notifyOn: ["success", "failed"], webhookManaged: true, enabled: true };
 const run: PipelineRun = { managedProjectId: project.id, providerId: "corp", projectId: 42, projectPath: project.projectPath, pipelineId: 101, ref: "main", commitSha: "abcdef1234567890", status: "failed", source: "vela_manual", jobsSummary: { failed: 1 }, failedJobs: [{ id: 201, name: "compile-worker", stage: "build", status: "failed" }] };
 
@@ -16,25 +27,59 @@ beforeEach(() => {
   vi.mocked(gitlabHubApi.refs).mockResolvedValue({ branches: [{ name: "main", commitSha: run.commitSha }], tags: [] });
   vi.mocked(gitlabHubApi.pipelines).mockResolvedValue([run]);
   vi.mocked(gitlabHubApi.jobs).mockResolvedValue(run.failedJobs || []);
-  vi.mocked(gitlabHubApi.log).mockResolvedValue({ jobId: 201, pipelineId: 101, lines: 200, tail: "compiler exited with status 1", truncated: true });
+  vi.mocked(gitlabHubApi.log).mockResolvedValue({ jobId: 201, pipelineId: 101, lines: 200, tail: "line-1 ok\ncompiler exited with status 1", truncated: true });
+  vi.mocked(listSourceProviders).mockResolvedValue([{ id: "corp", name: "企业 GitLab", kind: "gitlab", enabled: true }]);
+  vi.mocked(listSourceProviderProjects).mockResolvedValue({
+    items: [
+      { id: 42, name: "Worker", pathWithNamespace: "platform/worker" },
+      { id: 88, name: "Location Engine", pathWithNamespace: "lsap/location-engine" },
+    ],
+    page: 1,
+    perPage: 30,
+  });
+  vi.mocked(getNotificationRoutingSettings).mockResolvedValue({ enabled: true, routes: [{ id: "route-ops", name: "运维通知", kind: "webhook", enabled: true }] });
 });
 
 describe("GitLabProjectHubPage", () => {
-  it("keeps read-only roles away from CRUD and pipeline mutation while exposing failure logs via progressive drill-down", async () => {
+  it("keeps read-only roles away from CRUD and pipeline mutation while exposing failure logs with filtering via progressive drill-down", async () => {
     render(<GitLabProjectHubPage canManage={false} canTrigger={false} />);
     expect(await screen.findByRole("button", { name: "Worker" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "纳管项目" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
-    // Level 1 shows project list only; enter Level 2 by clicking project
     fireEvent.click(screen.getByRole("button", { name: "Worker" }));
     const failedJob = await screen.findByRole("button", { name: "compile-worker" });
     expect(screen.queryByRole("button", { name: "触发流水线" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^重\s*试$/ })).not.toBeInTheDocument();
-    // Click failed job to open Level 3 Jobs & Logs Drawer
     fireEvent.click(failedJob);
-    expect(await screen.findByText("compiler exited with status 1")).toBeInTheDocument();
+    expect(await screen.findByText(/compiler exited with status 1/)).toBeInTheDocument();
     expect(gitlabHubApi.log).toHaveBeenCalledWith(project.id, 201);
     expect(gitlabHubApi.action).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("过滤 Job 日志"), { target: { value: "status 1" } });
+    expect(screen.getByText("compiler exited with status 1")).toBeInTheDocument();
+    expect(screen.queryByText(/line-1 ok/)).not.toBeInTheDocument();
+  });
+
+  it("lets admins select a GitLab project from the provider catalog instead of typing ID and path manually", async () => {
+    const user = userEvent.setup();
+    vi.mocked(gitlabHubApi.create).mockResolvedValue({ ...project, id: "managed-88", projectId: 88, projectPath: "lsap/location-engine", name: "Location Engine" });
+    render(<GitLabProjectHubPage canManage canTrigger />);
+    await screen.findByRole("button", { name: "Worker" });
+    await user.click(screen.getByRole("button", { name: "纳管项目" }));
+    await waitFor(() => expect(listSourceProviderProjects).toHaveBeenCalledWith("corp", { search: "", perPage: 30 }));
+    await user.click(screen.getByRole("combobox", { name: "选择 GitLab 项目" }));
+    await user.click(await screen.findByText("lsap/location-engine (#88)", { selector: ".ant-select-item-option-content" }));
+    expect(screen.getByLabelText("项目名称")).toHaveValue("Location Engine");
+    await user.click(screen.getByRole("button", { name: "保存纳管配置" }));
+    await waitFor(() =>
+      expect(gitlabHubApi.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          providerId: "corp",
+          projectId: 88,
+          projectPath: "lsap/location-engine",
+          name: "Location Engine",
+        }),
+      ),
+    );
   });
 
   it("allows QA/operator retry without granting project administration", async () => {

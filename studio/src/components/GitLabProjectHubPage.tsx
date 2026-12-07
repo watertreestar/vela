@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Breadcrumb, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
-import type { GitLabJob } from "../types/vela";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Breadcrumb, Button, Collapse, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import type { GitLabJob, GitLabProject, NotificationRoute, SourceProvider } from "../types/vela";
+import { getNotificationRoutingSettings, listSourceProviderProjects, listSourceProviders } from "../lib/api";
 import { translateError } from "../lib/i18n";
 import { getPipelineStatusMeta } from "../lib/statusLabels";
 import { gitlabHubApi, type JobLogTail, type ManagedGitLabProject, type PipelineRun, type ProjectRefs } from "../lib/gitlabHubApi";
@@ -25,6 +26,7 @@ function status(value?: string) {
 }
 
 export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHubPageProps) {
+  const [notice, holder] = message.useMessage();
   const [projects, setProjects] = useState<ManagedGitLabProject[]>([]);
   const [selected, setSelected] = useState<string>();
   const [runs, setRuns] = useState<PipelineRun[]>([]);
@@ -34,6 +36,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
   const [jobs, setJobs] = useState<GitLabJob[]>([]);
   const [job, setJob] = useState<number>();
   const [log, setLog] = useState<JobLogTail>();
+  const [logFilter, setLogFilter] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -44,7 +47,23 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
   const [editing, setEditing] = useState<ManagedGitLabProject | "new">();
   const [triggerModalOpen, setTriggerModalOpen] = useState(false);
   const [variablesText, setVariablesText] = useState("{}");
+
+  // Remote GitLab catalog & notification route options for selectable project onboarding
+  const [providers, setProviders] = useState<SourceProvider[]>([]);
+  const [providersLoading, setProvidersLoading] = useState(false);
+  const [remoteProjects, setRemoteProjects] = useState<GitLabProject[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState("");
+  const [remoteSearch, setRemoteSearch] = useState("");
+  const [manualProjectEntry, setManualProjectEntry] = useState(false);
+  const [routes, setRoutes] = useState<NotificationRoute[]>([]);
+
   const [form] = Form.useForm<EditorValues>();
+  const watchedProviderId = Form.useWatch("providerId", form);
+  const watchedProjectId = Form.useWatch("projectId", form);
+  const watchedProjectPath = Form.useWatch("projectPath", form);
+  const autoFilledName = useRef<string>("");
+
   const current = useRef({ selected, pipeline, job });
   current.current = { selected, pipeline, job };
   const mounted = useRef(true);
@@ -68,6 +87,59 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [refresh]);
+
+  // Load enabled GitLab providers & notification routes when onboarding/editing drawer opens
+  useEffect(() => {
+    if (!canManage || !editing) return;
+    let active = true;
+    setProvidersLoading(true);
+    Promise.allSettled([listSourceProviders(), getNotificationRoutingSettings()])
+      .then(([providersRes, routesRes]) => {
+        if (!active) return;
+        if (providersRes.status === "fulfilled") {
+          const gitlabProviders = (providersRes.value || []).filter((item) => item.kind === "gitlab" && item.enabled !== false);
+          setProviders(gitlabProviders);
+          if (editing === "new" && !form.getFieldValue("providerId") && gitlabProviders.length > 0) {
+            form.setFieldsValue({ providerId: gitlabProviders[0].id });
+          }
+        }
+        if (routesRes.status === "fulfilled") {
+          setRoutes(routesRes.value?.routes || []);
+        }
+      })
+      .finally(() => { if (active) setProvidersLoading(false); });
+    return () => { active = false; };
+  }, [canManage, editing, form]);
+
+  // Load remote GitLab projects for the selected Provider so users can pick instead of typing ID/path
+  useEffect(() => {
+    if (!canManage || editing !== "new" || !watchedProviderId) {
+      setRemoteProjects([]);
+      setRemoteError("");
+      setRemoteLoading(false);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setRemoteLoading(true);
+      setRemoteError("");
+      listSourceProviderProjects(watchedProviderId, { search: remoteSearch, perPage: 30 })
+        .then((page) => {
+          if (active) setRemoteProjects(Array.isArray(page?.items) ? page.items : []);
+        })
+        .catch((err) => {
+          if (active) {
+            setRemoteProjects([]);
+            setRemoteError(failureText(err));
+          }
+        })
+        .finally(() => { if (active) setRemoteLoading(false); });
+    }, 150);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [canManage, editing, watchedProviderId, remoteSearch]);
 
   useEffect(() => {
     let active = true;
@@ -108,6 +180,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
   useEffect(() => {
     let active = true;
     setLog(undefined);
+    setLogFilter("");
     if (!selected || job === undefined) { setLogLoading(false); return; }
     setLogLoading(true);
     gitlabHubApi.log(selected, job)
@@ -118,6 +191,21 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
   }, [selected, pipeline, job]);
 
   const project = projects.find((item) => item.id === selected);
+
+  const managedKeys = useMemo(
+    () => new Set(projects.map((item) => `${item.providerId}:${item.projectId}`)),
+    [projects],
+  );
+
+  const filteredLogTail = useMemo(() => {
+    const raw = log?.tail || "";
+    const q = logFilter.trim().toLowerCase();
+    if (!q) return raw;
+    return raw
+      .split("\n")
+      .filter((line) => line.toLowerCase().includes(q))
+      .join("\n");
+  }, [log?.tail, logFilter]);
 
   async function mutate(action: () => Promise<unknown>, after?: () => void) {
     setBusy(true);
@@ -134,12 +222,33 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
 
   function openEditor(value: ManagedGitLabProject | "new") {
     setEditing(value);
+    setRemoteSearch("");
+    setRemoteError("");
+    setManualProjectEntry(false);
+    autoFilledName.current = "";
     form.resetFields();
     form.setFieldsValue(
       value === "new"
-        ? { stack: "mixed", enabled: true, webhookManaged: false, allowedTriggerRefs: [], notificationRouteIds: [], notifyOn: ["success", "failed"], variablesText: "{}" }
+        ? { stack: "mixed", enabled: true, webhookManaged: false, allowedTriggerRefs: ["main"], notificationRouteIds: [], notifyOn: ["success", "failed"], variablesText: "{}" }
         : { ...value, variablesText: JSON.stringify(value.defaultVariables || {}, null, 2) },
     );
+  }
+
+  function selectRemoteProject(projectIdValue: number) {
+    const chosen = remoteProjects.find((item) => item.id === projectIdValue);
+    if (!chosen) return;
+    const nextPath = chosen.pathWithNamespace || chosen.name || String(chosen.id);
+    const currentName = String(form.getFieldValue("name") || "").trim();
+    const shouldReplaceName = !currentName || currentName === autoFilledName.current;
+    const suggestedName = chosen.name || nextPath;
+    if (shouldReplaceName) {
+      autoFilledName.current = suggestedName;
+    }
+    form.setFieldsValue({
+      projectId: chosen.id,
+      projectPath: nextPath,
+      ...(shouldReplaceName ? { name: suggestedName } : {}),
+    });
   }
 
   async function save(values: EditorValues) {
@@ -179,8 +288,19 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
     );
   }
 
+  async function copyJobLog() {
+    if (!filteredLogTail) return;
+    try {
+      await navigator.clipboard.writeText(filteredLogTail);
+      notice.success("已复制 Job 日志");
+    } catch {
+      notice.warning("当前环境无法写入剪贴板");
+    }
+  }
+
   return (
     <section className="gitlab-project-hub" aria-label="GitLab 项目中心">
+      {holder}
       {!project ? (
         <>
           <div className="vela-panel-bar gitlab-hub-toolbar">
@@ -344,7 +464,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
             title={pipeline !== undefined ? `Pipeline #${pipeline} · Jobs 与日志` : "Jobs"}
             open={pipeline !== undefined}
             onClose={() => { setPipeline(undefined); setJob(undefined); }}
-            width={680}
+            width={700}
           >
             <div className="vela-table-surface" style={{ marginBottom: 16 }}>
               <Table<GitLabJob>
@@ -353,7 +473,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
                 loading={jobsLoading}
                 dataSource={jobs}
                 pagination={false}
-                scroll={{ x: 520, y: 260 }}
+                scroll={{ x: 520, y: 240 }}
                 locale={{ emptyText: "此流水线暂无 Jobs" }}
                 columns={[
                   { title: "Job", dataIndex: "name" },
@@ -364,13 +484,29 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
               />
             </div>
             {job !== undefined && (
-              <section aria-label="Job 日志">
-                <Typography.Title level={5}>Job #{job} · 最近 200 行</Typography.Title>
+              <section aria-label="Job 日志" className="gitlab-hub-log-section">
+                <div className="gitlab-hub-log-bar">
+                  <Typography.Title level={5}>Job #{job} · 最近 {log?.lines || 200} 行</Typography.Title>
+                  <Space size="small">
+                    <Input
+                      size="small"
+                      aria-label="过滤 Job 日志"
+                      placeholder="按关键字过滤日志"
+                      allowClear
+                      value={logFilter}
+                      onChange={(event) => setLogFilter(event.target.value)}
+                      style={{ width: 190 }}
+                    />
+                    <Button size="small" disabled={!filteredLogTail} onClick={() => void copyJobLog()}>
+                      复制日志
+                    </Button>
+                  </Space>
+                </div>
                 {logLoading ? (
                   <Typography.Text type="secondary">正在读取日志…</Typography.Text>
                 ) : (
                   <>
-                    <pre className="gitlab-hub-log">{log?.tail || "暂无日志内容"}</pre>
+                    <pre className="gitlab-hub-log">{filteredLogTail || "暂无匹配的日志内容"}</pre>
                     {log?.truncated && <Typography.Text type="secondary">仅显示日志尾部</Typography.Text>}
                   </>
                 )}
@@ -383,7 +519,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
         title={editing === "new" ? "纳管 GitLab 项目" : "编辑纳管配置"}
         open={Boolean(canManage && editing)}
         onClose={() => setEditing(undefined)}
-        width={560}
+        width={580}
         destroyOnHidden
         footer={
           <Space>
@@ -394,25 +530,133 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
       >
         <Form form={form} layout="vertical" onFinish={save} disabled={busy}>
           <div className="gitlab-hub-fields">
-            <Form.Item name="name" label="项目名称" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
-            <Form.Item name="providerId" label="Provider ID" rules={[{ required: true, whitespace: true }]}><Input disabled={editing !== "new"} /></Form.Item>
-            <Form.Item name="projectId" label="GitLab 项目 ID" rules={[{ required: true }]}><InputNumber min={1} precision={0} style={{ width: "100%" }} disabled={editing !== "new"} /></Form.Item>
-            <Form.Item name="projectPath" label="GitLab 项目路径" rules={[{ required: true, whitespace: true }]}><Input disabled={editing !== "new"} /></Form.Item>
-            <Form.Item name="stack" label="技术栈" rules={[{ required: true }]}><Select options={["go", "node", "python", "java", "mixed"].map((value) => ({ value, label: value }))} /></Form.Item>
-            <Form.Item name="componentId" label="关联组件 ID"><Input /></Form.Item>
-            <Form.Item name="allowedTriggerRefs" label="允许触发的 Ref（glob）"><Select mode="tags" tokenSeparators={[","]} /></Form.Item>
-            <Form.Item name="notificationRouteIds" label="通知路由 ID"><Select mode="tags" tokenSeparators={[","]} /></Form.Item>
-            <Form.Item name="notifyOn" label="通知状态"><Select mode="multiple" options={["success", "failed", "canceled"].map((value) => ({ value, label: value }))} /></Form.Item>
+            <Form.Item name="providerId" label="GitLab Provider" rules={[{ required: true, message: "请选择 GitLab Provider" }]}>
+              <Select
+                aria-label="选择 GitLab Provider"
+                loading={providersLoading}
+                disabled={editing !== "new"}
+                placeholder={providers.length ? "选择已启用的 GitLab Provider" : "尚无可用 Provider，请先在历史联动配置"}
+                options={providers.map((item) => ({ value: item.id, label: item.name ? `${item.name} (${item.id})` : item.id }))}
+                onChange={() => {
+                  setRemoteSearch("");
+                  form.setFieldsValue({ projectId: undefined, projectPath: undefined });
+                }}
+              />
+            </Form.Item>
+            {editing === "new" && !manualProjectEntry && (
+              <Form.Item
+                label="选择 GitLab 项目"
+                required
+                className="is-wide"
+                extra={
+                  <Space size={8} wrap>
+                    <span>
+                      {watchedProjectId && watchedProjectPath
+                        ? `已选：${watchedProjectPath} (#${watchedProjectId})`
+                        : "从当前 Provider 可见项目目录搜索并选择，自动带出项目 ID 与路径。"}
+                    </span>
+                    <Button type="link" size="small" style={{ paddingInline: 0, height: "auto" }} onClick={() => setManualProjectEntry(true)}>
+                      改为手动填写
+                    </Button>
+                  </Space>
+                }
+              >
+                <Select<number>
+                  aria-label="选择 GitLab 项目"
+                  showSearch
+                  filterOption={false}
+                  loading={remoteLoading}
+                  disabled={!watchedProviderId}
+                  value={watchedProjectId}
+                  placeholder={watchedProviderId ? "搜索项目名或路径并选择" : "请先选择 GitLab Provider"}
+                  onSearch={setRemoteSearch}
+                  onChange={selectRemoteProject}
+                  notFoundContent={remoteError ? "拉取目录失败，可点击下方手动填写" : "没有匹配的 GitLab 项目"}
+                  options={remoteProjects.map((item) => {
+                    const alreadyManaged = managedKeys.has(`${watchedProviderId}:${item.id}`);
+                    const pathLabel = item.pathWithNamespace || item.name;
+                    return {
+                      value: item.id,
+                      disabled: alreadyManaged,
+                      label: alreadyManaged ? `${pathLabel} (#${item.id}) · 已纳管` : `${pathLabel} (#${item.id})`,
+                    };
+                  })}
+                />
+              </Form.Item>
+            )}
+            {remoteError && editing === "new" && (
+              <div className="is-wide" style={{ marginBottom: 12 }}>
+                <InlineNotice title="无法拉取 GitLab 项目目录" detail={remoteError} onClose={() => setRemoteError("")} />
+              </div>
+            )}
+            {(editing !== "new" || manualProjectEntry) ? (
+              <>
+                <Form.Item
+                  name="projectId"
+                  label="GitLab 项目 ID"
+                  rules={[{ required: true, message: "请选择或填写 GitLab 项目 ID" }]}
+                  extra={editing === "new" ? (
+                    <Button type="link" size="small" style={{ paddingInline: 0, height: "auto" }} onClick={() => setManualProjectEntry(false)}>
+                      返回目录选择
+                    </Button>
+                  ) : undefined}
+                >
+                  <InputNumber min={1} precision={0} style={{ width: "100%" }} disabled={editing !== "new"} />
+                </Form.Item>
+                <Form.Item name="projectPath" label="GitLab 项目路径" rules={[{ required: true, whitespace: true, message: "请选择或填写项目路径" }]}>
+                  <Input disabled={editing !== "new"} placeholder="例如 platform/location-engine" />
+                </Form.Item>
+              </>
+            ) : (
+              <>
+                <Form.Item name="projectId" hidden rules={[{ required: true, message: "请先从下拉目录选择一个 GitLab 项目" }]}><InputNumber /></Form.Item>
+                <Form.Item name="projectPath" hidden rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
+              </>
+            )}
+            <Form.Item name="name" label="展示名称" rules={[{ required: true, whitespace: true, message: "请输入项目展示名称" }]}>
+              <Input aria-label="项目名称" placeholder="选择项目后自动填充，可自定义" />
+            </Form.Item>
+            <Form.Item name="stack" label="技术栈" rules={[{ required: true }]}>
+              <Select aria-label="技术栈" options={["go", "node", "python", "java", "mixed"].map((value) => ({ value, label: value }))} />
+            </Form.Item>
+            <Form.Item name="componentId" label="关联组件 ID">
+              <Input placeholder="例如 location-engine（可选）" />
+            </Form.Item>
+            <Form.Item name="allowedTriggerRefs" label="允许触发的 Ref（glob）">
+              <Select mode="tags" tokenSeparators={[","]} placeholder="例如 main, release/*" />
+            </Form.Item>
+            <Form.Item name="notificationRouteIds" label="通知路由">
+              <Select
+                mode="tags"
+                tokenSeparators={[","]}
+                placeholder="选择已配置的通知路由"
+                options={routes.map((route) => ({ value: route.id, label: `${route.name} (${route.id})` }))}
+              />
+            </Form.Item>
+            <Form.Item name="notifyOn" label="通知状态">
+              <Select mode="multiple" options={["success", "failed", "canceled"].map((value) => ({ value, label: value }))} />
+            </Form.Item>
             <Form.Item name="enabled" label="启用项目" valuePropName="checked"><Switch /></Form.Item>
             <Form.Item name="webhookManaged" label="Webhook 托管" valuePropName="checked"><Switch /></Form.Item>
           </div>
-          <Form.Item
-            name="variablesText"
-            label="默认变量（JSON）"
-            rules={[{ validator: (_, value: string) => { try { parseVariables(value); return Promise.resolve(); } catch { return Promise.reject(new Error("请输入 JSON 字符串键值对象")); } } }]}
-          >
-            <Input.TextArea rows={4} />
-          </Form.Item>
+          <Collapse
+            ghost
+            size="small"
+            items={[
+              {
+                key: "default-vars",
+                label: "默认触发变量（JSON，可选）",
+                children: (
+                  <Form.Item
+                    name="variablesText"
+                    rules={[{ validator: (_, value: string) => { try { parseVariables(value); return Promise.resolve(); } catch { return Promise.reject(new Error("请输入 JSON 字符串键值对象")); } } }]}
+                  >
+                    <Input.TextArea rows={3} />
+                  </Form.Item>
+                ),
+              },
+            ]}
+          />
         </Form>
       </Drawer>
     </section>
