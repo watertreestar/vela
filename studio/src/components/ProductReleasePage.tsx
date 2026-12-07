@@ -446,17 +446,15 @@ export function ProductReleasePage({
               <Space wrap size="small">
                 <Select
                   aria-label="发布产品"
-                  size="small"
                   value={productId || undefined}
                   style={{ minWidth: 160 }}
                   options={products.map((item) => ({ value: item.id, label: item.name || item.id }))}
                   onChange={setProductId}
                 />
-                <Button size="small" icon={<ReloadOutlined />} onClick={() => void refresh()} loading={busy}>
+                <Button icon={<ReloadOutlined />} onClick={() => void refresh()} loading={busy}>
                   刷新
                 </Button>
                 <Button
-                  size="small"
                   type="primary"
                   icon={<PlusOutlined />}
                   disabled={!productId || !permitted("create")}

@@ -243,12 +243,20 @@ async function assertLayoutAndTokens(page: Page, routeName: string, projectName:
         }
       }
     }
-    return {
+      const headerBtnHeights = Array.from(document.querySelectorAll("header button.ant-btn"))
+        .map((b) => Math.round(b.getBoundingClientRect().height))
+        .filter((h) => h > 0);
+      const spacedTwoCharButtons = Array.from(document.querySelectorAll("button.ant-btn"))
+        .map((b) => (b.textContent || "").trim())
+        .filter((t) => /^[\u4e00-\u9fff]\s+[\u4e00-\u9fff]$/.test(t));
+      return {
       trailKickers: document.querySelectorAll(".vela-page-trail, .advanced-workload-kicker").length,
       contentPageHeadings: document.querySelectorAll("main .vela-page-heading, main h1").length,
       checkPageButtons: Array.from(document.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "检查本页").length,
       pageWrappingCards,
       bodyFont: getComputedStyle(document.body).fontFamily,
+      headerBtnHeights: Array.from(new Set(headerBtnHeights)),
+      spacedTwoCharButtons,
     };
   });
   expect(cleanHeadingMetrics.trailKickers, `${projectName} ${routeName} zero AI kicker labels`).toBe(0);
@@ -257,6 +265,8 @@ async function assertLayoutAndTokens(page: Page, routeName: string, projectName:
   expect(cleanHeadingMetrics.pageWrappingCards, `${projectName} ${routeName} zero page-wrapping bordered cards (unified flat canvas)`).toBe(0);
   expect(cleanHeadingMetrics.bodyFont, `${projectName} ${routeName} unified Inter + Noto Sans SC variable stack`).toContain("Inter Variable");
   expect(cleanHeadingMetrics.bodyFont, `${projectName} ${routeName} unified Inter + Noto Sans SC variable stack`).toContain("Noto Sans SC Variable");
+  expect(cleanHeadingMetrics.headerBtnHeights.length, `${projectName} ${routeName} uniform header button height`).toBeLessThanOrEqual(1);
+  expect(cleanHeadingMetrics.spacedTwoCharButtons, `${projectName} ${routeName} zero 2-char Chinese auto-spaced buttons`).toEqual([]);
 }
 
 test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async ({ page }, testInfo) => {
@@ -294,13 +304,24 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
 test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Drawer/Breadcrumb 递进", async ({ page }) => {
   await installMockAPI(page, { oidcEnabled: true });
 
-  // 1. Product Releases: Level-1 Table -> Modal create -> Level-2 Detail with Breadcrumb return
+  // 1. Auto-opened Login Modal when auth is enabled -> Built-in Local Login + OIDC option
   await page.goto("/releases");
+  const loginDialog = page.getByRole("dialog", { name: "登录与认证" });
+  await expect(loginDialog).toBeVisible();
+  await expect(page.getByText("AUTH_REQUIRED")).toHaveCount(0);
+  await expect(page.getByText("不可自动重试")).toHaveCount(0);
+  await expect(loginDialog.getByRole("button", { name: "使用 OIDC 单点登录" })).toBeVisible();
+  await loginDialog.getByLabel("用户名").fill("admin");
+  await loginDialog.getByLabel("密码").fill("AdminPass123!");
+  await loginDialog.getByRole("button", { name: /^登\s*录$/ }).click();
+  await expect(loginDialog).toBeHidden();
+
+  // 2. Product Releases: Level-1 Table -> Modal create -> Level-2 Detail with Breadcrumb return
   await expect(page.getByRole("button", { name: "2.4.0 / beta" })).toBeVisible();
   await expect(page.getByLabel("发布版本")).toHaveCount(0);
   await page.getByRole("button", { name: /新建发布单/ }).click();
   await expect(page.getByRole("dialog", { name: "新建发布单" })).toBeVisible();
-  await page.getByRole("dialog", { name: "新建发布单" }).getByRole("button", { name: "取 消" }).click();
+  await page.getByRole("dialog", { name: "新建发布单" }).getByRole("button", { name: /^取\s*消$/ }).click();
   await page.getByRole("button", { name: "2.4.0 / beta" }).click();
   await expect(page.getByRole("tab", { name: "发布说明" })).toBeVisible();
   await page.getByRole("button", { name: /产品发布单/ }).click();
@@ -337,7 +358,7 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await expect(page.getByRole("dialog", { name: "Manifest 原始 JSON" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: /组件来源/ }).click();
-  await expect(page.getByRole("button", { name: "配 置" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "配置" }).first()).toBeVisible();
 
   // 6. Manual Uploads & Audit: List-first with on-demand Drawer / More Filters
   await page.goto("/uploads");
@@ -350,15 +371,4 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await expect(page.getByLabel("构建 ID", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "更多筛选" }).click();
   await expect(page.getByLabel("构建 ID", { exact: true })).toBeVisible();
-
-  // 5. Built-in Local Account Login + optional standard OIDC button
-  await page.goto("/overview");
-  await page.getByRole("button", { name: "认证与角色" }).click();
-  const dialog = page.getByRole("dialog", { name: "登录与认证" });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "使用 OIDC 单点登录" })).toBeVisible();
-  await dialog.getByLabel("用户名").fill("admin");
-  await dialog.getByLabel("密码").fill("AdminPass123!");
-  await dialog.getByRole("button", { name: /^登\s*录$/ }).click();
-  await expect(dialog).toBeHidden();
 });

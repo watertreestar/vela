@@ -14,7 +14,7 @@ const rootEl = document.getElementById("root");
 if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
-      <ConfigProvider theme={velaAntdTheme}>
+      <ConfigProvider theme={velaAntdTheme} button={{ autoInsertSpace: false }}>
         <App />
       </ConfigProvider>
     </React.StrictMode>,

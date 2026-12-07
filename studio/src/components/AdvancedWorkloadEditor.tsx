@@ -177,7 +177,7 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
     <section className="advanced-workload-editor">
       <header>
         <span />
-        <Button size="small" type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={addWorkload}>
+        <Button type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={addWorkload}>
           添加工作负载
         </Button>
       </header>

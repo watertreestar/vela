@@ -112,7 +112,7 @@ export function ComponentDeliveryPage({
       activeKey={activeTab}
       onChange={selectTab}
       tabBarExtraContent={
-        <Button size="small" onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
+        <Button onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
           刷新目录与请求
         </Button>
       }

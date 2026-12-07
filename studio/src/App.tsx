@@ -542,10 +542,32 @@ function ContextNote(_props: { title?: string; tone?: string; children?: ReactNo
   return null;
 }
 
-function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => void }) {
+function ErrorBanner({ error, onClose, onLogin }: { error: ErrorValue; onClose: () => void; onLogin?: () => void }) {
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  useEffect(() => {
+    setShowDiagnostics(false);
+  }, [error]);
   if (!error) return null;
   const isStructured = typeof error === "object";
   const structuredError = isStructured ? error : null;
+  const isAuthRequired = structuredError?.code === "AUTH_REQUIRED" || structuredError?.status === 401;
+  if (isAuthRequired) {
+    return (
+      <InlineNotice
+        className="vela-alert vela-error-banner"
+        tone="info"
+        title="请先登录后继续"
+        action={
+          onLogin ? (
+            <Button type="primary" size="small" onClick={onLogin}>
+              立即登录
+            </Button>
+          ) : undefined
+        }
+        onClose={onClose}
+      />
+    );
+  }
   const messageText = structuredError ? errorText(structuredError) : String(error);
   const action = structuredError ? translateUserAction(structuredError) : "";
   const details = structuredError && Array.isArray(structuredError.details) ? structuredError.details.map(translateErrorDetail) : [];
@@ -558,7 +580,7 @@ function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => voi
       ].filter((item): item is string => Boolean(item))
     : [];
   const detailNode =
-    action || details.length > 0 || metadata.length > 0 ? (
+    action || details.length > 0 || (showDiagnostics && metadata.length > 0) ? (
       <span className="vela-error-inline-detail">
         {action && <span>{action}</span>}
         {details.map((detail, index) => (
@@ -568,11 +590,12 @@ function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => voi
             {detail.message ? `：${detail.message}` : ""}
           </span>
         ))}
-        {metadata.map((item) => (
-          <code key={item} className="vela-inline-notice-code" style={{ marginLeft: 6 }}>
-            {item}
-          </code>
-        ))}
+        {showDiagnostics &&
+          metadata.map((item) => (
+            <code key={item} className="vela-inline-notice-code" style={{ marginLeft: 6 }}>
+              {item}
+            </code>
+          ))}
       </span>
     ) : undefined;
   return (
@@ -581,6 +604,18 @@ function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => voi
       tone={structuredError?.severity === "warning" ? "warning" : "error"}
       title={messageText}
       detail={detailNode}
+      action={
+        metadata.length > 0 ? (
+          <Button
+            type="link"
+            size="small"
+            style={{ paddingInline: 4, height: "auto" }}
+            onClick={() => setShowDiagnostics((open) => !open)}
+          >
+            {showDiagnostics ? "收起详情" : "查看详情"}
+          </Button>
+        ) : undefined
+      }
       onClose={onClose}
     />
   );
@@ -1028,6 +1063,7 @@ export default function App() {
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [auditFilter, setAuditFilterState] = useState<AuditFilterState>(initialRoute.auditFilter);
   const [auth, setAuth] = useState<AuthState>(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
+  const [authEnabled, setAuthEnabled] = useState(false);
   const [oidcConfig, setOIDCConfig] = useState<OIDCConfig>(OIDC_CONFIG);
   const [authOpen, setAuthOpen] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -1214,10 +1250,13 @@ export default function App() {
     let active = true;
     const initialize = async () => {
       let effective = OIDC_CONFIG;
+      let requiresLogin = false;
       try {
         const dynamic = await getPublicAuthConfig();
         effective = mergeRuntimeOIDCConfig(dynamic, OIDC_CONFIG);
+        requiresLogin = Boolean(dynamic?.enabled);
         if (!active) return;
+        setAuthEnabled(requiresLogin);
         setOIDCConfig(effective);
       } catch {
         /* build-time configuration remains the disaster-recovery fallback */
@@ -1229,6 +1268,11 @@ export default function App() {
         if (!result.ok) throw new Error(result.error || "OIDC 登录失败");
         setAuth({ ...getAuthState(), role: result.role || "viewer" });
         notice.success("OIDC 登录成功");
+      }
+      if (requiresLogin && !getAuthState().token) {
+        setLoading(false);
+        setAuthOpen(true);
+        return;
       }
       await refresh();
     };
@@ -1685,8 +1729,10 @@ export default function App() {
       };
       setAuthState(next);
       setAuth(next);
+      setError("");
       setAuthOpen(false);
       notice.success(`已登录：${result.user.displayName || result.user.username}`);
+      void refresh();
     } catch (cause) {
       setAuthModalError(errorText(toErrorValue(cause) as ErrorLike));
     } finally {
@@ -1733,8 +1779,10 @@ export default function App() {
     }
     setAuthState({ token, role: values.role, source: "manual" });
     setAuth({ token, role: values.role, source: "manual" });
+    setError("");
     setAuthOpen(false);
     notice.success("访问令牌已保存");
+    void refresh();
   };
 
   const clearAuth = async () => {
@@ -1745,9 +1793,18 @@ export default function App() {
     }
     clearAuthState();
     setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "" });
+    setError("");
     setAuthModalError("");
-    setAuthOpen(false);
-    notice.success("本地认证已清除");
+    setAuthOpen(authEnabled);
+    if (authEnabled) {
+      setProducts([]);
+      setBuilds([]);
+      setUploads([]);
+      setRunners([]);
+      setNotifications([]);
+      setAudit([]);
+    }
+    notice.success("已退出登录");
   };
 
   const openAgent = (prompt = "") => {
@@ -1853,7 +1910,7 @@ export default function App() {
           </Space>
           <Space className="vela-header-tools">
             {["overview", "builds", "logs"].includes(page) && (
-              <GuardedButton auth={auth} permission="build.create" type="primary" size="small" icon={<PlusOutlined />} onClick={() => changePage("create")}>
+              <GuardedButton auth={auth} permission="build.create" type="primary" icon={<PlusOutlined />} onClick={() => changePage("create")}>
                 创建构建
               </GuardedButton>
             )}
@@ -1871,7 +1928,9 @@ export default function App() {
                     ? `${auth.displayName || auth.username} (${auth.role || "viewer"})`
                     : auth.token
                       ? `${auth.role || "viewer"} 角色`
-                      : "本地开发访问")}
+                      : authEnabled
+                        ? "登录"
+                        : "本地开发访问")}
               </Button>
             </Tooltip>
             <Tooltip title="助手会携带当前页面与构建状态；生产操作仍需明确确认和服务端授权。">
@@ -1962,7 +2021,33 @@ export default function App() {
         </Header>
         <Content className="vela-content">
           <div className="vela-content-inner">
-            <ErrorBanner error={error} onClose={() => setError("")} />
+            <ErrorBanner
+              error={error}
+              onClose={() => setError("")}
+              onLogin={() => {
+                setAuthModalError("");
+                setAuthOpen(true);
+              }}
+            />
+            {authEnabled && !auth.token && !error && (
+              <InlineNotice
+                className="vela-alert"
+                tone="info"
+                title="请登录后访问工作台"
+                action={
+                  <Button
+                    type="primary"
+                    size="small"
+                    onClick={() => {
+                      setAuthModalError("");
+                      setAuthOpen(true);
+                    }}
+                  >
+                    立即登录
+                  </Button>
+                }
+              />
+            )}
             {loading ? (
               <div className="vela-loading" role="status" aria-label="正在加载工作台">
                 <Space direction="vertical" align="center">
@@ -1972,6 +2057,7 @@ export default function App() {
               </div>
             ) : (
               <Page
+                key={auth.token || "anon"}
                 page={page}
                 products={products}
                 product={product}
@@ -2425,7 +2511,7 @@ function Overview({
       title: "构建 / 产品",
       render: (_value, build) => (
         <div className="vela-build-identity">
-          <Button type="link" onClick={() => void inspect(build)} aria-label={`查看构建 ${build.id}`}>
+          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => void inspect(build)} aria-label={`查看构建 ${build.id}`}>
             {build.id}
           </Button>
           <Text type="secondary">{products.find((item) => item.id === build.productId)?.name || build.productId}</Text>
@@ -3227,7 +3313,7 @@ function BuildTable({
       dataIndex: "id",
       width: "22%",
       render: (v: string, r) => (
-        <Button className="vela-build-id" type="link" title={v} onClick={() => void inspect(r)}>
+        <Button className="vela-build-id" type="link" size="small" style={{ paddingInline: 0 }} title={v} onClick={() => void inspect(r)}>
           {v}
         </Button>
       ),
@@ -3385,7 +3471,7 @@ function RunnerTable({
           runner.currentBuildId || builds.find((item) => item.runnerId === runnerId && ["queued", "running"].includes(item.status))?.id;
         const build = builds.find((item) => item.id === buildId);
         return buildId ? (
-          <Button type="link" onClick={() => build && void inspect(build)}>
+          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => build && void inspect(build)}>
             {buildId}
           </Button>
         ) : (
@@ -3532,6 +3618,7 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
       render: (_value, record) => (
         <Tooltip title={record.retentionStatus === "expired" ? "制品已过期，无法下载。" : "下载权限与保留期会由服务端再次校验。"}>
           <Button
+            size="small"
             disabled={record.retentionStatus === "expired" || !can(auth, record.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")}
             onClick={() =>
               void downloadFile(record.downloadUrl || `${API_URL}/api/uploads/${record.id}/download`, record.fileName || record.name || record.id)
@@ -3877,7 +3964,6 @@ function ProductsWorkbench({
           <Space wrap align="center" size={6}>
             <Select
               aria-label="选择产品 Manifest"
-              size="small"
               style={{ minWidth: 180 }}
               value={product?.id}
               options={products.map((item) => ({ value: item.id, label: `${item.name || item.id} (${item.id})` }))}
@@ -3888,14 +3974,13 @@ function ProductsWorkbench({
             />
             {dirty && <Tag color="warning">未保存</Tag>}
             {!syntax.valid && <Tag color="error">JSON 待修正</Tag>}
-            <Button size="small" icon={<CodeOutlined />} onClick={() => setSourceOpen(true)}>
+            <Button icon={<CodeOutlined />} onClick={() => setSourceOpen(true)}>
               源码 (JSON)
             </Button>
-            <Button size="small" disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
+            <Button disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
               试运行
             </Button>
             <Button
-              size="small"
               onClick={() => {
                 if (dirty && !window.confirm("确认丢弃未保存修改并重新加载 Manifest")) return;
                 void selectProduct(product);
@@ -3906,7 +3991,6 @@ function ProductsWorkbench({
             <GuardedButton
               auth={auth}
               permission="manifest.write"
-              size="small"
               type="primary"
               disabled={!syntax.valid}
               loading={busy === "manifest"}
@@ -4046,7 +4130,7 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
             { value: "customers", label: `客户覆盖 (${overlay.overlays.customers?.length || 0})` },
           ]}
         />
-        <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openNew}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={openNew}>
           新建覆盖
         </Button>
       </div>

@@ -694,7 +694,7 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.getByText("corr-1")).toBeInTheDocument();
   });
 
-  it("结构化错误展示代码、重试性和请求标识", async () => {
+  it("结构化错误默认隐藏技术诊断标签，按需展开查看详情", async () => {
     const state = setupApi();
     state.auditError = { code: "UPSTREAM_UNAVAILABLE", message: "audit store unavailable", retryable: true, userAction: "稍后重试", requestId: "req-error" };
     const user = userEvent.setup();
@@ -702,9 +702,32 @@ describe("AntD 控制台业务合约", () => {
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "审计");
     expect(await screen.findByText("上游依赖不可用")).toBeInTheDocument();
+    expect(screen.queryByText("UPSTREAM_UNAVAILABLE")).not.toBeInTheDocument();
+    expect(screen.queryByText("Request req-error")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "查看详情" }));
     expect(screen.getByText("UPSTREAM_UNAVAILABLE")).toBeInTheDocument();
     expect(screen.getByText("可重试")).toBeInTheDocument();
     expect(screen.getByText("Request req-error")).toBeInTheDocument();
+  });
+
+  it("启用认证且未登录时不展示 AUTH_REQUIRED 技术噪声并自动引导登录", async () => {
+    setupApi();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/auth/config")) {
+        return new Response(JSON.stringify({ enabled: true, localLoginEnabled: true, oidcEnabled: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    render(<App />);
+    expect(await screen.findByRole("dialog", { name: "登录与认证" })).toBeInTheDocument();
+    expect(screen.queryByText("AUTH_REQUIRED")).not.toBeInTheDocument();
+    expect(screen.queryByText("不可自动重试")).not.toBeInTheDocument();
+    expect(screen.queryByText("本地开发访问")).not.toBeInTheDocument();
   });
 
   it("Runner 页展示 OpenAPI 派生状态和当前构建", async () => {
