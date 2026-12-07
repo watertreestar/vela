@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { ConfigProvider } from "antd";
+import zhCN from "antd/locale/zh_CN";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/noto-sans-sc";
 import "@fontsource-variable/jetbrains-mono";
@@ -14,7 +15,7 @@ const rootEl = document.getElementById("root");
 if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
-      <ConfigProvider theme={velaAntdTheme} button={{ autoInsertSpace: false }}>
+      <ConfigProvider locale={zhCN} theme={velaAntdTheme} button={{ autoInsertSpace: false }}>
         <App />
       </ConfigProvider>
     </React.StrictMode>,
