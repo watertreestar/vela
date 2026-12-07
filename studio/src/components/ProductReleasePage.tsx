@@ -104,13 +104,17 @@ export function ProductReleasePage({
   products,
   builds,
   auth,
+  initialReleaseId = "",
+  initialProductId = "",
 }: {
   products: Product[];
   builds: BuildRecord[];
   auth: AuthState;
+  initialReleaseId?: string;
+  initialProductId?: string;
 }) {
   const [notice, holder] = message.useMessage();
-  const [productId, setProductId] = useState(products[0]?.id || "");
+  const [productId, setProductId] = useState(initialProductId || products[0]?.id || "");
   const [releases, setReleases] = useState<ProductRelease[]>([]);
   const [selected, setSelected] = useState<ProductRelease | null>(null);
   const [busy, setBusy] = useState(false);
@@ -139,6 +143,7 @@ export function ProductReleasePage({
   const [policies, setPolicies] = useState<ChannelPolicy[]>([]);
   const [references, setReferences] = useState<SecretReference[]>([]);
   const sequence = useRef(0);
+  const linkedReleaseLoaded = useRef(false);
   const product = products.find((item) => item.id === productId);
   const currentSelection = useRef({ productId, releaseId: selected?.id });
   currentSelection.current = { productId, releaseId: selected?.id };
@@ -153,6 +158,12 @@ export function ProductReleasePage({
       const [items, channelData] = await Promise.all([listProductReleases(productId), getProductChannels(productId)]);
       if (requestId !== sequence.current) return;
       setReleases(items);
+      if (initialReleaseId && !linkedReleaseLoaded.current) {
+        linkedReleaseLoaded.current = true;
+        const linked = items.find((item) => item.id === initialReleaseId);
+        if (linked) loadRelease(linked);
+        else notice.info("发布单已不可用，已返回发布列表");
+      }
       setChannels(channelData.pointers || []);
       setPolicies(channelData.policies || []);
     } catch (cause) {
