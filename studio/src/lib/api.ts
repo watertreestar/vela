@@ -544,6 +544,18 @@ function cleanOIDCCallbackURL(): void {
   window.history.replaceState({}, document.title, `${window.location.pathname}${search ? `?${search}` : ""}`);
 }
 
+export const AUTH_REQUIRED_EVENT = "vela:auth-required";
+
+function notifyAuthRequiredIfNeeded(error: ApiError, path: string): void {
+  if (error.status !== 401 && error.code !== "AUTH_REQUIRED") return;
+  if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/oidc") || path.startsWith("/api/auth/password")) return;
+  const hadToken = Boolean(getAuthState().token);
+  clearAuthState();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT, { detail: { expired: hadToken } }));
+  }
+}
+
 export async function request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   const customHeaders = options.headers && !Array.isArray(options.headers) && !(options.headers instanceof Headers)
     ? (options.headers as Record<string, string>)
@@ -559,7 +571,9 @@ export async function request<T = unknown>(path: string, options: RequestInit = 
 
   const payload = (await response.json().catch(() => null)) as (T & RawErrorPayload) | null;
   if (!response.ok) {
-    throw toApiError(payload, response.status, `Request failed: ${response.status}`);
+    const apiError = toApiError(payload, response.status, `Request failed: ${response.status}`);
+    notifyAuthRequiredIfNeeded(apiError, path);
+    throw apiError;
   }
   return payload as T;
 }
@@ -1163,7 +1177,9 @@ export async function uploadArtifact(file: File | Blob, options: UploadArtifactO
   });
   const payload = (await response.json().catch(() => null)) as (UploadRecord & RawErrorPayload) | null;
   if (!response.ok) {
-    throw toApiError(payload, response.status, `Upload failed: ${response.status}`);
+    const apiError = toApiError(payload, response.status, `Upload failed: ${response.status}`);
+    notifyAuthRequiredIfNeeded(apiError, "/api/uploads");
+    throw apiError;
   }
   return payload as UploadRecord;
 }
@@ -1174,7 +1190,9 @@ export async function downloadFile(url: string, filename = "download"): Promise<
   });
   const payload = (await response.clone().json().catch(() => null)) as RawErrorPayload | null;
   if (!response.ok) {
-    throw toApiError(payload, response.status, `Download failed: ${response.status}`);
+    const apiError = toApiError(payload, response.status, `Download failed: ${response.status}`);
+    notifyAuthRequiredIfNeeded(apiError, url);
+    throw apiError;
   }
   const blob = await response.blob();
   const objectUrl = window.URL.createObjectURL(blob);

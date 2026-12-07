@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Drawer, Form, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { listSecretReferences } from "../lib/api";
 import type { SecretReference } from "../types/vela";
@@ -88,9 +89,9 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
           {!canManage && <Tag>只读</Tag>}
         </Space>
         <Space wrap>
-          <Button loading={loading} disabled={busy} onClick={() => void refresh()}>刷新仓库</Button>
+          <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} disabled={busy} onClick={() => void refresh()}>刷新仓库</Button>
           {canManage && (
-            <Button type="primary" disabled={busy} onClick={() => { setEditing(false); setDraft(blank()); setResult(""); }}>
+            <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} disabled={busy} onClick={() => { setEditing(false); setDraft(blank()); setResult(""); }}>
               新增仓库
             </Button>
           )}

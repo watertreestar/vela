@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Badge, Button, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
+import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import {
   deleteGitLabProjectWebhook,
@@ -350,14 +351,15 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
           {canManage && (
             <Button onClick={() => setActiveDrawer("webhook")}>项目 Webhook</Button>
           )}
+          <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={load} loading={loading}>刷新</Button>
           <Button
             type="primary"
+            icon={<PlusOutlined aria-hidden="true" />}
             disabled={!canTrigger}
             onClick={() => setActiveDrawer("trigger")}
           >
             {canTrigger ? "发起组件流水线" : "当前角色不可创建 Pipeline"}
           </Button>
-          <Button onClick={load} loading={loading}>刷新</Button>
         </Space>
       </div>
       {Boolean(error) && (

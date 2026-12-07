@@ -280,6 +280,17 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
   await page.goto("/overview");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.screenshot({
+    path: path.join(SCREENSHOT_DIR, `${testInfo.project.name}-login.png`),
+    fullPage: false,
+  });
+  await page.getByLabel("用户名").fill("admin");
+  await page.getByLabel("密码").fill("AdminPass123!");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/overview/);
   if (testInfo.project.name === "chromium") {
     await expect(page.locator("#admin-sidebar .ant-menu-item")).toHaveCount(9);
   }
@@ -304,17 +315,18 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
 test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Drawer/Breadcrumb 递进", async ({ page }) => {
   await installMockAPI(page, { oidcEnabled: true });
 
-  // 1. Auto-opened Login Modal when auth is enabled -> Built-in Local Login + OIDC option
+  // 1. Unauthenticated access redirects cleanly to full-screen /login -> returns to intended /releases after login
   await page.goto("/releases");
-  const loginDialog = page.getByRole("dialog", { name: "登录与认证" });
-  await expect(loginDialog).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("AUTH_REQUIRED")).toHaveCount(0);
   await expect(page.getByText("不可自动重试")).toHaveCount(0);
-  await expect(loginDialog.getByRole("button", { name: "使用 OIDC 单点登录" })).toBeVisible();
-  await loginDialog.getByLabel("用户名").fill("admin");
-  await loginDialog.getByLabel("密码").fill("AdminPass123!");
-  await loginDialog.getByRole("button", { name: /^登\s*录$/ }).click();
-  await expect(loginDialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "使用 OIDC 单点登录" })).toBeVisible();
+  await page.getByLabel("用户名").fill("admin");
+  await page.getByLabel("密码").fill("AdminPass123!");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/releases/);
 
   // 2. Product Releases: Level-1 Table -> Modal create -> Level-2 Detail with Breadcrumb return
   await expect(page.getByRole("button", { name: "2.4.0 / beta" })).toBeVisible();

@@ -42,6 +42,7 @@ import {
   Upload,
   Steps,
   message,
+  notification,
   type BadgeProps,
   type ButtonProps,
   type MenuProps,
@@ -76,6 +77,7 @@ import {
 } from "@ant-design/icons";
 import {
   API_URL,
+  AUTH_REQUIRED_EVENT,
   approveBuild,
   buildDownloadUrl,
   buildLogStreamUrl,
@@ -172,7 +174,8 @@ import { OCIImageSourceEditor } from "./components/OCIImageSourceEditor";
 import { BuildChannelGate } from "./components/BuildChannelGate";
 import { ManifestComponentSources } from "./components/ManifestComponentSources";
 import { UserManagementPage } from "./components/UserManagementPage";
-import { InlineNotice } from "./components/InlineNotice";
+import { InlineNotice, StudioNotificationProvider } from "./components/InlineNotice";
+import { LoginPage } from "./components/LoginPage";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -542,7 +545,7 @@ function ContextNote(_props: { title?: string; tone?: string; children?: ReactNo
   return null;
 }
 
-function ErrorBanner({ error, onClose, onLogin }: { error: ErrorValue; onClose: () => void; onLogin?: () => void }) {
+function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => void; onLogin?: () => void }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   useEffect(() => {
     setShowDiagnostics(false);
@@ -552,21 +555,7 @@ function ErrorBanner({ error, onClose, onLogin }: { error: ErrorValue; onClose: 
   const structuredError = isStructured ? error : null;
   const isAuthRequired = structuredError?.code === "AUTH_REQUIRED" || structuredError?.status === 401;
   if (isAuthRequired) {
-    return (
-      <InlineNotice
-        className="vela-alert vela-error-banner"
-        tone="info"
-        title="请先登录后继续"
-        action={
-          onLogin ? (
-            <Button type="primary" size="small" onClick={onLogin}>
-              立即登录
-            </Button>
-          ) : undefined
-        }
-        onClose={onClose}
-      />
-    );
+    return null;
   }
   const messageText = structuredError ? errorText(structuredError) : String(error);
   const action = structuredError ? translateUserAction(structuredError) : "";
@@ -1052,6 +1041,7 @@ export default function App() {
   }, []);
   const [buildFilter, setBuildFilterState] = useState<BuildFilterKey>(initialRoute.buildFilter);
   const [notice, holder] = message.useMessage();
+  const [notify, notifyHolder] = notification.useNotification();
   const [page, setPageState] = useState<PageKey>(initialRoute.page);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("packaging.sidebarCollapsed") !== "false");
   const [mobileNav, setMobileNav] = useState(false);
@@ -1064,7 +1054,13 @@ export default function App() {
   const [auditFilter, setAuditFilterState] = useState<AuditFilterState>(initialRoute.auditFilter);
   const [auth, setAuth] = useState<AuthState>(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
   const [authEnabled, setAuthEnabled] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
   const [oidcConfig, setOIDCConfig] = useState<OIDCConfig>(OIDC_CONFIG);
+  const postLoginPathRef = useRef<string>(
+    typeof window !== "undefined" && window.location.pathname !== "/login"
+      ? `${routePath(initialRoute.page)}${window.location.search}${window.location.hash}`
+      : "/overview",
+  );
   const [authOpen, setAuthOpen] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authModalError, setAuthModalError] = useState("");
@@ -1269,20 +1265,62 @@ export default function App() {
         setAuth({ ...getAuthState(), role: result.role || "viewer" });
         notice.success("OIDC 登录成功");
       }
+      setAuthChecked(true);
       if (requiresLogin && !getAuthState().token) {
+        if (window.location.pathname !== "/login") {
+          postLoginPathRef.current = `${routePath(readBrowserRoute().page)}${window.location.search}${window.location.hash}`;
+          window.history.replaceState({}, "", "/login");
+        }
         setLoading(false);
-        setAuthOpen(true);
         return;
+      }
+      if (window.location.pathname === "/login") {
+        window.history.replaceState({}, "", postLoginPathRef.current || "/overview");
       }
       await refresh();
     };
     void initialize().catch((e) => {
       if (!active) return;
+      setAuthChecked(true);
       setError(toErrorValue(e));
       setLoading(false);
     });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    const onAuthRequired = (event: Event) => {
+      const detail = (event as CustomEvent<{ expired?: boolean }>).detail;
+      setAuthEnabled(true);
+      setAuthChecked(true);
+      setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "" });
+      setError("");
+      setAuthModalError("");
+      setAuthOpen(false);
+      setLoading(false);
+      setProducts([]);
+      setBuilds([]);
+      setUploads([]);
+      setRunners([]);
+      setNotifications([]);
+      setAudit([]);
+      if (window.location.pathname !== "/login") {
+        postLoginPathRef.current = `${routePath(readBrowserRoute().page)}${window.location.search}${window.location.hash}`;
+        window.history.replaceState({}, "", "/login");
+      }
+      if (detail?.expired) {
+        notify.warning({
+          key: "vela-auth-expired",
+          message: "登录状态已失效",
+          description: "请重新登录以继续操作",
+          placement: "topRight",
+          duration: 5,
+        });
+      }
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+  }, [notify]);
 
   useEffect(() => {
     const applyRoute = () => {
@@ -1302,7 +1340,7 @@ export default function App() {
       }
     };
     const canonicalPath = routePath(initialRoute.page);
-    if (window.location.pathname !== canonicalPath) {
+    if (window.location.pathname !== "/login" && window.location.pathname !== canonicalPath) {
       window.history.replaceState({}, "", `${canonicalPath}${window.location.search}${window.location.hash}`);
     }
     window.addEventListener("popstate", applyRoute);
@@ -1730,7 +1768,11 @@ export default function App() {
       setAuthState(next);
       setAuth(next);
       setError("");
+      setAuthModalError("");
       setAuthOpen(false);
+      if (window.location.pathname === "/login") {
+        window.history.replaceState({}, "", postLoginPathRef.current || routePath(page));
+      }
       notice.success(`已登录：${result.user.displayName || result.user.username}`);
       void refresh();
     } catch (cause) {
@@ -1774,13 +1816,17 @@ export default function App() {
   const saveAuth = (values: { token?: string; role: string }) => {
     const token = String(values.token || "").trim();
     if (!token) {
-      setError("请输入访问令牌");
+      setAuthModalError("请输入访问令牌");
       return;
     }
     setAuthState({ token, role: values.role, source: "manual" });
     setAuth({ token, role: values.role, source: "manual" });
     setError("");
+    setAuthModalError("");
     setAuthOpen(false);
+    if (window.location.pathname === "/login") {
+      window.history.replaceState({}, "", postLoginPathRef.current || routePath(page));
+    }
     notice.success("访问令牌已保存");
     void refresh();
   };
@@ -1795,8 +1841,10 @@ export default function App() {
     setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "" });
     setError("");
     setAuthModalError("");
-    setAuthOpen(authEnabled);
+    setAuthOpen(false);
     if (authEnabled) {
+      postLoginPathRef.current = `${routePath(page)}${window.location.search}${window.location.hash}`;
+      window.history.replaceState({}, "", "/login");
       setProducts([]);
       setBuilds([]);
       setUploads([]);
@@ -1833,9 +1881,22 @@ export default function App() {
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
   const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(navMenuKey(page)))?.[0];
 
-  return (
+  const shellView = !authChecked && !auth.token ? (
+    <div className="vela-login-shell" role="status" aria-label="正在检查登录状态">
+      <Spin />
+    </div>
+  ) : authEnabled && !auth.token ? (
+    <LoginPage
+      oidcConfig={oidcConfig}
+      submitting={authSubmitting}
+      error={authModalError}
+      onClearError={() => setAuthModalError("")}
+      onLocalLogin={submitLocalLogin}
+      onTokenLogin={saveAuth}
+      onError={setAuthModalError}
+    />
+  ) : (
     <Layout className={`vela-shell admin-shell ${collapsed ? "is-sidebar-collapsed" : ""}`}>
-      {holder}
       {screens.lg && (
         <Sider width={236} collapsedWidth={64} collapsed={collapsed} className="vela-sider">
           <div className="vela-brand">
@@ -2029,25 +2090,6 @@ export default function App() {
                 setAuthOpen(true);
               }}
             />
-            {authEnabled && !auth.token && !error && (
-              <InlineNotice
-                className="vela-alert"
-                tone="info"
-                title="请登录后访问工作台"
-                action={
-                  <Button
-                    type="primary"
-                    size="small"
-                    onClick={() => {
-                      setAuthModalError("");
-                      setAuthOpen(true);
-                    }}
-                  >
-                    立即登录
-                  </Button>
-                }
-              />
-            )}
             {loading ? (
               <div className="vela-loading" role="status" aria-label="正在加载工作台">
                 <Space direction="vertical" align="center">
@@ -2139,7 +2181,7 @@ export default function App() {
       >
         {authModalError && (
           <div style={{ marginBottom: 12 }}>
-            <InlineNotice title={authModalError} onClose={() => setAuthModalError("")} />
+            <InlineNotice inline title={authModalError} onClose={() => setAuthModalError("")} />
           </div>
         )}
         <Tabs
@@ -2287,6 +2329,14 @@ export default function App() {
         }
       />
     </Layout>
+  );
+
+  return (
+    <StudioNotificationProvider api={notify}>
+      {holder}
+      {notifyHolder}
+      {shellView}
+    </StudioNotificationProvider>
   );
 }
 

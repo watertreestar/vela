@@ -193,7 +193,8 @@ select { font: inherit; }
 .vela-shell .vela-metric .ant-statistic-content-prefix { color: var(--vela-orange); font-size: var(--vela-text-page); margin-inline-end: 8px; }
 
 .vela-shell .ant-btn { border-radius: 4px; font-weight: 500; }
-.vela-shell .ant-btn-primary { background: var(--vela-primary); box-shadow: none; }
+.vela-shell .ant-btn-primary:not(:disabled) { background: var(--vela-primary); box-shadow: none; }
+.vela-shell .ant-btn-primary:disabled { box-shadow: none; }
 .vela-shell .ant-btn-primary:not(:disabled):hover { background: var(--vela-primary-hover); }
 .vela-shell .ant-btn-default:not(:disabled):hover { border-color: var(--vela-brand-border); color: var(--vela-brand-hover); }
 .vela-shell .ant-btn-link { color: var(--vela-primary); }

@@ -1,0 +1,109 @@
+.vela-login-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--vela-bg-subtle);
+  color: var(--vela-text-primary);
+}
+
+.vela-login-stage {
+  width: 100%;
+  max-width: 376px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.vela-login-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vela-login-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--vela-radius-md);
+  background: var(--vela-text-primary);
+  color: var(--vela-text-inverse);
+  display: grid;
+  place-items: center;
+  font-size: var(--vela-text-section);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.vela-login-wordmark {
+  font-size: var(--vela-text-section);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--vela-text-primary);
+}
+
+.vela-login-card {
+  width: 100%;
+  background: var(--vela-bg-surface);
+  border: 1px solid var(--vela-border-default);
+  border-radius: var(--vela-radius-lg);
+  padding: 28px 28px 22px;
+  box-shadow: var(--vela-shadow-popover);
+}
+
+.vela-login-header {
+  margin-bottom: 20px;
+}
+
+.vela-login-title {
+  margin: 0 0 6px;
+  font-size: var(--vela-text-page);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--vela-text-primary);
+}
+
+.vela-login-subtitle {
+  margin: 0;
+  font-size: var(--vela-text-body);
+  line-height: 1.5;
+  color: var(--vela-text-muted);
+}
+
+.vela-login-notice {
+  margin-bottom: 16px;
+}
+
+.vela-login-form .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.vela-login-form .ant-form-item-label > label {
+  font-size: var(--vela-text-meta);
+  font-weight: 500;
+  color: var(--vela-text-secondary);
+}
+
+.vela-login-form .ant-input-prefix {
+  color: var(--vela-text-subtle);
+}
+
+.vela-login-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.vela-login-switch {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.vela-login-footer {
+  margin: 0;
+  font-size: var(--vela-text-meta);
+  color: var(--vela-text-subtle);
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
@@ -112,7 +113,7 @@ export function ComponentDeliveryPage({
       activeKey={activeTab}
       onChange={selectTab}
       tabBarExtraContent={
-        <Button onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
+        <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
           刷新目录与请求
         </Button>
       }
@@ -163,6 +164,7 @@ export function ComponentDeliveryPage({
           </Space>
           <Button
             type="primary"
+            icon={<PlusOutlined aria-hidden="true" />}
             disabled={!canOperate || loading || policies.length === 0}
             onClick={() => setRequestDrawerOpen(true)}
           >

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Breadcrumb, Button, Collapse, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { GitLabJob, GitLabProject, NotificationRoute, SourceProvider } from "../types/vela";
 import { getNotificationRoutingSettings, listSourceProviderProjects, listSourceProviders } from "../lib/api";
 import { translateError } from "../lib/i18n";
@@ -306,8 +307,8 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
           <div className="vela-panel-bar gitlab-hub-toolbar">
             <span />
             <Space wrap size="small">
-              <Button loading={loading} onClick={() => setRefresh((value) => value + 1)}>刷新</Button>
-              {canManage && <Button type="primary" onClick={() => openEditor("new")}>纳管项目</Button>}
+              <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>刷新</Button>
+              {canManage && <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => openEditor("new")}>纳管项目</Button>}
             </Space>
           </div>
           {error && <InlineNotice title="GitLab 项目操作失败" detail={error} onClose={() => setError("")} />}
@@ -383,7 +384,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
               <Tag color={project.enabled ? "success" : "default"}>{project.enabled ? "启用" : "停用"}</Tag>
             </Space>
             <Space wrap>
-              <Button loading={detailLoading} onClick={() => setRefresh((value) => value + 1)}>刷新流水线</Button>
+              <Button icon={<ReloadOutlined aria-hidden="true" />} loading={detailLoading} onClick={() => setRefresh((value) => value + 1)}>刷新流水线</Button>
               {canManage && <Button onClick={() => openEditor(project)}>项目配置</Button>}
               {canTrigger && (
                 <Button

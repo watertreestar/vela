@@ -710,7 +710,7 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.getByText("Request req-error")).toBeInTheDocument();
   });
 
-  it("启用认证且未登录时不展示 AUTH_REQUIRED 技术噪声并自动引导登录", async () => {
+  it("启用认证且未登录时跳转至独立登录页而非弹出遮罩或展示 AUTH_REQUIRED 技术噪声", async () => {
     setupApi();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -724,7 +724,9 @@ describe("AntD 控制台业务合约", () => {
       return originalFetch(input, init);
     }) as typeof fetch;
     render(<App />);
-    expect(await screen.findByRole("dialog", { name: "登录与认证" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "登录工作台" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/login");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByText("AUTH_REQUIRED")).not.toBeInTheDocument();
     expect(screen.queryByText("不可自动重试")).not.toBeInTheDocument();
     expect(screen.queryByText("本地开发访问")).not.toBeInTheDocument();
