@@ -724,7 +724,12 @@ export async function downloadComponents(build: RunnerBuild, workspace: string):
     }
     const target = path.join(componentsDir, imageSource ? `${component.id}.oci.tar` : fileNameForComponent(component));
     const s3Component = component.uri.startsWith("s3://") || component.uri.startsWith("minio://");
-    if (locked?.sourceIdentity?.providerId || locked?.sourceIdentity?.s3ProviderId || locked?.sourceIdentity?.storageLocation || (s3Component && locked?.sha256)) {
+    if (locked?.source?.kind === "manual-upload" && locked.source.uploadId && locked.sha256 && locked.uri === component.uri) {
+      await downloadToFile(
+        `${API_URL}/api/runner/tasks/${build.id}/inputs/${encodeURIComponent(locked.source.uploadId)}/download`,
+        target,
+      );
+    } else if (locked?.sourceIdentity?.providerId || locked?.sourceIdentity?.s3ProviderId || locked?.sourceIdentity?.storageLocation || (s3Component && locked?.sha256)) {
       await downloadToFile(
         `${API_URL}/api/runner/tasks/${build.id}/components/${encodeURIComponent(component.id)}/download`,
         target,

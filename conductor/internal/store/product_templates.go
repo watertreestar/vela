@@ -4,6 +4,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,6 +20,40 @@ func (s *JSONStore) ReadProductTemplate(productID string, name string) (string, 
 
 func (s *PostgresStore) ReadProductTemplate(productID string, name string) (string, error) {
 	return readProductTemplate(s.productsDir, productID, name)
+}
+
+func (s *JSONStore) CloneProductTemplates(fromProductID string, toProductID string, templatePaths []string) error {
+	return cloneProductTemplates(s.productsDir, fromProductID, toProductID, templatePaths)
+}
+
+func (s *PostgresStore) CloneProductTemplates(fromProductID string, toProductID string, templatePaths []string) error {
+	return cloneProductTemplates(s.productsDir, fromProductID, toProductID, templatePaths)
+}
+
+func cloneProductTemplates(productsDir string, fromProductID string, toProductID string, templatePaths []string) error {
+	if strings.TrimSpace(productsDir) == "" || len(templatePaths) == 0 {
+		return nil
+	}
+	if !validTemplatePath(fromProductID) || strings.Contains(fromProductID, "/") || !validTemplatePath(toProductID) || strings.Contains(toProductID, "/") {
+		return apperr.Validation("MANIFEST_TEMPLATE_INVALID", "invalid product id for template cloning")
+	}
+	for _, tpl := range templatePaths {
+		if !validTemplatePath(tpl) {
+			return apperr.Validation("MANIFEST_TEMPLATE_INVALID", "invalid template path")
+		}
+		content, err := readProductTemplate(productsDir, fromProductID, tpl)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(productsDir, toProductID, filepath.FromSlash(tpl))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dest, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func readProductTemplate(productsDir string, productID string, name string) (string, error) {

@@ -56,3 +56,21 @@ type ComponentStorageObject struct {
 	VersionID string `json:"versionId,omitempty"`
 	Verified  bool   `json:"verified"`
 }
+
+// ComponentBuildPolicy governs which GitLab projects, refs, components, platforms,
+// and user variables are allowed when creating controlled component build requests.
+type ComponentBuildPolicy struct {
+	ProviderID   string   `json:"providerId"`
+	Project      string   `json:"project"`
+	Refs         []string `json:"refs"`
+	ComponentIDs []string `json:"componentIds"`
+	Platforms    []string `json:"platforms"`
+	VariableKeys []string `json:"variableKeys,omitempty"`
+}
+
+// ComponentBuildPolicySettings stores control-plane managed component build policies.
+type ComponentBuildPolicySettings struct {
+	Origin    string                 `json:"origin,omitempty"`
+	Policies  []ComponentBuildPolicy `json:"policies"`
+	UpdatedAt time.Time              `json:"updatedAt,omitempty"`
+}

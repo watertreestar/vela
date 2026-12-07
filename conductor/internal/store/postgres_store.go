@@ -410,6 +410,9 @@ func (s *PostgresStore) seedProducts(ctx context.Context) error {
 		file := filepath.Join(s.productsDir, entry.Name(), "product.json")
 		content, err := os.ReadFile(file)
 		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
 			return err
 		}
 		var product domain.Product

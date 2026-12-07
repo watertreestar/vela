@@ -16,6 +16,7 @@ func (s Server) registerComponentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/settings/component-storage", s.withAuth(s.setComponentStorageSettings, roleAdmin))
 	mux.HandleFunc("POST /api/settings/component-storage/test", s.withAuth(s.setComponentStorageSettings, roleAdmin))
 	mux.HandleFunc("GET /api/component-build-policy", s.withAuthExact(s.getComponentBuildPolicy, roleViewer, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("PUT /api/component-build-policy", s.withAuthExact(s.setComponentBuildPolicy, roleAdmin))
 	mux.HandleFunc("GET /api/component-build-requests", s.withAuthExact(s.listComponentBuildRequests, roleViewer, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/component-build-requests", s.withAuth(s.createComponentBuildRequest, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/component-build-requests/{id}", s.withAuthExact(s.getComponentBuildRequest, roleViewer, roleQA, roleOperator, roleAdmin))

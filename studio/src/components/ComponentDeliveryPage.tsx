@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
-import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { Alert, AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { DeleteOutlined, PlusOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
-import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions } from "../lib/api";
+import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions, listSourceProviderProjects, listSourceProviders, updateComponentBuildPolicy } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
 import { getComponentRequestStatusMeta } from "../lib/statusLabels";
-import type { ComponentBuildPolicy, ComponentBuildRequest, ComponentExpectedOutput, ComponentStorageObject, ComponentVersion } from "../types/vela";
+import type { ComponentBuildPolicy, ComponentBuildRequest, ComponentExpectedOutput, ComponentStorageObject, ComponentVersion, GitLabProject, SourceProvider } from "../types/vela";
 import { ArtifactStoragePage } from "./ArtifactStoragePage";
 import "./component-delivery-page.css";
 
@@ -85,8 +85,69 @@ export function ComponentDeliveryPage({
   const [variables, setVariables] = useState<Record<string, string>>({});
   const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey());
   const [requestDrawerOpen, setRequestDrawerOpen] = useState(false);
+  const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
+  const [draftPolicies, setDraftPolicies] = useState<ComponentBuildPolicy[]>([]);
+  const [policyProviders, setPolicyProviders] = useState<SourceProvider[]>([]);
+  const [policyProjectsByProvider, setPolicyProjectsByProvider] = useState<Record<string, GitLabProject[]>>({});
+  const [policySaving, setPolicySaving] = useState(false);
+  const [policyError, setPolicyError] = useState("");
   const [resolution, setResolution] = useState<Record<string, { pipelineId?: number; reason?: string }>>({});
   const policy = policyIndex === undefined ? undefined : policies[policyIndex];
+
+  async function loadProviderProjectsForPolicy(providerId: string) {
+    if (!providerId || policyProjectsByProvider[providerId]) return;
+    try {
+      const page = await listSourceProviderProjects(providerId, { perPage: 50 });
+      setPolicyProjectsByProvider((current) => ({ ...current, [providerId]: page?.items || [] }));
+    } catch {
+      // Fall back gracefully to manual project path/ID input
+    }
+  }
+
+  async function openPolicyDrawer() {
+    setPolicyError("");
+    const initialDraft = policies.map((item) => ({
+      providerId: item.providerId,
+      project: item.project,
+      refs: [...(item.refs || [])],
+      componentIds: [...(item.componentIds || [])],
+      platforms: [...(item.platforms || [])],
+      variableKeys: [...(item.variableKeys || [])],
+    }));
+    setDraftPolicies(initialDraft);
+    setPolicyDrawerOpen(true);
+    try {
+      const providers = await listSourceProviders();
+      const gitlab = (providers || []).filter((item) => item.kind === "gitlab" && item.enabled !== false);
+      setPolicyProviders(gitlab);
+      for (const p of gitlab.slice(0, 3)) {
+        void loadProviderProjectsForPolicy(p.id);
+      }
+    } catch {
+      // Allow editing even if provider catalog is temporarily unreachable
+    }
+  }
+
+  function patchDraftPolicy(index: number, patch: Partial<ComponentBuildPolicy>) {
+    setDraftPolicies((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+    if (patch.providerId) {
+      void loadProviderProjectsForPolicy(patch.providerId);
+    }
+  }
+
+  async function saveManagedPolicies() {
+    setPolicySaving(true);
+    setPolicyError("");
+    try {
+      const saved = await updateComponentBuildPolicy(draftPolicies);
+      setPolicies(saved || []);
+      setPolicyDrawerOpen(false);
+    } catch (cause) {
+      setPolicyError(errorText(cause));
+    } finally {
+      setPolicySaving(false);
+    }
+  }
 
   async function refresh() {
     setLoading(true); setError("");
@@ -185,14 +246,25 @@ export function ComponentDeliveryPage({
               </Typography.Text>
             )}
           </Space>
-          <Button
-            type="primary"
-            icon={<PlusOutlined aria-hidden="true" />}
-            disabled={!canOperate || loading || policies.length === 0}
-            onClick={() => setRequestDrawerOpen(true)}
-          >
-            创建构建请求
-          </Button>
+          <Space wrap size="small">
+            {canManage && (
+              <Button
+                icon={<SettingOutlined aria-hidden="true" />}
+                disabled={busy}
+                onClick={() => void openPolicyDrawer()}
+              >
+                管理构建策略
+              </Button>
+            )}
+            <Button
+              type="primary"
+              icon={<PlusOutlined aria-hidden="true" />}
+              disabled={!canOperate || loading || policies.length === 0}
+              onClick={() => setRequestDrawerOpen(true)}
+            >
+              创建构建请求
+            </Button>
+          </Space>
         </div>
         <div className="vela-table-surface">
           <Table<ComponentBuildRequest> size="small" dataSource={requests} rowKey="id" loading={loading} scroll={{ x: 950 }} locale={{ emptyText: "尚无组件构建请求。" }} columns={[
@@ -257,6 +329,155 @@ export function ComponentDeliveryPage({
               <Button type="primary" htmlType="submit" loading={busy} disabled={!canOperate || !valid || loading}>提交构建请求</Button>
             </Space>
           </Form>
+        </Drawer>
+        <Drawer
+          title="管理组件构建策略"
+          open={policyDrawerOpen}
+          onClose={() => setPolicyDrawerOpen(false)}
+          width={680}
+          destroyOnHidden
+          extra={
+            <Space size="small">
+              <Button
+                size="small"
+                icon={<PlusOutlined aria-hidden="true" />}
+                onClick={() =>
+                  setDraftPolicies((current) => [
+                    ...current,
+                    {
+                      providerId: policyProviders[0]?.id || "",
+                      project: "",
+                      refs: ["main"],
+                      componentIds: [],
+                      platforms: ["linux"],
+                      variableKeys: [],
+                    },
+                  ])
+                }
+              >
+                添加策略
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                loading={policySaving}
+                onClick={() => void saveManagedPolicies()}
+              >
+                保存策略
+              </Button>
+            </Space>
+          }
+        >
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            {policyError && <InlineNotice title="保存构建策略失败" detail={policyError} onClose={() => setPolicyError("")} />}
+            {draftPolicies.length === 0 ? (
+              <Alert
+                type="info"
+                showIcon
+                message="当前没有组件构建策略"
+                description="点击右上角「添加策略」配置允许发起组件构建的 GitLab 项目、分支/标签、组件与平台；保存空列表将禁止所有组件构建请求。"
+              />
+            ) : (
+              draftPolicies.map((item, index) => {
+                const projectOptions = (policyProjectsByProvider[item.providerId] || []).map((proj) => ({
+                  value: proj.pathWithNamespace || String(proj.id),
+                  label: `${proj.pathWithNamespace || proj.name} (#${proj.id})`,
+                }));
+                return (
+                  <Card
+                    key={index}
+                    size="small"
+                    title={`策略 #${index + 1}`}
+                    extra={
+                      <Button
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined aria-hidden="true" />}
+                        onClick={() => setDraftPolicies((current) => current.filter((_, i) => i !== index))}
+                      >
+                        移除
+                      </Button>
+                    }
+                  >
+                    <Form layout="vertical">
+                      <div className="storage-form-grid">
+                        <Form.Item label="GitLab 代码源" required>
+                          <AutoComplete
+                            aria-label={`策略 ${index + 1} 代码源`}
+                            value={item.providerId}
+                            placeholder="选择或输入代码源标识"
+                            options={policyProviders.map((prov) => ({
+                              value: prov.id,
+                              label: prov.name ? `${prov.name} (${prov.id})` : prov.id,
+                            }))}
+                            onChange={(value: string) => patchDraftPolicy(index, { providerId: value })}
+                          />
+                        </Form.Item>
+                        <Form.Item label="GitLab 项目" required>
+                          <AutoComplete
+                            aria-label={`策略 ${index + 1} 项目`}
+                            value={item.project}
+                            placeholder="选择项目或输入 group/project / ID"
+                            options={projectOptions}
+                            filterOption={(inputValue, option) =>
+                              String(option?.label || option?.value || "").toLowerCase().includes(inputValue.toLowerCase())
+                            }
+                            onChange={(value: string) => patchDraftPolicy(index, { project: value })}
+                          />
+                        </Form.Item>
+                        <Form.Item label="允许触发的分支 / 标签（支持通配符）" required>
+                          <Select
+                            aria-label={`策略 ${index + 1} 分支规则`}
+                            mode="tags"
+                            tokenSeparators={[","]}
+                            placeholder="例如 main, release/*"
+                            value={item.refs}
+                            onChange={(refs: string[]) => patchDraftPolicy(index, { refs })}
+                          />
+                        </Form.Item>
+                        <Form.Item label="允许产出的组件 ID" required>
+                          <Select
+                            aria-label={`策略 ${index + 1} 组件列表`}
+                            mode="tags"
+                            tokenSeparators={[","]}
+                            placeholder="输入组件 ID 后回车"
+                            value={item.componentIds}
+                            onChange={(componentIds: string[]) => patchDraftPolicy(index, { componentIds })}
+                          />
+                        </Form.Item>
+                        <Form.Item label="允许的目标平台" required>
+                          <Select
+                            aria-label={`策略 ${index + 1} 平台列表`}
+                            mode="tags"
+                            tokenSeparators={[","]}
+                            placeholder="例如 linux, windows"
+                            value={item.platforms}
+                            options={[
+                              { value: "linux", label: "Linux (linux)" },
+                              { value: "windows", label: "Windows (windows)" },
+                              { value: "linux/amd64", label: "Linux amd64" },
+                              { value: "linux/arm64", label: "Linux arm64" },
+                            ]}
+                            onChange={(platforms: string[]) => patchDraftPolicy(index, { platforms })}
+                          />
+                        </Form.Item>
+                        <Form.Item label="允许的变量键（可选）" extra="禁止使用 VELA_ 或 CI_ 前缀">
+                          <Select
+                            aria-label={`策略 ${index + 1} 变量白名单`}
+                            mode="tags"
+                            tokenSeparators={[","]}
+                            placeholder="例如 MODE, BUILD_TAG"
+                            value={item.variableKeys || []}
+                            onChange={(variableKeys: string[]) => patchDraftPolicy(index, { variableKeys })}
+                          />
+                        </Form.Item>
+                      </div>
+                    </Form>
+                  </Card>
+                );
+              })
+            )}
+          </Space>
         </Drawer>
       </> },
       { key: "output", label: "输出存储", children: <ArtifactStoragePage canManage={canManage} /> },

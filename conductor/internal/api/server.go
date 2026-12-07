@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -251,6 +252,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/integrations/gitlab/events/{providerId}", s.receiveGitLabEvent)
 	mux.HandleFunc("GET /api/integrations/gitlab/events", s.withAuth(s.listGitLabIntegrationEvents, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/products", s.withAuth(s.listProducts, roleViewer))
+	mux.HandleFunc("POST /api/products", s.withAuth(s.createProduct, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/products/{id}", s.withAuth(s.getProduct, roleViewer))
 	mux.HandleFunc("GET /api/products/{id}/manifest", s.withAuth(s.getProductManifest, roleViewer))
 	mux.HandleFunc("PUT /api/products/{id}/manifest", s.withAuth(s.updateProductManifest, roleOperator, roleAdmin))
@@ -352,6 +354,235 @@ func (s Server) listProducts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, products)
+}
+
+type createProductRequest struct {
+	ID                        string            `json:"id"`
+	Name                      string            `json:"name"`
+	Description               string            `json:"description,omitempty"`
+	Targets                   []string          `json:"targets,omitempty"`
+	Profiles                  []string          `json:"profiles,omitempty"`
+	Versions                  []string          `json:"versions,omitempty"`
+	InstallDirs               map[string]string `json:"installDirs,omitempty"`
+	CandidateApprovalRequired *bool             `json:"candidateApprovalRequired,omitempty"`
+	CloneFromProductID        string            `json:"cloneFromProductId,omitempty"`
+	Manifest                  json.RawMessage   `json:"manifest,omitempty"`
+}
+
+func validProductID(id string) bool {
+	if len(id) < 2 || len(id) > 64 {
+		return false
+	}
+	if strings.Contains(id, "..") {
+		return false
+	}
+	for i, ch := range id {
+		isLower := ch >= 'a' && ch <= 'z'
+		isDigit := ch >= '0' && ch <= '9'
+		isPunct := ch == '.' || ch == '_' || ch == '-'
+		if i == 0 && !(isLower || isDigit) {
+			return false
+		}
+		if !(isLower || isDigit || isPunct) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s Server) createProduct(w http.ResponseWriter, r *http.Request) {
+	var req createProductRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "invalid product creation JSON", nil)
+		return
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "request must contain exactly one JSON value", nil)
+		return
+	}
+	req.ID = strings.TrimSpace(req.ID)
+	req.Name = strings.TrimSpace(req.Name)
+	req.Description = strings.TrimSpace(req.Description)
+	req.CloneFromProductID = strings.TrimSpace(req.CloneFromProductID)
+	if !validProductID(req.ID) {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_REQUEST", "product id must be 2 to 64 lowercase letters, digits, '.', '_' or '-'", nil)
+		return
+	}
+	if req.Name == "" || len(req.Name) > 120 {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_REQUEST", "product name is required (1 to 120 characters)", nil)
+		return
+	}
+
+	var manifestRaw json.RawMessage
+	switch {
+	case len(req.Manifest) > 0:
+		var custom domain.Product
+		if err := json.Unmarshal(req.Manifest, &custom); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "invalid manifest JSON", nil)
+			return
+		}
+		custom.ID = req.ID
+		if strings.TrimSpace(custom.Name) == "" {
+			custom.Name = req.Name
+		}
+		encoded, err := json.Marshal(custom)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		manifestRaw = encoded
+	case req.CloneFromProductID != "":
+		sourceRaw, err := s.store.ReadProductManifest(req.CloneFromProductID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		var cloned domain.Product
+		if err := json.Unmarshal(sourceRaw, &cloned); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		cloned.ID = req.ID
+		cloned.Name = req.Name
+		if req.Description != "" {
+			cloned.Description = req.Description
+		}
+		if req.CandidateApprovalRequired != nil {
+			cloned.CandidateApprovalRequired = *req.CandidateApprovalRequired
+		}
+		encoded, err := json.Marshal(cloned)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		manifestRaw = encoded
+	default:
+		targets := req.Targets
+		if len(targets) == 0 {
+			targets = []string{"linux"}
+		}
+		profiles := req.Profiles
+		if len(profiles) == 0 {
+			profiles = []string{"qa", "prod"}
+		}
+		versions := req.Versions
+		if len(versions) == 0 {
+			versions = []string{"1.0.0"}
+		}
+		targetConfig := map[string]domain.TargetConfig{}
+		for _, target := range targets {
+			installDir := strings.TrimSpace(req.InstallDirs[target])
+			switch target {
+			case "linux":
+				if installDir == "" {
+					installDir = "/opt/" + req.ID
+				}
+				targetConfig["linux"] = domain.TargetConfig{
+					InstallDir:  installDir,
+					PackageName: req.ID + "-linux-x86_64",
+					Templates:   map[string]string{},
+					Config:      map[string]any{"runtime": "docker"},
+				}
+			case "windows":
+				if installDir == "" {
+					installDir = `C:\Program Files\` + req.ID
+				}
+				targetConfig["windows"] = domain.TargetConfig{
+					InstallDir:  installDir,
+					PackageName: req.ID + "-windows-x64-setup",
+					Templates:   map[string]string{},
+					Config:      map[string]any{"installer": "inno"},
+				}
+			default:
+				writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_REQUEST", fmt.Sprintf("unsupported target %q", target), nil)
+				return
+			}
+		}
+		approvalRequired := false
+		if req.CandidateApprovalRequired != nil {
+			approvalRequired = *req.CandidateApprovalRequired
+		}
+		product := domain.Product{
+			ID:                        req.ID,
+			Name:                      req.Name,
+			Description:               req.Description,
+			Targets:                   targets,
+			TargetConfig:              targetConfig,
+			Profiles:                  profiles,
+			Versions:                  versions,
+			Components: []domain.Component{
+				{
+					ID:       "app",
+					Type:     "archive",
+					Required: true,
+					Source: domain.ComponentSource{
+						Kind:   "manual-upload",
+						Accept: []string{".tar.gz", ".zip"},
+					},
+				},
+			},
+			Workloads:                 []domain.Workload{},
+			Config: map[string]any{
+				"ports":    map[string]any{"web": 8080},
+				"customer": map[string]any{"name": req.Name, "license": "community"},
+				"database": map[string]any{"passwordPolicy": "strong"},
+				"modules":  map[string]any{},
+			},
+			CandidateApprovalRequired: approvalRequired,
+		}
+		encoded, err := json.Marshal(product)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		manifestRaw = encoded
+	}
+
+	if _, errs := manifestvalidator.ValidateProduct(manifestRaw); len(errs) > 0 {
+		writeAPIError(w, http.StatusBadRequest, "MANIFEST_SCHEMA_INVALID", "", errorDetails(errs))
+		return
+	}
+	created, err := s.store.CreateProduct(req.ID, manifestRaw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.CloneFromProductID != "" {
+		if cloner, ok := s.store.(interface {
+			CloneProductTemplates(string, string, []string) error
+		}); ok {
+			tplSet := map[string]bool{}
+			tpls := []string{}
+			for _, cfg := range created.TargetConfig {
+				for _, tpl := range cfg.Templates {
+					if tpl != "" && !tplSet[tpl] {
+						tplSet[tpl] = true
+						tpls = append(tpls, tpl)
+					}
+				}
+			}
+			if len(tpls) > 0 {
+				if err := cloner.CloneProductTemplates(req.CloneFromProductID, created.ID, tpls); err != nil {
+					writeError(w, http.StatusInternalServerError, err)
+					return
+				}
+			}
+		}
+	}
+	s.recordAudit(r, domain.AuditEvent{
+		Action:       "product.create",
+		ResourceType: "product",
+		ResourceID:   created.ID,
+		ProductID:    created.ID,
+		Status:       "success",
+		Summary:      "product created",
+		Metadata: map[string]string{
+			"clonedFrom": req.CloneFromProductID,
+		},
+	})
+	writeJSON(w, http.StatusCreated, created)
 }
 
 func (s Server) getProduct(w http.ResponseWriter, r *http.Request) {
@@ -1621,7 +1852,7 @@ func (s Server) downloadRunnerInput(w http.ResponseWriter, r *http.Request) {
 	var locked *domain.ResolvedComponent
 	for index := range build.BuildLock.Components {
 		component := &build.BuildLock.Components[index]
-		if component.Source.UploadID == uploadID && strings.HasPrefix(component.URI, "local-upload://"+uploadID+"/") && strings.TrimSpace(component.SHA256) != "" {
+		if component.Source.UploadID == uploadID && (strings.HasPrefix(component.URI, "local-upload://"+uploadID+"/") || component.Source.Kind == "manual-upload") && strings.TrimSpace(component.SHA256) != "" {
 			locked = component
 			break
 		}
@@ -1686,6 +1917,21 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if locked.Source.Kind == "manual-upload" && strings.TrimSpace(locked.Source.UploadID) != "" {
+		upload, err := s.store.ReadUpload(locked.Source.UploadID)
+		if err != nil || upload.URI != locked.URI || !strings.EqualFold(upload.SHA256, locked.SHA256) {
+			writeErrorText(w, http.StatusForbidden, "locked upload integrity mismatch")
+			return
+		}
+		if s.artifacts == nil {
+			writeErrorText(w, http.StatusNotFound, "artifact store unavailable")
+			return
+		}
+		if err := s.serveArtifactUpload(w, r, upload); err != nil {
+			writeError(w, http.StatusNotFound, err)
+		}
+		return
+	}
 	if locked.Source.Kind == "component-version" {
 		s.serveLockedCatalogComponent(w, r, *locked)
 		return
@@ -1711,10 +1957,14 @@ func (s Server) downloadRunnerComponent(w http.ResponseWriter, r *http.Request) 
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "COMPONENT_INPUT_DOWNLOAD_FAILED", "Locked component could not be downloaded", nil, err)
 		return
 	}
+	providerID := ""
+	if locked.SourceIdentity != nil {
+		providerID = locked.SourceIdentity.ProviderID
+	}
 	s.recordAudit(r, domain.AuditEvent{
 		Action: "runner.component.download", ResourceType: "component", ResourceID: locked.ID,
 		BuildID: build.ID, Status: "success", Summary: "runner downloaded locked component through conductor",
-		Metadata: map[string]string{"providerId": locked.SourceIdentity.ProviderID, "sha256": locked.SHA256},
+		Metadata: map[string]string{"providerId": providerID, "sha256": locked.SHA256},
 	})
 }
 

@@ -142,12 +142,10 @@ func newRootCommand() *cobra.Command {
 		runStart(manifest, baseDir, opts)
 	}))
 	root.AddCommand(command("status", "Show workload status", func(manifest RuntimeManifest, baseDir string) {
-		result := runDoctor(manifest, baseDir, opts, false)
-		if opts.JSON {
-			printDoctor(result, true)
-		}
-		runStatus(manifest, baseDir, opts)
+		result := buildStatusResult(manifest, baseDir, opts)
+		printStatus(result, opts.JSON)
 	}))
+	root.AddCommand(newRestoreCommand())
 	root.AddCommand(command("uninstall", "Stop and remove installed systemd units", func(manifest RuntimeManifest, baseDir string) {
 		requireDoctor(manifest, baseDir, opts, true)
 		runUninstall(manifest, baseDir, opts)
@@ -346,21 +344,25 @@ func runInstall(manifest RuntimeManifest, baseDir string, opts Options) {
 		syncInstallDir(baseDir, manifest.InstallDir, opts)
 		baseDir = manifest.InstallDir
 	}
+	hasSystemd := false
 	for _, workload := range workloads {
 		if workload.Runtime != "systemd" {
 			continue
 		}
+		hasSystemd = true
 		unitName := workload.UnitName
 		source := filepath.Join(resolvePath(baseDir, manifest.Files.SystemdDir), unitName)
 		target := filepath.Join("/etc/systemd/system", unitName)
 		progress.Step("install systemd unit " + unitName)
 		runCopy(source, target, opts)
 	}
-	progress.Step("reload systemd")
-	runCmd(opts, "systemctl", "daemon-reload")
-	for _, workload := range workloads {
-		if workload.Runtime == "systemd" {
-			runCmd(opts, "systemctl", "enable", workload.UnitName)
+	if hasSystemd {
+		progress.Step("reload systemd")
+		runCmd(opts, "systemctl", "daemon-reload")
+		for _, workload := range workloads {
+			if workload.Runtime == "systemd" {
+				runCmd(opts, "systemctl", "enable", workload.UnitName)
+			}
 		}
 	}
 	fmt.Println(styleOK.Render("install completed"))
@@ -432,41 +434,24 @@ func runStop(manifest RuntimeManifest, baseDir string, opts Options) {
 	}
 }
 
-func runStatus(manifest RuntimeManifest, baseDir string, opts Options) {
-	workloads := filterWorkloads(manifest, opts.Workload)
-	if !opts.JSON {
-		rows := [][]string{}
-		for _, workload := range workloads {
-			rows = append(rows, []string{workload.ID, workload.Runtime, workloadTarget(workload)})
-		}
-		fmt.Println(styleHeading.Render("Workloads"))
-		fmt.Println(table.New().Border(lipgloss.NormalBorder()).Headers("ID", "Runtime", "Target").Rows(rows...).Render())
-	}
-	for _, workload := range workloads {
-		fmt.Printf("\n%s (%s)\n", workload.ID, workload.Runtime)
-		switch workload.Runtime {
-		case "systemd":
-			runCmd(Options{DryRun: opts.DryRun, Verbose: opts.Verbose}, "systemctl", "status", "--no-pager", workload.UnitName)
-		case "docker":
-			runCompose(opts, resolvePath(baseDir, manifest.Files.Compose), "ps", workload.ComposeService)
-		}
-	}
-}
-
 func runUninstall(manifest RuntimeManifest, baseDir string, opts Options) {
 	workloads := filterWorkloads(manifest, opts.Workload)
 	runStop(manifest, baseDir, opts)
 	progress := newProgress(len(workloads) + 1)
+	hasSystemd := false
 	for _, workload := range workloads {
 		if workload.Runtime != "systemd" {
 			continue
 		}
+		hasSystemd = true
 		progress.Step("disable and remove " + workload.UnitName)
 		runCmd(opts, "systemctl", "disable", workload.UnitName)
 		runRemove(filepath.Join("/etc/systemd/system", workload.UnitName), opts)
 	}
-	progress.Step("reload systemd")
-	runCmd(opts, "systemctl", "daemon-reload")
+	if hasSystemd {
+		progress.Step("reload systemd")
+		runCmd(opts, "systemctl", "daemon-reload")
+	}
 }
 
 type progress struct {
@@ -494,7 +479,7 @@ func shouldElevate(commandName string, manifest RuntimeManifest, opts Options) b
 		return false
 	}
 	switch commandName {
-	case "install", "uninstall":
+	case "install", "uninstall", "restore":
 		return true
 	case "start", "stop", "restart":
 		return hasRuntime(manifest, "systemd")

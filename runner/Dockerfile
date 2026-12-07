@@ -7,7 +7,7 @@ RUN apt-get update \
   && curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=0.21.3 BIN_DIR=/usr/local/bin sh \
   && rm -rf /var/lib/apt/lists/*
 
-COPY package-runner.ts package.json tsconfig.json ./
+COPY package-runner.ts repackage.ts bun-env.d.ts package.json tsconfig.json ./
 COPY dagger ./dagger
 RUN bun install --production
 RUN apt-get update \

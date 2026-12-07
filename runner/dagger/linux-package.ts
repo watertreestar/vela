@@ -1,4 +1,4 @@
-import { connect, type Client, type Container } from "@dagger.io/dagger";
+import type { Client, Container } from "@dagger.io/dagger";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,7 @@ const baseImage = plan.baseImage || "alpine:3.20";
 await mkdir(outputDir, { recursive: true });
 await renderWorkloadFiles(plan, contextPath);
 
+const { connect } = await import("@dagger.io/dagger");
 await connect(async (client: Client) => {
   const contextDir = client.host().directory(contextPath);
   const script = renderLinuxScript(plan, packageName);

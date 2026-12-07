@@ -109,22 +109,172 @@ func (s Server) setComponentStorageSettings(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, 200, manager.InputStorageSettings())
 }
 
-func (s Server) getComponentBuildPolicy(w http.ResponseWriter, r *http.Request) {
-	type policy struct {
-		ProviderID   string   `json:"providerId"`
-		Project      string   `json:"project"`
-		Refs         []string `json:"refs"`
-		ComponentIDs []string `json:"componentIds"`
-		Platforms    []string `json:"platforms"`
-		VariableKeys []string `json:"variableKeys"`
-	}
-	items := []policy{}
-	for _, rule := range s.gitLabAutomationRules {
-		if rule.AllowTrigger && len(rule.ComponentIDs) > 0 && len(rule.Platforms) > 0 {
-			items = append(items, policy{rule.ProviderID, rule.Project, rule.Refs, rule.ComponentIDs, rule.Platforms, rule.VariableKeys})
+func (s Server) effectiveComponentBuildPolicies() ([]domain.ComponentBuildPolicy, string, error) {
+	if s.store != nil {
+		settings, found, err := s.store.ReadComponentBuildPolicySettings()
+		if err != nil {
+			return nil, "", err
+		}
+		if found {
+			items := settings.Policies
+			if items == nil {
+				items = []domain.ComponentBuildPolicy{}
+			}
+			return items, "managed", nil
 		}
 	}
+	items := []domain.ComponentBuildPolicy{}
+	for _, rule := range s.gitLabAutomationRules {
+		if rule.AllowTrigger && len(rule.ComponentIDs) > 0 && len(rule.Platforms) > 0 {
+			items = append(items, domain.ComponentBuildPolicy{
+				ProviderID:   rule.ProviderID,
+				Project:      rule.Project,
+				Refs:         append([]string(nil), rule.Refs...),
+				ComponentIDs: append([]string(nil), rule.ComponentIDs...),
+				Platforms:    append([]string(nil), rule.Platforms...),
+				VariableKeys: append([]string(nil), rule.VariableKeys...),
+			})
+		}
+	}
+	return items, "bootstrap", nil
+}
+
+func validateComponentBuildPolicies(items []domain.ComponentBuildPolicy) ([]domain.ComponentBuildPolicy, error) {
+	if len(items) > 200 {
+		return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", "at most 200 component build policies are allowed")
+	}
+	cleanList := func(raw []string, field string, minCount int, maxCount int, validateItem func(string) error) ([]string, error) {
+		seen := map[string]bool{}
+		out := make([]string, 0, len(raw))
+		for _, value := range raw {
+			trimmed := strings.TrimSpace(value)
+			if trimmed == "" || len(trimmed) > 200 || strings.ContainsAny(trimmed, "\x00\r\n") {
+				return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("invalid %s entry", field))
+			}
+			if validateItem != nil {
+				if err := validateItem(trimmed); err != nil {
+					return nil, err
+				}
+			}
+			if !seen[trimmed] {
+				seen[trimmed] = true
+				out = append(out, trimmed)
+			}
+		}
+		if len(out) < minCount || len(out) > maxCount {
+			return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("%s must contain %d to %d items", field, minCount, maxCount))
+		}
+		return out, nil
+	}
+	cleaned := make([]domain.ComponentBuildPolicy, 0, len(items))
+	for _, item := range items {
+		providerID := strings.TrimSpace(item.ProviderID)
+		project := strings.TrimSpace(item.Project)
+		if providerID == "" || len(providerID) > 200 || strings.ContainsAny(providerID, "\x00\r\n") {
+			return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", "providerId is required")
+		}
+		if project == "" || len(project) > 200 || strings.ContainsAny(project, "\x00\r\n") {
+			return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", "project is required")
+		}
+		refs, err := cleanList(item.Refs, "refs", 1, 50, func(pattern string) error {
+			if _, err := path.Match(pattern, ""); err != nil {
+				return apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("invalid ref glob pattern %q", pattern))
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		componentIDs, err := cleanList(item.ComponentIDs, "componentIds", 1, 100, nil)
+		if err != nil {
+			return nil, err
+		}
+		platforms, err := cleanList(item.Platforms, "platforms", 1, 20, nil)
+		if err != nil {
+			return nil, err
+		}
+		varKeys, err := cleanList(item.VariableKeys, "variableKeys", 0, 50, func(key string) error {
+			if strings.HasPrefix(key, "VELA_") || strings.HasPrefix(key, "CI_") {
+				return apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("reserved variable key prefix is not allowed: %q", key))
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		cleaned = append(cleaned, domain.ComponentBuildPolicy{
+			ProviderID:   providerID,
+			Project:      project,
+			Refs:         refs,
+			ComponentIDs: componentIDs,
+			Platforms:    platforms,
+			VariableKeys: varKeys,
+		})
+	}
+	return cleaned, nil
+}
+
+func (s Server) getComponentBuildPolicy(w http.ResponseWriter, r *http.Request) {
+	items, origin, err := s.effectiveComponentBuildPolicies()
+	if err != nil {
+		writeError(w, 500, err)
+		return
+	}
+	w.Header().Set("X-Vela-Policy-Origin", origin)
 	writeJSON(w, 200, items)
+}
+
+func (s Server) setComponentBuildPolicy(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "invalid component build policy payload", nil)
+		return
+	}
+	trimmed := bytes.TrimSpace(body)
+	var policies []domain.ComponentBuildPolicy
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		decoder := json.NewDecoder(bytes.NewReader(trimmed))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&policies); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "invalid component build policy array", nil)
+			return
+		}
+	} else {
+		var wrapper struct {
+			Policies []domain.ComponentBuildPolicy `json:"policies"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(trimmed))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&wrapper); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "invalid component build policy JSON", nil)
+			return
+		}
+		policies = wrapper.Policies
+	}
+	cleaned, err := validateComponentBuildPolicies(policies)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	settings := domain.ComponentBuildPolicySettings{
+		Origin:    "managed",
+		Policies:  cleaned,
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := s.store.WriteComponentBuildPolicySettings(settings); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.recordAudit(r, domain.AuditEvent{
+		Action:       "settings.component_build_policy.update",
+		ResourceType: "system_setting",
+		ResourceID:   "component-build-policy",
+		Status:       "success",
+		Summary:      fmt.Sprintf("component build policies updated (%d rules)", len(cleaned)),
+		Metadata:     map[string]string{"count": strconv.Itoa(len(cleaned))},
+	})
+	w.Header().Set("X-Vela-Policy-Origin", "managed")
+	writeJSON(w, http.StatusOK, cleaned)
 }
 
 func (s Server) createComponentBuildRequest(w http.ResponseWriter, r *http.Request) {
@@ -224,8 +374,12 @@ func (s Server) prepareComponentBuildRequest(r *http.Request, input createCompon
 }
 
 func (s Server) componentRequestAllowed(input createComponentRequest, project domain.GitLabProject) bool {
-	for _, rule := range s.gitLabAutomationRules {
-		if !rule.AllowTrigger || rule.ProviderID != input.ProviderID || (rule.Project != strconv.FormatInt(project.ID, 10) && rule.Project != project.PathWithNamespace) {
+	policies, _, err := s.effectiveComponentBuildPolicies()
+	if err != nil {
+		return false
+	}
+	for _, rule := range policies {
+		if rule.ProviderID != input.ProviderID || (rule.Project != strconv.FormatInt(project.ID, 10) && rule.Project != project.PathWithNamespace) {
 			continue
 		}
 		matched := false

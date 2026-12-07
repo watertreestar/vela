@@ -677,6 +677,29 @@ export function updateComponentStorageSettings(input: Partial<ArtifactStorageSet
 export function getComponentBuildPolicy(): Promise<ComponentBuildPolicy[]> {
   return request<ComponentBuildPolicy[]>("/api/component-build-policy");
 }
+export function updateComponentBuildPolicy(policies: ComponentBuildPolicy[]): Promise<ComponentBuildPolicy[]> {
+  return request<ComponentBuildPolicy[]>("/api/component-build-policy", {
+    method: "PUT",
+    body: JSON.stringify(policies),
+  });
+}
+export interface CreateProductInput {
+  id: string;
+  name: string;
+  description?: string;
+  targets?: string[];
+  profiles?: string[];
+  versions?: string[];
+  installDirs?: Record<string, string>;
+  candidateApprovalRequired?: boolean;
+  cloneFromProductId?: string;
+}
+export function createProduct(input: CreateProductInput): Promise<Product> {
+  return request<Product>("/api/products", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
 export function listComponentBuildRequests(): Promise<ComponentBuildRequest[]> {
   return request<ComponentBuildRequest[]>("/api/component-build-requests");
 }

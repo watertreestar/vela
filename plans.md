@@ -4,7 +4,7 @@
 
 当前为 **Milestone MVP：交付外环**；Milestone A（远程 Dagger Engine 实验）、Milestone B（受控研发内环）未开始。规划仅保留 Milestone / Phase 两层；验收使用 static、unit、e2e、live 检查集合，不再另立开发阶段编号。
 
-需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
+需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
 
 | Phase | 范围 | 当前证据状态 |
 |---|---|---|
@@ -23,6 +23,18 @@
 | 13 | CI 模板、发布证据、隔离环境验收 | 已达成 MVP 范围闭环（Windows 生产可信签名经用户确认暂缓）：最新 HEAD 累计 `e2e`（18/18）通过；单部署端到端隔离集成 live（真实 GitLab CE/Runner + RustFS 输入与 Object Lock 输出 + PG18 + Nomad 1.9.6 Windows `raw_exec`/ACL + Bun Runner + Inno Setup 7 + Webhook/签名钉钉双路由 + 通道策略/回滚 + 证据归档 + 重启持久化，87/87 断言）全部通过 |
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
+
+## 阶段一与阶段二交付与 live 证据（2026-12-07）
+
+本轮完成第一阶段（自助化策略与产品定义闭环）与第二阶段（`lsapctl` 运行时加固与 `ubuntu-a` 受控真实 Linux 打包切换），并在 live 实测中捕获并修复 4 个真实生产边界缺陷（`runner/Dockerfile` 遗漏 `repackage.ts`、`runner/dagger/linux-package.ts` 非 Dagger 模式顶层加载 `@dagger.io/dagger`、S3 产物存储下 `manual-upload` Runner 下载误走组件输入 S3 桶检查、`PostgresStore.seedProducts` 遇到仅含克隆模板目录时阻断重启，以及 `lsapctl` 无 systemd 工作负载时强制调用 `systemctl daemon-reload`）。
+
+| 检查 | 观察结果 | 证据边界 |
+|---|---|---|
+| 累计 `e2e`（含 static + unit） | `python scripts/verify_cli.py check --suite e2e --json` 全绿通过 | 本地源码与自动化门禁，含 Go vet/test/-race、Studio typecheck/Vitest/build/Playwright、Runner check/test、Python unittest、Fixture Golden |
+| `lsapctl` 专项与竞态 | `cd lsapctl && go vet ./... && go test -race ./...` 通过 | 覆盖 `status --json` 单一 JSON 契约、`restore` 列表/预演/停服/回滚前安全备份/恢复与非法路径拒绝 |
+| `ubuntu-a` 阶段一 live API | 管理员登录、托管策略 `PUT /api/component-build-policy`（`X-Vela-Policy-Origin: managed`）、空白产品 `POST /api/products`、重名 `409 PRODUCT_ALREADY_EXISTS`、克隆 `lsap -> live-clone-lsap`（含模板文件）与 Conductor 重启全部通过 | 针对 `http://192.168.1.1:18080` + PG18 真实协作实例 |
+| `ubuntu-a` 阶段二真实 Linux 构建 | `DRY_RUN=false` + 受控单节点 Nomad 1.10.5（`127.0.0.1:4646`，开启 ACL 与 Docker 驱动，`meta.node_class=linux-packager`）+ `vela-linux-runner:collab` 完成构建 `e44814907d9a`（`queued -> succeeded`），产出真实 5.2MB `.tar.gz` 并上传至 RustFS `vela-collab-artifacts`，下载 SHA256 一致 | 本轮走 `USE_DAGGER_FOR_LINUX=false` + 预编译 `lsapctl` 路径；未启用 Windows 真机签名与公网生产 IdP |
+| `ubuntu-a` `lsapctl` 真实包实测 | 从构建产物解包执行 `doctor`（宿主机 exit=0），在隔离容器内完成 `install -> status --json -> 二次 install -> restore --list --json -> restore --yes --json -> uninstall`，验证单一 JSON（`lsapctl.status/v1`、`lsapctl.restore/v1`）、状态文件恢复与 `inst-pre-restore-*` 安全备份生成，临时目录已清理 | 未改动宿主机系统目录、宿主机 systemd 或既有无关容器/端口（`*:8081` 未受影响） |
 
 ## 本轮交付与验证证据（2026-12-05）
 

@@ -100,6 +100,22 @@ function setupApi(): MockApiState {
     if (method === "GET" && path === "/api/runners") return response(state.runners);
     if (method === "GET" && path === "/api/notifications") return response(state.notifications);
     if (method === "GET" && path === "/api/products/lsap/manifest") return response(state.product);
+    if (method === "POST" && path === "/api/products") {
+      const payload = JSON.parse(String(options.body || "{}")) as { id: string; name: string; description?: string; targets?: string[]; profiles?: string[]; versions?: string[] };
+      const createdProduct: Product = {
+        ...product,
+        id: payload.id,
+        name: payload.name,
+        description: payload.description || "",
+        targets: payload.targets || product.targets,
+        profiles: payload.profiles || product.profiles,
+        versions: payload.versions || product.versions,
+      };
+      return response(createdProduct, 201);
+    }
+    if (method === "GET" && path === "/api/products/edge-gw/manifest") {
+      return response({ ...product, id: "edge-gw", name: "边缘网关" });
+    }
     if (method === "GET" && path.endsWith("/manifest/revisions")) return response([]);
     if (method === "GET" && path.endsWith("/overlays/profiles")) return response(state.overlays.profiles);
     if (method === "GET" && path.endsWith("/overlays/customers")) return response([]);
@@ -574,6 +590,22 @@ describe("AntD 控制台业务合约", () => {
     await user.click(await screen.findByRole("button", { name: "查 看" }));
     expect(await screen.findByText("构建 ID")).toBeInTheDocument();
     expect(screen.getAllByText("build-success").length).toBeGreaterThan(0);
+  });
+
+  it("产品配置支持通过新建产品 Drawer 创建产品并切换上下文", async () => {
+    const state = setupApi();
+    localStorage.setItem("packaging.sidebarCollapsed", "false");
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "产品配置");
+    await user.click(screen.getByRole("button", { name: "新建产品" }));
+    expect(await screen.findByLabelText("新产品标识")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("新产品标识"), "edge-gw");
+    await user.type(screen.getByLabelText("新产品名称"), "边缘网关");
+    await user.click(screen.getByRole("button", { name: "创建产品" }));
+    await waitFor(() => expect(state.calls.some((c) => c.path === "/api/products" && c.method === "POST")).toBe(true));
+    expect(await screen.findByLabelText("产品名称")).toHaveValue("边缘网关");
   });
 
   it("Manifest 可保存和试运行", async () => {

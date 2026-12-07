@@ -15,6 +15,7 @@ type Store interface {
 	ReleaseTransaction(update func(*ReleaseTransaction) error) error
 	ListProducts() ([]domain.Product, error)
 	ReadProduct(id string) (domain.Product, error)
+	CreateProduct(id string, raw json.RawMessage) (domain.Product, error)
 	ReadProductManifest(id string) (json.RawMessage, error)
 	ReadProductTemplate(productID string, name string) (string, error)
 	WriteProductManifest(id string, raw json.RawMessage) (domain.Product, error)
@@ -78,6 +79,8 @@ type Store interface {
 	WriteArtifactStorageSettings(settings domain.ArtifactStorageSettings) error
 	ReadComponentInputStorageSettings() (domain.ArtifactStorageSettings, bool, error)
 	WriteComponentInputStorageSettings(domain.ArtifactStorageSettings) error
+	ReadComponentBuildPolicySettings() (domain.ComponentBuildPolicySettings, bool, error)
+	WriteComponentBuildPolicySettings(domain.ComponentBuildPolicySettings) error
 	ReadSecretBackendSettings() (domain.SecretBackendSettings, bool, error)
 	WriteSecretBackendSettings(settings domain.SecretBackendSettings) error
 	ReadAuthSettings() (domain.AuthSettings, bool, error)

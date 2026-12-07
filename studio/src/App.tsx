@@ -85,6 +85,7 @@ import {
   changeOwnPassword,
   completeOIDCRedirect,
   createBuild,
+  createProduct,
   downloadFile,
   dryRunProductManifest,
   exportAuditArchive,
@@ -2119,6 +2120,13 @@ export default function App() {
                 form={form}
                 setForm={setForm}
                 selectProduct={selectProduct}
+                onProductCreated={async (created: Product) => {
+                  const nextList = await listProducts().catch(() => [...products.filter((item) => item.id !== created.id), created]);
+                  setProducts(nextList);
+                  const chosen = nextList.find((item) => item.id === created.id) || created;
+                  await selectProduct(chosen, true, { confirmDirty: false });
+                  notice.success(`产品「${chosen.name || chosen.id}」已创建`);
+                }}
                 create={create}
                 inspect={inspect}
                 runAction={runAction}
@@ -2387,6 +2395,7 @@ interface PageProps {
   form: BuildFormState;
   setForm: Dispatch<SetStateAction<BuildFormState>>;
   selectProduct: (next: Product | undefined, load?: boolean, options?: SelectProductOptions) => Promise<void>;
+  onProductCreated: (created: Product) => Promise<void>;
   create: () => Promise<void>;
   inspect: (build: BuildRecord, options?: InspectOptions) => Promise<void>;
   runAction: RunActionFn;
@@ -3768,6 +3777,7 @@ function ProductsWorkbench({
   products,
   product,
   selectProduct,
+  onProductCreated,
   manifest,
   setManifest,
   savedManifest,
@@ -3785,6 +3795,7 @@ function ProductsWorkbench({
   | "products"
   | "product"
   | "selectProduct"
+  | "onProductCreated"
   | "manifest"
   | "setManifest"
   | "savedManifest"
@@ -3799,9 +3810,83 @@ function ProductsWorkbench({
 > & { initialSection?: "basics" | "overlays" }) {
   const [section, setSection] = useState<string>(initialSection);
   const [sourceOpen, setSourceOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<"blank" | "clone">("blank");
+  const [creatingProduct, setCreatingProduct] = useState(false);
+  const [createProductError, setCreateProductError] = useState("");
+  const [createProductForm] = Form.useForm<{
+    id: string;
+    name: string;
+    description?: string;
+    cloneFromProductId?: string;
+    targets: string[];
+    profiles: string[];
+    defaultVersion: string;
+    linuxInstallDir?: string;
+    windowsInstallDir?: string;
+    candidateApprovalRequired: boolean;
+  }>();
+  const watchedCreateTargets = Form.useWatch("targets", createProductForm) || ["linux"];
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
+
+  const openCreateProductDrawer = () => {
+    setCreateProductError("");
+    setCreateMode("blank");
+    createProductForm.resetFields();
+    createProductForm.setFieldsValue({
+      id: "",
+      name: "",
+      description: "",
+      cloneFromProductId: product?.id || products[0]?.id,
+      targets: ["linux"],
+      profiles: ["qa", "prod"],
+      defaultVersion: "1.0.0",
+      linuxInstallDir: "",
+      windowsInstallDir: "",
+      candidateApprovalRequired: false,
+    });
+    setCreateOpen(true);
+  };
+
+  const submitCreateProduct = async () => {
+    try {
+      const values = await createProductForm.validateFields();
+      setCreatingProduct(true);
+      setCreateProductError("");
+      const installDirs: Record<string, string> = {};
+      if (values.linuxInstallDir?.trim()) installDirs.linux = values.linuxInstallDir.trim();
+      if (values.windowsInstallDir?.trim()) installDirs.windows = values.windowsInstallDir.trim();
+      const created = await createProduct(
+        createMode === "clone"
+          ? {
+              id: values.id.trim(),
+              name: values.name.trim(),
+              description: values.description?.trim() || undefined,
+              cloneFromProductId: values.cloneFromProductId,
+              candidateApprovalRequired: values.candidateApprovalRequired,
+            }
+          : {
+              id: values.id.trim(),
+              name: values.name.trim(),
+              description: values.description?.trim() || undefined,
+              targets: values.targets,
+              profiles: values.profiles,
+              versions: [values.defaultVersion?.trim() || "1.0.0"],
+              installDirs,
+              candidateApprovalRequired: values.candidateApprovalRequired,
+            },
+      );
+      setCreateOpen(false);
+      await onProductCreated(created);
+    } catch (cause) {
+      if (cause && typeof cause === "object" && "errorFields" in cause) return;
+      setCreateProductError(errorText(toErrorValue(cause) as ErrorLike));
+    } finally {
+      setCreatingProduct(false);
+    }
+  };
 
   const dirty = manifest !== savedManifest;
   const syntax = useMemo(() => inspectJson(manifest), [manifest]);
@@ -4031,6 +4116,14 @@ function ProductsWorkbench({
             />
             {dirty && <Tag color="warning">未保存</Tag>}
             {!syntax.valid && <Tag color="error">JSON 待修正</Tag>}
+            <GuardedButton
+              auth={auth}
+              permission="manifest.write"
+              icon={<PlusOutlined aria-hidden="true" />}
+              onClick={openCreateProductDrawer}
+            >
+              新建产品
+            </GuardedButton>
             <Button icon={<CodeOutlined aria-hidden="true" />} onClick={() => setSourceOpen(true)}>
               查看 JSON 源码
             </Button>
@@ -4106,6 +4199,102 @@ function ProductsWorkbench({
         }
       >
         <JsonEditor label="产品配置 JSON" rows={26} value={manifest} onChange={setManifest} />
+      </Drawer>
+      <Drawer
+        title="新建产品定义"
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        width={560}
+        destroyOnHidden
+        footer={
+          <Space>
+            <Button type="primary" loading={creatingProduct} onClick={() => void submitCreateProduct()}>
+              创建产品
+            </Button>
+            <Button onClick={() => setCreateOpen(false)}>取消</Button>
+          </Space>
+        }
+      >
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+          {createProductError && (
+            <InlineNotice title="创建产品失败" detail={createProductError} onClose={() => setCreateProductError("")} />
+          )}
+          <Form form={createProductForm} layout="vertical" disabled={creatingProduct}>
+            <Form.Item label="创建方式">
+              <Radio.Group
+                aria-label="创建产品方式"
+                optionType="button"
+                buttonStyle="solid"
+                value={createMode}
+                onChange={(event) => setCreateMode(event.target.value as "blank" | "clone")}
+                options={[
+                  { value: "blank", label: "空白配置" },
+                  { value: "clone", label: "克隆已有产品", disabled: products.length === 0 },
+                ]}
+              />
+            </Form.Item>
+            {createMode === "clone" && (
+              <Form.Item name="cloneFromProductId" label="源产品" rules={[{ required: true, message: "请选择源产品" }]}>
+                <Select
+                  aria-label="克隆源产品"
+                  options={products.map((item) => ({ value: item.id, label: `${item.name || item.id} (${item.id})` }))}
+                />
+              </Form.Item>
+            )}
+            <div className="vela-form-grid">
+              <Form.Item
+                name="id"
+                label="产品标识（ID）"
+                rules={[
+                  { required: true, message: "请输入产品标识" },
+                  { pattern: /^[a-z0-9][a-z0-9._-]{1,63}$/, message: "仅支持 2~64 位小写字母、数字、点、下划线或短横线" },
+                ]}
+              >
+                <Input aria-label="新产品标识" placeholder="例如 edge-gateway" />
+              </Form.Item>
+              <Form.Item name="name" label="产品名称" rules={[{ required: true, whitespace: true, message: "请输入产品名称" }]}>
+                <Input aria-label="新产品名称" placeholder="例如 边缘网关平台" />
+              </Form.Item>
+              <Form.Item className="is-wide" name="description" label="产品描述（可选）">
+                <Input aria-label="新产品描述" placeholder="简要说明产品用途" />
+              </Form.Item>
+            </div>
+            {createMode === "blank" && (
+              <div className="vela-form-grid">
+                <Form.Item name="targets" label="目标平台" rules={[{ required: true, type: "array", min: 1, message: "至少选择一个目标平台" }]}>
+                  <Select
+                    aria-label="新产品目标平台"
+                    mode="multiple"
+                    options={["linux", "windows"].map((value) => ({ value, label: formatTargetLabel(value) }))}
+                  />
+                </Form.Item>
+                <Form.Item name="profiles" label="目标环境" rules={[{ required: true, type: "array", min: 1, message: "至少保留一个目标环境" }]}>
+                  <Select
+                    aria-label="新产品目标环境"
+                    mode="tags"
+                    options={["qa", "prod", "staging"].map((value) => ({ value, label: formatProfileLabel(value, true) }))}
+                  />
+                </Form.Item>
+                <Form.Item name="defaultVersion" label="初始版本" rules={[{ required: true, whitespace: true, message: "请输入初始版本" }]}>
+                  <Input aria-label="新产品初始版本" placeholder="1.0.0" />
+                </Form.Item>
+                {watchedCreateTargets.includes("linux") && (
+                  <Form.Item name="linuxInstallDir" label="Linux 默认安装目录（可选）">
+                    <Input aria-label="Linux 默认安装目录" placeholder="留空默认 /opt/<产品标识>" />
+                  </Form.Item>
+                )}
+                {watchedCreateTargets.includes("windows") && (
+                  <Form.Item name="windowsInstallDir" label="Windows 默认安装目录（可选）">
+                    <Input aria-label="Windows 默认安装目录" placeholder="留空默认 C:\Program Files\<产品标识>" />
+                  </Form.Item>
+                )}
+              </div>
+            )}
+            <Form.Item name="candidateApprovalRequired" label="候选构建需要审批" valuePropName="checked">
+              <Switch aria-label="新产品候选构建需要审批" />
+            </Form.Item>
+          </Form>
+        </Space>
       </Drawer>
     </div>
   );

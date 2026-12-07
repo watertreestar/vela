@@ -33,7 +33,8 @@ lsapctl install --manifest rendered/lsapctl-runtime.json
 lsapctl start --manifest rendered/lsapctl-runtime.json
 lsapctl stop --manifest rendered/lsapctl-runtime.json
 lsapctl restart --manifest rendered/lsapctl-runtime.json
-lsapctl status --manifest rendered/lsapctl-runtime.json
+lsapctl status --manifest rendered/lsapctl-runtime.json [--json]
+lsapctl restore --manifest rendered/lsapctl-runtime.json [--list | --backup <path>]
 lsapctl uninstall --manifest rendered/lsapctl-runtime.json
 ```
 
@@ -92,6 +93,20 @@ By default, if `installDir` already exists, `lsapctl install` copies it to:
 ```text
 <parent>/.lsapctl-backups/<installDirName>-YYYYMMDD-HHMMSS
 ```
+
+### Restore and Structured Status
+
+List available backups or restore a previous install snapshot:
+
+```bash
+./lsapctl restore --list [--backup-dir /data/package-backups] [--json]
+./lsapctl restore [--backup /opt/.lsapctl-backups/lsap-20261207-120000] --yes
+./lsapctl restore --dry-run --json
+```
+
+`lsapctl restore` validates that the selected backup contains a valid `rendered/lsapctl-runtime.json`, stops active workloads in the current installation, creates a safety snapshot `<installDirName>-pre-restore-YYYYMMDD-HHMMSS` before replacing files, restores the target directory, and re-installs any systemd units from the restored snapshot.
+
+`lsapctl status --json` emits a single valid JSON object (`schemaVersion: "lsapctl.status/v1"`) containing `ok`, `doctor`, and per-workload structured status (`id`, `runtime`, `target`, `state`, `detail`) with no mixed plain text on stdout.
 
 The current implementation lives in:
 
