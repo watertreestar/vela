@@ -4,7 +4,7 @@
 
 当前为 **Milestone MVP：交付外环**；Milestone A（远程 Dagger Engine 实验）、Milestone B（受控研发内环）未开始。规划仅保留 Milestone / Phase 两层；验收使用 static、unit、e2e、live 检查集合，不再另立开发阶段编号。
 
-站内信多账号升级的已确认增量需求以 [精简版](docs/requirements/inbox-multi-reader.human.md) 与 [详细版](docs/requirements/inbox-multi-reader.ai-spec.md) 为准（当前仅规格已写，尚未实现/验证/部署）；需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
+站内信多账号升级的已确认增量需求以 [精简版](docs/requirements/inbox-multi-reader.human.md) 与 [详细版](docs/requirements/inbox-multi-reader.ai-spec.md) 为准（Phase 14 后端检查点已实现并通过专项验证；Studio 与部署尚未执行）；需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
 
 | Phase | 范围 | 当前证据状态 |
 |---|---|---|
@@ -24,13 +24,13 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
-## 站内信多账号升级（待实施）
+## 站内信多账号升级（后端检查点已验证）
 
-用户确认：按通知类型映射五角色；固定角色 Token 按共享身份；旧全局已读所有账号继承、旧未读维持未读；按每读者 `readAt` 计算保留期，只清理过期个人已读详情，仍有未读用户时不得删除通知。通知类型矩阵、首次提醒基线、可见态轮询、合并/筛选/深链、清理不复活已读的契约见上述双文档。此项为规格阶段，**无代码实现与当前验证通过声明**。
+用户确认：按通知类型映射五角色；固定角色 Token 按共享身份；旧全局已读所有账号继承、旧未读维持未读；按每读者 `readAt` 计算保留期，只清理过期个人已读详情，仍有未读用户时不得删除通知。通知类型矩阵、首次提醒基线、可见态轮询、合并/筛选/深链、清理不复活已读的契约见上述双文档。Phase 14 已实现五角色类型权限、服务端读者身份、双存储个人已读、旧全局基线继承、超期个人时间压缩与中文通知；Conductor vet/test/全包 race 及真实隔离 PG18 迁移、回滚、双账号进程重启通过。最后收紧标准 OIDC `sub` 后，受影响 API/store race 再次通过。实现与证据边界见 [后端交付记录](docs/plan/reviews/inbox-multi-reader-backend-2026-12-08.md)。Phase 15/16 未执行，未推送或部署。
 
 | 增量 Phase（Milestone MVP 内） | 可独立验收交付 | 验收集合与边界 |
 |---|---|---|
-| 14 | Conductor 身份作用域、类型角色矩阵、JSONStore/PG per-reader 已读、旧数据迁移/清理、中文通知 | static + unit（含 Go -race）及隔离 PG18 迁移/双账号重启；不覆盖现有无关本地改动 |
+| 14 | Conductor 身份作用域、类型角色矩阵、JSONStore/PG per-reader 已读、旧数据迁移/清理、中文通知 | 已实现并验证：Conductor `go vet ./...`、`go test ./...`、`go test -race ./...`，PG18.7 迁移/并发/事务回滚/双账号实际进程重启均通过；未运行全仓累计验收，不覆盖无关本地改动 |
 | 15 | Studio 可见态轮询/首次基线、Ant Design 合并提醒、筛选及五类跳转 | static + unit（Vitest）+ e2e（Playwright 桌面/手机）；受控浏览器实测 |
 | 16 | 累计 `python scripts/verify_cli.py check --suite e2e --json`、独立复审、受控 ubuntu-a 协作部署 | 实际 health、`DRY_RUN=false`、PG18 双账号重启持久化、真实构建中文通知与浏览器；不碰 `*:8081` 或既有 GitLab/RustFS/Astrum/PostgreSQL 容器，缺 live 证据标阻塞 |
 

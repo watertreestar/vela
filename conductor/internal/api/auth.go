@@ -65,6 +65,9 @@ func (s Server) authEnabled() bool { return s.authConfig().Enabled }
 type authPrincipal struct {
 	ID   string
 	Role string
+	// OIDC carries an issuer-scoped key; legacy actor IDs stay compatible with
+	// existing audit/release records. Local/static keys are derived server-side.
+	ReaderKey string
 }
 
 type authPrincipalContextKey struct{}
@@ -246,6 +249,7 @@ func authPrincipalFromRequest(r *http.Request) authPrincipal {
 }
 
 type sessionTokenClaims struct {
+	ReaderKey string `json:"readerKey,omitempty"`
 	Subject   string `json:"sub"`
 	Role      string `json:"role"`
 	SessionID string `json:"sid,omitempty"`
@@ -264,6 +268,7 @@ func (s Server) issueSessionToken(principal authPrincipal, now time.Time) (strin
 	}
 	expiresAt := now.Add(ttl).UTC()
 	claims := sessionTokenClaims{
+		ReaderKey: principal.ReaderKey,
 		Subject:   principal.ID,
 		Role:      principal.Role,
 		IssuedAt:  now.Unix(),
@@ -302,6 +307,11 @@ func (s Server) authenticateSessionToken(token string, now time.Time) (authPrinc
 	if err != nil {
 		return authPrincipal{}, false
 	}
+	// Old OIDC sessions have no trustworthy issuer. Re-login is required;
+	// assigning the currently configured issuer could merge different people.
+	if strings.HasPrefix(claims.Subject, "oidc:") && !strings.HasPrefix(claims.ReaderKey, "oidc:") {
+		return authPrincipal{}, false
+	}
 	if auth.SessionStore {
 		if claims.SessionID == "" || s.store == nil {
 			return authPrincipal{}, false
@@ -325,7 +335,7 @@ func (s Server) authenticateSessionToken(token string, now time.Time) (authPrinc
 			return authPrincipal{}, false
 		}
 	}
-	return authPrincipal{ID: claims.Subject, Role: claims.Role}, true
+	return authPrincipal{ID: claims.Subject, Role: claims.Role, ReaderKey: claims.ReaderKey}, true
 }
 
 func signSessionToken(claims sessionTokenClaims, key string) (string, error) {

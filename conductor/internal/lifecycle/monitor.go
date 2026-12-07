@@ -77,7 +77,7 @@ func (m Monitor) pruneNotifications(now time.Time) error {
 		return err
 	}
 	if pruned > 0 {
-		log.Printf("pruned %d read notification(s)", pruned)
+		log.Printf("compacted %d personal notification read timestamp(s)", pruned)
 	}
 	return nil
 }
