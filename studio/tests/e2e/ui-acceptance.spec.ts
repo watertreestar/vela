@@ -339,6 +339,18 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await page.getByRole("tab", { name: /组件来源/ }).click();
   await expect(page.getByRole("button", { name: "配 置" }).first()).toBeVisible();
 
+  // 6. Manual Uploads & Audit: List-first with on-demand Drawer / More Filters
+  await page.goto("/uploads");
+  await expect(page.getByLabel("保留天数")).toHaveCount(0);
+  await page.getByRole("button", { name: /上传制品/ }).click();
+  await expect(page.getByRole("dialog", { name: "上传制品" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.goto("/audit");
+  await expect(page.getByLabel("构建 ID", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "更多筛选" }).click();
+  await expect(page.getByLabel("构建 ID", { exact: true })).toBeVisible();
+
   // 5. Built-in Local Account Login + optional standard OIDC button
   await page.goto("/overview");
   await page.getByRole("button", { name: "认证与角色" }).click();

@@ -506,16 +506,17 @@ select { font: inherit; }
 .vela-blueprint-workloads > div > span.is-docker { background: var(--vela-runtime-docker); }
 .vela-blueprint-workloads > div > span.is-systemd { background: var(--vela-runtime-systemd); }
 .vela-blueprint-workloads small { color: var(--vela-muted); }
-.vela-upload-workbench { display: grid; grid-template-columns: minmax(0,1fr) minmax(320px,.8fr); gap: 24px; padding-bottom: 20px; }
-.vela-upload-settings { padding: 0; }
-.vela-upload-settings h2.ant-typography { margin: 0 0 4px; font-size: var(--vela-text-section); font-weight: 600; line-height: 22px; }
-.vela-upload-settings .ant-form { margin-top: 20px; }
+.vela-upload-drawer { display: grid; gap: 16px; }
 .vela-shell .vela-upload-drop.ant-upload-wrapper { display: flex; min-width: 0; background: var(--vela-subtle); }
-.vela-shell .vela-upload-drop .ant-upload-drag { flex: 1; border: 1px dashed var(--vela-line-strong); border-radius: var(--vela-radius); background: transparent; }
+.vela-shell .vela-upload-drop .ant-upload-drag { flex: 1; border: 1px dashed var(--vela-line-strong); border-radius: var(--vela-radius); background: transparent; padding: 24px 16px; }
 .vela-upload-drop .anticon { color: var(--vela-primary); font-size: var(--vela-text-page); }
 .vela-upload-drop p { margin: 12px 0 4px; color: var(--vela-ink); font-weight: 600; }
-.vela-upload-drop .ant-btn { margin-top: 18px; }
+.vela-upload-drop .ant-btn { margin-top: 16px; }
 .vela-digest { display: inline-block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+.vela-audit-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.vela-audit-inputs { display: flex; flex: 1 1 460px; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vela-audit-inputs .ant-input { width: 170px; flex: 1 1 140px; max-width: 220px; }
+.vela-audit-more-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); gap: 8px; }
 .vela-product-workbench { display: grid; gap: 12px; min-width: 0; }
 .vela-product-basics { display: grid; gap: 18px; max-width: 1040px; }
 .vela-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: var(--vela-radius); background: var(--vela-bg-subtle); margin-bottom: 18px; }

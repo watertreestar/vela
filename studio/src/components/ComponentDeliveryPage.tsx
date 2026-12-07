@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Alert, AutoComplete, Button, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
 import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
@@ -60,6 +60,7 @@ export function ComponentDeliveryPage({
   const [expected, setExpected] = useState<ComponentExpectedOutput[]>([{ componentId: "", version: "", platform: "" }]);
   const [variables, setVariables] = useState<Record<string, string>>({});
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [requestDrawerOpen, setRequestDrawerOpen] = useState(false);
   const [resolution, setResolution] = useState<Record<string, { pipelineId?: number; reason?: string }>>({});
   const policy = policyIndex === undefined ? undefined : policies[policyIndex];
 
@@ -151,21 +152,22 @@ export function ComponentDeliveryPage({
         </div>
       </> },
       { key: "requests", label: "构建请求", children: <>
-        {!canOperate && <Typography.Text type="secondary">当前账号仅可查看构建请求。</Typography.Text>}
-        {!loading && policies.length === 0 && <Typography.Text type="secondary">尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、Ref、组件和平台。</Typography.Text>}
-        <div className="component-request-panel">
-          <Form layout="vertical" disabled={!canOperate || busy || loading} onFinish={() => { if (!policy || !valid) return; void mutate(async () => { await createComponentBuildRequest({ providerId: policy.providerId, project: policy.project, ref, expected, variables }, idempotencyKey); setIdempotencyKey(crypto.randomUUID()); }); }}>
-            <div className="storage-form-grid"><Form.Item label="允许的项目" required><Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(crypto.randomUUID()); }} /></Form.Item>
-            <Form.Item label="Ref" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}><AutoComplete aria-label="组件构建 Ref" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(crypto.randomUUID()); }} placeholder="输入规则允许的分支或标签" /></Form.Item></div>
-            {expected.map((row, index) => <div className="component-expected" key={index}>
-              <Form.Item required label="组件"><Select aria-label={`组件 ${index + 1}`} value={row.componentId || undefined} options={choices(policy?.componentIds || [])} onChange={(value: string) => editExpected(index, { componentId: value })} /></Form.Item>
-              <Form.Item required label="版本"><Input aria-label={`版本 ${index + 1}`} value={row.version} onChange={(event) => editExpected(index, { version: event.target.value })} /></Form.Item>
-              <Form.Item required label="平台"><Select aria-label={`平台 ${index + 1}`} value={row.platform || undefined} options={choices(policy?.platforms || [])} onChange={(value: string) => editExpected(index, { platform: value })} /></Form.Item>
-              <Button disabled={expected.length === 1 || !canOperate || busy} onClick={() => { setExpected((rows) => rows.filter((_, position) => position !== index)); setIdempotencyKey(crypto.randomUUID()); }}>移除</Button>
-            </div>)}
-            {(policy?.variableKeys || []).map((key) => <Form.Item key={key} label={key}><Input aria-label={`构建变量 ${key}`} value={variables[key] || ""} onChange={(event) => { setVariables((current) => ({ ...current, [key]: event.target.value })); setIdempotencyKey(crypto.randomUUID()); }} /></Form.Item>)}
-            <Space wrap><Button disabled={!policy || !canOperate || busy} onClick={() => { setExpected((rows) => [...rows, { componentId: "", version: "", platform: "" }]); setIdempotencyKey(crypto.randomUUID()); }}>添加预期输出</Button><Button type="primary" htmlType="submit" loading={busy} disabled={!canOperate || !valid || loading}>创建构建请求</Button></Space>
-          </Form>
+        <div className="vela-panel-bar">
+          <Space wrap size={8}>
+            {!canOperate && <Tag>只读</Tag>}
+            {!loading && policies.length === 0 && (
+              <Typography.Text type="secondary">
+                尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、Ref、组件和平台。
+              </Typography.Text>
+            )}
+          </Space>
+          <Button
+            type="primary"
+            disabled={!canOperate || loading || policies.length === 0}
+            onClick={() => setRequestDrawerOpen(true)}
+          >
+            创建构建请求
+          </Button>
         </div>
         <div className="vela-table-surface">
           <Table<ComponentBuildRequest> size="small" dataSource={requests} rowKey="id" loading={loading} scroll={{ x: 950 }} locale={{ emptyText: "尚无组件构建请求。" }} columns={[
@@ -185,6 +187,52 @@ export function ComponentDeliveryPage({
             </Space> },
           ]} />
         </div>
+        <Drawer
+          title="创建组件构建请求"
+          open={requestDrawerOpen}
+          onClose={() => setRequestDrawerOpen(false)}
+          width={580}
+          destroyOnHidden
+        >
+          <Form
+            layout="vertical"
+            disabled={!canOperate || busy || loading}
+            onFinish={() => {
+              if (!policy || !valid) return;
+              void mutate(async () => {
+                await createComponentBuildRequest({ providerId: policy.providerId, project: policy.project, ref, expected, variables }, idempotencyKey);
+                setIdempotencyKey(crypto.randomUUID());
+                setRequestDrawerOpen(false);
+              });
+            }}
+          >
+            <div className="storage-form-grid">
+              <Form.Item label="允许的项目" required>
+                <Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(crypto.randomUUID()); }} />
+              </Form.Item>
+              <Form.Item label="Ref" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}>
+                <AutoComplete aria-label="组件构建 Ref" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(crypto.randomUUID()); }} placeholder="输入规则允许的分支或标签" />
+              </Form.Item>
+            </div>
+            {expected.map((row, index) => (
+              <div className="component-expected" key={index}>
+                <Form.Item required label="组件"><Select aria-label={`组件 ${index + 1}`} value={row.componentId || undefined} options={choices(policy?.componentIds || [])} onChange={(value: string) => editExpected(index, { componentId: value })} /></Form.Item>
+                <Form.Item required label="版本"><Input aria-label={`版本 ${index + 1}`} value={row.version} onChange={(event) => editExpected(index, { version: event.target.value })} /></Form.Item>
+                <Form.Item required label="平台"><Select aria-label={`平台 ${index + 1}`} value={row.platform || undefined} options={choices(policy?.platforms || [])} onChange={(value: string) => editExpected(index, { platform: value })} /></Form.Item>
+                <Button disabled={expected.length === 1 || !canOperate || busy} onClick={() => { setExpected((rows) => rows.filter((_, position) => position !== index)); setIdempotencyKey(crypto.randomUUID()); }}>移除</Button>
+              </div>
+            ))}
+            {(policy?.variableKeys || []).map((key) => (
+              <Form.Item key={key} label={key}>
+                <Input aria-label={`构建变量 ${key}`} value={variables[key] || ""} onChange={(event) => { setVariables((current) => ({ ...current, [key]: event.target.value })); setIdempotencyKey(crypto.randomUUID()); }} />
+              </Form.Item>
+            ))}
+            <Space wrap>
+              <Button disabled={!policy || !canOperate || busy} onClick={() => { setExpected((rows) => [...rows, { componentId: "", version: "", platform: "" }]); setIdempotencyKey(crypto.randomUUID()); }}>添加预期输出</Button>
+              <Button type="primary" htmlType="submit" loading={busy} disabled={!canOperate || !valid || loading}>提交构建请求</Button>
+            </Space>
+          </Form>
+        </Drawer>
       </> },
       { key: "output", label: "输出存储", children: <ArtifactStoragePage canManage={canManage} /> },
       { key: "input", label: "输入存储", children: <ArtifactStoragePage canManage={canManage} input /> },

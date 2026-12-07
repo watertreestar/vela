@@ -3458,9 +3458,12 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
   const [policy, setPolicy] = useState("platform");
   const [retention, setRetention] = useState<number | string>(30);
   const [purpose, setPurpose] = useState("manual-upload");
+  const [uploadOpen, setUploadOpen] = useState(false);
   const doUpload = async (file: File) => {
     if (!can(auth, "upload.write")) return false;
-    return upload(file, "", { downloadPolicy: policy, retentionDays: retention, purpose });
+    const result = await upload(file, "", { downloadPolicy: policy, retentionDays: retention, purpose });
+    setUploadOpen(false);
+    return result;
   };
   const policyMeta: Record<string, [string, string]> = {
     public: ["公开", "允许匿名下载；仅在明确需要公开分发时使用。"],
@@ -3542,13 +3545,30 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
   ];
   return (
     <div className="vela-resource-page">
-      <ContextNote title="浏览器不直接访问对象存储" tone="secure">
-        对象存储连接在“制品存储”中配置；密钥值仍只存在于 Secret Backend，浏览器和 Runner 不接触密钥。
-      </ContextNote>
-      <section className="vela-upload-workbench">
-        <div className="vela-upload-settings">
-          <Title level={2}>上传设置</Title>
-          <Text type="secondary">上传前确定访问范围、保留期限和用途。策略会写入制品记录。</Text>
+      <div className="vela-panel-bar">
+        <Text type="secondary">共 {uploads.length} 个上传记录；保留状态由服务端读取时计算</Text>
+        <Button type="primary" icon={<UploadOutlined />} disabled={!can(auth, "upload.write")} onClick={() => setUploadOpen(true)}>
+          上传制品
+        </Button>
+      </div>
+      <div className="vela-table-surface">
+        <Table<UploadRecord>
+          size="small"
+          rowKey="id"
+          scroll={{ x: 920 }}
+          dataSource={uploads}
+          columns={columns}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }}
+        />
+      </div>
+      <Drawer
+        title="上传制品"
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        width={480}
+        destroyOnHidden
+      >
+        <div className="vela-upload-drawer">
           <Form layout="vertical">
             <div className="vela-form-grid">
               <Form.Item label={<FieldLabel tip="策略决定下载端点的最低角色要求。">下载策略</FieldLabel>}>
@@ -3570,34 +3590,18 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
               </Form.Item>
             </div>
           </Form>
+          <Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}>
+            <UploadOutlined />
+            <p>拖入安装包或组件制品</p>
+            <Text type="secondary">当前关联产品：{form.productId || "未选择"}</Text>
+            <div>
+              <Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>
+                选择文件上传
+              </Button>
+            </div>
+          </Upload.Dragger>
         </div>
-        <Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}>
-          <UploadOutlined />
-          <p>拖入安装包或组件制品</p>
-          <Text type="secondary">当前关联产品：{form.productId || "未选择"}</Text>
-          <div>
-            <Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>
-              选择文件上传
-            </Button>
-          </div>
-        </Upload.Dragger>
-      </section>
-      <div className="vela-section-heading">
-        <div>
-          <Title level={2}>制品记录</Title>
-          <Text type="secondary">共 {uploads.length} 个上传记录；保留状态由服务端读取时计算</Text>
-        </div>
-      </div>
-      <div className="vela-table-surface">
-        <Table<UploadRecord>
-          size="small"
-          rowKey="id"
-          scroll={{ x: 920 }}
-          dataSource={uploads}
-          columns={columns}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }}
-        />
-      </div>
+      </Drawer>
     </div>
   );
 }
@@ -4197,9 +4201,11 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
 }
 
 function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditSectionProps) {
+  const [moreFilters, setMoreFilters] = useState(false);
   const set = <K extends keyof AuditFilterState>(key: K, value: AuditFilterState[K]) =>
     setAuditFilter((current) => ({ ...current, [key]: value }));
   const clear = () => setAuditFilter({ action: "", resourceType: "", resourceId: "", buildId: "", productId: "", uploadId: "" });
+  const extraFilterCount = [auditFilter.resourceId, auditFilter.buildId, auditFilter.uploadId].filter((v) => v.trim()).length;
   const actors = new Set(events.map((event) => event.actorId || event.actor).filter(Boolean)).size;
   const columns: ColumnsType<AuditEvent> = [
     { title: "时间", render: (_value, record) => when(record.time || record.createdAt) },
@@ -4252,31 +4258,71 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
   ];
   return (
     <div className="vela-audit-page">
-      <ContextNote title="事件与归档分层">
-        列表展示独立审计事件；导出归档时服务端才生成整体 digest，并可附带签名、保留策略与法律保全信息。
-      </ContextNote>
-      <section className="vela-query-workbench">
-        <div className="vela-query-grid">
-          <Form.Item label="动作">
-            <Input placeholder="例如 build.download" value={auditFilter.action} onChange={(e) => set("action", e.target.value)} />
-          </Form.Item>
-          <Form.Item label="资源类型">
-            <Input placeholder="build / upload" value={auditFilter.resourceType} onChange={(e) => set("resourceType", e.target.value)} />
-          </Form.Item>
-          <Form.Item label="资源 ID">
-            <Input placeholder="精确资源 ID" value={auditFilter.resourceId} onChange={(e) => set("resourceId", e.target.value)} />
-          </Form.Item>
-          <Form.Item label="构建 ID">
-            <Input placeholder="build..." value={auditFilter.buildId} onChange={(e) => set("buildId", e.target.value)} />
-          </Form.Item>
-          <Form.Item label="产品 ID">
-            <Input placeholder="例如 lsap" value={auditFilter.productId} onChange={(e) => set("productId", e.target.value)} />
-          </Form.Item>
-          <Form.Item label="上传 ID">
-            <Input placeholder="upload..." value={auditFilter.uploadId} onChange={(e) => set("uploadId", e.target.value)} />
-          </Form.Item>
+      <section className="vela-audit-bar" aria-label="审计筛选">
+        <div className="vela-audit-inputs">
+          <Input
+            aria-label="动作"
+            placeholder="例如 build.download"
+            value={auditFilter.action}
+            onChange={(e) => set("action", e.target.value)}
+            onPressEnter={() => void loadAudit()}
+          />
+          <Input
+            aria-label="资源类型"
+            placeholder="资源类型 (build / upload)"
+            value={auditFilter.resourceType}
+            onChange={(e) => set("resourceType", e.target.value)}
+            onPressEnter={() => void loadAudit()}
+          />
+          <Input
+            aria-label="产品 ID"
+            placeholder="产品 ID (例如 lsap)"
+            value={auditFilter.productId}
+            onChange={(e) => set("productId", e.target.value)}
+            onPressEnter={() => void loadAudit()}
+          />
+          <Button onClick={() => setMoreFilters((open) => !open)}>
+            {moreFilters ? "收起筛选" : extraFilterCount ? `更多筛选 (${extraFilterCount})` : "更多筛选"}
+          </Button>
         </div>
+        <Space wrap size="small">
+          <Button onClick={clear}>清空筛选</Button>
+          <Button type="primary" onClick={() => void loadAudit()}>
+            查询事件
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={async () => downloadJson(await exportAuditArchive({ ...auditFilter, limit: 100 }), "audit-evidence.json")}
+          >
+            导出审计归档
+          </Button>
+        </Space>
       </section>
+      {moreFilters && (
+        <div className="vela-audit-more-grid">
+          <Input
+            aria-label="资源 ID"
+            placeholder="精确资源 ID"
+            value={auditFilter.resourceId}
+            onChange={(e) => set("resourceId", e.target.value)}
+            onPressEnter={() => void loadAudit()}
+          />
+          <Input
+            aria-label="构建 ID"
+            placeholder="构建 ID (build...)"
+            value={auditFilter.buildId}
+            onChange={(e) => set("buildId", e.target.value)}
+            onPressEnter={() => void loadAudit()}
+          />
+          <Input
+            aria-label="上传 ID"
+            placeholder="上传 ID (upload...)"
+            value={auditFilter.uploadId}
+            onChange={(e) => set("uploadId", e.target.value)}
+            onPressEnter={() => void loadAudit()}
+          />
+        </div>
+      )}
       <section className="vela-audit-summary">
         <div className="vela-audit-metrics">
           <div>
@@ -4292,18 +4338,6 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
             <strong>最近 100 条</strong>
           </div>
         </div>
-        <Space wrap>
-          <Button onClick={clear}>清空筛选</Button>
-          <Button type="primary" onClick={() => void loadAudit()}>
-            查询事件
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            onClick={async () => downloadJson(await exportAuditArchive({ ...auditFilter, limit: 100 }), "audit-evidence.json")}
-          >
-            导出审计归档
-          </Button>
-        </Space>
       </section>
       <div className="vela-table-surface">
         <Table<AuditEvent>

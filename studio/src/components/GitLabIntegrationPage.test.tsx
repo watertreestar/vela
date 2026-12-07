@@ -136,6 +136,7 @@ describe("GitLabIntegrationPage", () => {
     render(<GitLabIntegrationPage />);
 
     await screen.findByText("platform/workloads");
+    await user.click(screen.getByRole("button", { name: "发起组件流水线" }));
     await user.click(screen.getByRole("combobox", { name: "GitLab 项目" }));
     await user.click(await screen.findByText("platform/workloads", { selector: ".ant-select-item-option-content" }));
     const variables = screen.getByRole("textbox", { name: "Pipeline 变量 JSON" });
@@ -161,7 +162,7 @@ describe("GitLabIntegrationPage", () => {
   it("lets an admin create the selected project webhook from Vela", async () => {
     const user = userEvent.setup();
     render(<GitLabIntegrationPage canManage />);
-    await screen.findByText("项目 Webhook");
+    await user.click(await screen.findByRole("button", { name: "项目 Webhook" }));
     await user.click(screen.getByRole("combobox", { name: "Webhook 项目" }));
     await user.click(await screen.findByText("platform/workloads", { selector: ".ant-select-item-option-content" }));
     await waitFor(() => expect(getGitLabProjectWebhookStatus).toHaveBeenCalledWith("corp", "42"));

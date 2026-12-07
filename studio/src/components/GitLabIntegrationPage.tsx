@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Alert, Badge, Button, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   deleteGitLabProjectWebhook,
@@ -23,7 +23,7 @@ import { InlineNotice } from "./InlineNotice";
 import "./gitlab-integration-page.css";
 import { GitLabProviderSettingsPanel } from "./GitLabProviderSettingsPanel";
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 export interface GitLabIntegrationPageProps<TBuild extends { id: string } = BuildRecord> {
   builds?: TBuild[];
@@ -113,6 +113,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
   const [webhookLoading, setWebhookLoading] = useState<boolean>(false);
   const [webhookMutating, setWebhookMutating] = useState<boolean>(false);
   const [webhookRefresh, setWebhookRefresh] = useState<number>(0);
+  const [activeDrawer, setActiveDrawer] = useState<"provider" | "webhook" | "trigger" | null>(null);
   const webhookRequest = useRef<number>(0);
   const [error, setError] = useState<unknown>("");
 
@@ -310,28 +311,20 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
   return (
     <div className="vela-gitlab-page">
       {holder}
-      <GitLabProviderSettingsPanel
-        canManage={canManage}
-        onApplied={() => {
-          setWebhookRefresh((value) => value + 1);
-          void load();
-        }}
-      />
-      {readiness && (
-        <Alert
-          type={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}
-          showIcon
-          message={
-            readiness.status === "ready"
-              ? "GitLab Provider 在线"
-              : readiness.status === "degraded"
-                ? "GitLab Provider 可用但需要迁移"
-                : "GitLab Provider 未就绪"
-          }
-          description={
-            <Space wrap>
-              <Tag color={readiness.reachable ? "success" : "error"}>{readiness.reachable ? "网络可达" : "网络不可达"}</Tag>
-              <Tag color={readiness.authenticated ? "success" : "error"}>{readiness.authenticated ? "凭据有效" : "凭据未通过"}</Tag>
+      <div className="vela-panel-bar">
+        <Space wrap size={10}>
+          {readiness && (
+            <>
+              <Badge
+                status={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}
+                text={
+                  readiness.status === "ready"
+                    ? "GitLab Provider 在线"
+                    : readiness.status === "degraded"
+                      ? "GitLab Provider 可用但需要迁移"
+                      : "GitLab Provider 未就绪"
+                }
+              />
               <Tag>{readiness.authMode || "未知认证"}</Tag>
               {readiness.circuitState && (
                 <Tag color={readiness.circuitState === "closed" ? "success" : readiness.circuitState === "half_open" ? "warning" : "error"}>
@@ -342,18 +335,31 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
                       : "熔断器已打开"}
                 </Tag>
               )}
-              {readiness.legacyCredential && <Tag color="warning">旧 GITLAB_PACKAGE_TOKEN 待迁移</Tag>}
-              {readiness.latencyMillis >= 0 && <Text type="secondary">{readiness.latencyMillis} ms</Text>}
               {typeof readiness.requestsTotal === "number" && readiness.requestsTotal >= 0 && (
                 <Text type="secondary">
                   请求 {readiness.requestsTotal || 0} · 重试 {readiness.retriesTotal || 0} · 缓存命中 {readiness.catalogCacheHits || 0}
                 </Text>
               )}
-              {readiness.message && <Text type="secondary">{readiness.message}</Text>}
-            </Space>
-          }
-        />
-      )}
+            </>
+          )}
+        </Space>
+        <Space wrap size="small">
+          {canManage && (
+            <Button onClick={() => setActiveDrawer("provider")}>Provider 接入</Button>
+          )}
+          {canManage && (
+            <Button onClick={() => setActiveDrawer("webhook")}>项目 Webhook</Button>
+          )}
+          <Button
+            type="primary"
+            disabled={!canTrigger}
+            onClick={() => setActiveDrawer("trigger")}
+          >
+            {canTrigger ? "发起组件流水线" : "当前角色不可创建 Pipeline"}
+          </Button>
+          <Button onClick={load} loading={loading}>刷新</Button>
+        </Space>
+      </div>
       {Boolean(error) && (
         <InlineNotice
           title="GitLab 联动请求失败"
@@ -361,12 +367,69 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
           onClose={() => setError("")}
         />
       )}
-      {canManage && (
-        <section className="vela-gitlab-webhook" aria-labelledby="gitlab-webhook-title">
-          <div className="vela-gitlab-webhook-copy">
-            <Title id="gitlab-webhook-title" level={2}>项目 Webhook</Title>
-            <Text type="secondary">选择项目后由 Vela 调用 GitLab API 创建或校准，只启用 Pipeline events，并强制 SSL 校验。</Text>
-          </div>
+      <div className="vela-table-surface">
+        <Table<GitLabIntegrationEvent>
+          size="small"
+          rowKey="id"
+          loading={loading}
+          dataSource={events}
+          columns={columns}
+          pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 次回调` }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="还没有 Pipeline 回调；点击「项目 Webhook」或「发起组件流水线」开始联动"
+              />
+            ),
+          }}
+          expandable={{
+            expandedRowRender: (item) => (
+              <div className="vela-gitlab-event-detail">
+                <div>
+                  <Text type="secondary">Pipeline 状态</Text>
+                  <strong>{item.pipelineStatus || "—"}</strong>
+                </div>
+                <div>
+                  <Text type="secondary">产品 / 兼容矩阵</Text>
+                  <strong>{item.productId || "—"} / {item.compatibilityId || "—"}</strong>
+                </div>
+                <div>
+                  <Text type="secondary">Delivery ID</Text>
+                  <code>{item.deliveryId}</code>
+                </div>
+                {item.failureReason && (
+                  <Alert type="warning" showIcon message="处理说明" description={item.failureReason} />
+                )}
+              </div>
+            ),
+          }}
+        />
+      </div>
+      <Drawer
+        title="Provider 接入"
+        open={activeDrawer === "provider"}
+        onClose={() => setActiveDrawer(null)}
+        width={640}
+        destroyOnHidden
+      >
+        <GitLabProviderSettingsPanel
+          canManage={canManage}
+          onApplied={() => {
+            setWebhookRefresh((value) => value + 1);
+            void load();
+          }}
+        />
+      </Drawer>
+      <Drawer
+        title="项目 Webhook"
+        open={activeDrawer === "webhook"}
+        onClose={() => setActiveDrawer(null)}
+        width={580}
+        destroyOnHidden
+      >
+        <section className="vela-gitlab-webhook">
+          <Text type="secondary">选择项目后由 Vela 调用 GitLab API 创建或校准，只启用 Pipeline events，并强制 SSL 校验。</Text>
           <div className="vela-gitlab-webhook-controls">
             <Select<string>
               aria-label="Webhook Provider"
@@ -406,7 +469,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
               type="warning"
               showIcon
               message="Webhook 自动托管尚未配置"
-              description="先在上方 Provider 接入中填写 Vela Webhook URL，并选择回调校验和 Hook 管理凭据引用。"
+              description="先在「Provider 接入」中填写 Vela Webhook URL，并选择回调校验和 Hook 管理凭据引用。"
             />
           )}
           {project && !webhookLoading && webhookStatus && !webhookStatus.unconfigured && (
@@ -453,117 +516,81 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
             </div>
           )}
         </section>
-      )}
-      <section className="vela-gitlab-trigger" aria-labelledby="gitlab-trigger-title">
-        <div className="vela-gitlab-trigger-copy">
-          <Title id="gitlab-trigger-title" level={2}>发起组件流水线</Title>
+      </Drawer>
+      <Drawer
+        title="发起组件流水线"
+        open={activeDrawer === "trigger"}
+        onClose={() => setActiveDrawer(null)}
+        width={540}
+        destroyOnHidden
+      >
+        <section className="vela-gitlab-trigger">
           <Text type="secondary">请求只负责创建 Pipeline，页面不会阻塞等待。项目和 ref 必须命中服务端 automation rule。</Text>
-        </div>
-        <Form layout="vertical" className="vela-gitlab-trigger-form" onFinish={trigger}>
-          <Form.Item label="Provider" required>
-            <Select<string>
-              aria-label="GitLab Provider"
-              value={providerId || undefined}
-              placeholder="选择 GitLab Provider"
-              onChange={(value) => {
-                setProviderId(value);
-                setProject("");
-                setProjectSearch("");
-              }}
-              options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))}
-            />
-          </Form.Item>
-          <Form.Item label="项目" required>
-            <Select<string>
-              showSearch
-              filterOption={false}
-              onSearch={setProjectSearch}
-              aria-label="GitLab 项目"
-              loading={projectsLoading}
-              value={project || undefined}
-              placeholder={providerId ? "搜索 allowlist 内项目" : "先选择 Provider"}
-              onChange={setProject}
-              options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))}
-              notFoundContent={providerId ? "没有可用项目；检查 Provider allowlist" : "先选择 Provider"}
-            />
-          </Form.Item>
-          <Form.Item label="分支或 tag" required>
-            <Input
-              aria-label="Pipeline ref"
-              value={ref}
-              onChange={(event) => setRef(event.target.value)}
-              placeholder="例如 main 或 release/2026.10"
-            />
-          </Form.Item>
-          <Form.Item label="变量 JSON" className="is-wide" extra="变量值只发送给 GitLab，不进入 Vela 审计记录。">
-            <Input.TextArea
-              aria-label="Pipeline 变量 JSON"
-              rows={3}
-              value={variables}
-              onChange={(event) => setVariables(event.target.value)}
-              spellCheck={false}
-            />
-          </Form.Item>
-          <div className="vela-gitlab-trigger-action">
-            <Button
-              type="primary"
-              htmlType="submit"
-              loading={triggering}
-              disabled={!canTrigger || !providerId || !project || !ref.trim()}
-            >
-              {canTrigger ? "创建 Pipeline" : "当前角色不可创建 Pipeline"}
-            </Button>
-          </div>
-        </Form>
-      </section>
-      <section aria-labelledby="gitlab-events-title">
-        <div className="vela-gitlab-events-heading">
-          <div>
-            <Title id="gitlab-events-title" level={2}>最近 Pipeline 回调</Title>
-            <Text type="secondary">来源身份、失败原因和关联候选构建均来自服务端审计记录。</Text>
-          </div>
-          <Button onClick={load} loading={loading}>刷新</Button>
-        </div>
-        <div className="vela-table-surface">
-          <Table<GitLabIntegrationEvent>
-            size="small"
-            rowKey="id"
-            loading={loading}
-            dataSource={events}
-            columns={columns}
-            pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (total) => `共 ${total} 次回调` }}
-            locale={{
-              emptyText: (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="还没有 Pipeline 回调；先在上方由 Vela 创建项目 Webhook，再运行一条允许的 Pipeline"
-                />
-              ),
+          <Form
+            layout="vertical"
+            className="vela-gitlab-trigger-form"
+            onFinish={async () => {
+              await trigger();
+              setActiveDrawer(null);
             }}
-            expandable={{
-              expandedRowRender: (item) => (
-                <div className="vela-gitlab-event-detail">
-                  <div>
-                    <Text type="secondary">Pipeline 状态</Text>
-                    <strong>{item.pipelineStatus || "—"}</strong>
-                  </div>
-                  <div>
-                    <Text type="secondary">产品 / 兼容矩阵</Text>
-                    <strong>{item.productId || "—"} / {item.compatibilityId || "—"}</strong>
-                  </div>
-                  <div>
-                    <Text type="secondary">Delivery ID</Text>
-                    <code>{item.deliveryId}</code>
-                  </div>
-                  {item.failureReason && (
-                    <Alert type="warning" showIcon message="处理说明" description={item.failureReason} />
-                  )}
-                </div>
-              ),
-            }}
-          />
-        </div>
-      </section>
+          >
+            <Form.Item label="Provider" required>
+              <Select<string>
+                aria-label="GitLab Provider"
+                value={providerId || undefined}
+                placeholder="选择 GitLab Provider"
+                onChange={(value) => {
+                  setProviderId(value);
+                  setProject("");
+                  setProjectSearch("");
+                }}
+                options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))}
+              />
+            </Form.Item>
+            <Form.Item label="项目" required>
+              <Select<string>
+                showSearch
+                filterOption={false}
+                onSearch={setProjectSearch}
+                aria-label="GitLab 项目"
+                loading={projectsLoading}
+                value={project || undefined}
+                placeholder={providerId ? "搜索 allowlist 内项目" : "先选择 Provider"}
+                onChange={setProject}
+                options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))}
+                notFoundContent={providerId ? "没有可用项目；检查 Provider allowlist" : "先选择 Provider"}
+              />
+            </Form.Item>
+            <Form.Item label="分支或 tag" required>
+              <Input
+                aria-label="Pipeline ref"
+                value={ref}
+                onChange={(event) => setRef(event.target.value)}
+                placeholder="例如 main 或 release/2026.10"
+              />
+            </Form.Item>
+            <Form.Item label="变量 JSON" className="is-wide" extra="变量值只发送给 GitLab，不进入 Vela 审计记录。">
+              <Input.TextArea
+                aria-label="Pipeline 变量 JSON"
+                rows={3}
+                value={variables}
+                onChange={(event) => setVariables(event.target.value)}
+                spellCheck={false}
+              />
+            </Form.Item>
+            <div className="vela-gitlab-trigger-action">
+              <Button
+                type="primary"
+                htmlType="submit"
+                loading={triggering}
+                disabled={!canTrigger || !providerId || !project || !ref.trim()}
+              >
+                {canTrigger ? "创建 Pipeline" : "当前角色不可创建 Pipeline"}
+              </Button>
+            </div>
+          </Form>
+        </section>
+      </Drawer>
     </div>
   );
 }

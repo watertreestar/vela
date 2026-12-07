@@ -654,9 +654,11 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "制品上传");
-    expect(screen.getByLabelText("保留天数")).toBeInTheDocument();
-    expect(screen.getByLabelText("用途")).toBeInTheDocument();
+    expect(screen.queryByLabelText("保留天数")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /下\s*载/ })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /上传制品/ }));
+    expect(await screen.findByLabelText("保留天数")).toBeInTheDocument();
+    expect(screen.getByLabelText("用途")).toBeInTheDocument();
   });
 
   it("从组件与存储导航进入独立输出配置", async () => {
