@@ -17,6 +17,8 @@ func TestNotificationCopyRedactionThroughWriters(t *testing.T) {
 		{"json", `ERR_JSON {"token":"synthetic-json-token","password":"synthetic json password","api_key":"synthetic-json-key","code":"ERR_KEEP"}`, []string{"synthetic-json-token", "synthetic json password", "synthetic-json-key"}},
 		{"quoted", `ERR_QUOTED password="synthetic spaced password" secret='synthetic spaced secret' token="escaped \"synthetic token\" tail"`, []string{"synthetic spaced password", "synthetic spaced secret", "synthetic token", "tail"}},
 		{"bearer", `ERR_BEARER Authorization: Bearer synthetic-bearer; {"authorization":"Bearer synthetic-json-bearer","code":"ERR_KEEP"}`, []string{"synthetic-bearer", "synthetic-json-bearer"}},
+		{"escaped-bearer", `ERR {"password":"Bearer prefix\"tail-secret","code":"ERR_KEEP"}`, []string{"prefix", "tail-secret"}},
+		{"single-quoted", `ERR password='Bearer prefix\'tail-secret' code=ERR_KEEP`, []string{"prefix", "tail-secret"}},
 		{"url", `ERR_URL {"url":"https://synthetic-user:synthetic-pass@store.invalid/a?access_token=synthetic-url-token&password=synthetic-url-password&api_key=synthetic-url-key&authorization=synthetic-url-auth&trace=42","code":"ERR_KEEP"}`, []string{"synthetic-user", "synthetic-pass", "synthetic-url-token", "synthetic-url-password", "synthetic-url-key", "synthetic-url-auth"}},
 	}
 	for _, tc := range cases {

@@ -86,6 +86,11 @@ test("同页发布单通知 A→B 立即更新资源，后退恢复 A", async ({
   await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toHaveCount(0);
   await page.goBack();
   await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toBeVisible();
+  await openNotice(page, "release-a");
+  await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "产品发布单" }).click();
+  await openNotice(page, "release-a");
+  await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toBeVisible();
 });
 
 test("同页项目通知 A→B 与历史联动→项目中心", async ({ page }) => {
@@ -94,6 +99,9 @@ test("同页项目通知 A→B 与历史联动→项目中心", async ({ page })
   await page.clock.fastForward(12_000);
   await openNotice(page, "project-a");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "GitLab 项目中心" }).click();
+  await openNotice(page, "project-a");
   await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
   await openNotice(page, "project-b");
   await expect(page).toHaveURL(/managedProject=managed-b(?:&|$)/);

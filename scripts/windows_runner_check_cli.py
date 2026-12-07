@@ -239,7 +239,7 @@ def api_connectivity(api_url: str, live: bool) -> CheckResult:
         request = urllib.request.Request(api_url.rstrip("/") + "/api/health")
         with urllib.request.urlopen(request, timeout=15) as response:
             return CheckResult("Packaging API reachability", "ok" if response.status < 400 else "fail", f"HTTP {response.status}")
-    except (urllib.error.URLError, urllib.error.HTTPError):
+    except (OSError, TimeoutError):
         return CheckResult("Packaging API reachability", "fail", "API request failed")
 
 

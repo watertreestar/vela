@@ -1100,6 +1100,7 @@ export default function App() {
   const [detailTab, setDetailTab] = useState<DetailTabKey>(initialRoute.detailTab);
   const [routeProductId, setRouteProductId] = useState(initialRoute.productId);
   const [resourceRoute, setResourceRoute] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
+  const [inboxNavigation, setInboxNavigation] = useState(0);
   const [logBuildId, setLogBuildId] = useState(initialRoute.logBuildId);
   const [busy, setBusy] = useState("");
   const [search, setSearch] = useState(initialRoute.search);
@@ -1703,6 +1704,8 @@ export default function App() {
     const target = await resolveInboxTarget(item, auth.token ? auth.role : "admin");
     if (!isCurrent()) return;
     changePage(target.page, target.params);
+    // A notification click is a new navigation even if its URL is unchanged.
+    setInboxNavigation((value) => value + 1);
     if (target.fallback) notice.info("资源已不可用或无权访问，已返回可访问页面");
     if (target.build) await inspect(target.build, { syncRoute: false, resetTab: true });
   }
@@ -2031,6 +2034,7 @@ export default function App() {
                 key={auth.token || "anon"}
                 page={page}
                 resourceRoute={resourceRoute}
+                inboxNavigation={inboxNavigation}
                 products={products}
                 product={product}
                 builds={shownBuilds}
@@ -2307,6 +2311,7 @@ interface AuditSectionProps {
 interface PageProps {
   page: PageKey;
   resourceRoute: URLSearchParams;
+  inboxNavigation: number;
   products: Product[];
   product: Product | undefined;
   builds: BuildRecord[];
@@ -2399,7 +2404,7 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} />;
+  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} />;
   if (page === "storage" || page === "uploads" || page === "registries") {
     const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
     return (
@@ -2425,7 +2430,7 @@ function Page(props: PageProps) {
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") {
     return (
-      <Tabs activeKey={integrationTab} onChange={setIntegrationTab} items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage key={managedProjectId || "list"} initialProjectId={managedProjectId} canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
+      <Tabs activeKey={integrationTab} onChange={setIntegrationTab} items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage key={`${managedProjectId || "list"}:${props.inboxNavigation}`} initialProjectId={managedProjectId} canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
         builds={props.allBuilds || props.builds}
         canTrigger={can(props.auth, "pipeline.trigger")}
         canManage={can(props.auth, "integration.manage")}

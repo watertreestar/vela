@@ -8,9 +8,26 @@ import (
 
 var notificationBearer = regexp.MustCompile(`(?i)\bbearer\s+[^\s,;"'{}\[\]]+`)
 var notificationSecret = regexp.MustCompile(`(?i)((?:["']?(?:password|token|secret|api[_-]?key|authorization|credential|signature)["']?)\s*[=:]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}"'\]]+)`)
+var notificationQuotedSecret = regexp.MustCompile(`(?i)((?:["']?(?:password|token|secret|api[_-]?key|authorization|credential|signature)["']?)\s*[=:]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')`)
 var notificationURL = regexp.MustCompile(`https?://[^\s<>"'{}]+`)
 
 func notificationErrorText(text string) string {
+	// Match whole quoted values before scanning for Bearer or URLs: either
+	// scanner could otherwise replace only a prefix inside an escaped value.
+	text = notificationQuotedSecret.ReplaceAllStringFunc(text, func(match string) string {
+		parts := notificationQuotedSecret.FindStringSubmatch(match)
+		value := "REDACTED"
+		if parts[2][0] == '"' || parts[2][0] == '\'' {
+			quote := parts[2][:1]
+			value = quote + value + quote
+		}
+		return parts[1] + value
+	})
+	text = notificationBearer.ReplaceAllString(text, "Bearer REDACTED")
+	text = notificationSecret.ReplaceAllStringFunc(text, func(match string) string {
+		parts := notificationSecret.FindStringSubmatch(match)
+		return parts[1] + "REDACTED"
+	})
 	text = notificationURL.ReplaceAllStringFunc(text, func(raw string) string {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -28,18 +45,6 @@ func notificationErrorText(text string) string {
 		}
 		u.RawQuery = query.Encode()
 		return u.String()
-	})
-	// Redact the complete Bearer credential before matching Authorization's
-	// unquoted value. Keep quotes so adjacent JSON context stays readable.
-	text = notificationBearer.ReplaceAllString(text, "Bearer REDACTED")
-	text = notificationSecret.ReplaceAllStringFunc(text, func(match string) string {
-		parts := notificationSecret.FindStringSubmatch(match)
-		value := "REDACTED"
-		if parts[2][0] == '"' || parts[2][0] == '\'' {
-			quote := parts[2][:1]
-			value = quote + value + quote
-		}
-		return parts[1] + value
 	})
 	return text
 }
