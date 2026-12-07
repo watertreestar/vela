@@ -105,9 +105,11 @@ type Config struct {
 	OIDCQARole                string
 	OIDCProductRole           string
 	OIDCViewerRole            string
-	AuthSessionHMACKey        string
-	AuthSessionTTL            time.Duration
-	AuthSessionStoreEnabled   bool
+	AuthSessionHMACKey         string
+	AuthSessionTTL             time.Duration
+	AuthSessionStoreEnabled    bool
+	AuthBootstrapAdminUsername string
+	AuthBootstrapAdminPassword string
 	AuditArchiveHMACKey       string
 	AuditArchiveHMACKeyID     string
 	AuditArchiveRetentionMode string
@@ -251,8 +253,10 @@ func Load() Config {
 		AuthOperatorToken:         os.Getenv("AUTH_OPERATOR_TOKEN"),
 		AuthQAToken:               os.Getenv("AUTH_QA_TOKEN"),
 		AuthProductToken:          os.Getenv("AUTH_PRODUCT_TOKEN"),
-		AuthViewerToken:           os.Getenv("AUTH_VIEWER_TOKEN"),
-		AuthRunnerToken:           os.Getenv("AUTH_RUNNER_TOKEN"),
+		AuthViewerToken:            os.Getenv("AUTH_VIEWER_TOKEN"),
+		AuthRunnerToken:            os.Getenv("AUTH_RUNNER_TOKEN"),
+		AuthBootstrapAdminUsername: os.Getenv("AUTH_BOOTSTRAP_ADMIN_USERNAME"),
+		AuthBootstrapAdminPassword: os.Getenv("AUTH_BOOTSTRAP_ADMIN_PASSWORD"),
 		RunnerAuthTokenFile:       env("PACKAGING_API_TOKEN_FILE", "vela-runner-auth"),
 		RunnerAuthRequired:        env("RUNNER_AUTH_REQUIRED", "false") == "true",
 		RunnerCapabilityTTL:       envDuration("RUNNER_CAPABILITY_TTL_SECONDS", 900),

@@ -49,6 +49,8 @@ type Server struct {
 	gitLabWebhookSecretRef  string
 	componentRequestMu      *sync.Mutex
 	gitLabHub               *GitLabHubRuntime
+	loginLimiter            *loginRateLimiter
+	ephemeralSessionKey     string
 }
 
 type resolveDependencies struct {
@@ -100,7 +102,7 @@ type ServerOptions struct {
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
-	return Server{store: store, scheduler: scheduler, artifacts: artifacts, componentRequestMu: &sync.Mutex{}, gitLabHub: NewGitLabHubRuntime(0)}
+	return Server{store: store, scheduler: scheduler, artifacts: artifacts, componentRequestMu: &sync.Mutex{}, gitLabHub: NewGitLabHubRuntime(0), loginLimiter: newLoginRateLimiter(), ephemeralSessionKey: generateEphemeralSessionKey()}
 }
 
 func NewServerWithAuth(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore, auth AuthConfig) Server {
@@ -121,6 +123,8 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		scheduler:               scheduler,
 		componentRequestMu:      &sync.Mutex{},
 		gitLabHub:               NewGitLabHubRuntime(options.GitLabHubPollInterval),
+		loginLimiter:            newLoginRateLimiter(),
+		ephemeralSessionKey:     generateEphemeralSessionKey(),
 		artifacts:               artifacts,
 		auth:                    options.Auth,
 		authManager:             options.AuthManager,
@@ -193,8 +197,16 @@ func (s Server) Routes() http.Handler {
 	s.registerProductReleaseRoutes(mux)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/auth/config", s.publicAuthConfig)
+	mux.HandleFunc("POST /api/auth/login", s.localLoginEndpoint)
+	mux.HandleFunc("GET /api/auth/me", s.withAuth(s.currentAuthMe, roleViewer, roleProduct, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/auth/change-password", s.withAuth(s.changeOwnPassword, roleViewer, roleProduct, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/auth/oidc/token", s.oidcTokenBroker)
-	mux.HandleFunc("POST /api/auth/logout", s.withAuth(s.logout, roleViewer, roleOperator, roleAdmin))
+	mux.HandleFunc("POST /api/auth/logout", s.withAuth(s.logout, roleViewer, roleProduct, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/users", s.withAuth(s.listLocalUsers, roleAdmin))
+	mux.HandleFunc("POST /api/users", s.withAuth(s.createLocalUser, roleAdmin))
+	mux.HandleFunc("PUT /api/users/{id}", s.withAuth(s.updateLocalUser, roleAdmin))
+	mux.HandleFunc("POST /api/users/{id}/reset-password", s.withAuth(s.resetLocalUserPassword, roleAdmin))
+	mux.HandleFunc("DELETE /api/users/{id}", s.withAuth(s.deleteLocalUser, roleAdmin))
 	mux.HandleFunc("GET /metrics", s.withAuth(s.metrics, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/secret-references", s.withAuth(s.listSecretReferences, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/secret-references", s.withAuth(s.createSecretReference, roleAdmin))

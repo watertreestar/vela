@@ -245,7 +245,7 @@ create table if not exists channel_pointers (
 );
 
 create index if not exists channel_pointers_product_idx on channel_pointers(product_id, channel);
-`+GitLabHubDDL+OCIRegistrySchema)
+`+GitLabHubDDL+OCIRegistrySchema+LocalUsersDDL)
 	return err
 }
 

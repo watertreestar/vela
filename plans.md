@@ -4,7 +4,7 @@
 
 当前为 **Milestone MVP：交付外环**；Milestone A（远程 Dagger Engine 实验）、Milestone B（受控研发内环）未开始。规划仅保留 Milestone / Phase 两层；验收使用 static、unit、e2e、live 检查集合，不再另立开发阶段编号。
 
-需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
+需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
 
 | Phase | 范围 | 当前证据状态 |
 |---|---|---|

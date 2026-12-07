@@ -157,12 +157,20 @@ func (s Server) authenticate(r *http.Request) (authPrincipal, bool) {
 	return authPrincipal{}, false
 }
 
+func (s Server) effectiveSessionHMACKey(auth AuthConfig) string {
+	if key := strings.TrimSpace(auth.SessionHMACKey); key != "" {
+		return key
+	}
+	return s.ephemeralSessionKey
+}
+
 func (s Server) logout(w http.ResponseWriter, r *http.Request) {
 	auth := s.authConfig()
 	token := bearerToken(r.Header.Get("Authorization"))
 	sessionID, revoked := "", false
-	if strings.HasPrefix(strings.TrimSpace(token), "pps_") && strings.TrimSpace(auth.SessionHMACKey) != "" {
-		if claims, err := verifySessionToken(token, auth.SessionHMACKey, time.Now().UTC()); err == nil {
+	sessionKey := s.effectiveSessionHMACKey(auth)
+	if strings.HasPrefix(strings.TrimSpace(token), "pps_") && sessionKey != "" {
+		if claims, err := verifySessionToken(token, sessionKey, time.Now().UTC()); err == nil {
 			sessionID = claims.SessionID
 			if auth.SessionStore && sessionID != "" && s.store != nil {
 				if _, err := s.store.RevokeAuthSession(sessionID, time.Now().UTC()); err == nil {
@@ -276,16 +284,21 @@ func (s Server) issueSessionToken(principal authPrincipal, now time.Time) (strin
 			return "", "", time.Time{}, err
 		}
 	}
-	token, err := signSessionToken(claims, auth.SessionHMACKey)
+	sessionKey := s.effectiveSessionHMACKey(auth)
+	if sessionKey == "" {
+		return "", "", time.Time{}, errors.New("session HMAC key is not configured")
+	}
+	token, err := signSessionToken(claims, sessionKey)
 	return token, claims.SessionID, expiresAt, err
 }
 
 func (s Server) authenticateSessionToken(token string, now time.Time) (authPrincipal, bool) {
 	auth := s.authConfig()
-	if strings.TrimSpace(auth.SessionHMACKey) == "" {
+	sessionKey := s.effectiveSessionHMACKey(auth)
+	if sessionKey == "" {
 		return authPrincipal{}, false
 	}
-	claims, err := verifySessionToken(token, auth.SessionHMACKey, now)
+	claims, err := verifySessionToken(token, sessionKey, now)
 	if err != nil {
 		return authPrincipal{}, false
 	}
@@ -299,6 +312,16 @@ func (s Server) authenticateSessionToken(token string, now time.Time) (authPrinc
 			session.Role != claims.Role ||
 			session.RevokedAt != nil ||
 			!session.ExpiresAt.After(now) {
+			return authPrincipal{}, false
+		}
+	}
+	if strings.HasPrefix(claims.Subject, localSubjectPrefix) {
+		if s.store == nil {
+			return authPrincipal{}, false
+		}
+		username := strings.TrimPrefix(claims.Subject, localSubjectPrefix)
+		user, err := s.store.ReadLocalUserByUsername(username)
+		if err != nil || !user.Enabled || user.Role != claims.Role {
 			return authPrincipal{}, false
 		}
 	}

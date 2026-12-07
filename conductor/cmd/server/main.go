@@ -136,7 +136,24 @@ func main() {
 		SessionTTL:           cfg.AuthSessionTTL,
 		SessionStore:         cfg.AuthSessionStoreEnabled,
 	}
-	authManager, err := api.NewAuthManager(authBootstrap, secretManager.ResolveRef)
+	if created, err := api.BootstrapLocalAdmin(st, cfg.AuthBootstrapAdminUsername, cfg.AuthBootstrapAdminPassword); err != nil {
+		log.Fatalf("bootstrap local admin: %v", err)
+	} else if created {
+		log.Printf("bootstrapped initial local administrator account")
+	}
+
+	authManager, err := api.NewAuthManagerWithLocalAdmin(authBootstrap, secretManager.ResolveRef, func() bool {
+		users, err := st.ListLocalUsers()
+		if err != nil {
+			return false
+		}
+		for _, user := range users {
+			if user.Enabled && user.Role == "admin" {
+				return true
+			}
+		}
+		return false
+	})
 	if err != nil {
 		log.Fatalf("init authentication settings: %v", err)
 	}

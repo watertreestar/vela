@@ -14,8 +14,11 @@ import (
 )
 
 type publicAuthConfiguration struct {
-	Enabled          bool   `json:"enabled"`
-	AuthorizationURL string `json:"authorizationUrl,omitempty"`
+	Enabled                 bool   `json:"enabled"`
+	LocalLoginEnabled       bool   `json:"localLoginEnabled"`
+	OIDCEnabled             bool   `json:"oidcEnabled"`
+	StaticTokenLoginEnabled bool   `json:"staticTokenLoginEnabled"`
+	AuthorizationURL        string `json:"authorizationUrl,omitempty"`
 	BrokerURL        string `json:"brokerUrl,omitempty"`
 	ClientID         string `json:"clientId,omitempty"`
 	Scope            string `json:"scope,omitempty"`
@@ -45,8 +48,15 @@ func (s Server) publicAuthConfig(w http.ResponseWriter, _ *http.Request) {
 	if s.oidcBrokerEnabled() {
 		brokerURL = "/api/auth/oidc/token"
 	}
+	oidcEnabled := browserOIDCLoginConfigured(auth)
+	staticEnabled := strings.TrimSpace(auth.AdminToken) != "" ||
+		strings.TrimSpace(auth.OperatorToken) != "" ||
+		strings.TrimSpace(auth.QAToken) != "" ||
+		strings.TrimSpace(auth.ProductToken) != "" ||
+		strings.TrimSpace(auth.ViewerToken) != ""
 	writeJSON(w, http.StatusOK, publicAuthConfiguration{
-		Enabled: auth.Enabled, AuthorizationURL: auth.OIDCAuthorizationURL, BrokerURL: brokerURL,
+		Enabled: auth.Enabled, LocalLoginEnabled: s.hasEnabledLocalUsers(), OIDCEnabled: oidcEnabled, StaticTokenLoginEnabled: staticEnabled,
+		AuthorizationURL: auth.OIDCAuthorizationURL, BrokerURL: brokerURL,
 		ClientID: auth.OIDCClientID, Scope: defaultString(auth.OIDCScope, "openid profile email"),
 		ResponseType: defaultString(auth.OIDCResponseType, "code"), RoleClaim: defaultString(auth.OIDCRoleClaim, "roles"),
 		AdminRole: defaultString(auth.OIDCAdminRole, roleAdmin), OperatorRole: defaultString(auth.OIDCOperatorRole, roleOperator),

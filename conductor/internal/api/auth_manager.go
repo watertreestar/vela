@@ -10,15 +10,20 @@ import (
 )
 
 type AuthManager struct {
-	mu        sync.RWMutex
-	bootstrap AuthConfig
-	settings  domain.AuthSettings
-	current   AuthConfig
-	resolve   func(string) (string, error)
+	mu            sync.RWMutex
+	bootstrap     AuthConfig
+	settings      domain.AuthSettings
+	current       AuthConfig
+	resolve       func(string) (string, error)
+	hasLocalAdmin func() bool
 }
 
 func NewAuthManager(bootstrap AuthConfig, resolve func(string) (string, error)) (*AuthManager, error) {
-	manager := &AuthManager{bootstrap: bootstrap, resolve: resolve, settings: authSettingsFromConfig(bootstrap)}
+	return NewAuthManagerWithLocalAdmin(bootstrap, resolve, nil)
+}
+
+func NewAuthManagerWithLocalAdmin(bootstrap AuthConfig, resolve func(string) (string, error), hasLocalAdmin func() bool) (*AuthManager, error) {
+	manager := &AuthManager{bootstrap: bootstrap, resolve: resolve, hasLocalAdmin: hasLocalAdmin, settings: authSettingsFromConfig(bootstrap)}
 	current, err := manager.configForSettings(manager.settings)
 	if err != nil {
 		return nil, err
@@ -98,8 +103,9 @@ func (m *AuthManager) configForSettings(settings domain.AuthSettings) (AuthConfi
 		}
 		config.SessionHMACKey = value
 	}
-	if config.Enabled && strings.TrimSpace(config.AdminToken) == "" && !browserOIDCLoginConfigured(config) {
-		return AuthConfig{}, fmt.Errorf("enabling authentication without a bootstrap admin token requires a complete browser OIDC login flow")
+	hasLocal := m.hasLocalAdmin != nil && m.hasLocalAdmin()
+	if config.Enabled && strings.TrimSpace(config.AdminToken) == "" && !browserOIDCLoginConfigured(config) && !hasLocal {
+		return AuthConfig{}, fmt.Errorf("enabling authentication without a bootstrap admin token requires a complete browser OIDC login flow or an enabled local administrator account")
 	}
 	return config, nil
 }
