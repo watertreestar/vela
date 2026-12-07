@@ -99,13 +99,19 @@ test("同页项目通知 A→B 与历史联动→项目中心", async ({ page })
   await page.clock.fastForward(12_000);
   await openNotice(page, "project-a");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
   await page.getByRole("button", { name: "GitLab 项目中心" }).click();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toHaveCount(0);
   await openNotice(page, "project-a");
-  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
   await openNotice(page, "project-b");
   await expect(page).toHaveURL(/managedProject=managed-b(?:&|$)/);
-  await expect(page.locator(".vela-content").getByText(projectB.projectPath, { exact: true })).toBeVisible();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(projectB.name);
+  await page.getByRole("button", { name: "GitLab 项目中心" }).click();
+  await page.locator(".gitlab-project-hub .ant-table").getByRole("button", { name: project.name, exact: true }).click();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
+  await openNotice(page, "project-b");
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(projectB.name);
   await page.getByRole("tab", { name: "历史联动", exact: true }).click();
   await expect(page.getByRole("tab", { name: "历史联动", exact: true })).toHaveAttribute("aria-selected", "true");
   const search = page.getByRole("textbox", { name: "搜索构建 ID、产品、状态" });
@@ -116,11 +122,11 @@ test("同页项目通知 A→B 与历史联动→项目中心", async ({ page })
   // Reopening the same project must activate its tab even when the URL is unchanged.
   await openNotice(page, "project-b");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".vela-content").getByText(projectB.projectPath, { exact: true })).toBeVisible();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(projectB.name);
   await page.getByRole("tab", { name: "历史联动", exact: true }).click();
   await openNotice(page, "project-a");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
 });
 
 test("历史联动当前项目通知激活项目中心", async ({ page }) => {
