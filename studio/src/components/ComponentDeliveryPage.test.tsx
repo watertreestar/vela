@@ -47,3 +47,17 @@ it("separates unverified raw storage browsing from verified catalog and enforces
   await user.type(screen.getByRole("searchbox", { name: "按前缀浏览原始存储" }), "raw/{enter}");
   expect(requests).toContain("/api/component-storage/objects?prefix=raw%2F");
 });
+it("renders cleanly in non-secure HTTP contexts where crypto.randomUUID is unavailable", async () => {
+  const originalCrypto = globalThis.crypto;
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) },
+  });
+  try {
+    globalThis.fetch = vi.fn<typeof fetch>((url) => response(new URL(String(url)).pathname === "/api/component-versions" ? { items: [], total: 0 } : []));
+    render(<ComponentDeliveryPage canOperate />);
+    expect(await screen.findByText("尚无组件版本，提交构建后等待清单与文件验证。")).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: originalCrypto });
+  }
+});

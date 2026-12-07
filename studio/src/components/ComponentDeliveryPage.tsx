@@ -19,6 +19,29 @@ function errorText(error: unknown): string {
 }
 const choices = (values: string[]) => values.map((value) => ({ value, label: value }));
 
+/**
+ * Generates an RFC-4122 v4 UUID that also works in non-secure HTTP contexts
+ * (e.g. direct LAN IP access where `crypto.randomUUID` is unavailable).
+ */
+function createIdempotencyKey(): string {
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.randomUUID === "function") {
+    return webCrypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof webCrypto?.getRandomValues === "function") {
+    webCrypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function ComponentDeliveryPage({
   canManage = false,
   canOperate = false,
@@ -60,7 +83,7 @@ export function ComponentDeliveryPage({
   const [ref, setRef] = useState("");
   const [expected, setExpected] = useState<ComponentExpectedOutput[]>([{ componentId: "", version: "", platform: "" }]);
   const [variables, setVariables] = useState<Record<string, string>>({});
-  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey());
   const [requestDrawerOpen, setRequestDrawerOpen] = useState(false);
   const [resolution, setResolution] = useState<Record<string, { pipelineId?: number; reason?: string }>>({});
   const policy = policyIndex === undefined ? undefined : policies[policyIndex];
@@ -104,7 +127,7 @@ export function ComponentDeliveryPage({
       setBusy(false);
     }
   }
-  function editExpected(index: number, patch: Partial<ComponentExpectedOutput>) { setExpected((rows) => rows.map((row, position) => position === index ? { ...row, ...patch } : row)); setIdempotencyKey(crypto.randomUUID()); }
+  function editExpected(index: number, patch: Partial<ComponentExpectedOutput>) { setExpected((rows) => rows.map((row, position) => position === index ? { ...row, ...patch } : row)); setIdempotencyKey(createIdempotencyKey()); }
   const valid = Boolean(policy && ref.trim() && expected.length && expected.every((row) => policy.componentIds.includes(row.componentId) && policy.platforms.includes(row.platform) && row.version.trim()) && new Set(expected.map((row) => `${row.componentId}\u0000${row.version}\u0000${row.platform}`)).size === expected.length);
 
   return <div className="component-delivery">
@@ -203,17 +226,17 @@ export function ComponentDeliveryPage({
               if (!policy || !valid) return;
               void mutate(async () => {
                 await createComponentBuildRequest({ providerId: policy.providerId, project: policy.project, ref, expected, variables }, idempotencyKey);
-                setIdempotencyKey(crypto.randomUUID());
+                setIdempotencyKey(createIdempotencyKey());
                 setRequestDrawerOpen(false);
               });
             }}
           >
             <div className="storage-form-grid">
               <Form.Item label="允许的项目" required>
-                <Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(crypto.randomUUID()); }} />
+                <Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(createIdempotencyKey()); }} />
               </Form.Item>
               <Form.Item label="Ref" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}>
-                <AutoComplete aria-label="组件构建 Ref" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(crypto.randomUUID()); }} placeholder="输入规则允许的分支或标签" />
+                <AutoComplete aria-label="组件构建 Ref" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(createIdempotencyKey()); }} placeholder="输入规则允许的分支或标签" />
               </Form.Item>
             </div>
             {expected.map((row, index) => (
@@ -221,16 +244,16 @@ export function ComponentDeliveryPage({
                 <Form.Item required label="组件"><Select aria-label={`组件 ${index + 1}`} value={row.componentId || undefined} options={choices(policy?.componentIds || [])} onChange={(value: string) => editExpected(index, { componentId: value })} /></Form.Item>
                 <Form.Item required label="版本"><Input aria-label={`版本 ${index + 1}`} value={row.version} onChange={(event) => editExpected(index, { version: event.target.value })} /></Form.Item>
                 <Form.Item required label="平台"><Select aria-label={`平台 ${index + 1}`} value={row.platform || undefined} options={choices(policy?.platforms || [])} onChange={(value: string) => editExpected(index, { platform: value })} /></Form.Item>
-                <Button disabled={expected.length === 1 || !canOperate || busy} onClick={() => { setExpected((rows) => rows.filter((_, position) => position !== index)); setIdempotencyKey(crypto.randomUUID()); }}>移除</Button>
+                <Button disabled={expected.length === 1 || !canOperate || busy} onClick={() => { setExpected((rows) => rows.filter((_, position) => position !== index)); setIdempotencyKey(createIdempotencyKey()); }}>移除</Button>
               </div>
             ))}
             {(policy?.variableKeys || []).map((key) => (
               <Form.Item key={key} label={key}>
-                <Input aria-label={`构建变量 ${key}`} value={variables[key] || ""} onChange={(event) => { setVariables((current) => ({ ...current, [key]: event.target.value })); setIdempotencyKey(crypto.randomUUID()); }} />
+                <Input aria-label={`构建变量 ${key}`} value={variables[key] || ""} onChange={(event) => { setVariables((current) => ({ ...current, [key]: event.target.value })); setIdempotencyKey(createIdempotencyKey()); }} />
               </Form.Item>
             ))}
             <Space wrap>
-              <Button disabled={!policy || !canOperate || busy} onClick={() => { setExpected((rows) => [...rows, { componentId: "", version: "", platform: "" }]); setIdempotencyKey(crypto.randomUUID()); }}>添加预期输出</Button>
+              <Button disabled={!policy || !canOperate || busy} onClick={() => { setExpected((rows) => [...rows, { componentId: "", version: "", platform: "" }]); setIdempotencyKey(createIdempotencyKey()); }}>添加预期输出</Button>
               <Button type="primary" htmlType="submit" loading={busy} disabled={!canOperate || !valid || loading}>提交构建请求</Button>
             </Space>
           </Form>
