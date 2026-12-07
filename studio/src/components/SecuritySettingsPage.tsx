@@ -253,7 +253,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
         <main className="storage-editor">
           <div className="storage-editor-heading">
             <Space size={10} wrap>
-              <Title level={2}>Secret Backend</Title>
+              <Title level={2}>密钥后端</Title>
               <Tag color={applied.origin === "managed" ? "success" : "warning"}>
                 {applied.origin === "managed" ? "已由控制面托管" : "启动兜底"}
               </Tag>
@@ -351,14 +351,14 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
                     placeholder="https://vault.example.com"
                   />
                 </Form.Item>
-                <Form.Item label="Namespace">
+                <Form.Item label="命名空间（Namespace）">
                   <Input
                     aria-label="Vault Namespace"
                     value={settings.vaultNamespace}
                     onChange={(event) => patch("vaultNamespace", event.target.value)}
                   />
                 </Form.Item>
-                <Form.Item required label="KV Mount">
+                <Form.Item required label="KV 挂载路径（Mount）">
                   <Input
                     aria-label="Vault KV Mount"
                     value={settings.vaultKVMount}
@@ -384,14 +384,14 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
                     placeholder="https://nomad.example.com"
                   />
                 </Form.Item>
-                <Form.Item label="Namespace">
+                <Form.Item label="命名空间（Namespace）">
                   <Input
                     aria-label="Nomad Namespace"
                     value={settings.nomadNamespace}
                     onChange={(event) => patch("nomadNamespace", event.target.value)}
                   />
                 </Form.Item>
-                <Form.Item label="Region">
+                <Form.Item label="区域（Region）">
                   <Input
                     aria-label="Nomad Region"
                     value={settings.nomadRegion}
@@ -605,7 +605,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
         <div className="storage-editor-heading">
           <Space direction="vertical" size={2}>
             <Space size={8} wrap>
-              <Title level={2}>OIDC Provider</Title>
+              <Title level={2}>单点登录（OIDC）</Title>
               <Tag color={applied.bootstrapRecovery ? "warning" : "success"}>
                 {applied.bootstrapRecovery ? "启动恢复通道可用" : "托管认证"}
               </Tag>
@@ -667,7 +667,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
             </label>
           </div>
           <div className="storage-form-grid">
-            <Form.Item label="Authorization URL">
+            <Form.Item label="授权地址（Authorization URL）">
               <Input
                 aria-label="OIDC Authorization URL"
                 value={settings.authorizationUrl}
@@ -675,42 +675,42 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
                 placeholder="https://idp.example.com/oauth2/authorize"
               />
             </Form.Item>
-            <Form.Item label="Issuer">
+            <Form.Item label="签发方（Issuer）">
               <Input
                 aria-label="OIDC Issuer"
                 value={settings.issuer}
                 onChange={(event) => patch("issuer", event.target.value)}
               />
             </Form.Item>
-            <Form.Item label="Audience">
+            <Form.Item label="受众（Audience）">
               <Input
                 aria-label="OIDC Audience"
                 value={settings.audience}
                 onChange={(event) => patch("audience", event.target.value)}
               />
             </Form.Item>
-            <Form.Item label="JWKS URL">
+            <Form.Item label="公钥地址（JWKS URL）">
               <Input
                 aria-label="OIDC JWKS URL"
                 value={settings.jwksUrl}
                 onChange={(event) => patch("jwksUrl", event.target.value)}
               />
             </Form.Item>
-            <Form.Item label="Token URL">
+            <Form.Item label="令牌地址（Token URL）">
               <Input
                 aria-label="OIDC Token URL"
                 value={settings.tokenUrl}
                 onChange={(event) => patch("tokenUrl", event.target.value)}
               />
             </Form.Item>
-            <Form.Item label="Client ID">
+            <Form.Item label="客户端 ID（Client ID）">
               <Input
                 aria-label="OIDC Client ID"
                 value={settings.clientId}
                 onChange={(event) => patch("clientId", event.target.value)}
               />
             </Form.Item>
-            <Form.Item label="Client Secret 引用">
+            <Form.Item label="客户端密钥引用">
               <Select
                 aria-label="OIDC Client Secret 引用"
                 allowClear
@@ -721,7 +721,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
                 options={options}
               />
             </Form.Item>
-            <Form.Item label="Session HMAC 引用">
+            <Form.Item label="会话签名密钥引用">
               <Select
                 aria-label="Session HMAC 引用"
                 allowClear
@@ -732,7 +732,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
                 options={options}
               />
             </Form.Item>
-            <Form.Item label="Scope">
+            <Form.Item label="授权范围（Scope）">
               <Input
                 aria-label="OIDC Scope"
                 value={settings.scope}

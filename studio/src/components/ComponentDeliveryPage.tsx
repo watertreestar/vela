@@ -150,7 +150,7 @@ export function ComponentDeliveryPage({
             { title: "平台", render: (_, row) => row.output.platform },
             { title: "验证", render: (_, row) => <Tag color={row.verification?.status === "verified" ? "success" : "warning"}>{row.verification?.status === "verified" ? "已验证" : "历史版本，未验证"}</Tag> },
             { title: "位置 / 字节", render: (_, row) => <><div>{row.location?.backend || "历史声明"} / {row.output.objectKey}</div><Typography.Text type="secondary">{row.output.size.toLocaleString()} B</Typography.Text></> },
-            { title: "SHA-256 / 来源", render: (_, row) => <><span className="component-digest">{row.output.sha256}</span>{row.gitlab && <div>Project {row.gitlab.projectId} / Pipeline {row.gitlab.pipelineId} / Job {row.gitlab.jobId}<br />{row.gitlab.commit}</div>}</> },
+            { title: "SHA-256 / 来源", render: (_, row) => <><span className="component-digest">{row.output.sha256}</span>{row.gitlab && <div>项目 {row.gitlab.projectId} / 流水线 {row.gitlab.pipelineId} / 任务 {row.gitlab.jobId}<br />{row.gitlab.commit}</div>}</> },
             { title: "下载", render: (_, row) => <Button size="small" disabled={!row.id || row.verification?.status !== "verified" || busy} onClick={() => void mutate(() => downloadComponentVersion(row.id || "", row.output.objectKey.split("/").at(-1) || "component"))}>授权下载</Button> },
           ]} />
         </div>
@@ -181,7 +181,7 @@ export function ComponentDeliveryPage({
             {!canOperate && <Tag>只读</Tag>}
             {!loading && policies.length === 0 && (
               <Typography.Text type="secondary">
-                尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、Ref、组件和平台。
+                尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、分支/标签、组件和平台。
               </Typography.Text>
             )}
           </Space>
@@ -198,14 +198,14 @@ export function ComponentDeliveryPage({
           <Table<ComponentBuildRequest> size="small" dataSource={requests} rowKey="id" loading={loading} scroll={{ x: 950 }} locale={{ emptyText: "尚无组件构建请求。" }} columns={[
             { title: "请求 / 项目", render: (_, row) => <><div>{row.id}</div><div>{row.projectPath} / {row.ref}</div><Typography.Text type="secondary">{row.commitSha}</Typography.Text></> },
             { title: "预期输出", render: (_, row) => (row.expected || []).map((item) => <div key={`${item.componentId}:${item.version}:${item.platform}`}>{item.componentId} {item.version} / {item.platform}</div>) },
-            { title: "状态", render: (_, row) => { const meta = getComponentRequestStatusMeta(row.status); return <><Tag color={meta.color}>{meta.label}</Tag><div>Pipeline: {row.pipelineId || "未绑定"} / Job: {row.jobId || "未绑定"}</div><Typography.Text type="secondary">{row.updatedAt}</Typography.Text>{row.deadline && <div>截止：{row.deadline}</div>}</>; } },
+            { title: "状态", render: (_, row) => { const meta = getComponentRequestStatusMeta(row.status); return <><Tag color={meta.color}>{meta.label}</Tag><div>流水线：{row.pipelineId || "未绑定"} / 任务：{row.jobId || "未绑定"}</div><Typography.Text type="secondary">{row.updatedAt}</Typography.Text>{row.deadline && <div>截止：{row.deadline}</div>}</>; } },
             { title: "错误", render: (_, row) => <><div>{row.errorCode}</div><div>{row.message}</div>{row.cancellationError && <div>取消错误：{row.cancellationError}</div>}</> },
             { title: "操作", render: (_, row) => <Space direction="vertical">
               {!["succeeded", "failed", "canceled"].includes(row.status) && <Button size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "cancel"))}>取消</Button>}
               {["failed", "canceled"].includes(row.status) && <Button size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "retry"))}>重试为新请求</Button>}
               {row.status === "submission_unknown" && canManage && <>
-                <InputNumber aria-label={`Pipeline ID ${row.id}`} min={1} precision={0} value={resolution[row.id]?.pipelineId} disabled={busy} onChange={(value) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], pipelineId: value ?? undefined } }))} />
-                <Button size="small" type="primary" disabled={busy || !resolution[row.id]?.pipelineId || !Number.isSafeInteger(resolution[row.id]?.pipelineId)} onClick={() => void mutate(() => componentBuildAction(row.id, "bind-pipeline", { pipelineId: resolution[row.id]?.pipelineId || 0 }))}>绑定 Pipeline</Button>
+                <InputNumber aria-label={`流水线 ID ${row.id}`} min={1} precision={0} value={resolution[row.id]?.pipelineId} disabled={busy} onChange={(value) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], pipelineId: value ?? undefined } }))} />
+                <Button size="small" type="primary" disabled={busy || !resolution[row.id]?.pipelineId || !Number.isSafeInteger(resolution[row.id]?.pipelineId)} onClick={() => void mutate(() => componentBuildAction(row.id, "bind-pipeline", { pipelineId: resolution[row.id]?.pipelineId || 0 }))}>绑定流水线</Button>
                 <Input aria-label={`失败原因 ${row.id}`} value={resolution[row.id]?.reason || ""} disabled={busy} onChange={(event) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} placeholder="人工判定失败原因" />
                 <Button danger size="small" disabled={busy || !resolution[row.id]?.reason?.trim()} onClick={() => void mutate(() => componentBuildAction(row.id, "fail", { reason: resolution[row.id]?.reason?.trim() || "" }))}>标记失败</Button>
               </>}
@@ -235,8 +235,8 @@ export function ComponentDeliveryPage({
               <Form.Item label="允许的项目" required>
                 <Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(createIdempotencyKey()); }} />
               </Form.Item>
-              <Form.Item label="Ref" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}>
-                <AutoComplete aria-label="组件构建 Ref" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(createIdempotencyKey()); }} placeholder="输入规则允许的分支或标签" />
+              <Form.Item label="分支 / 标签" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}>
+                <AutoComplete aria-label="分支或标签" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(createIdempotencyKey()); }} placeholder="输入规则允许的分支或标签" />
               </Form.Item>
             </div>
             {expected.map((row, index) => (

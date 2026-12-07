@@ -87,21 +87,21 @@ describe("GitLab Container Image source editor", () => {
     render(<Harness />);
     await waitFor(() => expect(listSourceProviderProjects).toHaveBeenCalledWith("corp-gitlab", { search: "", perPage: 50 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Registry Project" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 镜像项目" }));
     await user.click(await screen.findByText("platform/api"));
     await waitFor(() => expect(listSourceProviderRegistryRepositories).toHaveBeenCalledWith("corp-gitlab", "42", { perPage: 100 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Registry Repository" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 镜像仓库" }));
     await user.click(await screen.findByText("registry.gitlab.test/platform/api", { selector: ".ant-select-item-option-content" }));
     await waitFor(() => expect(listSourceProviderRegistryTags).toHaveBeenCalledWith("corp-gitlab", "42", 17, { perPage: 100 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Registry Tag" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 镜像标签" }));
     await user.click(await screen.findByText("1.8.0", { selector: ".ant-select-item-option-content" }));
     await user.click(screen.getByRole("combobox", { name: "GitLab Image Platform" }));
     await user.click(await screen.findByText("Linux arm64", { selector: ".ant-select-item-option-content" }));
     await user.click(screen.getByText("离线归档"));
     expect(screen.getByText("镜像将进入离线安装包")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "解析并锁定 digest" }));
+    await user.click(screen.getByRole("button", { name: "解析并锁定摘要" }));
 
     await waitFor(() =>
       expect(resolveComponentSource).toHaveBeenCalledWith(
@@ -119,7 +119,7 @@ describe("GitLab Container Image source editor", () => {
         "2026.10.0",
       ),
     );
-    const result = await screen.findByLabelText("GitLab Container Image 解析结果");
+    const result = await screen.findByLabelText("GitLab 容器镜像解析结果");
     expect(result).toHaveTextContent(`sha256:${"a".repeat(64)}`);
     expect(result).toHaveTextContent("700.0 MiB");
     expect(result).toHaveTextContent("平台、体积与供应链策略通过");
@@ -129,10 +129,10 @@ describe("GitLab Container Image source editor", () => {
     vi.mocked(listSourceProviders).mockResolvedValue([]);
     const user = userEvent.setup();
     render(<Harness />);
-    await user.click(screen.getByRole("combobox", { name: "GitLab Registry Provider" }));
-    expect(await screen.findByText("没有可用 Provider")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "GitLab Registry Project" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "解析并锁定 digest" })).toBeDisabled();
-    expect(screen.getByText(/浏览器与 Runner 不会获得 GitLab token/)).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "GitLab 镜像代码源" }));
+    expect(await screen.findByText("没有可用代码源")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "GitLab 镜像项目" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "解析并锁定摘要" })).toBeDisabled();
+    expect(screen.getByText(/浏览器与 Runner 不会接触 GitLab 访问令牌/)).toBeInTheDocument();
   });
 });

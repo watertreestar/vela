@@ -2,14 +2,14 @@ import type { AutomationWorkflowEdge, AutomationWorkflowNode } from "../types/ve
 import "./automation-workflow-preview.css";
 
 const labels: Record<string, string> = {
-  build_trigger: "Build Trigger",
-  approval: "Approval Gate",
-  preview_validation: "QA Qualification",
-  release_gate: "Release Gate",
-  notify: "Notify",
-  webhook: "Webhook",
-  dingtalk_notify: "DingTalk Notify",
-  gitlab_pipeline_trigger: "GitLab Pipeline",
+  build_trigger: "构建触发",
+  approval: "审批门禁",
+  preview_validation: "QA 验收",
+  release_gate: "发布门禁",
+  notify: "平台通知",
+  webhook: "Webhook 回调",
+  dingtalk_notify: "钉钉通知",
+  gitlab_pipeline_trigger: "GitLab 流水线",
 };
 
 function layout(nodes: AutomationWorkflowNode[], edges: AutomationWorkflowEdge[]): AutomationWorkflowNode[][] {
@@ -44,7 +44,7 @@ export function AutomationWorkflowPreview({ nodes = [], edges = [] }: Automation
         </strong>
       </header>
       {!nodes.length ? (
-        <div className="automation-preview-empty">从右侧添加一个 Build Trigger 节点开始。</div>
+        <div className="automation-preview-empty">从右侧添加一个「构建触发」节点开始。</div>
       ) : (
         <div className="automation-preview-scroll">
           <div

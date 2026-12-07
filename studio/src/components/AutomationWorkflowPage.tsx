@@ -17,14 +17,14 @@ import "./automation-workflow.css";
 const { Text, Title } = Typography;
 
 const kindOptions: WorkflowSelectOption[] = [
-  ["build_trigger", "Build Trigger"],
-  ["approval", "Approval Gate"],
-  ["preview_validation", "QA Qualification"],
-  ["release_gate", "Release Gate"],
-  ["notify", "Notify"],
-  ["webhook", "Webhook"],
-  ["dingtalk_notify", "DingTalk Notify"],
-  ["gitlab_pipeline_trigger", "GitLab Pipeline Trigger"],
+  ["build_trigger", "构建触发"],
+  ["approval", "审批门禁"],
+  ["preview_validation", "QA 验收"],
+  ["release_gate", "发布门禁"],
+  ["notify", "平台通知"],
+  ["webhook", "Webhook 回调"],
+  ["dingtalk_notify", "钉钉通知"],
+  ["gitlab_pipeline_trigger", "触发 GitLab 流水线"],
 ].map(([value, label]) => ({ value, label }));
 
 const newNode = (kind = "notify"): AutomationWorkflowNode => ({

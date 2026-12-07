@@ -4,7 +4,7 @@ import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { GitLabJob, GitLabProject, NotificationRoute, SourceProvider } from "../types/vela";
 import { getNotificationRoutingSettings, listSourceProviderProjects, listSourceProviders } from "../lib/api";
 import { translateError } from "../lib/i18n";
-import { getPipelineStatusMeta } from "../lib/statusLabels";
+import { formatStackLabel, getPipelineStatusMeta } from "../lib/statusLabels";
 import { gitlabHubApi, type JobLogTail, type ManagedGitLabProject, type PipelineRun, type ProjectRefs } from "../lib/gitlabHubApi";
 import { InlineNotice } from "./InlineNotice";
 import "./gitlab-project-hub-page.css";
@@ -293,7 +293,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
     if (!filteredLogTail) return;
     try {
       await navigator.clipboard.writeText(filteredLogTail);
-      notice.success("已复制 Job 日志");
+      notice.success("已复制任务日志");
     } catch {
       notice.warning("当前环境无法写入剪贴板");
     }
@@ -332,8 +332,8 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
                   ),
                 },
                 { title: "GitLab 路径", dataIndex: "projectPath" },
-                { title: "Provider", dataIndex: "providerId" },
-                { title: "技术栈", dataIndex: "stack", render: (v: string) => <Tag>{v}</Tag> },
+                { title: "代码源", dataIndex: "providerId" },
+                { title: "技术栈", dataIndex: "stack", render: (v: string) => <Tag>{formatStackLabel(v)}</Tag> },
                 { title: "触发白名单", render: (_, item) => item.allowedTriggerRefs.join(", ") || "禁止触发" },
                 {
                   title: "状态",
@@ -408,18 +408,18 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
               pagination={{ pageSize: 10, hideOnSinglePage: true }}
               locale={{ emptyText: "尚无已观测流水线" }}
               columns={[
-                { title: "Pipeline", dataIndex: "pipelineId", render: (id: number) => <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => { setJob(undefined); setPipeline(id); }}>#{id}</Button> },
+                { title: "流水线", dataIndex: "pipelineId", render: (id: number) => <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => { setJob(undefined); setPipeline(id); }}>#{id}</Button> },
                 { title: "状态", render: (_, run) => status(run.status) },
-                { title: "Ref", dataIndex: "ref" },
-                { title: "Commit", render: (_, run) => <code>{run.commitSha?.slice(0, 12)}</code> },
-                { title: "Job 汇总", render: (_, run) => Object.entries(run.jobsSummary || {}).map(([key, count]) => `${key}: ${count}`).join(" · ") || "—" },
-                { title: "失败 Jobs", render: (_, run) => run.failedJobs?.map((item) => <Button key={item.id} size="small" type="link" onClick={() => { setPipeline(run.pipelineId); setJob(item.id); }}>{item.name}</Button>) },
+                { title: "分支 / 标签", dataIndex: "ref" },
+                { title: "提交", render: (_, run) => <code>{run.commitSha?.slice(0, 12)}</code> },
+                { title: "任务汇总", render: (_, run) => Object.entries(run.jobsSummary || {}).map(([key, count]) => `${getPipelineStatusMeta(key).label}: ${count}`).join(" · ") || "—" },
+                { title: "失败任务", render: (_, run) => run.failedJobs?.map((item) => <Button key={item.id} size="small" type="link" onClick={() => { setPipeline(run.pipelineId); setJob(item.id); }}>{item.name}</Button>) },
                 { title: "触发人", render: (_, run) => run.triggeredBy || run.source },
                 {
                   title: "操作",
                   render: (_, run) => (
                     <Space wrap>
-                      <Button size="small" onClick={() => { setJob(undefined); setPipeline(run.pipelineId); }}>查看 Jobs</Button>
+                      <Button size="small" onClick={() => { setJob(undefined); setPipeline(run.pipelineId); }}>查看任务</Button>
                       {run.webUrl && <a href={run.webUrl} target="_blank" rel="noreferrer">GitLab</a>}
                       {canTrigger && (
                         <>
@@ -462,7 +462,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
             </Form>
           </Modal>
           <Drawer
-            title={pipeline !== undefined ? `Pipeline #${pipeline} · Jobs 与日志` : "Jobs"}
+            title={pipeline !== undefined ? `流水线 #${pipeline} · 任务与日志` : "任务与日志"}
             open={pipeline !== undefined}
             onClose={() => { setPipeline(undefined); setJob(undefined); }}
             width={700}
@@ -475,23 +475,23 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
                 dataSource={jobs}
                 pagination={false}
                 scroll={{ x: 520, y: 240 }}
-                locale={{ emptyText: "此流水线暂无 Jobs" }}
+                locale={{ emptyText: "此流水线暂无任务" }}
                 columns={[
-                  { title: "Job", dataIndex: "name" },
+                  { title: "任务名称", dataIndex: "name" },
                   { title: "阶段", dataIndex: "stage" },
                   { title: "状态", render: (_, item) => status(item.status) },
-                  { title: "操作", render: (_, item) => <Button size="small" type={job === item.id ? "primary" : "default"} onClick={() => setJob(item.id)}>日志 #{item.id}</Button> },
+                  { title: "操作", render: (_, item) => <Button size="small" type={job === item.id ? "primary" : "default"} onClick={() => setJob(item.id)}>查看日志 #{item.id}</Button> },
                 ]}
               />
             </div>
             {job !== undefined && (
-              <section aria-label="Job 日志" className="gitlab-hub-log-section">
+              <section aria-label="任务日志" className="gitlab-hub-log-section">
                 <div className="gitlab-hub-log-bar">
-                  <Typography.Title level={5}>Job #{job} · 最近 {log?.lines || 200} 行</Typography.Title>
+                  <Typography.Title level={5}>任务 #{job} · 最近 {log?.lines || 200} 行</Typography.Title>
                   <Space size="small">
                     <Input
                       size="small"
-                      aria-label="过滤 Job 日志"
+                      aria-label="过滤任务日志"
                       placeholder="按关键字过滤日志"
                       allowClear
                       value={logFilter}
@@ -531,12 +531,12 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
       >
         <Form form={form} layout="vertical" onFinish={save} disabled={busy}>
           <div className="gitlab-hub-fields">
-            <Form.Item name="providerId" label="GitLab Provider" rules={[{ required: true, message: "请选择 GitLab Provider" }]}>
+            <Form.Item name="providerId" label="GitLab 代码源" rules={[{ required: true, message: "请选择 GitLab 代码源" }]}>
               <Select
-                aria-label="选择 GitLab Provider"
+                aria-label="选择 GitLab 代码源"
                 loading={providersLoading}
                 disabled={editing !== "new"}
-                placeholder={providers.length ? "选择已启用的 GitLab Provider" : "尚无可用 Provider，请先在历史联动配置"}
+                placeholder={providers.length ? "选择已启用的 GitLab 代码源" : "尚无可用代码源，请先在代码源接入中配置"}
                 options={providers.map((item) => ({ value: item.id, label: item.name ? `${item.name} (${item.id})` : item.id }))}
                 onChange={() => {
                   setRemoteSearch("");
@@ -554,7 +554,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
                     <span>
                       {watchedProjectId && watchedProjectPath
                         ? `已选：${watchedProjectPath} (#${watchedProjectId})`
-                        : "从当前 Provider 可见项目目录搜索并选择，自动带出项目 ID 与路径。"}
+                        : "从当前代码源可见项目目录搜索并选择，自动带出项目 ID 与路径。"}
                     </span>
                     <Button type="link" size="small" style={{ paddingInline: 0, height: "auto" }} onClick={() => setManualProjectEntry(true)}>
                       改为手动填写
@@ -569,7 +569,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
                   loading={remoteLoading}
                   disabled={!watchedProviderId}
                   value={watchedProjectId}
-                  placeholder={watchedProviderId ? "搜索项目名或路径并选择" : "请先选择 GitLab Provider"}
+                  placeholder={watchedProviderId ? "搜索项目名或路径并选择" : "请先选择 GitLab 代码源"}
                   onSearch={setRemoteSearch}
                   onChange={selectRemoteProject}
                   notFoundContent={remoteError ? "拉取目录失败，可点击下方手动填写" : "没有匹配的 GitLab 项目"}
@@ -618,12 +618,12 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
               <Input aria-label="项目名称" placeholder="选择项目后自动填充，可自定义" />
             </Form.Item>
             <Form.Item name="stack" label="技术栈" rules={[{ required: true }]}>
-              <Select aria-label="技术栈" options={["go", "node", "python", "java", "mixed"].map((value) => ({ value, label: value }))} />
+              <Select aria-label="技术栈" options={["go", "node", "python", "java", "mixed"].map((value) => ({ value, label: formatStackLabel(value) }))} />
             </Form.Item>
             <Form.Item name="componentId" label="关联组件 ID">
               <Input placeholder="例如 location-engine（可选）" />
             </Form.Item>
-            <Form.Item name="allowedTriggerRefs" label="允许触发的 Ref（glob）">
+            <Form.Item name="allowedTriggerRefs" label="允许触发的分支/标签（支持通配符）">
               <Select mode="tags" tokenSeparators={[","]} placeholder="例如 main, release/*" />
             </Form.Item>
             <Form.Item name="notificationRouteIds" label="通知路由">
@@ -635,7 +635,13 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
               />
             </Form.Item>
             <Form.Item name="notifyOn" label="通知状态">
-              <Select mode="multiple" options={["success", "failed", "canceled"].map((value) => ({ value, label: value }))} />
+              <Select
+                mode="multiple"
+                options={["success", "failed", "canceled"].map((value) => ({
+                  value,
+                  label: getPipelineStatusMeta(value).label,
+                }))}
+              />
             </Form.Item>
             <Form.Item name="enabled" label="启用项目" valuePropName="checked"><Switch /></Form.Item>
             <Form.Item name="webhookManaged" label="Webhook 托管" valuePropName="checked"><Switch /></Form.Item>

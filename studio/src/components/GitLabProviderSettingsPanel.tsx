@@ -42,12 +42,12 @@ const initial: GitLabProviderSettings = {
 };
 
 const credentialOptions = [
-  { value: "service-account-pat", label: "服务账号 Personal Access Token（跨 Group 推荐）" },
-  { value: "group-access-token", label: "Group Access Token（单 Group 推荐）" },
-  { value: "project-access-token", label: "Project Access Token（仅单项目）" },
-  { value: "deploy-token", label: "Deploy Token（下载场景）" },
-  { value: "ci-job-token", label: "CI_JOB_TOKEN（仅 CI 生命周期）" },
-  { value: "private-token", label: "兼容 PRIVATE-TOKEN" },
+  { value: "service-account-pat", label: "服务账号访问令牌（跨群组推荐）" },
+  { value: "group-access-token", label: "群组访问令牌（单群组推荐）" },
+  { value: "project-access-token", label: "项目访问令牌（仅单项目）" },
+  { value: "deploy-token", label: "部署令牌（Deploy Token，下载场景）" },
+  { value: "ci-job-token", label: "CI 任务令牌（仅 CI 生命周期）" },
+  { value: "private-token", label: "私人访问令牌（兼容模式）" },
 ];
 
 function readinessType(status: string): "success" | "warning" | "error" {
@@ -156,7 +156,7 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
       const result = toProviderTestReadiness(await testGitLabProviderSettings(payload()));
       setReadiness(result);
       if (["ready", "degraded"].includes(result.status)) notice.success("GitLab 身份和项目目录访问验证通过");
-      else notice.warning(result.message || "GitLab Provider 尚未就绪");
+      else notice.warning(result.message || "GitLab 代码源尚未就绪");
     } catch (cause) {
       setError(cause);
     } finally {
@@ -173,7 +173,7 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
       setSettings(effective);
       setApplied(effective);
       setAllowlist((effective.allowedProjects || []).join("\n"));
-      notice.success("GitLab Provider 已热切换，项目下拉将使用新身份");
+      notice.success("GitLab 代码源已热切换，项目列表将使用新凭据");
       onApplied?.();
     } catch (cause) {
       setError(cause);
@@ -186,7 +186,7 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
     return (
       <div className="gitlab-provider-loading">
         <Spin />
-        <Text type="secondary">加载 GitLab Provider 配置</Text>
+        <Text type="secondary">加载 GitLab 代码源配置</Text>
       </div>
     );
   }
@@ -196,13 +196,13 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
       {holder}
       <header className="gitlab-provider-settings-heading">
         <div>
-          <Title id="gitlab-provider-settings-title" level={2}>Provider 接入</Title>
-          <Text type="secondary">登记一次组织级身份，Workload 再从有权访问的项目中选择。</Text>
+          <Title id="gitlab-provider-settings-title" level={2}>代码源接入</Title>
+          <Text type="secondary">配置一次组织级访问凭据，后续组件和项目中心可直接选用有权限的仓库。</Text>
         </div>
         <Space>
-          <Button aria-label="刷新 Provider 配置" icon={<ReloadOutlined />} onClick={load}>刷新</Button>
-          <Button aria-label="测试目录访问" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined />} onClick={testConnection}>测试目录访问</Button>
-          <Button aria-label="保存并应用" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined />} onClick={save}>保存并应用</Button>
+          <Button aria-label="刷新代码源配置" icon={<ReloadOutlined aria-hidden="true" />} onClick={load}>刷新</Button>
+          <Button aria-label="测试目录访问" disabled={!canManage || !valid()} loading={testing} icon={<CheckCircleOutlined aria-hidden="true" />} onClick={testConnection}>测试目录访问</Button>
+          <Button aria-label="保存并应用" type="primary" disabled={!canManage || !valid()} loading={saving} icon={<SaveOutlined aria-hidden="true" />} onClick={save}>保存并应用</Button>
         </Space>
       </header>
       <div className="gitlab-provider-summary">
@@ -212,12 +212,12 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
           <strong>{applied.enabled ? "已启用" : "未启用"}</strong>
         </div>
         <div>
-          <span>Provider</span>
+          <span>代码源</span>
           <strong>{applied.name || applied.id}</strong>
         </div>
         <div>
           <span>项目边界</span>
-          <strong>{applied.allowedProjects?.length ? `${applied.allowedProjects.length} 条 allowlist` : "凭证可见项目"}</strong>
+          <strong>{applied.allowedProjects?.length ? `${applied.allowedProjects.length} 条白名单规则` : "凭据可见的全部项目"}</strong>
         </div>
         <div>
           <span>Webhook 托管</span>
@@ -238,11 +238,11 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
       <Form layout="vertical" disabled={!canManage} className="gitlab-provider-form">
         <div className="gitlab-provider-switch">
           <span>
-            <strong>启用 GitLab Provider</strong>
-            <small>关闭后不再出现在 Workload 来源选择中</small>
+            <strong>启用 GitLab 代码源</strong>
+            <small>关闭后不再出现在组件来源和项目中心选项中</small>
           </span>
           <Switch
-            aria-label="启用 GitLab Provider"
+            aria-label="启用 GitLab 代码源"
             checked={settings.enabled}
             onChange={(value) => patch("enabled", value)}
           />
@@ -250,36 +250,36 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
         {settings.enabled && (
           <>
             <div className="gitlab-provider-grid">
-              <Form.Item required label="Provider ID">
-                <Input aria-label="Provider ID" value={settings.id} onChange={(event) => patch("id", event.target.value)} placeholder="corp-gitlab" />
+              <Form.Item required label="代码源标识（ID）">
+                <Input aria-label="代码源标识" value={settings.id} onChange={(event) => patch("id", event.target.value)} placeholder="corp-gitlab" />
               </Form.Item>
               <Form.Item required label="显示名称">
-                <Input aria-label="Provider 显示名称" value={settings.name} onChange={(event) => patch("name", event.target.value)} placeholder="公司 GitLab" />
+                <Input aria-label="代码源显示名称" value={settings.name} onChange={(event) => patch("name", event.target.value)} placeholder="公司 GitLab" />
               </Form.Item>
-              <Form.Item required label="GitLab Base URL">
-                <Input aria-label="GitLab Base URL" value={settings.baseUrl} onChange={(event) => patch("baseUrl", event.target.value)} placeholder="https://gitlab.example.com" />
+              <Form.Item required label="GitLab 服务地址">
+                <Input aria-label="GitLab 服务地址" value={settings.baseUrl} onChange={(event) => patch("baseUrl", event.target.value)} placeholder="https://gitlab.example.com" />
               </Form.Item>
-              <Form.Item required label="凭证类型">
-                <Select<string> aria-label="GitLab 凭证类型" value={settings.credentialType} onChange={(value) => patch("credentialType", value)} options={credentialOptions} />
+              <Form.Item required label="凭据类型">
+                <Select<string> aria-label="GitLab 凭据类型" value={settings.credentialType} onChange={(value) => patch("credentialType", value)} options={credentialOptions} />
               </Form.Item>
               {settings.credentialType === "deploy-token" && (
-                <Form.Item required label="Deploy Token 用户名">
-                  <Input aria-label="Deploy Token 用户名" value={settings.username} onChange={(event) => patch("username", event.target.value)} />
+                <Form.Item required label="部署令牌用户名">
+                  <Input aria-label="部署令牌用户名" value={settings.username} onChange={(event) => patch("username", event.target.value)} />
                 </Form.Item>
               )}
-              <Form.Item required label="Token 密钥引用">
-                <Select<string> aria-label="GitLab Token 密钥引用" showSearch optionFilterProp="label" value={settings.secretRef || undefined} onChange={(value) => patch("secretRef", value)} options={secretOptions} placeholder="选择已启用的密钥引用" />
+              <Form.Item required label="令牌密钥引用">
+                <Select<string> aria-label="GitLab 令牌密钥引用" showSearch optionFilterProp="label" value={settings.secretRef || undefined} onChange={(value) => patch("secretRef", value)} options={secretOptions} placeholder="选择已启用的密钥引用" />
               </Form.Item>
-              <Form.Item label="Registry 用户名" extra="拉取容器镜像时使用；服务账号通常填写其 GitLab 用户名。">
-                <Input aria-label="GitLab Registry 用户名" value={settings.registryUsername} onChange={(event) => patch("registryUsername", event.target.value)} placeholder="可选" />
+              <Form.Item label="镜像仓库用户名" extra="拉取容器镜像时使用；服务账号通常填写其 GitLab 用户名。">
+                <Input aria-label="镜像仓库用户名" value={settings.registryUsername} onChange={(event) => patch("registryUsername", event.target.value)} placeholder="可选" />
               </Form.Item>
-              <Form.Item label="Readiness 项目" extra="可选。留空时通过项目目录 API 验证 Token，不再要求固定测试项目。">
-                <Input aria-label="GitLab Readiness 项目" value={settings.readinessProject} onChange={(event) => patch("readinessProject", event.target.value)} placeholder="可选：group/project 或数字 ID" />
+              <Form.Item label="连通性测试项目（可选）" extra="留空时通过项目目录接口验证令牌，不强制要求指定测试项目。">
+                <Input aria-label="连通性测试项目" value={settings.readinessProject} onChange={(event) => patch("readinessProject", event.target.value)} placeholder="可选：group/project 或数字 ID" />
               </Form.Item>
             </div>
-            <Form.Item label="项目 allowlist" extra="每行一个数字 ID、group/project 或 group/*。留空表示允许选择该 Token 本身可见的全部项目。">
+            <Form.Item label="允许接入的项目白名单" extra="每行一个项目 ID、group/project 或 group/*。留空表示允许选择当前令牌可见的全部项目。">
               <Input.TextArea
-                aria-label="GitLab 项目 allowlist"
+                aria-label="允许接入的项目白名单"
                 rows={3}
                 value={allowlist}
                 onChange={(event) => {
@@ -293,20 +293,20 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
               <div className="gitlab-provider-subsection-heading">
                 <div>
                   <Title level={3}>Webhook 自动托管</Title>
-                  <Text type="secondary">配置后可在项目列表中由 Vela 创建、修复或删除 Pipeline Webhook。</Text>
+                  <Text type="secondary">配置后可在项目列表中由 Vela 自动创建、修复或删除流水线 Webhook。</Text>
                 </div>
                 <Button type="link" onClick={useCurrentWebhookUrl}>使用当前控制台地址</Button>
               </div>
               <div className="gitlab-provider-grid">
-                <Form.Item className="is-wide" label="Vela Webhook URL" extra="必须是外部 GitLab Server 可访问的 HTTPS 地址，路径中的 Provider ID 必须与上方一致。">
+                <Form.Item className="is-wide" label="Vela Webhook 回调地址" extra="必须是外部 GitLab 服务可访问的 HTTPS 地址，路径中的代码源标识必须与上方一致。">
                   <Input
-                    aria-label="Vela Webhook URL"
+                    aria-label="Vela Webhook 回调地址"
                     value={settings.webhookUrl}
                     onChange={(event) => patch("webhookUrl", event.target.value)}
                     placeholder={`https://vela.example.com/api/integrations/gitlab/events/${settings.id || "corp-gitlab"}`}
                   />
                 </Form.Item>
-                <Form.Item label="回调校验密钥引用" extra="独立随机 secret，GitLab 回调时用于 X-Gitlab-Token；不得复用任何 API token。">
+                <Form.Item label="回调校验密钥引用" extra="独立随机密钥，GitLab 回调时用于校验签名头；不得复用任何 API 令牌。">
                   <Select<string>
                     aria-label="GitLab Webhook 校验密钥引用"
                     allowClear
@@ -315,10 +315,10 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
                     value={settings.webhookSecretRef || undefined}
                     onChange={(value?: string) => patch("webhookSecretRef", value || "")}
                     options={secretOptions}
-                    placeholder="选择 Webhook secret 引用"
+                    placeholder="选择回调校验密钥引用"
                   />
                 </Form.Item>
-                <Form.Item label="Webhook 管理凭据引用" extra="用于调用 GitLab Project Hooks API，需要 api scope 和目标项目 Maintainer 权限；建议与只读 Provider token 分离。">
+                <Form.Item label="Webhook 管理凭据引用" extra="用于自动配置项目 Webhook，需具备 API 权限和目标项目维护者权限；建议与只读代码源令牌分离。">
                   <Select<string>
                     aria-label="GitLab Webhook 管理凭据引用"
                     allowClear
@@ -327,7 +327,7 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
                     value={settings.webhookManagementSecretRef || undefined}
                     onChange={(value?: string) => patch("webhookManagementSecretRef", value || "")}
                     options={secretOptions}
-                    placeholder="选择具备 api 权限的 token 引用"
+                    placeholder="选择具备 API 权限的令牌引用"
                   />
                 </Form.Item>
               </div>
@@ -341,10 +341,10 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
           showIcon
           message={
             readiness.status === "ready"
-              ? "Provider 可用"
+              ? "代码源可用"
               : readiness.status === "degraded"
-                ? "Provider 可用但需要迁移"
-                : "Provider 尚未就绪"
+                ? "代码源可用但需要迁移"
+                : "代码源尚未就绪"
           }
           description={
             <Space wrap>

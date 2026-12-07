@@ -47,6 +47,8 @@ import {
   type ReleaseChannel,
 } from "../lib/releaseApi";
 import {
+  formatChannelLabel,
+  formatTargetLabel,
   getChannelAccessModeMeta,
   getDriftStatusMeta,
   getReleaseArtifactsMeta,
@@ -428,7 +430,7 @@ export function ProductReleasePage({
         error.code === "RELEASE_REVISION_CONFLICT"
           ? "草稿已保留。重新载入当前发布单，合并后再保存，不能覆盖他人的新修订。"
           : error.code === "RELEASE_APPROVAL_SOD_VIOLATION"
-            ? "stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。"
+            ? "Stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。"
             : undefined
       }
       onClose={() => setError(null)}
@@ -492,7 +494,7 @@ export function ProductReleasePage({
                                 loadRelease(item);
                               }}
                             >
-                              {item.version} / {item.targetChannel}
+                              {item.version} / {formatChannelLabel(item.targetChannel)}
                             </Button>
                           ),
                         },
@@ -545,8 +547,8 @@ export function ProductReleasePage({
                         pagination={false}
                         locale={{ emptyText: "此产品尚无已发布通道指针" }}
                         columns={[
-                          { title: "平台", dataIndex: "target", width: 100 },
-                          { title: "通道", dataIndex: "channel", width: 90 },
+                          { title: "平台", dataIndex: "target", width: 100, render: (value: string) => formatTargetLabel(value) },
+                          { title: "通道", dataIndex: "channel", width: 90, render: (value: string) => formatChannelLabel(value) },
                           {
                             title: "访问模式",
                             key: "accessMode",
@@ -591,9 +593,9 @@ export function ProductReleasePage({
                                   )}
                                   <Button
                                     size="small"
-                                    onClick={() => void copyEndpoint(channelLatestUrl(pointer), "latest 元数据地址")}
+                                    onClick={() => void copyEndpoint(channelLatestUrl(pointer), "最新版本元数据地址")}
                                   >
-                                    复制 latest 地址
+                                    复制最新版本地址
                                   </Button>
                                   <Button size="small" onClick={() => setHistoryPointer(pointer)}>
                                     历史与回滚
@@ -631,13 +633,13 @@ export function ProductReleasePage({
                   </Button>
                 ),
               },
-              { title: `${selected.version} / ${selected.targetChannel}` },
+              { title: `${selected.version} / ${formatChannelLabel(selected.targetChannel)}` },
             ]}
           />
           <div className="vela-panel-bar">
             <Space wrap>
               <Typography.Title level={2}>
-                {selected.version} / {selected.targetChannel}
+                {selected.version} / {formatChannelLabel(selected.targetChannel)}
               </Typography.Title>
               <StatusTag meta={getReleaseStatusMeta(selected.releaseStatus)} />
               <Typography.Text code>{selected.id}</Typography.Text>
@@ -701,7 +703,7 @@ export function ProductReleasePage({
               开始 / 重试未完成封包
             </Button>
             <Popconfirm
-              title={selected.targetChannel === "stable" ? "确认终审并原子切换 stable 通道？" : "确认发布并切换通道？"}
+              title={selected.targetChannel === "stable" ? "确认终审并原子切换 Stable 通道？" : "确认发布并切换通道？"}
               onConfirm={() => mutate(() => releaseAction(selected, "publish", { comment }))}
             >
               <Button
@@ -715,14 +717,14 @@ export function ProductReleasePage({
                     : !["open", "published"].includes(selected.releaseStatus))
                 }
               >
-                {selected.targetChannel === "stable" ? "stable 管理员终审" : "发布 / 刷新通道"}
+                {selected.targetChannel === "stable" ? "Stable 管理员终审" : "发布 / 刷新通道"}
               </Button>
             </Popconfirm>
             <Button
               disabled={busy || !permitted("repackage") || selected.releaseStatus !== "published"}
               onClick={() => void mutate(() => releaseAction(selected, "repackage-notes"))}
             >
-              以原 QA 锁重封包修订文档
+              基于原构建快照重封包文档
             </Button>
             <Popconfirm
               title="取消发布单并释放此单据占用？"
@@ -775,10 +777,10 @@ export function ProductReleasePage({
                           <Form.Item name="releaseTitle" label="发布标题" rules={[{ max: 120 }]}>
                             <Input />
                           </Form.Item>
-                          <Form.Item name="releaseNotesMarkdown" label="发布说明 Markdown">
+                          <Form.Item name="releaseNotesMarkdown" label="发布说明（Markdown）">
                             <Input.TextArea rows={6} maxLength={65536} />
                           </Form.Item>
-                          <Form.Item name="changeItemsText" label="变更条目 JSON">
+                          <Form.Item name="changeItemsText" label="变更条目（JSON）">
                             <Input.TextArea rows={3} />
                           </Form.Item>
                           <Form.Item name="upgradeNotice" label="升级注意事项">
@@ -829,7 +831,7 @@ export function ProductReleasePage({
                           <Form.Item name="minDependencies" label="最低依赖版本">
                             <Input />
                           </Form.Item>
-                          <Form.Item name="baselineText" label="组件基线 JSON">
+                          <Form.Item name="baselineText" label="组件基线（JSON）">
                             <Input.TextArea rows={3} />
                           </Form.Item>
                           <Form.Item name="confirmed" label="研发确认" valuePropName="checked">
@@ -865,9 +867,9 @@ export function ProductReleasePage({
                           bound: selected.boundBuilds?.find((item) => item.target === target),
                         }))}
                         columns={[
-                          { title: "平台", dataIndex: "target", width: 100 },
+                          { title: "平台", dataIndex: "target", width: 100, render: (value: string) => formatTargetLabel(value) },
                           {
-                            title: "源 QA Build",
+                            title: "源验收构建",
                             key: "source",
                             render: (_, row) => (
                               <Space direction="vertical" size={4}>
@@ -1047,17 +1049,17 @@ export function ProductReleasePage({
             <Input placeholder="2.4.0" />
           </Form.Item>
           <Form.Item name="targetChannel" label="目标通道" rules={[{ required: true }]}>
-            <Select options={["beta", "rc", "stable"].map((value) => ({ value }))} />
+            <Select options={["beta", "rc", "stable"].map((value) => ({ value, label: formatChannelLabel(value) }))} />
           </Form.Item>
           <Form.Item name="targetPlatforms" label="目标平台" rules={[{ required: true, type: "array", min: 1 }]}>
-            <Select mode="multiple" options={(product?.targets || []).map((value) => ({ value }))} />
+            <Select mode="multiple" options={(product?.targets || []).map((value) => ({ value, label: formatTargetLabel(value) }))} />
           </Form.Item>
           <Form.Item name="cloneFromReleaseId" label="克隆文案自（可选）">
             <Select
               allowClear
               options={releases.map((item) => ({
                 value: item.id,
-                label: `${item.version} / ${item.targetChannel} / ${item.id}`,
+                label: `${item.version} / ${formatChannelLabel(item.targetChannel)} / ${item.id}`,
               }))}
             />
           </Form.Item>
@@ -1122,7 +1124,7 @@ export function ProductReleasePage({
                   aria-label="策略通道"
                   value={policy.channel}
                   disabled={!permitted("policy")}
-                  options={["beta", "rc", "stable"].map((value) => ({ value }))}
+                  options={["beta", "rc", "stable"].map((value) => ({ value, label: formatChannelLabel(value) }))}
                   onChange={(channel) =>
                     setPolicies((items) => items.map((item, i) => (i === index ? { ...item, channel } : item)))
                   }
@@ -1133,7 +1135,7 @@ export function ProductReleasePage({
                   placeholder="所有平台"
                   value={policy.target}
                   disabled={!permitted("policy")}
-                  options={(product?.targets || []).map((value) => ({ value }))}
+                  options={(product?.targets || []).map((value) => ({ value, label: formatTargetLabel(value) }))}
                   onChange={(target: string | undefined) =>
                     setPolicies((items) => items.map((item, i) => (i === index ? { ...item, target } : item)))
                   }
@@ -1142,7 +1144,10 @@ export function ProductReleasePage({
                   aria-label="访问模式"
                   value={policy.accessMode}
                   disabled={!permitted("policy")}
-                  options={["platform", "token", "public"].map((value) => ({ value }))}
+                  options={(["platform", "token", "public"] as const).map((value) => ({
+                    value,
+                    label: getChannelAccessModeMeta(value).label,
+                  }))}
                   onChange={(accessMode: ChannelPolicy["accessMode"]) =>
                     setPolicies((items) =>
                       items.map((item, i) =>
@@ -1155,7 +1160,7 @@ export function ProductReleasePage({
                 />
                 {policy.accessMode === "token" && (
                   <Select
-                    aria-label="分发令牌 SecretRef"
+                    aria-label="分发令牌密钥引用"
                     showSearch
                     value={policy.tokenSecretRef}
                     style={{ minWidth: 200 }}
@@ -1183,7 +1188,7 @@ export function ProductReleasePage({
       </Drawer>
 
       <Drawer
-        title={historyPointer ? `${historyPointer.target} / ${historyPointer.channel} · 历史与回滚` : "历史与回滚"}
+        title={historyPointer ? `${formatTargetLabel(historyPointer.target)} / ${formatChannelLabel(historyPointer.channel)} · 历史与回滚` : "历史与回滚"}
         open={Boolean(historyPointer)}
         width={580}
         onClose={() => setHistoryPointer(null)}

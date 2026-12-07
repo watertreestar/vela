@@ -5,7 +5,7 @@ import type { AuthState, BuildQAQualification as Qualification, BuildRecord } fr
 import { qualifyBuild } from "../lib/releaseApi";
 import { canReleaseAction } from "../lib/releasePermissions";
 import { translateError, type ErrorLike } from "../lib/i18n";
-import { getQAStatusMeta } from "../lib/statusLabels";
+import { formatChannelLabel, getQAStatusMeta } from "../lib/statusLabels";
 
 export function BuildQAQualification({ build, auth, onSaved }: { build: BuildRecord; auth: AuthState; onSaved: (build: BuildRecord) => void | Promise<void> }) {
   const [form] = Form.useForm<Qualification>();
@@ -31,11 +31,11 @@ export function BuildQAQualification({ build, auth, onSaved }: { build: BuildRec
   return <section className="vela-release-section">
     <Space wrap><Typography.Title level={4}>QA 资格</Typography.Title><Tag color={qaMeta.color}>{qaMeta.label}</Tag>{build.qaQualification?.verifiedBy && <Typography.Text type="secondary">验收人 {build.qaQualification.verifiedBy}</Typography.Text>}</Space>
     {!eligible && <Typography.Text type="secondary">仅成功的候选构建可以进行 QA 验收；重封包构建不能作为 QA 源。</Typography.Text>}
-    {!permitted && <Typography.Text type="secondary">只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。</Typography.Text>}
+    {!permitted && <Typography.Text type="secondary">只有测试验收人员或管理员可以验收，交付运维人员不能代替 QA。服务端仍执行最终授权。</Typography.Text>}
     {error && <InlineNotice title={translateError(error)} code={error.code} />}
     <Form form={form} layout="vertical" disabled={!eligible || !permitted || busy} onFinish={(values) => void save(values)}>
       <Form.Item name="status" label="验收结论" rules={[{ required: true }]}><Select options={[{ value: "release_eligible", label: "具备发布资格" }, { value: "rejected", label: "拒绝 / 撤销资格" }]} /></Form.Item>
-      <Form.Item noStyle shouldUpdate={(before, after) => before.status !== after.status}>{({ getFieldValue }) => <Form.Item name="eligibleChannels" label="允许通道" rules={getFieldValue("status") === "release_eligible" ? [{ required: true, type: "array", min: 1, message: "至少选择一个发布通道" }] : []}><Select mode="multiple" options={["beta", "rc", "stable"].map((value) => ({ value }))} /></Form.Item>}</Form.Item>
+      <Form.Item noStyle shouldUpdate={(before, after) => before.status !== after.status}>{({ getFieldValue }) => <Form.Item name="eligibleChannels" label="允许通道" rules={getFieldValue("status") === "release_eligible" ? [{ required: true, type: "array", min: 1, message: "至少选择一个发布通道" }] : []}><Select mode="multiple" options={["beta", "rc", "stable"].map((value) => ({ value, label: formatChannelLabel(value) }))} /></Form.Item>}</Form.Item>
       <Form.Item noStyle shouldUpdate={(before, after) => before.status !== after.status}>{({ getFieldValue }) => <Form.Item name="summary" label="测试摘要 / 拒绝原因" rules={getFieldValue("status") === "rejected" ? [{ required: true, whitespace: true, message: "请填写拒绝原因" }] : []}><Input.TextArea rows={3} /></Form.Item>}</Form.Item>
       <Form.Item name="testReportUrl" label="测试报告 URL" rules={[{ type: "url", message: "请输入有效 URL" }]}><Input /></Form.Item>
       <Form.Item name="knownIssues" label="已知问题"><Input.TextArea rows={2} /></Form.Item>

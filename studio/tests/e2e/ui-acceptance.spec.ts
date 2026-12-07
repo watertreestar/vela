@@ -329,15 +329,15 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await expect(page).toHaveURL(/\/releases/);
 
   // 2. Product Releases: Level-1 Table -> Modal create -> Level-2 Detail with Breadcrumb return
-  await expect(page.getByRole("button", { name: "2.4.0 / beta" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "2.4.0 / Beta" })).toBeVisible();
   await expect(page.getByLabel("发布版本")).toHaveCount(0);
   await page.getByRole("button", { name: /新建发布单/ }).click();
   await expect(page.getByRole("dialog", { name: "新建发布单" })).toBeVisible();
   await page.getByRole("dialog", { name: "新建发布单" }).getByRole("button", { name: /^取\s*消$/ }).click();
-  await page.getByRole("button", { name: "2.4.0 / beta" }).click();
+  await page.getByRole("button", { name: "2.4.0 / Beta" }).click();
   await expect(page.getByRole("tab", { name: "发布说明" })).toBeVisible();
   await page.getByRole("button", { name: /产品发布单/ }).click();
-  await expect(page.getByRole("button", { name: "2.4.0 / beta" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "2.4.0 / Beta" })).toBeVisible();
 
   // 2. GitLab Project Hub: Level-1 Table -> Level-2 Pipelines with Breadcrumb return
   await page.goto("/integrations");
@@ -365,9 +365,9 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   // 5. Product Config: Structured UI-first workbench (no raw JSON on first screen; Drawer on demand)
   await page.goto("/products");
   await expect(page.getByLabel("产品名称")).toBeVisible();
-  await expect(page.getByLabel("Manifest JSON")).toHaveCount(0);
-  await page.getByRole("button", { name: /源码 \(JSON\)/ }).click();
-  await expect(page.getByRole("dialog", { name: "Manifest 原始 JSON" })).toBeVisible();
+  await expect(page.getByLabel("产品配置 JSON")).toHaveCount(0);
+  await page.getByRole("button", { name: /查看 JSON 源码/ }).click();
+  await expect(page.getByRole("dialog", { name: "产品配置源码（JSON）" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: /组件来源/ }).click();
   await expect(page.getByRole("button", { name: "配置" }).first()).toBeVisible();

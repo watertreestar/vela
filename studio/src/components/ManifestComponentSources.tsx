@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Alert, Button, Collapse, Drawer, Empty, Form, Input, Select, Table, Tag, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
 import type { ComponentSource, Product, ProductComponent } from "../types/vela";
+import { formatTargetLabel } from "../lib/statusLabels";
 import { GitLabContainerImageSourceEditor } from "./GitLabContainerImageSourceEditor";
 import { GitLabJobArtifactSourceEditor } from "./GitLabJobArtifactSourceEditor";
 import { GitLabPackageSourceEditor } from "./GitLabPackageSourceEditor";
@@ -49,9 +50,9 @@ function isStringList(value: unknown): value is string[] {
 function parseManifest(text: string): { manifest: Product | null; error: string } {
   try {
     const value: unknown = JSON.parse(text);
-    if (!isObject(value)) return { manifest: null, error: "Manifest 必须是 JSON 对象。" };
+    if (!isObject(value)) return { manifest: null, error: "产品配置必须是 JSON 对象。" };
     if (value.targets !== undefined && !isStringList(value.targets)) {
-      return { manifest: null, error: "Manifest targets 必须是平台名称数组。" };
+      return { manifest: null, error: "产品配置中的目标平台必须是平台名称数组。" };
     }
     if (value.components !== undefined && (!Array.isArray(value.components) || !value.components.every((component: unknown) =>
       isObject(component) && typeof component.id === "string" && component.id.trim() !== "" &&
@@ -60,11 +61,11 @@ function parseManifest(text: string): { manifest: Product | null; error: string 
       (component.source === undefined || (isObject(component.source) &&
         (component.source.kind === undefined || typeof component.source.kind === "string"))),
     ))) {
-      return { manifest: null, error: "Manifest components 必须是具有组件 ID、有效 source 对象和 targets 数组的组件列表。" };
+      return { manifest: null, error: "产品配置中的组件列表必须包含组件 ID、有效来源配置和目标平台数组。" };
     }
     return { manifest: value as unknown as Product, error: "" };
   } catch {
-    return { manifest: null, error: "请输入有效的 Manifest JSON，再编辑组件来源。" };
+    return { manifest: null, error: "请输入有效的产品配置 JSON，再编辑组件来源。" };
   }
 }
 
@@ -253,7 +254,7 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
     current.onChange(JSON.stringify({ ...current.manifest, components: nextComponents }, null, 2));
   }
 
-  if (!parsed.manifest) return <InlineNotice title="组件来源编辑器等待有效 Manifest" detail={parsed.error} />;
+  if (!parsed.manifest) return <InlineNotice title="组件来源编辑器等待有效产品配置" detail={parsed.error} />;
 
   const source = component?.source || {};
   const kind = source.kind;
@@ -269,7 +270,7 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
   return (
     <section className="advanced-workload-editor" aria-label="组件来源配置">
       {components.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无组件，可在「源码 (JSON)」中添加 components。" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无组件，可在「查看 JSON 源码」中添加组件配置。" />
       ) : (
         <div className="vela-table-surface">
           <Table<ProductComponent>
@@ -307,7 +308,7 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
               {
                 title: "适用平台",
                 dataIndex: "targets",
-                render: (targets?: string[]) => (targets?.length ? targets.join(" / ") : "全部平台"),
+                render: (targets?: string[]) => (targets?.length ? targets.map((target) => formatTargetLabel(target)).join(" / ") : "全部平台"),
               },
               {
                 title: "操作",
@@ -356,7 +357,7 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
                   mode="multiple"
                   allowClear
                   value={component.targets || []}
-                  options={(parsed.manifest.targets || []).map((target) => ({ value: target, label: target }))}
+                  options={(parsed.manifest.targets || []).map((target) => ({ value: target, label: formatTargetLabel(target) }))}
                   placeholder="全部平台"
                   onChange={(targets: string[]) => patchComponent({ targets })}
                 />

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Drawer, Empty, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import type { DockerWorkload, JSONObject, SystemdWorkload, Workload } from "../types/vela";
+import { formatRuntimeLabel } from "../lib/statusLabels";
 import "./advanced-workload-editor.css";
 
 const { Text, Title } = Typography;
@@ -169,7 +170,7 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
       <Alert
         type="warning"
         showIcon
-        message="工作负载编辑器需要有效的 Manifest JSON"
+        message="工作负载编辑器需要有效的产品配置 JSON"
       />
     );
   }
@@ -192,7 +193,7 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
             dataSource={workloads}
             columns={[
               { title: "ID", dataIndex: "id", render: (v?: string) => v || "—" },
-              { title: "运行时", dataIndex: "runtime", render: (v?: string) => <Tag>{v || "docker"}</Tag> },
+              { title: "运行时", dataIndex: "runtime", render: (v?: string) => <Tag>{formatRuntimeLabel(v || "docker")}</Tag> },
               { title: "关联组件", dataIndex: "component", render: (v?: string) => v || "—" },
               { title: "模块条件", dataIndex: "module", render: (v?: string) => v || "—" },
               {
@@ -270,51 +271,51 @@ function DockerFields({ value, patch }: DockerFieldsProps) {
           label: "Docker 高级字段",
           children: (
             <div className="advanced-workload-grid">
-              <Form.Item label="Container Name">
+              <Form.Item label="容器名称">
                 <Input
                   value={value.containerName || ""}
                   onChange={(event) => patch(["docker", "containerName"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="Image">
+              <Form.Item label="镜像地址">
                 <Input value={value.image || ""} onChange={(event) => patch(["docker", "image"], event.target.value)} />
               </Form.Item>
-              <Form.Item label="Restart Policy">
+              <Form.Item label="重启策略">
                 <Input
                   value={value.restart || ""}
                   onChange={(event) => patch(["docker", "restart"], event.target.value)}
                   placeholder="unless-stopped"
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="Command">
+              <Form.Item className="advanced-workload-wide" label="启动命令">
                 <Input
                   value={value.command || ""}
                   onChange={(event) => patch(["docker", "command"], event.target.value)}
                   placeholder="例如 /app/server --config /etc/app.yaml"
                 />
               </Form.Item>
-              <Form.Item label="Depends On（每行一个）">
+              <Form.Item label="依赖服务（每行一个）">
                 <Input.TextArea
                   value={asText(value.dependsOn)}
                   onChange={(event) => patch(["docker", "dependsOn"], splitList(event.target.value))}
                   autoSize={{ minRows: 2, maxRows: 5 }}
                 />
               </Form.Item>
-              <Form.Item label="Ports（每行一个）">
+              <Form.Item label="端口映射（每行一个）">
                 <Input.TextArea
                   value={asText(value.ports)}
                   onChange={(event) => patch(["docker", "ports"], splitList(event.target.value))}
                   autoSize={{ minRows: 2, maxRows: 5 }}
                 />
               </Form.Item>
-              <Form.Item label="Volumes（每行一个）">
+              <Form.Item label="数据卷挂载（每行一个）">
                 <Input.TextArea
                   value={asText(value.volumes)}
                   onChange={(event) => patch(["docker", "volumes"], splitList(event.target.value))}
                   autoSize={{ minRows: 2, maxRows: 5 }}
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="Environment JSON">
+              <Form.Item className="advanced-workload-wide" label="环境变量（JSON）">
                 <JsonObjectField
                   value={value.environment}
                   onChange={(next) => patch(["docker", "environment"], next)}
@@ -343,71 +344,71 @@ function SystemdFields({ value, patch }: SystemdFieldsProps) {
           label: "systemd 高级字段",
           children: (
             <div className="advanced-workload-grid">
-              <Form.Item label="Unit Name">
+              <Form.Item label="服务单元名">
                 <Input
                   value={value.unitName || ""}
                   onChange={(event) => patch(["systemd", "unitName"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="Description">
+              <Form.Item label="服务说明">
                 <Input
                   value={value.description || ""}
                   onChange={(event) => patch(["systemd", "description"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="User">
+              <Form.Item label="运行用户">
                 <Input value={value.user || ""} onChange={(event) => patch(["systemd", "user"], event.target.value)} />
               </Form.Item>
-              <Form.Item label="Group">
+              <Form.Item label="运行用户组">
                 <Input
                   value={value.group || ""}
                   onChange={(event) => patch(["systemd", "group"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="Working Directory">
+              <Form.Item className="advanced-workload-wide" label="工作目录">
                 <Input
                   value={value.workingDirectory || ""}
                   onChange={(event) => patch(["systemd", "workingDirectory"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="ExecStart">
+              <Form.Item className="advanced-workload-wide" label="启动命令（ExecStart）">
                 <Input
                   value={value.execStart || ""}
                   onChange={(event) => patch(["systemd", "execStart"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="ExecStop">
+              <Form.Item className="advanced-workload-wide" label="停止命令（ExecStop）">
                 <Input
                   value={value.execStop || ""}
                   onChange={(event) => patch(["systemd", "execStop"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="Restart">
+              <Form.Item label="重启策略">
                 <Input
                   value={value.restart || ""}
                   onChange={(event) => patch(["systemd", "restart"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="After（每行一个）">
+              <Form.Item label="前置依赖（After，每行一个）">
                 <Input.TextArea
                   value={asText(value.after)}
                   onChange={(event) => patch(["systemd", "after"], splitList(event.target.value))}
                   autoSize={{ minRows: 2, maxRows: 5 }}
                 />
               </Form.Item>
-              <Form.Item label="WantedBy">
+              <Form.Item label="目标单元（WantedBy）">
                 <Input
                   value={value.wantedBy || ""}
                   onChange={(event) => patch(["systemd", "wantedBy"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item label="Environment File">
+              <Form.Item label="环境变量文件">
                 <Input
                   value={value.environmentFile || ""}
                   onChange={(event) => patch(["systemd", "environmentFile"], event.target.value)}
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="Environment JSON">
+              <Form.Item className="advanced-workload-wide" label="环境变量（JSON）">
                 <JsonObjectField
                   value={value.environment}
                   onChange={(next) => patch(["systemd", "environment"], next)}

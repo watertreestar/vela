@@ -17,7 +17,7 @@ test("组件交付切换标签只显示活动面板并保留安全空态", async
   await expect(page.locator('[role="tabpanel"][aria-hidden="true"]')).toBeHidden();
   await page.getByRole("tab", { name: "构建请求", exact: true }).click();
   await expect(page.getByRole("button", { name: "创建构建请求", exact: true })).toBeDisabled();
-  await expect(page.getByText("尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、Ref、组件和平台。")).toBeVisible();
+  await expect(page.getByText("尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、分支/标签、组件和平台。")).toBeVisible();
   for (const panel of await page.locator('[role="tabpanel"][aria-hidden="true"]').all()) await expect(panel).toBeHidden();
   await page.getByRole("tab", { name: "输出存储", exact: true }).click();
   await expect(page.getByRole("region", { name: "当前制品存储状态" })).toContainText("本地文件");

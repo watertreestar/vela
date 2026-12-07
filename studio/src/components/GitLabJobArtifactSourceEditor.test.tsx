@@ -97,26 +97,26 @@ describe("GitLab Job Artifact source editor", () => {
     render(<Harness />);
     await waitFor(() => expect(listSourceProviderProjects).toHaveBeenCalledWith("corp-gitlab", { search: "", perPage: 50 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Job Project" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 项目" }));
     await user.click(await screen.findByText("platform/engine"));
     await waitFor(() =>
       expect(listSourceProviderPipelines).toHaveBeenCalledWith("corp-gitlab", "42", { ref: "", sha: "", perPage: 50 }),
     );
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Pipeline" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 流水线" }));
     await user.click(await screen.findByText("#12 · main · abc123def456"));
     await waitFor(() => expect(listSourceProviderJobs).toHaveBeenCalledWith("corp-gitlab", "42", 101, { perPage: 100 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Artifact Job" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 制品任务" }));
     await user.click(await screen.findByText("package / linux"));
     await waitFor(() =>
       expect(listSourceProviderJobArtifactFiles).toHaveBeenCalledWith("corp-gitlab", "42", 201, { perPage: 100 }),
     );
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Job Artifact File" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 任务制品文件" }));
     await user.click(await screen.findByText("dist/engine-linux.tar.gz", { selector: ".ant-select-item-option-content" }));
-    expect(screen.getByText(/当前 Job Artifact 过期时间/)).toHaveTextContent("2026-11-01T00:00:00Z");
-    await user.click(screen.getByRole("button", { name: "解析并校验 Preview 来源" }));
+    expect(screen.getByText(/当前任务制品过期时间/)).toHaveTextContent("2026-11-01T00:00:00Z");
+    await user.click(screen.getByRole("button", { name: "解析并校验预览来源" }));
 
     await waitFor(() =>
       expect(resolveComponentSource).toHaveBeenCalledWith(
@@ -133,17 +133,17 @@ describe("GitLab Job Artifact source editor", () => {
         "2026.10.0",
       ),
     );
-    expect(await screen.findByLabelText("GitLab Job Artifact 解析结果")).toHaveTextContent("locked-sha");
-    expect(screen.getByText("Release 阻止")).toBeInTheDocument();
+    expect(await screen.findByLabelText("GitLab 任务制品解析结果")).toHaveTextContent("locked-sha");
+    expect(screen.getByText("正式发布受阻")).toBeInTheDocument();
   });
 
   it("keeps resolution disabled when no provider is available", async () => {
     vi.mocked(listSourceProviders).mockResolvedValue([]);
     const user = userEvent.setup();
     render(<Harness />);
-    await user.click(screen.getByRole("combobox", { name: "GitLab Job Provider" }));
-    expect(await screen.findByText("没有可用 Provider")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "解析并校验 Preview 来源" })).toBeDisabled();
-    expect(screen.getByText("仅用于 Preview")).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "GitLab 代码源" }));
+    expect(await screen.findByText("没有可用代码源")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "解析并校验预览来源" })).toBeDisabled();
+    expect(screen.getByText("仅用于预览测试")).toBeInTheDocument();
   });
 });

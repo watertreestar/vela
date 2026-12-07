@@ -36,7 +36,7 @@ function messageFor(error: unknown): string {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string" && error.message) {
     return error.message;
   }
-  return "GitLab Container Registry 暂时不可用，请检查 Provider、Registry 权限和平台策略后重试。";
+  return "GitLab 容器镜像仓库暂时不可用，请检查代码源、仓库权限和平台策略后重试。";
 }
 
 function formatBytes(value?: number | string | null): string {
@@ -199,22 +199,22 @@ export function GitLabContainerImageSourceEditor({
   return (
     <div className="vela-gitlab-source vela-gitlab-image-source">
       <div className="vela-gitlab-source-grid vela-gitlab-image-source-grid">
-        <Form.Item label="Provider">
+        <Form.Item label="代码源">
           <Select<string>
-            aria-label="GitLab Registry Provider"
+            aria-label="GitLab 镜像代码源"
             loading={loading.providers}
-            placeholder="选择服务端 Provider"
+            placeholder="选择服务端代码源"
             value={source.providerId || undefined}
             options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))}
             onChange={(providerId) =>
               update({ providerId, project: "", registryRepositoryId: 0, imageRepository: "", tag: "", digest: "" })
             }
-            notFoundContent={loading.providers ? <Spin size="small" /> : "没有可用 Provider"}
+            notFoundContent={loading.providers ? <Spin size="small" /> : "没有可用代码源"}
           />
         </Form.Item>
-        <Form.Item label="Project">
+        <Form.Item label="项目">
           <Select<string>
-            aria-label="GitLab Registry Project"
+            aria-label="GitLab 镜像项目"
             showSearch
             filterOption={false}
             allowClear
@@ -231,12 +231,12 @@ export function GitLabContainerImageSourceEditor({
             onChange={(project = "") =>
               update({ project, registryRepositoryId: 0, imageRepository: "", tag: "", digest: "" })
             }
-            notFoundContent={loading.projects ? <Spin size="small" /> : "没有 allowlist 内项目"}
+            notFoundContent={loading.projects ? <Spin size="small" /> : "白名单内没有可选项目"}
           />
         </Form.Item>
-        <Form.Item label="Registry Repository">
+        <Form.Item label="镜像仓库">
           <Select<number>
-            aria-label="GitLab Registry Repository"
+            aria-label="GitLab 镜像仓库"
             showSearch
             allowClear
             loading={loading.repositories}
@@ -252,21 +252,21 @@ export function GitLabContainerImageSourceEditor({
               const repository = repositories.find((item) => item.id === registryRepositoryId);
               update({ registryRepositoryId, imageRepository: repository?.location || "", tag: "", digest: "" });
             }}
-            notFoundContent={loading.repositories ? <Spin size="small" /> : "项目没有 Container Registry 仓库"}
+            notFoundContent={loading.repositories ? <Spin size="small" /> : "项目没有容器镜像仓库"}
           />
         </Form.Item>
-        <Form.Item label="Tag">
+        <Form.Item label="镜像标签">
           <Select<string>
-            aria-label="GitLab Registry Tag"
+            aria-label="GitLab 镜像标签"
             showSearch
             allowClear
             loading={loading.tags}
             disabled={!source.registryRepositoryId}
-            placeholder="选择要解析的 tag"
+            placeholder="选择要解析的标签"
             value={source.tag || undefined}
             options={tags.map((item) => ({ value: item.name, label: item.name, title: item.location || item.path }))}
             onChange={(tag = "") => update({ tag, digest: "" })}
-            notFoundContent={loading.tags ? <Spin size="small" /> : "仓库没有可用 tag"}
+            notFoundContent={loading.tags ? <Spin size="small" /> : "仓库没有可用标签"}
           />
         </Form.Item>
         <Form.Item label="目标平台">
@@ -298,48 +298,48 @@ export function GitLabContainerImageSourceEditor({
       <Alert
         type={source.deliveryMode === "offline" ? "warning" : "info"}
         showIcon
-        message={source.deliveryMode === "offline" ? "镜像将进入离线安装包" : "运行时按 digest 拉取镜像"}
+        message={source.deliveryMode === "offline" ? "镜像将进入离线安装包" : "运行时按镜像摘要拉取"}
         description={
           source.deliveryMode === "offline"
-            ? "Runner 经 Conductor 取得 OCI archive 并复核 manifest digest；构建时间和安装包体积会随镜像增大。"
-            : "Compose image 会改写为 repository@sha256:…；tag 后续移动不会改变本次 BuildLock。"
+            ? "Runner 经服务端获取 OCI 归档并校验镜像摘要；构建时间和安装包体积会随镜像增大。"
+            : "Compose 镜像地址会锁定为 repository@sha256:…；标签后续变动不会影响本次构建快照。"
         }
       />
       {error && (
         <InlineNotice
-          title="GitLab Container Registry 读取失败"
+          title="GitLab 容器镜像读取失败"
           detail={error}
           onClose={() => setError("")}
         />
       )}
       <div className="vela-gitlab-source-actions">
-        <Text type="secondary">Registry 认证和 manifest 解析都在 Conductor；浏览器与 Runner 不会获得 GitLab token。</Text>
+        <Text type="secondary">仓库鉴权和镜像解析均在服务端完成，浏览器与 Runner 不会接触 GitLab 访问令牌。</Text>
         <Button type="primary" disabled={!ready} loading={loading.resolve} onClick={preview}>
-          解析并锁定 digest
+          解析并锁定摘要
         </Button>
       </div>
       {resolution && (
-        <div className="vela-gitlab-resolution" role="region" aria-label="GitLab Container Image 解析结果">
+        <div className="vela-gitlab-resolution" role="region" aria-label="GitLab 容器镜像解析结果">
           <Space size={8} wrap>
             <Text strong>不可变镜像来源</Text>
-            <Tag color="success">Digest 已锁定</Tag>
+            <Tag color="success">摘要已锁定</Tag>
             <Tag>{resolution.sourceIdentity?.platform || source.platform}</Tag>
           </Space>
           <Descriptions size="small" column={1} colon={false}>
             <Descriptions.Item label="镜像">
               <Text copyable>{resolution.sourceIdentity?.imageRepository || source.imageRepository}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="Tag">
+            <Descriptions.Item label="镜像标签">
               <Text>{resolution.sourceIdentity?.imageTag || source.tag}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="Digest">
+            <Descriptions.Item label="镜像摘要">
               <Text code copyable>{resolution.sourceIdentity?.imageDigest || `sha256:${resolution.sha256}`}</Text>
             </Descriptions.Item>
             <Descriptions.Item label="交付">
               <Text>
                 {(resolution.sourceIdentity?.deliveryMode || source.deliveryMode) === "offline"
-                  ? "离线 OCI archive"
-                  : "在线 digest 拉取"}
+                  ? "离线 OCI 归档"
+                  : "在线按摘要拉取"}
               </Text>
             </Descriptions.Item>
             <Descriptions.Item label="镜像体积">
@@ -350,7 +350,7 @@ export function GitLabContainerImageSourceEditor({
                 {resolution.sourceIdentity?.policyStatus === "pass" ? "平台、体积与供应链策略通过" : "等待策略结果"}
               </Text>
             </Descriptions.Item>
-            <Descriptions.Item label="URI">
+            <Descriptions.Item label="制品地址">
               <Text copyable ellipsis={{ tooltip: resolution.uri }}>{resolution.uri}</Text>
             </Descriptions.Item>
           </Descriptions>

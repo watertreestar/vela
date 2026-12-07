@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAuthState } from "../lib/api";
 import type { ProductRelease } from "../lib/releaseApi";
 import type { AuthState, Product } from "../types/vela";
+import { formatChannelLabel } from "../lib/statusLabels";
 import { ProductReleasePage } from "./ProductReleasePage";
 
 const product: Product = { id: "product-a", name: "Release product", targets: ["linux"] };
@@ -46,7 +47,7 @@ function installHTTP(item: ProductRelease, mutate?: MutationHandler) {
 async function openRelease(item = release, auth: AuthState = { token: "admin-token", role: "admin" }) {
   const user = userEvent.setup();
   render(<ProductReleasePage products={[product]} builds={[]} auth={auth} />);
-  await user.click(await screen.findByRole("button", { name: `${item.version} / ${item.targetChannel}` }));
+  await user.click(await screen.findByRole("button", { name: `${item.version} / ${formatChannelLabel(item.targetChannel)}` }));
   await waitFor(() => expect(screen.getByLabelText("发布标题")).toHaveValue(item.productNotes?.releaseTitle));
   return user;
 }
@@ -77,7 +78,7 @@ describe("independent release documentation revisions", () => {
       return new Response(JSON.stringify(current), { status: 200 });
     });
     const user = await openRelease();
-    for (const [label, value] of [["发布标题", "Product draft title"], ["发布说明 Markdown", "Product draft markdown"], ["迁移指南", "Engineering draft migration"]]) {
+    for (const [label, value] of [["发布标题", "Product draft title"], ["发布说明（Markdown）", "Product draft markdown"], ["迁移指南", "Engineering draft migration"]]) {
       fireEvent.change(screen.getByLabelText(label!), { target: { value: value! } });
     }
     await user.click(screen.getByRole("button", { name: firstButton }));
@@ -87,7 +88,7 @@ describe("independent release documentation revisions", () => {
     expect(payloads[0]?.body).not.toHaveProperty(secondRevision);
     expect(payloads[0]?.body).not.toHaveProperty("expectedRevision");
     expect(screen.getByLabelText("发布标题")).toHaveValue("Product draft title");
-    expect(screen.getByLabelText("发布说明 Markdown")).toHaveValue("Product draft markdown");
+    expect(screen.getByLabelText("发布说明（Markdown）")).toHaveValue("Product draft markdown");
     expect(screen.getByLabelText("迁移指南")).toHaveValue("Engineering draft migration");
 
     await user.click(screen.getByRole("button", { name: secondButton }));
@@ -163,17 +164,17 @@ describe("release server authority and action controls", () => {
     const user = await openRelease(stable);
     await user.clear(screen.getByLabelText("发布标题"));
     await user.type(screen.getByLabelText("发布标题"), "Local draft before final approval");
-    await user.click(screen.getByRole("button", { name: "stable 管理员终审" }));
+    await user.click(screen.getByRole("button", { name: "Stable 管理员终审" }));
     const confirmation = await screen.findByRole("tooltip");
     await user.click(within(confirmation).getByRole("button", { name: "OK" }));
     expect(await screen.findByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
-    expect(screen.getByText("stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。")).toBeInTheDocument();
+    expect(screen.getByText("Stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。")).toBeInTheDocument();
     expect(screen.getByLabelText("发布标题")).toHaveValue("Local draft before final approval");
     expect(screen.getAllByText("待终审签发", { selector: ".ant-tag" }).length).toBeGreaterThanOrEqual(1);
     await user.type(screen.getByLabelText("发布标题"), " retained");
     expect(screen.getByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(mutations).toEqual([{ path: "/api/product-releases/release-a/publish", method: "POST", body: { expectedRevision: 31, comment: "" } }]);
-    expect(screen.getByRole("button", { name: "stable 管理员终审" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stable 管理员终审" })).toBeEnabled();
   });
 
   it.each([
@@ -205,7 +206,7 @@ describe("release server authority and action controls", () => {
     const stable: ProductRelease = { ...release, targetChannel: "stable", releaseStatus: "pending_final_approval" };
     const http = installHTTP(stable);
     await openRelease(stable, { token: "authenticated", role });
-    const approve = screen.getByRole("button", { name: "stable 管理员终审" });
+    const approve = screen.getByRole("button", { name: "Stable 管理员终审" });
     expect(approve).toBeDisabled();
     await userEvent.setup().click(approve);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

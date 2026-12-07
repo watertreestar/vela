@@ -64,7 +64,7 @@ it("manages one provider credential without exposing a raw token field", async (
 
   expect(await screen.findByDisplayValue("https://gitlab.test")).toBeInTheDocument();
   expect(screen.queryByLabelText(/^Token$/)).not.toBeInTheDocument();
-  expect(screen.getByText("凭证可见项目")).toBeInTheDocument();
+  expect(screen.getByText("凭据可见的全部项目")).toBeInTheDocument();
   expect(screen.getByDisplayValue("https://vela.test/api/integrations/gitlab/events/corp-gitlab")).toBeInTheDocument();
   expect(screen.getByText("已配置")).toBeInTheDocument();
 
@@ -80,7 +80,7 @@ it("manages one provider credential without exposing a raw token field", async (
       }),
     ),
   );
-  expect(await screen.findByText("Provider 可用")).toBeInTheDocument();
+  expect(await screen.findByText("代码源可用")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "保存并应用" }));
   await waitFor(() => expect(updateGitLabProviderSettings).toHaveBeenCalled());

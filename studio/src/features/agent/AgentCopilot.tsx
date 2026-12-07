@@ -263,7 +263,7 @@ export function AgentMessageList({
     return (
       <div className="agent-copilot__empty-state" aria-label="Agent 对话空状态">
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有对话">
-          <Text type="secondary">服务端 Agent / BFF 尚未配置时，不会执行任何生产操作。</Text>
+          <Text type="secondary">未接入智能助手服务时，仅展示上下文与排查建议，不会执行任何变更操作。</Text>
           {starterPrompts.length > 0 && (
             <div className="agent-copilot__starters" aria-label="建议问题">
               {starterPrompts.map((prompt) => (

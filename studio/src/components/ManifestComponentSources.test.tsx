@@ -64,7 +64,7 @@ afterEach(() => vi.clearAllMocks());
 it.each(["{", "null", "[]", '{"components":{}}', '{"components":[null]}', '{"targets":"linux"}'])("shows an error instead of inventing a manifest for %s", (text) => {
   const onChange = vi.fn();
   render(<ManifestComponentSources manifestText={text} onChange={onChange} disabled={false} />);
-  expect(screen.getByText("组件来源编辑器等待有效 Manifest")).toBeInTheDocument();
+  expect(screen.getByText("组件来源编辑器等待有效产品配置")).toBeInTheDocument();
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   expect(onChange).not.toHaveBeenCalled();
 });
@@ -125,7 +125,7 @@ it("retains invalid source drafts and refuses kind changes through advanced JSON
 it("selects component targets from the manifest and represents all platforms as an empty list", async () => {
   render(<Harness />);
   await openComponentDrawer("service");
-  await choose("组件适用平台", "windows");
+  await choose("组件适用平台", "Windows");
   expect(manifest().components[0]?.targets).toEqual(["linux", "windows"]);
   expect(manifest().components[0]?.source).toEqual(product.components[0]?.source);
   fireEvent.keyDown(screen.getByRole("combobox", { name: "组件适用平台" }), { key: "Escape" });

@@ -31,24 +31,19 @@ import {
   updateLocalUser,
 } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
+import { ROLE_OPTIONS } from "../lib/statusLabels";
 import type { LocalUser } from "../types/vela";
 
 const { Text, Title } = Typography;
 
-const roleOptions = [
-  { value: "admin", label: "管理员 (admin)" },
-  { value: "operator", label: "操作员 (operator)" },
-  { value: "qa", label: "测试工程师 (qa)" },
-  { value: "product", label: "产品经理 (product)" },
-  { value: "viewer", label: "只读 (viewer)" },
-];
+const roleOptions = [...ROLE_OPTIONS];
 
 const roleLabelMap: Record<string, { label: string; color: string }> = {
   admin: { label: "管理员", color: "blue" },
-  operator: { label: "操作员", color: "cyan" },
-  qa: { label: "测试工程师", color: "purple" },
+  operator: { label: "交付运维", color: "cyan" },
+  qa: { label: "测试验收", color: "purple" },
   product: { label: "产品经理", color: "geekblue" },
-  viewer: { label: "只读", color: "default" },
+  viewer: { label: "只读成员", color: "default" },
 };
 
 function toErrorMessage(cause: unknown): string {

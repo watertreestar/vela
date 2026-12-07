@@ -152,8 +152,8 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
     try {
       const result = (await (input ? testComponentStorageSettings(payload()) : testArtifactStorageSettings(payload()))) as StorageTestState;
       setTestState(result);
-      if (result.status === "bucket_missing") notice.warning("连接可用；保存配置时将创建 bucket");
-      else notice.success(input ? "输入仓库访问验证通过，未执行写入" : isAstrum ? "Astrum 仓库访问验证通过" : "存储连接与 bucket 访问验证通过");
+      if (result.status === "bucket_missing") notice.warning("连接可用；保存配置时将创建存储桶");
+      else notice.success(input ? "输入仓库访问验证通过，未执行写入" : isAstrum ? "Astrum 制品仓访问验证通过" : "存储连接与存储桶访问验证通过");
     } catch (cause) {
       setError(cause);
       setTestState({ status: "failed" });
@@ -202,7 +202,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
         <div>
           <Badge status={testState?.status === "failed" ? "error" : "default"} />
           <span>运行后端</span>
-          <strong>{applied.backend === "astrum" ? "Astrum raw" : applied.backend === "s3" ? "S3-compatible" : input ? "未启用" : "本地文件"}</strong>
+          <strong>{applied.backend === "astrum" ? "Astrum 制品仓" : applied.backend === "s3" ? "S3 兼容对象存储" : input ? "未启用" : "本地文件"}</strong>
         </div>
         <div>
           <span>配置来源</span>
@@ -224,8 +224,8 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
             {applied.archiveRetentionMode
               ? `${applied.archiveRetentionMode} · ${applied.archiveRetentionDays} 天`
               : applied.archiveLegalHold
-                ? "Legal Hold"
-                : "未启用 WORM"}
+                ? "合规锁定（Legal Hold）"
+                : "未启用锁定"}
           </strong>
         </div>
         <Button aria-label="刷新" icon={<ReloadOutlined />} onClick={() => void load()}>
@@ -270,25 +270,25 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                 value={settings.backend}
                 onChange={(value: string) => patch("backend", value)}
                 options={[
-                  { value: "s3", label: "S3-compatible 对象存储" },
-                  { value: "astrum", label: "Astrum raw" },
+                  { value: "s3", label: "S3 兼容对象存储" },
+                  { value: "astrum", label: "Astrum 制品仓" },
                   input ? { value: "", label: "未启用" } : { value: "local", label: "本地文件（仅开发）" },
                 ]}
               />
             </Form.Item>
             {isAstrum && <>
-              <Alert type="warning" message="Astrum raw 不支持 WORM / Object Lock" description="已有保留策略不会自动清除；请先在 S3 中关闭保留期和 Legal Hold。" />
-              <Form.Item required label="Astrum Endpoint"><Input aria-label="Astrum Endpoint" value={settings.endpoint} onChange={(event) => patch("endpoint", event.target.value)} /></Form.Item>
-              <Form.Item required label="Raw repository"><Input aria-label="Raw repository" value={settings.repository} onChange={(event) => patch("repository", event.target.value)} /></Form.Item>
+              <Alert type="warning" message="Astrum 制品仓不支持防篡改锁定（Object Lock）" description="已有保留策略不会自动清除；请先在 S3 中关闭保留期与合规锁定（Legal Hold）。" />
+              <Form.Item required label="服务地址"><Input aria-label="Astrum Endpoint" value={settings.endpoint} onChange={(event) => patch("endpoint", event.target.value)} /></Form.Item>
+              <Form.Item required label="制品仓库名"><Input aria-label="Raw repository" value={settings.repository} onChange={(event) => patch("repository", event.target.value)} /></Form.Item>
               <Form.Item label="允许路径前缀"><Input aria-label="允许路径前缀" value={settings.allowedPrefix} onChange={(event) => patch("allowedPrefix", event.target.value)} /></Form.Item>
-              <Form.Item label="认证方式"><Select aria-label="Astrum 认证方式" value={settings.authMode} options={[{ value: "basic", label: "Basic" }, { value: "bearer", label: "Bearer" }]} onChange={(value: string) => patch("authMode", value)} /></Form.Item>
+              <Form.Item label="认证方式"><Select aria-label="Astrum 认证方式" value={settings.authMode} options={[{ value: "basic", label: "基础认证（Basic）" }, { value: "bearer", label: "令牌认证（Bearer）" }]} onChange={(value: string) => patch("authMode", value)} /></Form.Item>
               {settings.authMode === "basic" && <Form.Item required label="用户名"><Input aria-label="Astrum 用户名" value={settings.username} onChange={(event) => patch("username", event.target.value)} /></Form.Item>}
               <Form.Item required label="认证密钥引用"><Select aria-label="认证密钥引用" value={settings.secretRef || undefined} options={options} onChange={(value: string) => patch("secretRef", value)} /></Form.Item>
             </>}
             {isS3 && (
               <>
                 <div className="storage-form-grid">
-                  <Form.Item required label="S3 Endpoint">
+                  <Form.Item required label="存储服务地址">
                     <Input
                       aria-label="S3 Endpoint"
                       value={settings.endpoint}
@@ -296,7 +296,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                       placeholder="https://objects.example.com"
                     />
                   </Form.Item>
-                  <Form.Item required label="Bucket">
+                  <Form.Item required label="存储桶">
                     <Input
                       aria-label="Bucket"
                       value={settings.bucket}
@@ -304,12 +304,12 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                       placeholder="packaging-artifacts"
                     />
                   </Form.Item>
-                  <Form.Item label="Region">
+                  <Form.Item label="区域">
                     <Input
                       aria-label="Region"
                       value={settings.region}
                       onChange={(event) => patch("region", event.target.value)}
-                      placeholder="留空时由 Provider 推断"
+                      placeholder="留空时由存储服务自动推断"
                     />
                   </Form.Item>
                   {!input && <Form.Item label="公开/CDN 地址">
@@ -317,7 +317,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                       aria-label="公开/CDN 地址"
                       value={settings.publicUrl}
                       onChange={(event) => patch("publicUrl", event.target.value)}
-                      placeholder="可选；私有对象由 Conductor 代理"
+                      placeholder="可选；未填写时由平台代为授权下载"
                     />
                   </Form.Item>}
                   {input && <Form.Item label="允许路径前缀"><Input aria-label="允许路径前缀" value={settings.allowedPrefix} onChange={(event) => patch("allowedPrefix", event.target.value)} /></Form.Item>}
@@ -338,7 +338,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                 </Form.Item>
                 {settings.credentialMode === "secret-refs" && (
                   <div className="storage-form-grid">
-                    <Form.Item required label="Access Key 引用">
+                    <Form.Item required label="访问密钥引用（Access Key）">
                       <Select
                         aria-label="Access Key 引用"
                         showSearch
@@ -349,7 +349,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                         placeholder="选择已启用的密钥引用"
                       />
                     </Form.Item>
-                    <Form.Item required label="Secret Key 引用">
+                    <Form.Item required label="私密密钥引用（Secret Key）">
                       <Select
                         aria-label="Secret Key 引用"
                         showSearch
@@ -360,7 +360,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                         placeholder="选择已启用的密钥引用"
                       />
                     </Form.Item>
-                    <Form.Item label="Session Token 引用">
+                    <Form.Item label="临时令牌引用（Session Token）">
                       <Select
                         aria-label="Session Token 引用"
                         allowClear
@@ -377,22 +377,22 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                 <div className="storage-switches">
                   <label>
                     <span>
-                      <strong>TLS</strong>
-                      <small>使用 HTTPS 连接 Provider</small>
+                      <strong>启用 TLS 加密</strong>
+                      <small>使用 HTTPS 连接存储服务</small>
                     </span>
                     <Switch checked={settings.useSSL} onChange={(value) => patch("useSSL", value)} />
                   </label>
                   <label>
                     <span>
-                      <strong>Path-style</strong>
-                      <small>Ceph、RustFS 等兼容实现常用</small>
+                      <strong>路径风格访问（Path-Style）</strong>
+                      <small>Ceph、RustFS 等 S3 兼容服务常用</small>
                     </span>
                     <Switch checked={settings.forcePathStyle} onChange={(value) => patch("forcePathStyle", value)} />
                   </label>
                   {!input && <label>
                     <span>
-                      <strong>自动创建 Bucket</strong>
-                      <small>关闭后测试和应用只接受已有 bucket</small>
+                      <strong>自动创建存储桶</strong>
+                      <small>关闭后测试和应用仅接受已存在的存储桶</small>
                     </span>
                     <Switch
                       checked={settings.autoCreateBucket}
@@ -402,7 +402,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                 </div>
                 {!input && <div className="storage-policy">
                   <Title level={3}>不可变归档策略</Title>
-                  <Text type="secondary">用于审计归档与 Release Evidence。启用后，Bucket 必须在创建时开启 S3 Object Lock。</Text>
+                  <Text type="secondary">用于审计归档与发布证据留存。启用后，存储桶必须在创建时开启对象锁定（Object Lock）。</Text>
                   <div className="storage-form-grid">
                     <Form.Item label="保留模式">
                       <Select

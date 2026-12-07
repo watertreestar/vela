@@ -176,6 +176,13 @@ import { ManifestComponentSources } from "./components/ManifestComponentSources"
 import { UserManagementPage } from "./components/UserManagementPage";
 import { InlineNotice, StudioNotificationProvider } from "./components/InlineNotice";
 import { LoginPage } from "./components/LoginPage";
+import {
+  ROLE_OPTIONS,
+  formatProfileLabel,
+  formatRuntimeLabel,
+  formatTargetLabel,
+  getPipelineStatusMeta,
+} from "./lib/statusLabels";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -438,21 +445,21 @@ const agentPrompts: Record<PageKey, string[]> = {
   overview: ["检查当前工作台的首要风险", "解释下一步为什么优先", "给出今天的构建处理顺序"],
   create: ["检查当前构建输入", "找出构建输入中的风险", "解释这些 Workload 会如何运行"],
   builds: ["分析当前构建队列", "找出最值得先处理的失败", "总结发布门禁状态"],
-  releases: ["检查发布单的文档与产物就绪状态", "解释 stable 职责分离要求", "检查通道回滚历史"],
-  registries: ["检查镜像仓库可用性", "解释镜像 digest 锁定", "检查仓库凭据引用边界"],
+  releases: ["检查发布单的文档与产物就绪状态", "解释 Stable 职责分离要求", "检查通道回滚历史"],
+  registries: ["检查镜像仓库可用性", "解释镜像摘要锁定", "检查仓库凭据引用边界"],
   runners: ["检查 Runner 容量与异常", "解释当前调度状态", "给出扩容前检查清单"],
   uploads: ["检查制品保留与下载风险", "找出即将过期的制品", "解释上传策略"],
-  products: ["检查 Manifest 的结构风险", "解释当前产品定义", "给出发布前配置检查项"],
+  products: ["检查产品配置的结构风险", "解释当前产品定义", "给出发布前配置检查项"],
   overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
   audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
-  integrations: ["检查 GitLab Pipeline 联动失败", "解释组件核验目录与原始浏览的区别", "追踪 commit 到 Vela 构建"],
+  integrations: ["检查 GitLab 流水线联动失败", "解释组件核验目录与原始浏览的区别", "追踪提交到 Vela 构建"],
   storage: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
   secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
-  security: ["检查 Secret Backend 配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
+  security: ["检查密钥后端配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
   users: ["检查当前内置账号与角色分布", "解释最小权限与管理员保护策略", "梳理账号启用与密码重置清单"],
   notifications: ["检查当前通知路由配置", "找出失败的通知投递", "解释路由与密钥引用边界"],
   automation: ["检查交付工作流结构", "解释节点执行边界", "找出可能阻塞交付的连接"],
-  logs: ["定位当前日志中的失败线索", "解释 BuildLock 与最终配置差异", "总结发布证据"],
+  logs: ["定位当前日志中的失败线索", "解释构建快照与最终配置差异", "总结发布证据"],
 };
 
 const statusMeta: Record<string, [string, string]> = {
@@ -466,7 +473,7 @@ const statusMeta: Record<string, [string, string]> = {
 };
 
 const statusDescriptions: Record<string, string> = {
-  pending_approval: "构建输入已解析并生成 BuildLock，等待操作员审批。",
+  pending_approval: "构建输入已解析并生成构建快照，等待运维审批。",
   queued: "后端已接受审批并提交调度，正在等待 Runner 领取任务。",
   running: "Runner 已领取任务并持续回传日志与心跳。",
   succeeded: "候选制品已生成，下一步由 QA 进行回归验收并标记发布资格。",
@@ -812,7 +819,7 @@ function buildStatus(build: BuildRecord | null | undefined) {
 
 function BuildLifecycle({ build }: { build: BuildRecord }) {
   const stages: ReadonlyArray<readonly [string, string, string]> = [
-    ["pending_approval", "待审批", "BuildLock 已生成"],
+    ["pending_approval", "待审批", "构建快照已生成"],
     ["queued", "排队", "等待 Runner 领取"],
     ["running", "执行", "持续回传状态与日志"],
     ["succeeded", "候选完成", "制品已生成，QA 验收独立进行"],
@@ -853,7 +860,7 @@ function releaseGateStatus(build: BuildRecord | null | undefined) {
     );
   }
   if (build?.status !== "succeeded") return <Text type="secondary">尚未完成候选构建</Text>;
-  const reason = summary.firstBlockedReason || summary.firstBlockedTitle || "打开详情查看服务端 checks[] 返回的阻塞项。";
+  const reason = summary.firstBlockedReason || summary.firstBlockedTitle || "打开详情查看服务端返回的阻塞项。";
   return (
     <Tooltip title={reason}>
       <Tag color="warning">{summary.blockingCount || 1} 项阻塞</Tag>
@@ -919,7 +926,7 @@ function buildActionContext(
         tone: "attention",
         label: "下一步：审批",
         title: "核对锁定输入并决定是否进入队列",
-        description: "审批通过后，构建会提交给调度器；拒绝与取消会保留当前 BuildLock 和审计记录。",
+        description: "审批通过后，构建会提交给调度器；拒绝与取消会保留当前构建快照和审计记录。",
       };
     case "queued":
       return {
@@ -955,7 +962,7 @@ function buildActionContext(
         tone: "attention",
         label: "下一步：恢复",
         title: "确认取消原因后重新排队",
-        description: "重试会保留当前 BuildLock，并开始新的执行尝试。",
+        description: "重试会保留当前构建快照，并开始新的执行尝试。",
       };
     case "rejected":
       return {
@@ -1376,7 +1383,7 @@ export default function App() {
 
   async function selectProduct(next: Product | undefined, load = true, options: SelectProductOptions = {}) {
     if (!next) return;
-    if (load && options.confirmDirty !== false && manifest !== savedManifest && !window.confirm("Manifest 有未保存修改，确认丢弃草稿？")) {
+    if (load && options.confirmDirty !== false && manifest !== savedManifest && !window.confirm("产品配置有未保存修改，确认丢弃草稿？")) {
       return;
     }
     const target = next.targets?.[0] || "linux";
@@ -1560,8 +1567,8 @@ export default function App() {
     };
     if (dangerous) {
       const consequences: Record<string, string> = {
-        拒绝: "构建不会进入 Runner 队列；BuildLock 与审计记录会保留。",
-        取消: "当前排队或执行会停止；之后可基于同一 BuildLock 重试。",
+        拒绝: "构建不会进入 Runner 队列；构建快照与审计记录会保留。",
+        取消: "当前排队或执行会停止；之后可基于同一构建快照重试。",
       };
       Modal.confirm({
         title: `确认${label} ${build.id}`,
@@ -1586,7 +1593,7 @@ export default function App() {
       setManifest(text);
       setSavedManifest(text);
       setRevisions(await listProductManifestRevisions(form.productId));
-      notice.success("Manifest 已保存");
+      notice.success("产品配置已保存");
     } catch (e) {
       setError(toErrorValue(e));
     } finally {
@@ -1865,7 +1872,7 @@ export default function App() {
     details: [
       `${builds.filter((build) => ["pending_approval", "failed", "canceled"].includes(build.status)).length} 项需要处理`,
       `${builds.filter((build) => ["queued", "running"].includes(build.status)).length} 项正在执行`,
-      detail ? `${detail.target || "—"} / ${detail.profile || "—"} / ${detail.version || "—"}` : `${products.length} 个产品定义`,
+      detail ? `${formatTargetLabel(detail.target)} / ${formatProfileLabel(detail.profile)} / ${detail.version || "—"}` : `${products.length} 个产品定义`,
     ],
   };
 
@@ -1874,10 +1881,10 @@ export default function App() {
   const healthLabel = health.state === "reachable" ? "API 可达" : health.state === "unreachable" ? "API 不可达" : "检查 API";
   const healthTip =
     health.state === "reachable"
-      ? "仅表示 /api/health HTTP handler 可达，不代表 PostgreSQL、Nomad、对象存储或 OIDC 正常。"
+      ? "仅表示服务健康检查接口可达，不代表数据库、调度器、对象存储或单点登录正常。"
       : health.state === "unreachable"
-        ? "无法访问 /api/health；业务请求可能失败。"
-        : "正在检查 API handler 存活状态。";
+        ? "无法访问服务健康检查接口；业务请求可能失败。"
+        : "正在检查服务端健康状态。";
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
   const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(navMenuKey(page)))?.[0];
 
@@ -2226,18 +2233,10 @@ export default function App() {
                     label={<FieldLabel tip="界面角色仅预判按钮，服务端执行最终授权。">界面角色</FieldLabel>}
                     rules={[{ required: true }]}
                   >
-                    <Select
-                      options={[
-                        { value: "admin", label: "管理员" },
-                        { value: "operator", label: "操作员" },
-                        { value: "qa", label: "测试工程师" },
-                        { value: "product", label: "产品经理" },
-                        { value: "viewer", label: "只读" },
-                      ]}
-                    />
+                    <Select options={[...ROLE_OPTIONS]} />
                   </Form.Item>
-                  <Form.Item name="token" label="Bearer Token" rules={[{ required: true, message: "请输入访问令牌" }]}>
-                    <Input.Password autoComplete="off" aria-label="Bearer Token" placeholder="仅用于 API Bearer 认证" />
+                  <Form.Item name="token" label="访问令牌（Bearer Token）" rules={[{ required: true, message: "请输入访问令牌" }]}>
+                    <Input.Password autoComplete="off" aria-label="访问令牌（Bearer Token）" placeholder="请输入 API 访问令牌" />
                   </Form.Item>
                   <Space wrap>
                     <Button type="primary" htmlType="submit">
@@ -2570,7 +2569,7 @@ function Overview({
     },
     { title: "状态", render: (_value, build) => buildStatus(build) },
     { title: "版本", dataIndex: "version", render: (value: string) => value || "—" },
-    { title: "目标 / 环境", render: (_value, build) => `${build.target || "—"} / ${build.profile || "—"}` },
+    { title: "目标 / 环境", render: (_value, build) => `${formatTargetLabel(build.target)} / ${formatProfileLabel(build.profile)}` },
     { title: "发布门禁", render: (_value, build) => releaseGateStatus(build) },
     { title: "更新时间", dataIndex: "updatedAt", render: (value?: string) => <time dateTime={value || undefined}>{when(value)}</time> },
   ];
@@ -2772,9 +2771,9 @@ function CreateForm({
     if (!stepReady) {
       setStepError(
         [
-          "请选择完整的产品、目标、Profile 和版本。",
+          "请选择完整的产品、目标平台、目标环境和版本。",
           "必需组件还没有可解析的来源。",
-          "至少需要启用一个可执行 Workload。",
+          "至少需要启用一个可执行工作负载。",
           "请填写安装目录，并使用 1–65535 范围内的 Web 端口。",
           "构建配置还不完整。",
         ][step] || "构建配置还不完整。",
@@ -2799,7 +2798,7 @@ function CreateForm({
               component.source?.path ||
               component.source?.url ||
               component.source?.uri ||
-              "由产品 Manifest 在服务端解析"}
+              "由产品配置在服务端解析"}
           </Text>
         </div>
       </div>
@@ -2823,7 +2822,7 @@ function CreateForm({
     }
     if (mode === "fixed-url") {
       editor = (
-        <Form.Item label={<FieldLabel tip="后端会下载该 URL、计算 SHA256 并写入 BuildLock。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}>
+        <Form.Item label={<FieldLabel tip="后端会下载该链接、计算 SHA-256 并写入构建快照。不要把带凭据的临时签名放入长期配置。">下载链接</FieldLabel>}>
           <Input
             prefix={<LinkOutlined />}
             placeholder="https://downloads.example.com/component.tar.gz"
@@ -2889,7 +2888,7 @@ function CreateForm({
     }
     if (mode === "previous-build") {
       editor = (
-        <Form.Item label={<FieldLabel tip="填写已批准的历史构建制品 URI；服务端仍会重新解析和校验。">历史制品 URI</FieldLabel>}>
+        <Form.Item label={<FieldLabel tip="填写已批准的历史构建制品地址；服务端仍会重新解析和校验。">历史制品地址</FieldLabel>}>
           <Input
             prefix={<HistoryOutlined />}
             placeholder="artifact://builds/build-123/output"
@@ -2901,7 +2900,7 @@ function CreateForm({
     }
     return (
       <>
-        <Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按 Manifest 默认和产品版本回退。">组件版本</FieldLabel>}>
+        <Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按产品配置默认值和产品版本回退。">组件版本</FieldLabel>}>
           <Input
             aria-label={`${component.id} 组件版本`}
             placeholder={component.version || form.version || "例如 1.8.0"}
@@ -2919,11 +2918,11 @@ function CreateForm({
       <div className="vela-panel-heading">
         <div>
           <Title level={2}>选择交付目标</Title>
-          <Text type="secondary">产品定义决定平台、Profile、组件目录与打包模板。</Text>
+          <Text type="secondary">产品定义决定目标平台、目标环境、组件目录与打包模板。</Text>
         </div>
         <Tag color="blue">候选构建</Tag>
       </div>
-      <Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载 Manifest 默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}>
+      <Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载产品配置默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}>
         <Select
           id="vela-product-select"
           size="large"
@@ -2937,10 +2936,10 @@ function CreateForm({
         <div className="vela-product-choice">
           <div>
             <Text strong>{product.name || product.id}</Text>
-            <Text type="secondary">{product.description || `${components.length} 个组件，${workloads.length} 个 Workload`}</Text>
+            <Text type="secondary">{product.description || `${components.length} 个组件，${workloads.length} 个工作负载`}</Text>
           </div>
           <span>
-            {components.length} 组件 / {workloads.length} Workload
+            {components.length} 组件 / {workloads.length} 工作负载
           </span>
         </div>
       )}
@@ -2954,19 +2953,19 @@ function CreateForm({
             onChange={(event) => changeTarget(String(event.target.value))}
             options={(product?.targets || []).map((value) => ({
               value,
-              label: value === "windows" ? "Windows Installer" : "Linux Package",
+              label: value === "windows" ? "Windows 安装包" : value === "linux" ? "Linux 安装包" : formatTargetLabel(value),
             }))}
           />
         </Form.Item>
-        <Form.Item htmlFor="vela-profile-select" label={<FieldLabel tip="Profile overlay 在 target 之后合并，本次请求参数仍拥有更高优先级。">Profile</FieldLabel>}>
+        <Form.Item htmlFor="vela-profile-select" label={<FieldLabel tip="环境配置在目标平台之后合并，本次请求参数仍拥有更高优先级。">目标环境</FieldLabel>}>
           <Select
             id="vela-profile-select"
             value={form.profile}
-            options={(product?.profiles || []).map((value) => ({ value }))}
+            options={(product?.profiles || []).map((value) => ({ value, label: formatProfileLabel(value, true) }))}
             onChange={(value) => patch("profile", value)}
           />
         </Form.Item>
-        <Form.Item label={<FieldLabel tip="填写后会合并同名客户 overlay；留空表示不应用客户覆盖。">客户标识</FieldLabel>}>
+        <Form.Item label={<FieldLabel tip="填写后会合并同名客户覆盖配置；留空表示不应用客户覆盖。">客户标识</FieldLabel>}>
           <Input placeholder="可选，例如 city-bank" value={form.customer} onChange={(event) => patch("customer", event.target.value)} />
         </Form.Item>
         <Form.Item className="is-wide" label={<FieldLabel tip="latest 仅可用于临时调试构建；绑定产品发布单要求固定版本。">构建版本</FieldLabel>}>
@@ -2991,7 +2990,7 @@ function CreateForm({
       <div className="vela-panel-heading">
         <div>
           <Title level={2}>选择组件来源</Title>
-          <Text type="secondary">默认来源不产生 override；只为本次构建替换的组件写入 ComponentSource。</Text>
+          <Text type="secondary">默认来源不产生覆盖；仅保存本次构建替换的组件来源。</Text>
         </div>
         <Tag>{overrideCount} 个覆盖</Tag>
       </div>
@@ -3033,7 +3032,7 @@ function CreateForm({
           })}
         </div>
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该产品没有外部组件；可直接进入 Workload 配置" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该产品没有外部组件；可直接进入工作负载配置" />
       )}
     </section>
   );
@@ -3042,15 +3041,15 @@ function CreateForm({
     <section className="vela-create-panel">
       <div className="vela-panel-heading">
         <div>
-          <Title level={2}>编排 Workload</Title>
-          <Text type="secondary">Workload 结构来自 Manifest；模块开关决定哪些服务进入最终 BuildLock。</Text>
+          <Title level={2}>编排工作负载</Title>
+          <Text type="secondary">工作负载结构来自产品配置；模块开关决定哪些服务进入最终构建快照。</Text>
         </div>
         <Tag color={workloadsReady ? "success" : "warning"}>
           {enabledWorkloads.length} / {workloads.length} 启用
         </Tag>
       </div>
       <ContextNote title="这里配置的是解析结果">
-        创建接口没有 workloadOverrides。页面通过模块、变量和运行配置预览服务端将解析出的 docker/systemd 工作负载。
+        页面通过模块、变量和运行配置预览服务端将解析出的 Docker / systemd 工作负载。
       </ContextNote>
       {workloads.length ? (
         <div className="vela-workload-map">
@@ -3070,7 +3069,7 @@ function CreateForm({
                   <div>
                     <Space size={7}>
                       <Text strong>{workload.id}</Text>
-                      <Tag>{workload.runtime}</Tag>
+                      <Tag>{formatRuntimeLabel(workload.runtime)}</Tag>
                     </Space>
                     <Text type="secondary">
                       组件 {workload.component} / 模块 {workload.module}
@@ -3085,14 +3084,14 @@ function CreateForm({
                     onChange={(checked) => moduleName && toggleModule(moduleName, checked)}
                     aria-label={`${enabled ? "停用" : "启用"} ${workload.id}`}
                   />
-                  <Text type="secondary">{enabled ? "进入 BuildLock" : "本次不部署"}</Text>
+                  <Text type="secondary">{enabled ? "纳入构建快照" : "本次不部署"}</Text>
                 </div>
               </article>
             );
           })}
         </div>
       ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Manifest 没有 Workload；构建只生成安装制品" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="产品配置没有工作负载；构建只生成安装制品" />
       )}
     </section>
   );
@@ -3102,7 +3101,7 @@ function CreateForm({
       <div className="vela-panel-heading">
         <div>
           <Title level={2}>运行与安装参数</Title>
-          <Text type="secondary">这些值进入 configOverrides，并参与 Workload 模板渲染。</Text>
+          <Text type="secondary">这些参数将作为本次构建覆盖配置，并参与工作负载模板渲染。</Text>
         </div>
         <Button onClick={() => setAdvancedOpen(true)}>高级变量</Button>
       </div>
@@ -3123,14 +3122,22 @@ function CreateForm({
           <Select
             value={form.license}
             onChange={(value) => patch("license", value)}
-            options={[{ value: "community" }, { value: "enterprise" }, { value: "trial" }]}
+            options={[
+              { value: "community", label: "社区版（Community）" },
+              { value: "enterprise", label: "企业版（Enterprise）" },
+              { value: "trial", label: "试用版（Trial）" },
+            ]}
           />
         </Form.Item>
-        <Form.Item label={<FieldLabel tip="这里只提交策略名称，密码和 secret value 不得进入构建请求。">密码策略</FieldLabel>}>
+        <Form.Item label={<FieldLabel tip="这里只提交策略名称，密码和密钥明文不得进入构建请求。">密码策略</FieldLabel>}>
           <Select
             value={form.passwordPolicy}
             onChange={(value) => patch("passwordPolicy", value)}
-            options={[{ value: "strong" }, { value: "generated" }, { value: "external-secret" }]}
+            options={[
+              { value: "strong", label: "高强度（Strong）" },
+              { value: "generated", label: "自动生成（Generated）" },
+              { value: "external-secret", label: "外部密钥（External Secret）" },
+            ]}
           />
         </Form.Item>
       </div>
@@ -3154,7 +3161,7 @@ function CreateForm({
   const preflightChecks: ReadonlyArray<readonly [boolean, string]> = [
     [targetReady, "目标与版本完整"],
     [componentsReady, "必需组件来源可解析"],
-    [workloadsReady, "Workload 编排有效"],
+    [workloadsReady, "工作负载编排有效"],
     [runtimeReady, "运行参数有效"],
     [advancedReady, "高级 JSON 语法有效"],
   ];
@@ -3164,25 +3171,25 @@ function CreateForm({
       <div className="vela-panel-heading">
         <div>
           <Title level={2}>检查并发起构建</Title>
-          <Text type="secondary">服务端会重新解析全部来源，生成不可变 BuildLock，再保存为待审批构建。</Text>
+          <Text type="secondary">服务端会重新解析全部来源，生成不可变构建快照，再保存为待审批构建。</Text>
         </div>
-        <Tag color="gold">pending_approval</Tag>
+        <Tag color="gold">待审批</Tag>
       </div>
       <div className="vela-review-grid">
         <div>
           <Text type="secondary">交付目标</Text>
           <strong>{product?.name || form.productId}</strong>
           <span>
-            {form.target} / {form.profile} / {form.version}
+            {formatTargetLabel(form.target)} / {formatProfileLabel(form.profile)} / {form.version}
           </span>
         </div>
         <div>
           <Text type="secondary">组件来源</Text>
           <strong>{components.length} 个组件</strong>
-          <span>{overrideCount ? `${overrideCount} 个使用本次覆盖` : "全部使用 Manifest 默认来源"}</span>
+          <span>{overrideCount ? `${overrideCount} 个使用本次覆盖` : "全部使用产品配置默认来源"}</span>
         </div>
         <div>
-          <Text type="secondary">Workload</Text>
+          <Text type="secondary">工作负载</Text>
           <strong>{enabledWorkloads.length} 个启用</strong>
           <span>{enabledWorkloads.map((item) => item.id).join("、") || "无运行服务"}</span>
         </div>
@@ -3208,14 +3215,14 @@ function CreateForm({
           {product?.candidateApprovalRequired ? "提交后等待候选审批" : "提交后自动排队"}
         </Tag>
         <Text type="secondary">
-          {product?.candidateApprovalRequired ? "BuildLock 生成后等待审批" : "BuildLock 生成后自动入队，正式发布在产品发布单完成"}
+          {product?.candidateApprovalRequired ? "构建快照生成后等待审批" : "构建快照生成后自动入队，正式发布在产品发布单完成"}
         </Text>
       </Space>
     </section>
   );
 
   const panels = [targetPanel, componentsPanel, workloadsPanel, runtimePanel, confirmPanel];
-  const stepItems = [{ title: "目标" }, { title: "组件" }, { title: "Workload" }, { title: "运行参数" }, { title: "发起" }];
+  const stepItems = [{ title: "目标" }, { title: "组件" }, { title: "工作负载" }, { title: "运行参数" }, { title: "发起" }];
 
   return (
     <div className="vela-create-workspace">
@@ -3378,10 +3385,10 @@ function BuildTable({
         </Space>
       ),
     },
-    { title: "目标", responsive: ["md"], render: (_value, r) => `${r.target || "—"} / ${r.profile || "—"}` },
+    { title: "目标 / 环境", responsive: ["md"], render: (_value, r) => `${formatTargetLabel(r.target)} / ${formatProfileLabel(r.profile)}` },
     { title: "状态", render: (_value, r) => buildStatus(r) },
     {
-      title: <FieldLabel tip="列表只展示服务端计算的 releaseCheckSummary；打开详情查看 checks[] 的具体检查项。">发布门禁</FieldLabel>,
+      title: <FieldLabel tip="列表展示服务端计算的门禁摘要；打开详情查看具体检查项。">发布门禁</FieldLabel>,
       responsive: ["md"],
       render: (_value, r) => releaseGateStatus(r),
     },
@@ -3832,8 +3839,8 @@ function ProductsWorkbench({
 
   const basicsContent = !parsedManifest ? (
     <InlineNotice
-      title="Manifest JSON 语法待修正"
-      detail={!syntax.valid && syntax.message ? syntax.message : "请点击右上角「源码 (JSON)」修正 JSON 语法后继续结构化编辑。"}
+      title="产品配置 JSON 语法待修正"
+      detail={!syntax.valid && syntax.message ? syntax.message : "请点击右上角「查看 JSON 源码」修正 JSON 语法后继续结构化编辑。"}
     />
   ) : (
     <div className="vela-product-basics">
@@ -3841,15 +3848,15 @@ function ProductsWorkbench({
         <Alert
           type={dryRun.valid ? "success" : "warning"}
           showIcon
-          message={dryRun.valid ? "试运行通过" : `试运行未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
+          message={dryRun.valid ? "配置预检通过" : `配置预检未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
           description={
             dryRun.valid ? (
               <div>
-                <Text>当前定义可以解析为不可变 BuildLock。</Text>
+                <Text>当前产品配置可以解析为不可变构建快照。</Text>
                 {dryRun.buildLock && (
                   <div className="vela-result-meta">
-                    <Tag color="success">BuildLock 已生成</Tag>
-                    <code>{dryRun.buildLock.buildId || "预览锁"}</code>
+                    <Tag color="success">构建快照已生成</Tag>
+                    <code>{dryRun.buildLock.buildId || "预览快照"}</code>
                   </div>
                 )}
               </div>
@@ -3860,7 +3867,7 @@ function ProductsWorkbench({
                 ))}
               </ul>
             ) : (
-              <Text>服务端未返回具体错误；请检查 Manifest 结构和所选目标。</Text>
+              <Text>服务端未返回具体错误；请检查产品配置结构和所选目标平台。</Text>
             )
           }
         />
@@ -3914,8 +3921,8 @@ function ProductsWorkbench({
             return (
               <section key={target} className="vela-target-pane" aria-label={`目标平台 ${target}`}>
                 <div className="vela-target-pane-head">
-                  <Text strong>{target === "windows" ? "Windows 安装包" : target === "linux" ? "Linux 安装包" : target}</Text>
-                  <Tag>{target}</Tag>
+                  <Text strong>{target === "windows" ? "Windows 安装包" : target === "linux" ? "Linux 安装包" : formatTargetLabel(target)}</Text>
+                  <Tag>{formatTargetLabel(target)}</Tag>
                 </div>
                 <Form.Item label="默认安装目录">
                   <Input
@@ -3983,7 +3990,7 @@ function ProductsWorkbench({
             render: (_, rev) => (
               <Popconfirm
                 title="确认恢复此历史版本？"
-                description="恢复会创建新的当前修订，不会改写既有 BuildLock。"
+                description="恢复会创建新的当前修订，不会改写既有构建快照。"
                 onConfirm={() => {
                   if (!product) return;
                   void restoreProductManifestRevision(product.id, rev.id || rev.revisionId || "").then(() => selectProduct(product));
@@ -4013,7 +4020,7 @@ function ProductsWorkbench({
         tabBarExtraContent={
           <Space wrap align="center" size={6}>
             <Select
-              aria-label="选择产品 Manifest"
+              aria-label="选择产品配置"
               style={{ minWidth: 180 }}
               value={product?.id}
               options={products.map((item) => ({ value: item.id, label: `${item.name || item.id} (${item.id})` }))}
@@ -4024,15 +4031,15 @@ function ProductsWorkbench({
             />
             {dirty && <Tag color="warning">未保存</Tag>}
             {!syntax.valid && <Tag color="error">JSON 待修正</Tag>}
-            <Button icon={<CodeOutlined />} onClick={() => setSourceOpen(true)}>
-              源码 (JSON)
+            <Button icon={<CodeOutlined aria-hidden="true" />} onClick={() => setSourceOpen(true)}>
+              查看 JSON 源码
             </Button>
             <Button disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
-              试运行
+              配置预检
             </Button>
             <Button
               onClick={() => {
-                if (dirty && !window.confirm("确认丢弃未保存修改并重新加载 Manifest")) return;
+                if (dirty && !window.confirm("确认丢弃未保存修改并重新加载产品配置")) return;
                 void selectProduct(product);
               }}
             >
@@ -4046,7 +4053,7 @@ function ProductsWorkbench({
               loading={busy === "manifest"}
               onClick={() => void saveManifest()}
             >
-              保存 Manifest
+              保存产品配置
             </GuardedButton>
           </Space>
         }
@@ -4075,14 +4082,14 @@ function ProductsWorkbench({
         ]}
       />
       <Drawer
-        title="Manifest 原始 JSON"
+        title="产品配置源码（JSON）"
         open={sourceOpen}
         onClose={() => setSourceOpen(false)}
         width={720}
         extra={
           <Space size="small">
             <Button size="small" disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
-              试运行
+              配置预检
             </Button>
             <GuardedButton
               auth={auth}
@@ -4093,12 +4100,12 @@ function ProductsWorkbench({
               loading={busy === "manifest"}
               onClick={() => void saveManifest()}
             >
-              保存 Manifest
+              保存产品配置
             </GuardedButton>
           </Space>
         }
       >
-        <JsonEditor label="Manifest JSON" rows={26} value={manifest} onChange={setManifest} />
+        <JsonEditor label="产品配置 JSON" rows={26} value={manifest} onChange={setManifest} />
       </Drawer>
     </div>
   );
@@ -4176,7 +4183,7 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
           onChange={(event) => setKindFilter(event.target.value as "all" | OverlayKind)}
           options={[
             { value: "all", label: `全部 (${(overlay.overlays.profiles?.length || 0) + (overlay.overlays.customers?.length || 0)})` },
-            { value: "profiles", label: `环境 Profile (${overlay.overlays.profiles?.length || 0})` },
+            { value: "profiles", label: `环境配置 (${overlay.overlays.profiles?.length || 0})` },
             { value: "customers", label: `客户覆盖 (${overlay.overlays.customers?.length || 0})` },
           ]}
         />
@@ -4192,12 +4199,18 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
           pagination={false}
           locale={{ emptyText: "尚无覆盖配置，点击「新建覆盖」添加。" }}
           columns={[
-            { title: "覆盖名称", dataIndex: "name", render: (name: string) => <Text strong>{name}</Text> },
+            {
+              title: "覆盖名称",
+              dataIndex: "name",
+              render: (name: string, item) => (
+                <Text strong>{item.kind === "profiles" ? formatProfileLabel(name, true) : name}</Text>
+              ),
+            },
             {
               title: "分类",
               dataIndex: "kind",
               width: 140,
-              render: (kind: OverlayKind) => <Tag>{kind === "customers" ? "客户覆盖" : "环境 Profile"}</Tag>,
+              render: (kind: OverlayKind) => <Tag>{kind === "customers" ? "客户覆盖" : "环境配置"}</Tag>,
             },
             {
               title: "文件路径",
@@ -4247,7 +4260,7 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
                 value={overlay.overlayKind}
                 onChange={(value: OverlayKind) => overlay.setOverlayKind(value)}
                 options={[
-                  { value: "profiles", label: "环境 Profile" },
+                  { value: "profiles", label: "环境配置" },
                   { value: "customers", label: "客户覆盖" },
                 ]}
               />
@@ -4294,8 +4307,8 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
                 value={typeof dbCfg.passwordPolicy === "string" ? dbCfg.passwordPolicy : undefined}
                 onChange={(value: string | undefined) => patchSection("database", "passwordPolicy", value)}
                 options={[
-                  { value: "standard", label: "standard（标准）" },
-                  { value: "strong", label: "strong（高强度）" },
+                  { value: "standard", label: "标准（Standard）" },
+                  { value: "strong", label: "高强度（Strong）" },
                 ]}
               />
             </Form.Item>
@@ -4381,11 +4394,11 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
       ),
     },
     {
-      title: <FieldLabel tip="用于跨服务定位同一次请求；事件本身不保证包含 evidenceDigest。">追踪标识</FieldLabel>,
+      title: <FieldLabel tip="用于跨服务定位同一次请求；单条审计事件不一定包含证据摘要。">追踪标识</FieldLabel>,
       render: (_value, record) => (
         <Space direction="vertical" size={0}>
           <code className="vela-digest">{record.requestId || "—"}</code>
-          <Text type="secondary">{record.correlationId || "无 correlationId"}</Text>
+          <Text type="secondary">{record.correlationId || "无链路追踪号"}</Text>
         </Space>
       ),
     },
@@ -4566,11 +4579,11 @@ function LogsWorkspace({
                 style={{ minWidth: 220 }}
                 value={build.id}
                 onChange={(value) => chooseBuild(value)}
-                options={builds.map((item) => ({ value: item.id, label: `${item.productId} / ${item.id} (${item.target || "-"})` }))}
+                options={builds.map((item) => ({ value: item.id, label: `${item.productId} / ${item.id} (${formatTargetLabel(item.target)})` }))}
               />
             </Space>
             <Text type="secondary">
-              {build.productId} / {build.target || "—"} / {build.profile || "—"} / {build.version || "—"}
+              {build.productId} / {formatTargetLabel(build.target)} / {formatProfileLabel(build.profile)} / {build.version || "—"}
             </Text>
             <div className="vela-log-freshness" aria-live="polite">
               {live && <Tag color="processing">运行中每 5 秒刷新</Tag>}
@@ -4627,7 +4640,7 @@ function LogPanel({ build, data, logsOnly = false }: { build: BuildRecord; data:
       children: (
         <div className="vela-log-panel">
           <ContextNote title="快照与实时流用途不同">
-            此处是可重复加载的持久日志快照。实时 SSE 端点由服务端轮询日志存储实现；重连可能收到重复事件，客户端应按 sequence 去重。
+            此处是可重复加载的持久日志快照；实时日志流由服务端推送，断线重连后会自动去重。
           </ContextNote>
           <div className="vela-log-tools">
             <Input allowClear placeholder="过滤当前日志" value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -4654,13 +4667,13 @@ function LogPanel({ build, data, logsOnly = false }: { build: BuildRecord; data:
     },
     {
       key: "lock",
-      label: "构建锁",
+      label: "构建快照",
       children: (
         <div>
-          <ContextNote title="BuildLock 是不可变输入快照" tone="secure">
-            Manifest 或覆盖配置之后发生变化，不会回写到这个构建。复现和发布证据应以此处锁定的配置、组件与工作负载为准。
+          <ContextNote title="构建快照是不可变输入记录" tone="secure">
+            产品配置或覆盖配置之后发生变化，不会回写到这个构建。复现和发布证据应以此处锁定的配置、组件与工作负载为准。
           </ContextNote>
-          {code(data.lock, "构建锁 JSON")}
+          {code(data.lock, "构建快照 JSON")}
         </div>
       ),
     },
@@ -4765,15 +4778,15 @@ function BuildDrawer({
       render: (_value, node) =>
         node.metadata?.pipelineStatus ? (
           <Space direction="vertical" size={0}>
-            <Tag color={node.metadata.pipelineStatus === "success" ? "success" : node.metadata.pipelineStatus === "failed" ? "error" : "processing"}>
-              {node.metadata.pipelineStatus}
+            <Tag color={getPipelineStatusMeta(node.metadata.pipelineStatus).color}>
+              {getPipelineStatusMeta(node.metadata.pipelineStatus).label}
             </Tag>
             {node.metadata.pipelineURL ? (
               <a href={node.metadata.pipelineURL} target="_blank" rel="noreferrer">
-                Pipeline #{node.metadata.pipelineId || "—"}
+                流水线 #{node.metadata.pipelineId || "—"}
               </a>
             ) : (
-              <Text type="secondary">Pipeline #{node.metadata.pipelineId || "—"}</Text>
+              <Text type="secondary">流水线 #{node.metadata.pipelineId || "—"}</Text>
             )}
           </Space>
         ) : (
@@ -4786,9 +4799,11 @@ function BuildDrawer({
         const delivery = (data.deliveries || []).find((item) => item.automationNodeId === node.nodeId);
         return delivery ? (
           <Space direction="vertical" size={0}>
-            <Tag color={delivery.status === "sent" ? "success" : delivery.status === "failed" ? "error" : "processing"}>{delivery.status}</Tag>
+            <Tag color={delivery.status === "sent" ? "success" : delivery.status === "failed" ? "error" : "processing"}>
+              {delivery.status === "sent" ? "已送达" : delivery.status === "failed" ? "投递失败" : delivery.status === "pending" ? "待投递" : delivery.status}
+            </Tag>
             <Text type="secondary">
-              #{delivery.attempt || 0}
+              第 {delivery.attempt || 0} 次
               {delivery.httpStatus ? ` · HTTP ${delivery.httpStatus}` : ""}
             </Text>
           </Space>
@@ -4807,7 +4822,7 @@ function BuildDrawer({
             loading={busy === `automation-${build.id}-${node.nodeId}`}
             onClick={() => void onExecuteAutomationNode(build, node)}
           >
-            {node.kind === "gitlab_pipeline_trigger" ? "触发 Pipeline" : "执行通知"}
+            {node.kind === "gitlab_pipeline_trigger" ? "触发流水线" : "执行通知"}
           </Button>
         ) : (
           "—"
@@ -4818,8 +4833,8 @@ function BuildDrawer({
   const lockedComponentColumns: ColumnsType<ResolvedComponent> = [
     { title: "组件", dataIndex: "id" },
     { title: "版本", dataIndex: "version" },
-    { title: "URI", dataIndex: "uri", render: (v?: string) => <code>{v || "—"}</code> },
-    { title: "SHA256", dataIndex: "sha256", render: (v?: string) => <code>{v || "—"}</code> },
+    { title: "制品地址", dataIndex: "uri", render: (v?: string) => <code>{v || "—"}</code> },
+    { title: "SHA-256", dataIndex: "sha256", render: (v?: string) => <code>{v || "—"}</code> },
   ];
 
   const tabs = build
@@ -4846,7 +4861,7 @@ function BuildDrawer({
           children: (
             <div>
               <ContextNote title="门禁由服务端裁决">
-                每个 checks[] 项包含稳定 id、stage 与 pass/blocked 状态；前端只解释结果，不自行推导发布权限。
+                所有发布门禁均由服务端统一裁决；前端仅展示检查结果，不自行推导发布权限。
               </ContextNote>
               {releaseItems.length ? (
                 <div className="vela-gate-list">
@@ -4882,7 +4897,7 @@ function BuildDrawer({
             <div className="vela-locked-workloads">
               {(data.lock?.workloads || []).map((workload) => (
                 <div key={workload.id}>
-                  <Tag>{workload.runtime}</Tag>
+                  <Tag>{formatRuntimeLabel(workload.runtime)}</Tag>
                   <div>
                     <Text strong>{workload.id}</Text>
                     <Text type="secondary">
@@ -4901,13 +4916,13 @@ function BuildDrawer({
         },
         {
           key: "lock",
-          label: "构建锁",
+          label: "构建快照",
           children: (
             <div>
               <ContextNote title="不可变构建输入" tone="secure">
-                下载、复现和 Release 证据都应关联这个 BuildLock，而不是读取当前产品配置。
+                下载、复现和发布证据都应关联这份构建快照，而不是读取当前产品配置。
               </ContextNote>
-              <JsonCodeBlock value={data.lock} label="构建锁 JSON" />
+              <JsonCodeBlock value={data.lock} label="构建快照 JSON" />
             </div>
           ),
         },
@@ -4917,14 +4932,14 @@ function BuildDrawer({
           label: "证据",
           children: (
             <div className="vela-evidence-action">
-              <Text>导出包含门禁、锁定配置和可复现报告的 Release 证据。</Text>
+              <Text>导出包含门禁、锁定配置和可复现报告的发布证据。</Text>
               <Button
                 type="primary"
                 onClick={() =>
                   void exportBuildReleaseEvidenceArchive(build.id).then((value) => downloadJson(value, `${build.id}-evidence.json`))
                 }
               >
-                导出 Release 证据
+                导出发布证据
               </Button>
             </div>
           ),
@@ -5002,17 +5017,17 @@ function BuildDrawer({
               </section>
               <Descriptions column={2} size="small">
                 <Descriptions.Item label="构建 ID">{build.id}</Descriptions.Item>
-                <Descriptions.Item label="目标">
-                  {build.target} / {build.profile}
+                <Descriptions.Item label="目标 / 环境">
+                  {formatTargetLabel(build.target)} / {formatProfileLabel(build.profile)}
                 </Descriptions.Item>
                 <Descriptions.Item label="Runner">{build.runnerId || "尚未分配"}</Descriptions.Item>
                 <Descriptions.Item label="更新时间">{when(build.updatedAt)}</Descriptions.Item>
                 <Descriptions.Item label="执行尝试">第 {Number(build.attempt || 0) + 1} 次</Descriptions.Item>
-                <Descriptions.Item label="Nomad Job">{build.nomadJobId || "尚未调度"}</Descriptions.Item>
+                <Descriptions.Item label="Nomad 任务">{build.nomadJobId || "尚未调度"}</Descriptions.Item>
               </Descriptions>
               <BuildLifecycle build={build} />
-              <ContextNote title="详情以 BuildLock 为准" tone="secure">
-                构建创建后，锁定配置不会被之后的 Manifest、Profile 或客户覆盖修改。界面中的最终配置用于阅读，BuildLock 才是复现依据。
+              <ContextNote title="详情以构建快照为准" tone="secure">
+                构建创建后，锁定配置不会被之后的产品配置、环境配置或客户覆盖修改。界面中的最终配置用于阅读，构建快照才是复现依据。
               </ContextNote>
             </section>
             {error ? (

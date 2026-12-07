@@ -35,7 +35,7 @@ function messageFor(error: unknown): string {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string" && error.message) {
     return error.message;
   }
-  return "GitLab 目录暂时不可用，请检查 Provider 配置后重试。";
+  return "GitLab 目录暂时不可用，请检查代码源配置后重试。";
 }
 
 export function GitLabPackageSourceEditor({
@@ -186,20 +186,20 @@ export function GitLabPackageSourceEditor({
   return (
     <div className="vela-gitlab-source">
       <div className="vela-gitlab-source-grid">
-        <Form.Item label="Provider">
+        <Form.Item label="代码源">
           <Select<string>
-            aria-label="GitLab Provider"
+            aria-label="GitLab 代码源"
             loading={loading.providers}
-            placeholder="选择服务端 Provider"
+            placeholder="选择服务端代码源"
             value={source.providerId || undefined}
             options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))}
             onChange={(providerId) => update({ providerId, project: "", packageName: "", packageVersion: "", file: "" })}
-            notFoundContent={loading.providers ? <Spin size="small" /> : "没有可用 Provider"}
+            notFoundContent={loading.providers ? <Spin size="small" /> : "没有可用代码源"}
           />
         </Form.Item>
-        <Form.Item label="Project">
+        <Form.Item label="项目">
           <Select<string>
-            aria-label="GitLab Project"
+            aria-label="GitLab 项目"
             showSearch
             filterOption={false}
             allowClear
@@ -214,28 +214,28 @@ export function GitLabPackageSourceEditor({
             }))}
             onSearch={loadProjects}
             onChange={(project = "") => update({ project, packageName: "", packageVersion: "", file: "" })}
-            notFoundContent={loading.projects ? <Spin size="small" /> : "没有 allowlist 内项目"}
+            notFoundContent={loading.projects ? <Spin size="small" /> : "白名单内没有可选项目"}
           />
         </Form.Item>
-        <Form.Item label="Package">
+        <Form.Item label="制品包">
           <Select<string>
-            aria-label="GitLab Package"
+            aria-label="GitLab 制品包"
             showSearch
             filterOption={false}
             allowClear
             loading={loading.packages}
             disabled={!source.project}
-            placeholder="选择 Generic Package"
+            placeholder="选择通用制品包"
             value={source.packageName || undefined}
             options={packageNames.map((name) => ({ value: name }))}
             onSearch={loadPackages}
             onChange={(packageName = "") => update({ packageName, packageVersion: "", file: "" })}
-            notFoundContent={loading.packages ? <Spin size="small" /> : "项目没有 Generic Package"}
+            notFoundContent={loading.packages ? <Spin size="small" /> : "项目没有通用制品包"}
           />
         </Form.Item>
-        <Form.Item label="Version">
+        <Form.Item label="版本">
           <Select<string>
-            aria-label="GitLab Package Version"
+            aria-label="GitLab 制品包版本"
             showSearch
             allowClear
             disabled={!source.packageName}
@@ -246,9 +246,9 @@ export function GitLabPackageSourceEditor({
             notFoundContent="没有可选版本"
           />
         </Form.Item>
-        <Form.Item label="File">
+        <Form.Item label="文件">
           <Select<string>
-            aria-label="GitLab Package File"
+            aria-label="GitLab 制品包文件"
             showSearch
             allowClear
             loading={loading.files}
@@ -273,7 +273,7 @@ export function GitLabPackageSourceEditor({
         />
       )}
       <div className="vela-gitlab-source-actions">
-        <Text type="secondary">所有目录请求都经过 Conductor；浏览器不会接触 GitLab token。</Text>
+        <Text type="secondary">所有目录请求均由服务端代理，浏览器不会接触 GitLab 访问令牌。</Text>
         <Button disabled={!ready} loading={loading.resolve} onClick={preview}>解析并校验</Button>
       </div>
       {resolution && (
@@ -289,7 +289,7 @@ export function GitLabPackageSourceEditor({
             <Descriptions.Item label="摘要">
               <Text code copyable>{resolution.sha256}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="URI">
+            <Descriptions.Item label="制品地址">
               <Text copyable ellipsis={{ tooltip: resolution.uri }}>{resolution.uri}</Text>
             </Descriptions.Item>
           </Descriptions>

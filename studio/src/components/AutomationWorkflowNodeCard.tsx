@@ -135,7 +135,7 @@ export function AutomationWorkflowNodeCard({
         {node.kind === "gitlab_pipeline_trigger" && (
           <>
             <label>
-              <span>GitLab Provider ID</span>
+              <span>GitLab 代码源 ID</span>
               <Input
                 value={configString(node.config, "providerId")}
                 disabled={!canManage}
@@ -153,7 +153,7 @@ export function AutomationWorkflowNodeCard({
               />
             </label>
             <label>
-              <span>Ref</span>
+              <span>分支或标签</span>
               <Input
                 value={configString(node.config, "ref")}
                 disabled={!canManage}
@@ -174,7 +174,7 @@ export function AutomationWorkflowNodeCard({
               />
             </label>
             <label className="automation-field-wide">
-              <span>Variables JSON</span>
+              <span>触发变量（JSON）</span>
               <Input.TextArea
                 value={variablesText}
                 disabled={!canManage}

@@ -3,6 +3,7 @@ import { Button, Form, Input, Select } from "antd";
 import { KeyOutlined, LockOutlined, LoginOutlined, UserOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { oidcLoginConfigured, startOIDCLogin } from "../lib/api";
+import { ROLE_OPTIONS } from "../lib/statusLabels";
 import type { OIDCConfig } from "../types/vela";
 import "./login-page.css";
 
@@ -123,15 +124,7 @@ export function LoginPage({
                 />
               </Form.Item>
               <Form.Item name="role" label="界面角色">
-                <Select
-                  options={[
-                    { value: "admin", label: "管理员 (admin)" },
-                    { value: "operator", label: "交付运维 (operator)" },
-                    { value: "qa", label: "测试验收 (qa)" },
-                    { value: "product", label: "产品经理 (product)" },
-                    { value: "viewer", label: "只读成员 (viewer)" },
-                  ]}
-                />
+                <Select options={[...ROLE_OPTIONS]} />
               </Form.Item>
               <div className="vela-login-actions">
                 <Button type="primary" htmlType="submit" block>

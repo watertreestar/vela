@@ -36,7 +36,7 @@ describe("build QA qualification", () => {
     render(<BuildQAQualification build={candidate} auth={{ token: "qa-token", role: "qa" }} onSaved={onSaved} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("combobox", { name: "允许通道" }));
-    await user.click(await screen.findByText("beta", { selector: ".ant-select-item-option-content" }));
+    await user.click(await screen.findByText("Beta", { selector: ".ant-select-item-option-content" }));
     await user.keyboard("{Escape}");
     await user.type(screen.getByLabelText("测试摘要 / 拒绝原因"), "Linux smoke passed");
     await user.type(screen.getByLabelText("测试报告 URL"), "https://qa.example.test/report/42");
@@ -103,7 +103,7 @@ describe("build QA qualification", () => {
     const http = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", http);
     render(<BuildQAQualification build={candidate} auth={{ token: "authenticated", role }} onSaved={vi.fn()} />);
-    expect(screen.getByText("只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。")).toBeInTheDocument();
+    expect(screen.getByText("只有测试验收人员或管理员可以验收，交付运维人员不能代替 QA。服务端仍执行最终授权。")).toBeInTheDocument();
     expect(screen.getByLabelText("测试摘要 / 拒绝原因")).toBeDisabled();
     const save = screen.getByRole("button", { name: "保存 QA 资格" });
     expect(save).toBeDisabled();

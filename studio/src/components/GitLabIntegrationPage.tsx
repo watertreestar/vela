@@ -21,6 +21,7 @@ import type {
   SourceProvider,
 } from "../types/vela";
 import { InlineNotice } from "./InlineNotice";
+import { getPipelineStatusMeta } from "../lib/statusLabels";
 import "./gitlab-integration-page.css";
 import { GitLabProviderSettingsPanel } from "./GitLabProviderSettingsPanel";
 
@@ -57,11 +58,11 @@ function when(value?: string): string {
 function parseVariables(value: string): Record<string, string> {
   const parsed: unknown = JSON.parse(value || "{}");
   if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
-    throw new Error("Pipeline 变量必须是 JSON 对象");
+    throw new Error("流水线变量必须是 JSON 对象");
   }
   const entries = Object.entries(parsed as Record<string, unknown>);
   if (entries.length > 50 || entries.some(([key, item]) => !key.trim() || typeof item !== "string")) {
-    throw new Error("Pipeline 变量最多 50 项，且键和值都必须是字符串");
+    throw new Error("流水线变量最多 50 项，且键和值都必须是字符串");
   }
   return parsed as Record<string, string>;
 }
@@ -75,14 +76,14 @@ function getErrorCode(error: unknown): string | undefined {
 
 function errorMessage(error: unknown): string {
   const code = getErrorCode(error);
-  if (code === "GITLAB_CIRCUIT_OPEN") return "GitLab Provider 因连续瞬态失败已熔断，请等待探测恢复后重试。";
-  if (code === "GITLAB_API_FAILED") return "无法读取 GitLab 项目。检查 Provider 地址、凭据和网络后重试。";
-  if (code === "GITLAB_PIPELINE_TRIGGER_FORBIDDEN") return "当前项目或 ref 未命中允许触发的 automation rule。";
+  if (code === "GITLAB_CIRCUIT_OPEN") return "GitLab 代码源因连续失败已触发熔断，请等待探测恢复后重试。";
+  if (code === "GITLAB_API_FAILED") return "无法读取 GitLab 项目，请检查代码源地址、凭据和网络后重试。";
+  if (code === "GITLAB_PIPELINE_TRIGGER_FORBIDDEN") return "当前项目或分支未在服务端允许触发的规则范围内。";
   if (code === "GITLAB_WEBHOOK_MANAGEMENT_NOT_CONFIGURED") {
-    return "请先在 Provider 接入中配置 Vela Webhook URL、回调校验密钥引用和 Webhook 管理凭据引用。";
+    return "请先在「代码源接入」中配置回调地址、回调校验密钥引用和 Webhook 管理凭据引用。";
   }
   if (code === "GITLAB_WEBHOOK_MANAGEMENT_FAILED") {
-    return "GitLab 拒绝 Webhook 管理请求。检查管理 Token 的 api scope 和目标项目 Maintainer 权限。";
+    return "GitLab 拒绝了 Webhook 管理请求，请检查管理令牌的 API 权限和目标项目维护者权限。";
   }
   if (error instanceof Error && error.message) return error.message;
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string" && error.message) {
@@ -218,7 +219,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
     setError("");
     try {
       const result = await ensureGitLabProjectWebhook(providerId, project);
-      notice.success(result.created ? "项目 Webhook 已由 Vela 创建" : "项目 Webhook 已校准并轮换 secret");
+      notice.success(result.created ? "项目 Webhook 已由 Vela 创建" : "项目 Webhook 已校准并轮换密钥");
       await loadWebhookStatus();
     } catch (cause) {
       setError(cause);
@@ -243,7 +244,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
 
   async function trigger(): Promise<void> {
     if (!providerId || !project.trim() || !ref.trim()) {
-      setError("请选择 Provider 和项目，并填写 ref");
+      setError("请选择代码源和项目，并填写分支或标签");
       return;
     }
     setTriggering(true);
@@ -254,7 +255,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         ref: ref.trim(),
         variables: parseVariables(variables),
       });
-      notice.success(`Pipeline ${pipeline.id || ""} 已创建，等待 GitLab 回调`.trim());
+      notice.success(`流水线 ${pipeline.id || ""} 已创建，等待 GitLab 回调`.trim());
       await load();
     } catch (cause) {
       setError(cause);
@@ -265,7 +266,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
 
   const columns: ColumnsType<GitLabIntegrationEvent> = [
     {
-      title: "项目 / ref",
+      title: "项目 / 分支",
       key: "source",
       render: (_, item) => (
         <Space direction="vertical" size={0}>
@@ -275,7 +276,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
       ),
     },
     {
-      title: "Pipeline",
+      title: "流水线",
       key: "pipeline",
       responsive: ["sm"],
       render: (_, item) => (
@@ -320,10 +321,10 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
                 status={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}
                 text={
                   readiness.status === "ready"
-                    ? "GitLab Provider 在线"
+                    ? "GitLab 代码源在线"
                     : readiness.status === "degraded"
-                      ? "GitLab Provider 可用但需要迁移"
-                      : "GitLab Provider 未就绪"
+                      ? "GitLab 代码源可用但需要迁移"
+                      : "GitLab 代码源未就绪"
                 }
               />
               <Tag>{readiness.authMode || "未知认证"}</Tag>
@@ -346,7 +347,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         </Space>
         <Space wrap size="small">
           {canManage && (
-            <Button onClick={() => setActiveDrawer("provider")}>Provider 接入</Button>
+            <Button onClick={() => setActiveDrawer("provider")}>代码源接入</Button>
           )}
           {canManage && (
             <Button onClick={() => setActiveDrawer("webhook")}>项目 Webhook</Button>
@@ -358,7 +359,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
             disabled={!canTrigger}
             onClick={() => setActiveDrawer("trigger")}
           >
-            {canTrigger ? "发起组件流水线" : "当前角色不可创建 Pipeline"}
+            {canTrigger ? "发起组件流水线" : "当前角色不可发起流水线"}
           </Button>
         </Space>
       </div>
@@ -381,7 +382,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
             emptyText: (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="还没有 Pipeline 回调；点击「项目 Webhook」或「发起组件流水线」开始联动"
+                description="还没有流水线回调；点击「项目 Webhook」或「发起组件流水线」开始联动"
               />
             ),
           }}
@@ -389,15 +390,15 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
             expandedRowRender: (item) => (
               <div className="vela-gitlab-event-detail">
                 <div>
-                  <Text type="secondary">Pipeline 状态</Text>
-                  <strong>{item.pipelineStatus || "—"}</strong>
+                  <Text type="secondary">流水线状态</Text>
+                  <strong>{item.pipelineStatus ? getPipelineStatusMeta(item.pipelineStatus).label : "—"}</strong>
                 </div>
                 <div>
                   <Text type="secondary">产品 / 兼容矩阵</Text>
                   <strong>{item.productId || "—"} / {item.compatibilityId || "—"}</strong>
                 </div>
                 <div>
-                  <Text type="secondary">Delivery ID</Text>
+                  <Text type="secondary">投递编号</Text>
                   <code>{item.deliveryId}</code>
                 </div>
                 {item.failureReason && (
@@ -409,7 +410,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         />
       </div>
       <Drawer
-        title="Provider 接入"
+        title="代码源接入"
         open={activeDrawer === "provider"}
         onClose={() => setActiveDrawer(null)}
         width={640}
@@ -431,12 +432,12 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         destroyOnHidden
       >
         <section className="vela-gitlab-webhook">
-          <Text type="secondary">选择项目后由 Vela 调用 GitLab API 创建或校准，只启用 Pipeline events，并强制 SSL 校验。</Text>
+          <Text type="secondary">选择项目后由 Vela 自动创建或校准 Webhook，仅订阅流水线事件并启用 HTTPS 证书校验。</Text>
           <div className="vela-gitlab-webhook-controls">
             <Select<string>
-              aria-label="Webhook Provider"
+              aria-label="Webhook 代码源"
               value={providerId || undefined}
-              placeholder="选择 Provider"
+              placeholder="选择代码源"
               onChange={(value) => {
                 setProviderId(value);
                 setProject("");
@@ -451,7 +452,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
               aria-label="Webhook 项目"
               loading={projectsLoading}
               value={project || undefined}
-              placeholder={providerId ? "搜索并选择项目" : "先选择 Provider"}
+              placeholder={providerId ? "搜索并选择项目" : "请先选择代码源"}
               onChange={setProject}
               options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))}
             />
@@ -465,13 +466,13 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
             </Button>
           </div>
           {!project && <Text type="secondary">请选择一个项目查看托管状态。</Text>}
-          {project && webhookLoading && <Text type="secondary">正在读取 GitLab Project Hook 状态…</Text>}
+          {project && webhookLoading && <Text type="secondary">正在读取项目 Webhook 配置…</Text>}
           {project && !webhookLoading && webhookStatus?.unconfigured && (
             <Alert
               type="warning"
               showIcon
               message="Webhook 自动托管尚未配置"
-              description="先在「Provider 接入」中填写 Vela Webhook URL，并选择回调校验和 Hook 管理凭据引用。"
+              description="先在「代码源接入」中填写回调地址，并选择回调校验和 Webhook 管理凭据引用。"
             />
           )}
           {project && !webhookLoading && webhookStatus && !webhookStatus.unconfigured && (
@@ -495,10 +496,10 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
                   <Space wrap>
                     <Tag>#{hook.id}</Tag>
                     <Tag color={hook.pipelineEvents ? "success" : "error"}>
-                      {hook.pipelineEvents ? "Pipeline 已启用" : "Pipeline 未启用"}
+                      {hook.pipelineEvents ? "流水线事件已启用" : "流水线事件未启用"}
                     </Tag>
                     <Tag color={hook.enableSslVerification ? "success" : "error"}>
-                      {hook.enableSslVerification ? "SSL 校验" : "SSL 未校验"}
+                      {hook.enableSslVerification ? "HTTPS 校验" : "未校验 HTTPS"}
                     </Tag>
                     {hook.alertStatus && (
                       <Tag color={hook.alertStatus === "executable" ? "success" : "warning"}>{hook.alertStatus}</Tag>
@@ -527,7 +528,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         destroyOnHidden
       >
         <section className="vela-gitlab-trigger">
-          <Text type="secondary">请求只负责创建 Pipeline，页面不会阻塞等待。项目和 ref 必须命中服务端 automation rule。</Text>
+          <Text type="secondary">提交后立即创建流水线，页面不会阻塞等待；所选项目与分支须在服务端允许触发的规则范围内。</Text>
           <Form
             layout="vertical"
             className="vela-gitlab-trigger-form"
@@ -536,11 +537,11 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
               setActiveDrawer(null);
             }}
           >
-            <Form.Item label="Provider" required>
+            <Form.Item label="代码源" required>
               <Select<string>
-                aria-label="GitLab Provider"
+                aria-label="GitLab 代码源"
                 value={providerId || undefined}
-                placeholder="选择 GitLab Provider"
+                placeholder="选择 GitLab 代码源"
                 onChange={(value) => {
                   setProviderId(value);
                   setProject("");
@@ -557,23 +558,23 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
                 aria-label="GitLab 项目"
                 loading={projectsLoading}
                 value={project || undefined}
-                placeholder={providerId ? "搜索 allowlist 内项目" : "先选择 Provider"}
+                placeholder={providerId ? "搜索并选择项目" : "请先选择代码源"}
                 onChange={setProject}
                 options={projects.map((item) => ({ value: String(item.id), label: item.pathWithNamespace || item.name }))}
-                notFoundContent={providerId ? "没有可用项目；检查 Provider allowlist" : "先选择 Provider"}
+                notFoundContent={providerId ? "没有可用项目，请检查代码源项目白名单" : "请先选择代码源"}
               />
             </Form.Item>
-            <Form.Item label="分支或 tag" required>
+            <Form.Item label="分支或标签" required>
               <Input
-                aria-label="Pipeline ref"
+                aria-label="分支或标签"
                 value={ref}
                 onChange={(event) => setRef(event.target.value)}
                 placeholder="例如 main 或 release/2026.10"
               />
             </Form.Item>
-            <Form.Item label="变量 JSON" className="is-wide" extra="变量值只发送给 GitLab，不进入 Vela 审计记录。">
+            <Form.Item label="触发变量（JSON）" className="is-wide" extra="变量值只发送给 GitLab，不进入 Vela 审计记录。">
               <Input.TextArea
-                aria-label="Pipeline 变量 JSON"
+                aria-label="触发变量 JSON"
                 rows={3}
                 value={variables}
                 onChange={(event) => setVariables(event.target.value)}
@@ -587,7 +588,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
                 loading={triggering}
                 disabled={!canTrigger || !providerId || !project || !ref.trim()}
               >
-                {canTrigger ? "创建 Pipeline" : "当前角色不可创建 Pipeline"}
+                {canTrigger ? "发起流水线" : "当前角色不可发起流水线"}
               </Button>
             </div>
           </Form>

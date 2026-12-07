@@ -86,7 +86,7 @@ describe("SecuritySettingsPage", () => {
 
   it("tests and applies authentication settings without raw secrets", async () => {
     render(<SecuritySettingsPage canManage />);
-    await screen.findByText("OIDC Provider");
+    await screen.findByText("单点登录（OIDC）");
     fireEvent.change(screen.getByLabelText("OIDC 测试角色值"), { target: { value: "release-qa" } });
     fireEvent.change(screen.getByLabelText("OIDC 产品角色值"), { target: { value: "release-product" } });
     fireEvent.click(screen.getByRole("button", { name: "测试认证配置" }));

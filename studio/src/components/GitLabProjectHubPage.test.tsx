@@ -54,7 +54,7 @@ describe("GitLabProjectHubPage", () => {
     expect(await screen.findByText(/compiler exited with status 1/)).toBeInTheDocument();
     expect(gitlabHubApi.log).toHaveBeenCalledWith(project.id, 201);
     expect(gitlabHubApi.action).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("过滤 Job 日志"), { target: { value: "status 1" } });
+    fireEvent.change(screen.getByLabelText("过滤任务日志"), { target: { value: "status 1" } });
     expect(screen.getByText("compiler exited with status 1")).toBeInTheDocument();
     expect(screen.queryByText(/line-1 ok/)).not.toBeInTheDocument();
   });

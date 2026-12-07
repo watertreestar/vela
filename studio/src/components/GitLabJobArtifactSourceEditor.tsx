@@ -37,7 +37,7 @@ function messageFor(error: unknown): string {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string" && error.message) {
     return error.message;
   }
-  return "GitLab Job Artifact 暂时不可用，请检查 Provider 和制品保留期后重试。";
+  return "GitLab 任务制品暂时不可用，请检查代码源配置和制品保留期后重试。";
 }
 
 function shortSHA(value?: string): string {
@@ -221,26 +221,26 @@ export function GitLabJobArtifactSourceEditor({
       <Alert
         type="warning"
         showIcon
-        message="仅用于 Preview"
-        description="Job Artifact 可能过期。Release Gate 默认阻止发布；请先晋升为 Generic Package 或受控长期制品。"
+        message="仅用于预览测试"
+        description="任务制品可能过期，发布门禁默认阻止正式发布；请先晋升为通用制品包或受控长期制品。"
       />
       <div className="vela-gitlab-source-grid vela-gitlab-job-source-grid">
-        <Form.Item label="Provider">
+        <Form.Item label="代码源">
           <Select<string>
-            aria-label="GitLab Job Provider"
+            aria-label="GitLab 代码源"
             loading={loading.providers}
-            placeholder="选择服务端 Provider"
+            placeholder="选择服务端代码源"
             value={source.providerId || undefined}
             options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))}
             onChange={(providerId) =>
               update({ providerId, project: "", ref: "", commitSha: "", pipelineId: 0, jobId: 0, artifactPath: "" })
             }
-            notFoundContent={loading.providers ? <Spin size="small" /> : "没有可用 Provider"}
+            notFoundContent={loading.providers ? <Spin size="small" /> : "没有可用代码源"}
           />
         </Form.Item>
-        <Form.Item label="Project">
+        <Form.Item label="项目">
           <Select<string>
-            aria-label="GitLab Job Project"
+            aria-label="GitLab 项目"
             showSearch
             filterOption={false}
             allowClear
@@ -257,12 +257,12 @@ export function GitLabJobArtifactSourceEditor({
             onChange={(project = "") =>
               update({ project, ref: "", commitSha: "", pipelineId: 0, jobId: 0, artifactPath: "" })
             }
-            notFoundContent={loading.projects ? <Spin size="small" /> : "没有 allowlist 内项目"}
+            notFoundContent={loading.projects ? <Spin size="small" /> : "白名单内没有可选项目"}
           />
         </Form.Item>
-        <Form.Item label="Branch / Tag">
+        <Form.Item label="分支 / 标签">
           <Input
-            aria-label="GitLab Pipeline Ref"
+            aria-label="分支或标签"
             disabled={!source.project}
             placeholder="例如 main 或 v2.3.1"
             value={source.ref || ""}
@@ -270,23 +270,23 @@ export function GitLabJobArtifactSourceEditor({
             onPressEnter={loadPipelines}
           />
         </Form.Item>
-        <Form.Item label="Commit SHA">
+        <Form.Item label="提交哈希">
           <Input
-            aria-label="GitLab Pipeline Commit"
+            aria-label="提交哈希"
             disabled={!source.project}
-            placeholder="可筛选；选择 Pipeline 后自动锁定"
+            placeholder="可筛选；选择流水线后自动锁定"
             value={source.commitSha || ""}
             onChange={(event) => update({ commitSha: event.target.value, pipelineId: 0, jobId: 0, artifactPath: "" })}
             onPressEnter={loadPipelines}
           />
         </Form.Item>
-        <Form.Item label="Pipeline">
+        <Form.Item label="流水线">
           <Select<number>
-            aria-label="GitLab Pipeline"
+            aria-label="GitLab 流水线"
             allowClear
             loading={loading.pipelines}
             disabled={!source.project}
-            placeholder="选择成功 Pipeline"
+            placeholder="选择成功的流水线"
             value={source.pipelineId || undefined}
             options={pipelines.map((item) => ({
               value: item.id,
@@ -302,16 +302,16 @@ export function GitLabJobArtifactSourceEditor({
                 artifactPath: "",
               });
             }}
-            notFoundContent={loading.pipelines ? <Spin size="small" /> : "没有匹配的成功 Pipeline"}
+            notFoundContent={loading.pipelines ? <Spin size="small" /> : "没有匹配的成功流水线"}
           />
         </Form.Item>
-        <Form.Item label="Job">
+        <Form.Item label="任务">
           <Select<number>
-            aria-label="GitLab Artifact Job"
+            aria-label="GitLab 制品任务"
             allowClear
             loading={loading.jobs}
             disabled={!source.pipelineId}
-            placeholder="选择成功且有制品的 Job"
+            placeholder="选择成功且有制品的任务"
             value={source.jobId || undefined}
             options={jobs.map((item) => ({
               value: item.id,
@@ -319,17 +319,17 @@ export function GitLabJobArtifactSourceEditor({
               title: item.artifactFileName,
             }))}
             onChange={(jobId = 0) => update({ jobId, artifactPath: "" })}
-            notFoundContent={loading.jobs ? <Spin size="small" /> : "没有可用 Job Artifact"}
+            notFoundContent={loading.jobs ? <Spin size="small" /> : "没有可用任务制品"}
           />
         </Form.Item>
-        <Form.Item label="Artifact file">
+        <Form.Item label="制品文件">
           <Select<string>
-            aria-label="GitLab Job Artifact File"
+            aria-label="GitLab 任务制品文件"
             showSearch
             allowClear
             loading={loading.files}
             disabled={!source.jobId}
-            placeholder="选择 ZIP 内精确文件"
+            placeholder="选择压缩包内精确文件"
             value={source.artifactPath || undefined}
             options={files.map((item) => ({
               value: item.path,
@@ -337,43 +337,43 @@ export function GitLabJobArtifactSourceEditor({
               title: `${item.size || 0} bytes`,
             }))}
             onChange={(artifactPath = "") => update({ artifactPath })}
-            notFoundContent={loading.files ? <Spin size="small" /> : "Job Artifact 中没有可用文件"}
+            notFoundContent={loading.files ? <Spin size="small" /> : "任务制品中没有可用文件"}
           />
         </Form.Item>
       </div>
       {selectedJob?.artifactsExpireAt && (
-        <Text type="warning">当前 Job Artifact 过期时间：{selectedJob.artifactsExpireAt}</Text>
+        <Text type="warning">当前任务制品过期时间：{selectedJob.artifactsExpireAt}</Text>
       )}
       {error && (
         <InlineNotice
-          title="GitLab Job Artifact 读取失败"
+          title="GitLab 任务制品读取失败"
           detail={error}
           onClose={() => setError("")}
         />
       )}
       <div className="vela-gitlab-source-actions">
-        <Text type="secondary">Conductor 只列出成功且未过期的制品；浏览器不会接触 GitLab token。</Text>
+        <Text type="secondary">服务端仅列出成功且未过期的制品，浏览器不会接触 GitLab 访问令牌。</Text>
         <Space wrap>
           <Button disabled={!source.project} loading={loading.pipelines} onClick={loadPipelines}>
-            刷新成功 Pipeline
+            刷新成功流水线
           </Button>
           <Button type="primary" disabled={!ready} loading={loading.resolve} onClick={preview}>
-            解析并校验 Preview 来源
+            解析并校验预览来源
           </Button>
         </Space>
       </div>
       {resolution && (
-        <div className="vela-gitlab-resolution" role="region" aria-label="GitLab Job Artifact 解析结果">
+        <div className="vela-gitlab-resolution" role="region" aria-label="GitLab 任务制品解析结果">
           <Space size={8} wrap>
-            <Text strong>不可变 Preview 来源</Text>
+            <Text strong>不可变预览来源</Text>
             <Tag color="success">SHA-256 已计算</Tag>
-            <Tag color="warning">Release 阻止</Tag>
+            <Tag color="warning">正式发布受阻</Tag>
           </Space>
           <Descriptions size="small" column={1} colon={false}>
-            <Descriptions.Item label="Commit">
+            <Descriptions.Item label="提交">
               <Text code copyable>{resolution.sourceIdentity?.commitSha || source.commitSha}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="Pipeline / Job">
+            <Descriptions.Item label="流水线 / 任务">
               <Text>
                 {resolution.sourceIdentity?.pipelineId || source.pipelineId} /{" "}
                 {resolution.sourceIdentity?.jobId || source.jobId}
@@ -388,7 +388,7 @@ export function GitLabJobArtifactSourceEditor({
             <Descriptions.Item label="摘要">
               <Text code copyable>{resolution.sha256}</Text>
             </Descriptions.Item>
-            <Descriptions.Item label="URI">
+            <Descriptions.Item label="制品地址">
               <Text copyable ellipsis={{ tooltip: resolution.uri }}>{resolution.uri}</Text>
             </Descriptions.Item>
           </Descriptions>

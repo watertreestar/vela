@@ -240,7 +240,7 @@ test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer"
   await drawer.locator(".ant-select").filter({ has: page.getByLabel("验收结论") }).click();
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "具备发布资格" }).click();
   await drawer.locator(".ant-select").filter({ has: page.getByLabel("允许通道") }).click();
-  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "beta" }).click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "Beta" }).click();
   await drawer.getByLabel("测试摘要 / 拒绝原因").fill("候选构建回归测试通过");
   await drawer.getByRole("heading", { name: "QA 资格" }).click();
   await drawer.getByRole("button", { name: "保存 QA 资格" }).click();
@@ -432,7 +432,7 @@ test("减少动画模式下产品下拉可点击且目标选择宽度稳定", as
   await option.click();
   await expect(selectControl).toContainText("单目标产品");
   await expect(page).toHaveURL(/\/create\?product=single-target/);
-  await expect(page.getByText("Windows Installer", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Windows 安装包", { exact: true })).toHaveCount(0);
   const singleTargetBox = await requireBoundingBox(targets);
   expect(Math.abs(singleTargetBox.width - initialTargetBox.width)).toBeLessThanOrEqual(1);
 });
@@ -484,8 +484,8 @@ test("审计和日志工作区可定位证据上下文", async ({ page }, testIn
   await nav(page, "日志与锁定", testInfo.project.name);
   await expect(page.getByRole("heading", { name: "build-pending" })).toBeVisible();
   await expect(page.getByText("logs for build-pending")).toBeVisible();
-  await page.getByRole("tab", { name: "构建锁" }).click();
-  await expect(page.getByLabel("构建锁 JSON")).toContainText("lsap");
+  await page.getByRole("tab", { name: "构建快照" }).click();
+  await expect(page.getByLabel("构建快照 JSON")).toContainText("lsap");
 });
 
 test("JSON 编辑器即时校验、格式化并高亮只读 BuildLock", async ({ page }, testInfo) => {
@@ -494,20 +494,20 @@ test("JSON 编辑器即时校验、格式化并高亮只读 BuildLock", async ({
   await page.goto("/");
   await nav(page, "产品配置", testInfo.project.name);
   await expect(page.getByLabel("产品名称")).toBeVisible();
-  await expect(page.getByLabel("Manifest JSON")).toHaveCount(0);
-  await page.getByRole("button", { name: /源码 \(JSON\)/ }).click();
-  const editor = page.getByLabel("Manifest JSON");
+  await expect(page.getByLabel("产品配置 JSON")).toHaveCount(0);
+  await page.getByRole("button", { name: /查看 JSON 源码/ }).click();
+  const editor = page.getByLabel("产品配置 JSON");
   await editor.fill('{"id":}');
   await expect(page.getByText("JSON 语法错误")).toBeVisible();
   await expect(editor).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByRole("dialog", { name: "Manifest 原始 JSON" }).getByRole("button", { name: "保存 Manifest" })).toBeDisabled();
+  await expect(page.getByRole("dialog", { name: "产品配置源码（JSON）" }).getByRole("button", { name: "保存产品配置" })).toBeDisabled();
   await editor.fill(JSON.stringify(product));
   await page.getByRole("button", { name: "格式化" }).click();
   await expect(page.getByText("JSON 语法有效")).toBeVisible();
   await expect(editor).toHaveValue(/\n  "name": "智能定位平台"/);
   await page.keyboard.press("Escape");
   await nav(page, "日志与锁定", testInfo.project.name);
-  await page.getByRole("tab", { name: "构建锁" }).click();
+  await page.getByRole("tab", { name: "构建快照" }).click();
   await expect(page.locator(".vela-json-code .token-key").first()).toBeVisible();
   await page.getByRole("button", { name: "复制" }).click();
   await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
@@ -613,7 +613,7 @@ test("空总览提供创建入口且资源链接保持可用", async ({ page }, 
   await nav(page, "总览", testInfo.project.name);
   await page.getByRole("navigation", { name: "平台资源" }).getByRole("button", { name: /产品定义/ }).click();
   await expect(page.getByLabel("产品名称")).toBeVisible();
-  await expect(page.getByLabel("Manifest JSON")).toHaveCount(0);
+  await expect(page.getByLabel("产品配置 JSON")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("manifest.png"), fullPage: true });
 });
 

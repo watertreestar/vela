@@ -453,7 +453,7 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
               placeholder="GitLab 制品读取凭据"
             />
           </Form.Item>
-          <Form.Item required label="密钥引用" extra="只填写引用，不要粘贴 token、密码或私钥。">
+          <Form.Item required label="密钥引用" extra="仅填写密钥引用标识，请勿直接粘贴令牌、密码或私钥。">
             <Input
               value={form.secretRef}
               onChange={(event) => setForm({ ...form, secretRef: event.target.value })}
@@ -464,7 +464,7 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
             <Input
               value={form.purpose}
               onChange={(event) => setForm({ ...form, purpose: event.target.value })}
-              placeholder="读取受控项目的 Package 与 Registry"
+              placeholder="用于读取受控项目的制品包与镜像仓库"
             />
           </Form.Item>
           <Form.Item label="负责人">

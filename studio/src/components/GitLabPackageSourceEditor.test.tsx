@@ -78,19 +78,19 @@ describe("GitLab Package source editor", () => {
     render(<Harness />);
     await waitFor(() => expect(listSourceProviderProjects).toHaveBeenCalledWith("corp-gitlab", { search: "", perPage: 50 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Project" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 项目" }));
     await user.click(await screen.findByText("platform/engine"));
     await waitFor(() =>
       expect(listSourceProviderPackages).toHaveBeenCalledWith("corp-gitlab", "42", { search: "", perPage: 100 }),
     );
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Package" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 制品包" }));
     await user.click(await screen.findByText("engine", { selector: ".ant-select-item-option-content" }));
-    await user.click(screen.getByRole("combobox", { name: "GitLab Package Version" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 制品包版本" }));
     await user.click(await screen.findByText("2.3.1", { selector: ".ant-select-item-option-content" }));
     await waitFor(() => expect(listSourceProviderPackageFiles).toHaveBeenCalledWith("corp-gitlab", "42", 7, { perPage: 100 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Package File" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 制品包文件" }));
     await user.click(await screen.findByText("engine-linux.tar.gz", { selector: ".ant-select-item-option-content" }));
     await user.click(screen.getByRole("button", { name: "解析并校验" }));
 
@@ -108,7 +108,7 @@ describe("GitLab Package source editor", () => {
       ),
     );
     expect(await screen.findByLabelText("GitLab 来源解析结果")).toHaveTextContent("abc123");
-    expect(screen.getByText(/浏览器不会接触 GitLab token/)).toBeInTheDocument();
+    expect(screen.getByText(/浏览器不会接触 GitLab 访问令牌/)).toBeInTheDocument();
   });
 
   it("keeps the latest provider project results when an older request finishes later", async () => {
@@ -134,11 +134,11 @@ describe("GitLab Package source editor", () => {
     render(<Harness />);
     await waitFor(() => expect(listSourceProviderProjects).toHaveBeenCalledWith("old-gitlab", { search: "", perPage: 50 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Provider" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 代码源" }));
     await user.click(await screen.findByText("新 Provider"));
     await waitFor(() => expect(listSourceProviderProjects).toHaveBeenCalledWith("new-gitlab", { search: "", perPage: 50 }));
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Project" }));
+    await user.click(screen.getByRole("combobox", { name: "GitLab 项目" }));
     expect(await screen.findByText("platform/current")).toBeInTheDocument();
     await act(async () => {
       finishOldRequest?.({
@@ -155,9 +155,9 @@ describe("GitLab Package source editor", () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    await user.click(screen.getByRole("combobox", { name: "GitLab Provider" }));
-    expect(await screen.findByText("没有可用 Provider")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "GitLab Project" })).toBeDisabled();
+    await user.click(screen.getByRole("combobox", { name: "GitLab 代码源" }));
+    expect(await screen.findByText("没有可用代码源")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "GitLab 项目" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "解析并校验" })).toBeDisabled();
   });
 });

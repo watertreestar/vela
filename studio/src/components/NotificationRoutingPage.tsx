@@ -243,7 +243,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
       render: (kind: string) => <Tag>{kind === "dingtalk" ? "钉钉机器人" : "通用 Webhook"}</Tag>,
     },
     {
-      title: "Endpoint 密钥",
+      title: "回调地址密钥",
       dataIndex: "endpointSecretRef",
       render: (value?: string) => (value ? <Text code>{value}</Text> : <Text type="secondary">未配置</Text>),
     },
@@ -467,8 +467,8 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
           </Form.Item>
           <Form.Item
             name="endpointSecretRef"
-            label="Endpoint Secret Reference"
-            rules={[{ required: true, message: "请选择 Endpoint 密钥引用" }]}
+            label="回调地址密钥引用"
+            rules={[{ required: true, message: "请选择回调地址密钥引用" }]}
           >
             <Select
               showSearch
@@ -479,7 +479,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
             />
           </Form.Item>
           {watchedKind === "dingtalk" && (
-            <Form.Item name="signingSecretRef" label="钉钉签名 Secret Reference（可选）">
+            <Form.Item name="signingSecretRef" label="钉钉加签密钥引用（可选）">
               <Select
                 showSearch
                 optionFilterProp="label"

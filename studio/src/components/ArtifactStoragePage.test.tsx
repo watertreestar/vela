@@ -154,7 +154,7 @@ it("keeps Astrum read-only and never exposes a token input", async () => {
   setup({ backend: "astrum", endpoint: "https://astrum.example.test", repository: "components", authMode: "bearer", secretRef: "secret:astrum/token" });
   render(<ArtifactStoragePage />);
   expect(await screen.findByDisplayValue("https://astrum.example.test")).toBeDisabled();
-  expect(screen.getByText("Astrum raw 不支持 WORM / Object Lock")).toBeInTheDocument();
+  expect(screen.getByText("Astrum 制品仓不支持防篡改锁定（Object Lock）")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
   expect(screen.queryByLabelText(/token value|password/i)).not.toBeInTheDocument();
 });

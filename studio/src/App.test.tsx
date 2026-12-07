@@ -347,7 +347,7 @@ describe("AntD 控制台业务合约", () => {
     const footer = document.querySelector(".vela-sider-footer");
     expect(footer).not.toBeNull();
     if (footer) await user.hover(footer);
-    expect(await screen.findByText(/仅表示 \/api\/health HTTP handler 可达/)).toBeInTheDocument();
+    expect(await screen.findByText(/仅表示服务健康检查接口可达/)).toBeInTheDocument();
   });
 
   it("桌面侧栏默认使用窄轨道并记住展开选择", async () => {
@@ -427,7 +427,7 @@ describe("AntD 控制台业务合约", () => {
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "创建构建");
     expect(screen.queryByLabelText("BuildLock 实时蓝图")).not.toBeInTheDocument();
-    const windowsLabel = screen.getByText("Windows Installer").closest("label");
+    const windowsLabel = screen.getByText("Windows 安装包").closest("label");
     expect(windowsLabel).not.toBeNull();
     if (windowsLabel) await user.click(windowsLabel);
     await continueBuild(user);
@@ -458,7 +458,7 @@ describe("AntD 控制台业务合约", () => {
     await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
     expect(await within(drawer).findByRole("heading", { name: "QA 资格" })).toBeInTheDocument();
     await user.click(within(drawer).getByRole("combobox", { name: "允许通道" }));
-    await user.click(await screen.findByText("stable", { selector: ".ant-select-item-option-content" }));
+    await user.click(await screen.findByText("Stable", { selector: ".ant-select-item-option-content" }));
     await user.type(within(drawer).getByLabelText("测试摘要 / 拒绝原因"), "Windows 安装与回归通过");
     await user.type(within(drawer).getByLabelText("测试报告 URL"), "https://qa.example.test/report");
     await user.type(within(drawer).getByLabelText("已知问题"), "无");
@@ -545,7 +545,7 @@ describe("AntD 控制台业务合约", () => {
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
     expect(within(drawer).getByRole("button", { name: "保存 QA 资格" })).toBeDisabled();
-    expect(within(drawer).getByText("只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。")).toBeInTheDocument();
+    expect(within(drawer).getByText("只有测试验收人员或管理员可以验收，交付运维人员不能代替 QA。服务端仍执行最终授权。")).toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "发布 Release" })).not.toBeInTheDocument();
     expect(state.calls.some((entry) => /\/(qa-qualification|validate-preview|publish)$/.test(entry.path))).toBe(false);
@@ -582,15 +582,15 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
-    expect(screen.queryByLabelText("Manifest JSON")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("产品配置 JSON")).not.toBeInTheDocument();
     expect(await screen.findByLabelText("产品名称")).toHaveValue("智能定位平台");
-    await user.click(screen.getByRole("button", { name: /源码 \(JSON\)/ }));
-    const editor = await screen.findByLabelText("Manifest JSON");
+    await user.click(screen.getByRole("button", { name: /查看 JSON 源码/ }));
+    const editor = await screen.findByLabelText("产品配置 JSON");
     await user.clear(editor);
     await user.paste(JSON.stringify(product));
-    await user.click(screen.getAllByRole("button", { name: "试运行" })[0]);
-    expect(await screen.findByText("试运行通过")).toBeInTheDocument();
-    await user.click(screen.getAllByRole("button", { name: "保存 Manifest" })[0]);
+    await user.click(screen.getAllByRole("button", { name: "配置预检" })[0]);
+    expect(await screen.findByText("配置预检通过")).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "保存产品配置" })[0]);
     await waitFor(() => expect(state.calls.some((c) => c.path.endsWith("/manifest") && c.method === "PUT")).toBe(true));
   });
 
@@ -601,8 +601,8 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
-    await user.click(screen.getByRole("button", { name: "试运行" }));
-    expect(await screen.findByText(/试运行未通过（1 项）/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "配置预检" }));
+    expect(await screen.findByText(/配置预检未通过（1 项）/)).toBeInTheDocument();
     expect(screen.getByText("targetConfig.linux 缺少 installDir")).toBeInTheDocument();
   });
 
@@ -624,14 +624,14 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
-    await user.click(screen.getByRole("button", { name: /源码 \(JSON\)/ }));
-    const editor = await screen.findByLabelText("Manifest JSON");
+    await user.click(screen.getByRole("button", { name: /查看 JSON 源码/ }));
+    const editor = await screen.findByLabelText("产品配置 JSON");
     await user.clear(editor);
     await user.paste('{"id":}');
     expect(await screen.findByText("JSON 语法错误")).toBeInTheDocument();
     expect(editor).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getAllByRole("button", { name: "试运行" })[0]).toBeDisabled();
-    expect(screen.getAllByRole("button", { name: "保存 Manifest" })[0]).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "配置预检" })[0]).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "保存产品配置" })[0]).toBeDisabled();
   });
 
   it("JSON 编辑器支持格式化并恢复有效状态", async () => {
@@ -762,8 +762,8 @@ describe("AntD 控制台业务合约", () => {
     await open(user, "日志与锁定");
     expect(await screen.findByRole("heading", { name: "build-pending" })).toBeInTheDocument();
     expect(await screen.findByText("log build-pending")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "构建锁" }));
-    expect(screen.getByLabelText("构建锁 JSON")).toHaveTextContent("build-pending");
+    await user.click(screen.getByRole("tab", { name: "构建快照" }));
+    expect(screen.getByLabelText("构建快照 JSON")).toHaveTextContent("build-pending");
   });
 
   it("Agent 未配置时只显示本地说明且不发 fetch", async () => {
@@ -773,7 +773,7 @@ describe("AntD 控制台业务合约", () => {
     await screen.findByRole("heading", { name: "总览" });
     const count = state.fetchMock.mock.calls.length;
     await user.click(screen.getByRole("button", { name: "打开构建助手" }));
-    expect(await screen.findByText("Agent 服务未配置；不会发起 API 请求。", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("未接入智能助手服务时", { exact: false })).toBeInTheDocument();
     expect(state.fetchMock.mock.calls).toHaveLength(count);
   });
 

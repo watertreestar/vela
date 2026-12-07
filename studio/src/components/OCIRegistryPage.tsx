@@ -147,14 +147,24 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
             <div className="oci-form-grid">
               <Form.Item label="仓库 ID" required><Input aria-label="仓库 ID" disabled={editing || busy} value={draft.id} onChange={(event) => patch({ id: event.target.value })} /></Form.Item>
               <Form.Item label="名称" required><Input aria-label="仓库名称" value={draft.name} onChange={(event) => patch({ name: event.target.value })} /></Form.Item>
-              <Form.Item label="驱动" required><Select aria-label="仓库驱动" value={draft.driver} options={["harbor", "zot", "registry-v2", "nexus", "gitlab"].map((value) => ({ value, label: value }))} onChange={(driver: OCIRegistry["driver"]) => patch({ driver })} /></Form.Item>
-              <Form.Item label="Endpoint" required><Input aria-label="仓库 Endpoint" value={draft.endpoint} onChange={(event) => patch({ endpoint: event.target.value })} /></Form.Item>
-              <Form.Item label="认证模式"><Select aria-label="仓库认证模式" value={draft.authMode} options={["anonymous", "basic", "bearer-robot"].map((value) => ({ value, label: value }))} onChange={(authMode: OCIRegistry["authMode"]) => patch({ authMode, username: undefined, secretRef: undefined })} /></Form.Item>
+              <Form.Item label="驱动" required><Select aria-label="仓库驱动" value={draft.driver} options={[
+                { value: "harbor", label: "Harbor" },
+                { value: "zot", label: "Zot" },
+                { value: "registry-v2", label: "Docker Registry v2" },
+                { value: "nexus", label: "Nexus" },
+                { value: "gitlab", label: "GitLab Registry" },
+              ]} onChange={(driver: OCIRegistry["driver"]) => patch({ driver })} /></Form.Item>
+              <Form.Item label="仓库地址" required><Input aria-label="仓库 Endpoint" value={draft.endpoint} onChange={(event) => patch({ endpoint: event.target.value })} /></Form.Item>
+              <Form.Item label="认证模式"><Select aria-label="仓库认证模式" value={draft.authMode} options={[
+                { value: "anonymous", label: "匿名访问" },
+                { value: "basic", label: "基础认证（Basic）" },
+                { value: "bearer-robot", label: "机器人令牌（Bearer）" },
+              ]} onChange={(authMode: OCIRegistry["authMode"]) => patch({ authMode, username: undefined, secretRef: undefined })} /></Form.Item>
               {draft.authMode === "basic" && <Form.Item label="用户名" required><Input aria-label="仓库用户名" value={draft.username || ""} onChange={(event) => patch({ username: event.target.value })} /></Form.Item>}
               {draft.authMode !== "anonymous" && <Form.Item label="凭据引用" required help={secretError || undefined} validateStatus={secretError ? "error" : undefined}><Select aria-label="仓库凭据引用" showSearch optionFilterProp="label" value={draft.secretRef} options={secrets.map((secret) => ({ value: secret.secretRef, label: `${secret.name} (${secret.secretRef})` }))} onChange={(secretRef: string) => patch({ secretRef })} /></Form.Item>}
               <Form.Item label="允许的仓库规则"><Select aria-label="允许的仓库规则" mode="tags" tokenSeparators={[","]} value={draft.allowedRepositories} onChange={(allowedRepositories: string[]) => patch({ allowedRepositories })} /></Form.Item>
-              <Form.Item label="受信任的 Token Realm Origins"><Select aria-label="受信任的 Token Realm Origins" mode="tags" tokenSeparators={[","]} value={draft.allowedTokenRealmOrigins || []} onChange={(allowedTokenRealmOrigins: string[]) => patch({ allowedTokenRealmOrigins })} /></Form.Item>
-              <Form.Item label="跳过 TLS 校验"><Switch aria-label="跳过 TLS 校验" checked={draft.insecure} onChange={(insecure) => patch({ insecure })} /></Form.Item>
+              <Form.Item label="受信任的鉴权来源（Token Realm）"><Select aria-label="受信任的 Token Realm Origins" mode="tags" tokenSeparators={[","]} value={draft.allowedTokenRealmOrigins || []} onChange={(allowedTokenRealmOrigins: string[]) => patch({ allowedTokenRealmOrigins })} /></Form.Item>
+              <Form.Item label="跳过 TLS 证书校验"><Switch aria-label="跳过 TLS 校验" checked={draft.insecure} onChange={(insecure) => patch({ insecure })} /></Form.Item>
               <Form.Item label="启用仓库"><Switch aria-label="启用仓库" checked={draft.enabled} onChange={(enabled) => patch({ enabled })} /></Form.Item>
             </div>
           </Form>

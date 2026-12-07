@@ -121,7 +121,7 @@ describe("GitLabIntegrationPage", () => {
     render(<GitLabIntegrationPage builds={[{ id: "gitlab-build-1" }]} onOpenBuild={onOpenBuild} />);
 
     expect(await screen.findByText("platform/workloads")).toBeInTheDocument();
-    expect(await screen.findByText("GitLab Provider 在线")).toBeInTheDocument();
+    expect(await screen.findByText("GitLab 代码源在线")).toBeInTheDocument();
     expect(screen.getByText("deploy-token")).toBeInTheDocument();
     expect(screen.getByText("熔断器正常")).toBeInTheDocument();
     expect(screen.getByText("请求 18 · 重试 2 · 缓存命中 7")).toBeInTheDocument();
@@ -139,9 +139,9 @@ describe("GitLabIntegrationPage", () => {
     await user.click(screen.getByRole("button", { name: "发起组件流水线" }));
     await user.click(screen.getByRole("combobox", { name: "GitLab 项目" }));
     await user.click(await screen.findByText("platform/workloads", { selector: ".ant-select-item-option-content" }));
-    const variables = screen.getByRole("textbox", { name: "Pipeline 变量 JSON" });
+    const variables = screen.getByRole("textbox", { name: "触发变量 JSON" });
     fireEvent.change(variables, { target: { value: `{"TOKEN_VALUE":"secret-that-must-not-render"}` } });
-    await user.click(screen.getByRole("button", { name: "创建 Pipeline" }));
+    await user.click(screen.getByRole("button", { name: "发起流水线" }));
 
     await waitFor(() =>
       expect(triggerGitLabPipeline).toHaveBeenCalledWith("corp", {
@@ -156,7 +156,7 @@ describe("GitLabIntegrationPage", () => {
 
   it("keeps trigger unavailable for viewers", async () => {
     render(<GitLabIntegrationPage canTrigger={false} />);
-    expect(await screen.findByRole("button", { name: "当前角色不可创建 Pipeline" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "当前角色不可发起流水线" })).toBeDisabled();
   });
 
   it("lets an admin create the selected project webhook from Vela", async () => {
