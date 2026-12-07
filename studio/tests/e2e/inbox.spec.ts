@@ -6,6 +6,8 @@ const product = { id: "p", name: "测试产品", targets: ["linux"], components:
 const build = { id: "b", productId: "p", target: "linux", profile: "qa", version: "1.0.0", status: "failed", updatedAt: "2026-12-08T01:00:00Z" };
 const release = { id: "r", productId: "p", version: "1.0.0", targetChannel: "beta", targetPlatforms: ["linux"], createdBy: "admin", docsStatus: "draft", artifactsStatus: "pending", repackageStatus: "pending", releaseStatus: "draft", revision: 1, productNotesRevision: 1, engineeringNotesRevision: 1, boundBuilds: [] };
 const project = { id: "managed", providerId: "corp", projectId: 42, projectPath: "platform/test", name: "站内信项目", stack: "go", allowedTriggerRefs: ["main"], defaultVariables: {}, notificationRouteIds: [], notifyOn: ["failed"], webhookManaged: true, enabled: true };
+const releaseB = { ...release, id: "r-b", version: "2.0.0" };
+const projectB = { ...project, id: "managed-b", projectId: 43, projectPath: "platform/second", name: "第二个站内信项目" };
 
 async function setup(page: Page, role = "admin") {
   await page.clock.install();
@@ -35,12 +37,14 @@ async function setup(page: Page, role = "admin") {
     if (path === "/api/products") return json([product]);
     if (path === "/api/products/p/manifest") return json(product);
     if (path === "/api/builds") return json([build]);
-    if (path === "/api/product-releases") return json([release]);
+    if (path === "/api/product-releases") return json([release, releaseB]);
     if (path === "/api/product-releases/r") return json(release);
+    if (path === "/api/product-releases/r-b") return json(releaseB);
     if (path.startsWith("/api/product-releases/")) return json({}, 404);
     if (path.endsWith("/channels")) return json({ pointers: [], policies: [] });
-    if (path === "/api/gitlab-projects") return json([project]);
+    if (path === "/api/gitlab-projects") return json([project, projectB]);
     if (path === "/api/gitlab-projects/managed") return json(project);
+    if (path === "/api/gitlab-projects/managed-b") return json(projectB);
     if (path.endsWith("/refs")) return json({ branches: [{ name: "main" }], tags: [] });
     if (path === "/api/settings/notification-routing") return json({ enabled: false, routes: [] });
     if (path === "/api/component-versions") return json({ items: [], total: 0 });
@@ -60,6 +64,69 @@ async function chooseFilter(page: Page, name: string, label: string) {
   await page.locator(".vela-inbox-filters .ant-select").filter({ has: page.getByRole("combobox", { name }) }).click();
   await page.locator(".ant-select-dropdown:visible").getByText(label, { exact: true }).click();
 }
+
+async function openNotice(page: Page, id: string) {
+  await page.getByRole("button", { name: /^通知，/ }).click();
+  const row = page.locator(".vela-notification-card .ant-list-item").filter({ hasText: `构建通知 ${id}` });
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: "查看", exact: true }).click();
+}
+
+test("同页发布单通知 A→B 立即更新资源，后退恢复 A", async ({ page }) => {
+  const state = await setup(page);
+  state.items = [item("release-a", { resourceType: "product_release", resourceId: release.id }), item("release-b", { resourceType: "product_release", resourceId: releaseB.id })];
+  await page.clock.fastForward(12_000);
+  await openNotice(page, "release-a");
+  await expect(page).toHaveURL(/release=r(?:&|$)/);
+  await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toBeVisible();
+  // No clock advance or health refresh between clicks: the route must drive rendering.
+  await openNotice(page, "release-b");
+  await expect(page).toHaveURL(/release=r-b(?:&|$)/);
+  await expect(page.locator(".vela-content code").getByText(releaseB.id, { exact: true })).toBeVisible();
+  await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toHaveCount(0);
+  await page.goBack();
+  await expect(page.locator(".vela-content code").getByText(release.id, { exact: true })).toBeVisible();
+});
+
+test("同页项目通知 A→B 与历史联动→项目中心", async ({ page }) => {
+  const state = await setup(page);
+  state.items = [item("project-a", { resourceType: "gitlab_pipeline", metadata: { managedProjectId: project.id } }), item("project-b", { resourceType: "gitlab_pipeline", metadata: { managedProjectId: projectB.id } })];
+  await page.clock.fastForward(12_000);
+  await openNotice(page, "project-a");
+  await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+  await openNotice(page, "project-b");
+  await expect(page).toHaveURL(/managedProject=managed-b(?:&|$)/);
+  await expect(page.locator(".vela-content").getByText(projectB.projectPath, { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "历史联动", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "历史联动", exact: true })).toHaveAttribute("aria-selected", "true");
+  const search = page.getByRole("textbox", { name: "搜索构建 ID、产品、状态" });
+  if (await search.isVisible()) {
+    await search.fill("unrelated search");
+    await expect(page.getByRole("tab", { name: "历史联动", exact: true })).toHaveAttribute("aria-selected", "true");
+  }
+  // Reopening the same project must activate its tab even when the URL is unchanged.
+  await openNotice(page, "project-b");
+  await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".vela-content").getByText(projectB.projectPath, { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "历史联动", exact: true }).click();
+  await openNotice(page, "project-a");
+  await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+});
+
+test("历史联动当前项目通知激活项目中心", async ({ page }) => {
+  const state = await setup(page);
+  state.items = [item("project-current", { resourceType: "gitlab_pipeline", metadata: { managedProjectId: project.id } })];
+  await page.clock.fastForward(12_000);
+  await openNotice(page, "project-current");
+  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "历史联动", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "历史联动", exact: true })).toHaveAttribute("aria-selected", "true");
+  await openNotice(page, "project-current");
+  await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
+});
 
 test("首次基线静默、跨页积压合并、关闭不已读、筛选及个人已读", async ({ page }) => {
   const state = await setup(page);

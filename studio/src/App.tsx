@@ -1099,6 +1099,7 @@ export default function App() {
   const [routeBuildId, setRouteBuildId] = useState(initialRoute.buildId);
   const [detailTab, setDetailTab] = useState<DetailTabKey>(initialRoute.detailTab);
   const [routeProductId, setRouteProductId] = useState(initialRoute.productId);
+  const [resourceRoute, setResourceRoute] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
   const [logBuildId, setLogBuildId] = useState(initialRoute.logBuildId);
   const [busy, setBusy] = useState("");
   const [search, setSearch] = useState(initialRoute.search);
@@ -1181,6 +1182,9 @@ export default function App() {
       uploadId: value === "audit" ? auditFilter.uploadId : null,
       ...routeUpdates,
     });
+    // pushState does not emit popstate. Navigation must update React even for
+    // the same page/URL; unrelated query edits must not reset the project tab.
+    setResourceRoute(new URLSearchParams(window.location.search));
   };
 
   const changeLogBuild = (id: string, options: RouteSyncOptions = {}) => {
@@ -1332,6 +1336,7 @@ export default function App() {
   useEffect(() => {
     const applyRoute = () => {
       const route = readBrowserRoute();
+      setResourceRoute(new URLSearchParams(window.location.search));
       setPageState(route.page);
       setSearch(route.search);
       setBuildFilterState(route.buildFilter);
@@ -2025,6 +2030,7 @@ export default function App() {
               <Page
                 key={auth.token || "anon"}
                 page={page}
+                resourceRoute={resourceRoute}
                 products={products}
                 product={product}
                 builds={shownBuilds}
@@ -2300,6 +2306,7 @@ interface AuditSectionProps {
 
 interface PageProps {
   page: PageKey;
+  resourceRoute: URLSearchParams;
   products: Product[];
   product: Product | undefined;
   builds: BuildRecord[];
@@ -2336,6 +2343,13 @@ interface PageProps {
 
 function Page(props: PageProps) {
   const { page } = props;
+  const [integrationTab, setIntegrationTab] = useState("projects");
+  const releaseId = props.resourceRoute.get("release") || "";
+  const productId = props.resourceRoute.get("product") || "";
+  const managedProjectId = props.resourceRoute.get("managedProject") || "";
+  useEffect(() => {
+    if (managedProjectId) setIntegrationTab("projects");
+  }, [props.resourceRoute, managedProjectId]);
   if (page === "overview") return <Overview {...props} />;
   if (page === "create") {
     return (
@@ -2385,7 +2399,7 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "releases") return <ProductReleasePage key={new URLSearchParams(window.location.search).get("release") || "list"} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={new URLSearchParams(window.location.search).get("release") || ""} initialProductId={new URLSearchParams(window.location.search).get("product") || ""} />;
+  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} />;
   if (page === "storage" || page === "uploads" || page === "registries") {
     const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
     return (
@@ -2411,7 +2425,7 @@ function Page(props: PageProps) {
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") {
     return (
-      <Tabs items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage key={new URLSearchParams(window.location.search).get("managedProject") || "list"} initialProjectId={new URLSearchParams(window.location.search).get("managedProject") || ""} canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
+      <Tabs activeKey={integrationTab} onChange={setIntegrationTab} items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage key={managedProjectId || "list"} initialProjectId={managedProjectId} canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
         builds={props.allBuilds || props.builds}
         canTrigger={can(props.auth, "pipeline.trigger")}
         canManage={can(props.auth, "integration.manage")}

@@ -2432,7 +2432,7 @@ func (s Server) recordBuildNotification(notificationType string, severity string
 		CreatedAt:    time.Now().UTC(),
 		Type:         notificationType,
 		Severity:     severity,
-		Title:        title,
+		Title:        notificationErrorText(title),
 		Message:      notificationErrorText(message),
 		ResourceType: "build",
 		ResourceID:   build.ID,
@@ -2449,10 +2449,7 @@ func (s Server) recordBuildNotification(notificationType string, severity string
 	}
 	for key, value := range metadata {
 		if value != "" {
-			if key == "error" {
-				value = notificationErrorText(value)
-			}
-			notification.Metadata[key] = value
+			notification.Metadata[key] = notificationErrorText(value)
 		}
 	}
 	if err := s.store.SaveNotification(notification); err != nil {
@@ -2474,7 +2471,7 @@ func (s Server) recordStorageNotification(operation string, resourceID string, p
 		CreatedAt:    time.Now().UTC(),
 		Type:         "storage.unavailable",
 		Severity:     "critical",
-		Title:        title,
+		Title:        notificationErrorText(title),
 		Message:      notificationErrorText(message),
 		ResourceType: "artifact_store",
 		ResourceID:   resourceID,

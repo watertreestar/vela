@@ -178,7 +178,7 @@ func (s *JSONStore) MarkNotificationRead(id string, reader domain.NotificationRe
 				states[id] = map[string]notificationReadState{}
 			}
 			states[id][reader.Key] = notificationReadState{ReadAt: &now}
-			if err := writeJSONAtomic(s.notificationReaderStatesPath(), states); err != nil {
+			if err := writeJSONAtomicWithOps(s.notificationReaderStatesPath(), states, s.notificationReaderAtomicOps); err != nil {
 				return domain.Notification{}, err
 			}
 		}
@@ -216,7 +216,7 @@ func (s *JSONStore) MarkAllNotificationsRead(reader domain.NotificationReader) (
 		changed = append(changed, n)
 	}
 	if len(changed) > 0 {
-		if err := writeJSONAtomic(s.notificationReaderStatesPath(), states); err != nil {
+		if err := writeJSONAtomicWithOps(s.notificationReaderStatesPath(), states, s.notificationReaderAtomicOps); err != nil {
 			return nil, err
 		}
 	}
@@ -241,7 +241,7 @@ func (s *JSONStore) PruneReadNotificationsBefore(before time.Time) (int, error) 
 		}
 	}
 	if compacted > 0 {
-		if err := writeJSONAtomic(s.notificationReaderStatesPath(), states); err != nil {
+		if err := writeJSONAtomicWithOps(s.notificationReaderStatesPath(), states, s.notificationReaderAtomicOps); err != nil {
 			return 0, err
 		}
 	}

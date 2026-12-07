@@ -36,6 +36,8 @@ type JSONStore struct {
 	productReleasesFile        string
 	channelPointersFile        string
 	mu                         sync.Mutex
+
+	notificationReaderAtomicOps *jsonAtomicOps
 }
 
 func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
@@ -206,12 +208,41 @@ func (s *JSONStore) WriteArtifactStorageSettings(settings domain.ArtifactStorage
 	return writeJSONAtomic(s.artifactStorageFile, settings)
 }
 
+// jsonAtomicOps is passed per store in failure tests; it never replaces global
+// filesystem functions, so concurrent stores and race tests remain independent.
+type jsonAtomicFile interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+	Name() string
+	Chmod(os.FileMode) error
+}
+
+type jsonAtomicOps struct {
+	createTemp func(string, string) (jsonAtomicFile, error)
+	rename     func(string, string) error
+}
+
 func writeJSONAtomic(file string, value any) error {
+	return writeJSONAtomicWithOps(file, value, nil)
+}
+
+func writeJSONAtomicWithOps(file string, value any, ops *jsonAtomicOps) error {
 	content, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(file), ".settings-*.tmp")
+	createTemp := func(dir, pattern string) (jsonAtomicFile, error) { return os.CreateTemp(dir, pattern) }
+	rename := os.Rename
+	if ops != nil {
+		if ops.createTemp != nil {
+			createTemp = ops.createTemp
+		}
+		if ops.rename != nil {
+			rename = ops.rename
+		}
+	}
+	temporary, err := createTemp(filepath.Dir(file), ".settings-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -232,7 +263,7 @@ func writeJSONAtomic(file string, value any) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporaryName, file)
+	return rename(temporaryName, file)
 }
 
 func (s *JSONStore) ListSecretReferences() ([]domain.SecretReference, error) {
