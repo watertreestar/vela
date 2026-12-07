@@ -13,14 +13,17 @@ import {
 import {
   Alert,
   Badge,
+  Breadcrumb,
   Button,
   Card,
+  Collapse,
   Descriptions,
   Drawer,
   Dropdown,
   Empty,
   Form,
   Input,
+  InputNumber,
   Layout,
   List,
   Menu,
@@ -45,6 +48,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
+  ArrowLeftOutlined,
   AuditOutlined,
   BellOutlined,
   BuildOutlined,
@@ -67,6 +71,7 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined,
   UploadOutlined,
+  UserOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
 import {
@@ -75,6 +80,7 @@ import {
   buildDownloadUrl,
   buildLogStreamUrl,
   cancelBuild,
+  changeOwnPassword,
   completeOIDCRedirect,
   createBuild,
   downloadFile,
@@ -85,6 +91,7 @@ import {
   getBuildLock,
   getHealth,
   getPublicAuthConfig,
+  loginLocalUser,
   OIDC_CONFIG,
   oidcLoginConfigured,
   mergeRuntimeOIDCConfig,
@@ -141,6 +148,7 @@ import type {
   ReleaseCheckResult,
   ResolvedComponent,
   RunnerStatus,
+  TargetConfig,
   UploadRecord,
 } from "./types/vela";
 import { AgentCopilotPanel } from "./features/agent/AgentCopilot";
@@ -163,6 +171,8 @@ import { OCIRegistryPage } from "./components/OCIRegistryPage";
 import { OCIImageSourceEditor } from "./components/OCIImageSourceEditor";
 import { BuildChannelGate } from "./components/BuildChannelGate";
 import { ManifestComponentSources } from "./components/ManifestComponentSources";
+import { UserManagementPage } from "./components/UserManagementPage";
+import { InlineNotice } from "./components/InlineNotice";
 
 // JSDOM and older embedded webviews do not provide this browser API required by AntD.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -195,6 +205,7 @@ type PageKey =
   | "storage"
   | "secrets"
   | "security"
+  | "users"
   | "notifications"
   | "automation"
   | "logs";
@@ -331,28 +342,38 @@ const { Title, Text } = Typography;
 const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
   ["overview", "总览", <DashboardOutlined />],
   ["create", "创建构建", <PlusOutlined />],
-  ["builds", "构建记录", <HistoryOutlined />],
+  ["builds", "安装包构建", <HistoryOutlined />],
   ["releases", "产品发布", <SafetyCertificateOutlined />],
   ["registries", "镜像仓库", <DatabaseOutlined />],
-  ["runners", "Runner", <BuildOutlined />],
-  ["uploads", "制品上传", <CloudUploadOutlined />],
+  ["runners", "执行与自动化", <BuildOutlined />],
+  ["uploads", "手动上传", <CloudUploadOutlined />],
   ["products", "产品配置", <FileTextOutlined />],
   ["overlays", "覆盖配置", <SettingOutlined />],
-  ["audit", "审计", <AuditOutlined />],
+  ["audit", "审计日志", <AuditOutlined />],
   ["integrations", "GitLab 联动", <LinkOutlined />],
-  ["storage", "组件与存储", <DatabaseOutlined />],
+  ["storage", "制品管理", <DatabaseOutlined />],
   ["secrets", "密钥引用", <SafetyCertificateOutlined />],
-  ["security", "安全设置", <SettingOutlined />],
+  ["security", "账号与安全", <SettingOutlined />],
+  ["users", "用户管理", <UserOutlined />],
   ["notifications", "通知路由", <BellOutlined />],
   ["automation", "交付工作流", <BuildOutlined />],
   ["logs", "日志与锁定", <CodeOutlined />],
 ];
 
 const pageGroups: ReadonlyArray<readonly [string, ReadonlyArray<PageKey>]> = [
-  ["构建交付", ["overview", "create", "builds", "releases", "logs"]],
-  ["配置", ["products", "overlays", "uploads"]],
-  ["平台", ["runners", "integrations", "registries", "storage", "secrets", "security", "notifications", "automation", "audit"]],
+  ["交付中心", ["overview", "builds", "releases"]],
+  ["制品与配置", ["storage", "products", "integrations"]],
+  ["平台治理", ["runners", "security", "audit"]],
 ];
+
+function navMenuKey(page: PageKey): PageKey {
+  if (page === "create" || page === "logs") return "builds";
+  if (page === "uploads" || page === "registries") return "storage";
+  if (page === "overlays") return "products";
+  if (page === "automation" || page === "notifications") return "runners";
+  if (page === "users" || page === "secrets") return "security";
+  return page;
+}
 
 const pageKeys = new Set<string>(pages.map(([key]) => key));
 const buildFilterKeys = new Set<string>(["all", "attention", "active", "preview", "validated", "releaseReady", "blocked"]);
@@ -425,6 +446,7 @@ const agentPrompts: Record<PageKey, string[]> = {
   storage: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
   secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
   security: ["检查 Secret Backend 配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
+  users: ["检查当前内置账号与角色分布", "解释最小权限与管理员保护策略", "梳理账号启用与密码重置清单"],
   notifications: ["检查当前通知路由配置", "找出失败的通知投递", "解释路由与密钥引用边界"],
   automation: ["检查交付工作流结构", "解释节点执行边界", "找出可能阻塞交付的连接"],
   logs: ["定位当前日志中的失败线索", "解释 BuildLock 与最终配置差异", "总结发布证据"],
@@ -535,36 +557,31 @@ function ErrorBanner({ error, onClose }: { error: ErrorValue; onClose: () => voi
         structuredError.correlationId && `Correlation ${structuredError.correlationId}`,
       ].filter((item): item is string => Boolean(item))
     : [];
+  const detailNode =
+    action || details.length > 0 || metadata.length > 0 ? (
+      <span className="vela-error-inline-detail">
+        {action && <span>{action}</span>}
+        {details.map((detail, index) => (
+          <span key={`${detail.code || detail.field || index}`}>
+            {" · "}
+            {detail.title || detail.field || "检查项"}
+            {detail.message ? `：${detail.message}` : ""}
+          </span>
+        ))}
+        {metadata.map((item) => (
+          <code key={item} className="vela-inline-notice-code" style={{ marginLeft: 6 }}>
+            {item}
+          </code>
+        ))}
+      </span>
+    ) : undefined;
   return (
-    <Alert
+    <InlineNotice
       className="vela-alert vela-error-banner"
-      type={structuredError?.severity === "warning" ? "warning" : "error"}
-      showIcon
-      closable
+      tone={structuredError?.severity === "warning" ? "warning" : "error"}
+      title={messageText}
+      detail={detailNode}
       onClose={onClose}
-      message={messageText}
-      description={
-        <div className="vela-error-detail">
-          {action && <Text strong>{action}</Text>}
-          {details.length > 0 && (
-            <ul>
-              {details.map((detail, index) => (
-                <li key={`${detail.code || detail.field || index}`}>
-                  <strong>{detail.title || detail.field || "检查项"}</strong>
-                  {detail.message ? `：${detail.message}` : ""}
-                </li>
-              ))}
-            </ul>
-          )}
-          {metadata.length > 0 && (
-            <div className="vela-error-meta">
-              {metadata.map((item) => (
-                <code key={item}>{item}</code>
-              ))}
-            </div>
-          )}
-        </div>
-      }
     />
   );
 }
@@ -697,10 +714,11 @@ function JsonEditor({
               {"\n"}
             </code>
           </pre>
-          <textarea
+          <Input.TextArea
             aria-label={label}
             aria-invalid={!inspection.valid}
             spellCheck={false}
+            variant="borderless"
             value={value}
             onChange={(event) => onChange(event.target.value)}
             onScroll={syncScroll}
@@ -1012,6 +1030,8 @@ export default function App() {
   const [auth, setAuth] = useState<AuthState>(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
   const [oidcConfig, setOIDCConfig] = useState<OIDCConfig>(OIDC_CONFIG);
   const [authOpen, setAuthOpen] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authModalError, setAuthModalError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorValue>("");
   const [health, setHealth] = useState<HealthState>({ state: "checking", checkedAt: "" });
@@ -1638,11 +1658,72 @@ export default function App() {
       className="vela-nav"
       id="admin-sidebar"
       mode="inline"
-      selectedKeys={[page]}
+      selectedKeys={[navMenuKey(page)]}
       items={menuItems}
       onClick={({ key }) => changePage(key)}
     />
   );
+
+  const submitLocalLogin = async (values: { username?: string; password?: string }) => {
+    const username = String(values.username || "").trim();
+    const password = String(values.password || "");
+    if (!username || !password) {
+      setAuthModalError("请输入用户名和密码");
+      return;
+    }
+    setAuthSubmitting(true);
+    setAuthModalError("");
+    try {
+      const result = await loginLocalUser(username, password);
+      const next: AuthState = {
+        token: result.token,
+        role: result.user.role,
+        source: "local",
+        username: result.user.username,
+        displayName: result.user.displayName,
+        authType: "local",
+      };
+      setAuthState(next);
+      setAuth(next);
+      setAuthOpen(false);
+      notice.success(`已登录：${result.user.displayName || result.user.username}`);
+    } catch (cause) {
+      setAuthModalError(errorText(toErrorValue(cause) as ErrorLike));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const submitChangePassword = async (values: { currentPassword?: string; newPassword?: string; confirmPassword?: string }) => {
+    const currentPassword = String(values.currentPassword || "");
+    const newPassword = String(values.newPassword || "");
+    const confirmPassword = String(values.confirmPassword || "");
+    if (newPassword !== confirmPassword) {
+      setAuthModalError("两次输入的新密码不一致");
+      return;
+    }
+    setAuthSubmitting(true);
+    setAuthModalError("");
+    try {
+      const result = await changeOwnPassword(currentPassword, newPassword);
+      const next: AuthState = {
+        token: result.token,
+        role: result.user.role,
+        source: "local",
+        username: result.user.username,
+        displayName: result.user.displayName,
+        authType: "local",
+      };
+      setAuthState(next);
+      setAuth(next);
+      setAuthOpen(false);
+      notice.success("密码已更新，旧会话已自动吊销");
+    } catch (cause) {
+      setAuthModalError(errorText(toErrorValue(cause) as ErrorLike));
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
 
   const saveAuth = (values: { token?: string; role: string }) => {
     const token = String(values.token || "").trim();
@@ -1663,7 +1744,8 @@ export default function App() {
       /* local credentials must still be cleared */
     }
     clearAuthState();
-    setAuth({ token: "", role: "operator", source: "" });
+    setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "" });
+    setAuthModalError("");
     setAuthOpen(false);
     notice.success("本地认证已清除");
   };
@@ -1692,7 +1774,7 @@ export default function App() {
         ? "无法访问 /api/health；业务请求可能失败。"
         : "正在检查 API handler 存活状态。";
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
-  const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(page))?.[0];
+  const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(navMenuKey(page)))?.[0];
 
   return (
     <Layout className={`vela-shell admin-shell ${collapsed ? "is-sidebar-collapsed" : ""}`}>
@@ -1730,7 +1812,7 @@ export default function App() {
       </Drawer>
       <Layout className="vela-main">
         <Header className="vela-header">
-          <Space className="vela-header-search">
+          <Space className="vela-header-search" size={12}>
             <Button
               aria-label={!screens.lg ? "展开导航" : collapsed ? "展开导航" : "折叠导航"}
               aria-expanded={screens.lg ? !collapsed : mobileNav}
@@ -1746,6 +1828,9 @@ export default function App() {
                 localStorage.setItem("packaging.sidebarCollapsed", String(next));
               }}
             />
+            <Title level={1} className="vela-header-title">
+              {currentPageLabel}
+            </Title>
             <Input
               id="global-build-search"
               aria-label="搜索构建 ID、产品、状态"
@@ -1767,9 +1852,26 @@ export default function App() {
             />
           </Space>
           <Space className="vela-header-tools">
+            {["overview", "builds", "logs"].includes(page) && (
+              <GuardedButton auth={auth} permission="build.create" type="primary" size="small" icon={<PlusOutlined />} onClick={() => changePage("create")}>
+                创建构建
+              </GuardedButton>
+            )}
             <Tooltip title="界面角色用于提前禁用操作，服务端仍会再次鉴权。">
-              <Button aria-label="认证与角色" icon={<SettingOutlined />} onClick={() => setAuthOpen(true)}>
-                {!screens.xs && (auth.token ? `${auth.role || "viewer"} 角色` : "本地开发访问")}
+              <Button
+                aria-label="认证与角色"
+                icon={<UserOutlined />}
+                onClick={() => {
+                  setAuthModalError("");
+                  setAuthOpen(true);
+                }}
+              >
+                {!screens.xs &&
+                  (auth.username
+                    ? `${auth.displayName || auth.username} (${auth.role || "viewer"})`
+                    : auth.token
+                      ? `${auth.role || "viewer"} 角色`
+                      : "本地开发访问")}
               </Button>
             </Tooltip>
             <Tooltip title="助手会携带当前页面与构建状态；生产操作仍需明确确认和服务端授权。">
@@ -1861,22 +1963,6 @@ export default function App() {
         <Content className="vela-content">
           <div className="vela-content-inner">
             <ErrorBanner error={error} onClose={() => setError("")} />
-            <div className="vela-page-heading">
-              <div className="vela-page-trail">
-                <Title level={1}>{currentPageLabel}</Title>
-                <Text type="secondary">{currentPageGroup}</Text>
-              </div>
-              <Space>
-                <Button type="text" size="small" onClick={() => openAgent(agentPrompts[page][0])}>
-                  检查本页
-                </Button>
-                {["overview", "builds"].includes(page) && (
-                  <GuardedButton auth={auth} permission="build.create" type="primary" icon={<PlusOutlined />} onClick={() => changePage("create")}>
-                    创建构建
-                  </GuardedButton>
-                )}
-              </Space>
-            </div>
             {loading ? (
               <div className="vela-loading" role="status" aria-label="正在加载工作台">
                 <Space direction="vertical" align="center">
@@ -1955,48 +2041,126 @@ export default function App() {
           if (detailOpen && detail?.id === updated.id) await inspect(updated, { syncRoute: false, resetTab: false });
         }}
       />
-      <Modal title="访问令牌与认证" open={authOpen} onCancel={() => setAuthOpen(false)} footer={null} destroyOnHidden>
-        <Alert
-          type="warning"
-          showIcon
-          message="Bearer Token 属于敏感凭据"
-          description="令牌只保存在当前浏览器本地存储，不会写入产品、BuildLock、日志或审计样例。界面角色只用于预判按钮权限，服务端仍是最终授权方。"
-          style={{ marginBottom: 16 }}
+      <Modal
+        title="登录与认证"
+        open={authOpen}
+        onCancel={() => {
+          setAuthModalError("");
+          setAuthOpen(false);
+        }}
+        footer={null}
+        destroyOnHidden
+      >
+        {authModalError && (
+          <div style={{ marginBottom: 12 }}>
+            <InlineNotice title={authModalError} onClose={() => setAuthModalError("")} />
+          </div>
+        )}
+        <Tabs
+          defaultActiveKey="local"
+          items={[
+            {
+              key: "local",
+              label: "内置账号登录",
+              children: (
+                <Form layout="vertical" onFinish={(values) => void submitLocalLogin(values)}>
+                  <Form.Item name="username" label="用户名" rules={[{ required: true, message: "请输入用户名" }]}>
+                    <Input autoComplete="username" placeholder="admin" />
+                  </Form.Item>
+                  <Form.Item name="password" label="密码" rules={[{ required: true, message: "请输入密码" }]}>
+                    <Input.Password autoComplete="current-password" placeholder="请输入密码" />
+                  </Form.Item>
+                  <Space wrap>
+                    <Button type="primary" htmlType="submit" loading={authSubmitting}>
+                      登录
+                    </Button>
+                    {oidcLoginConfigured(oidcConfig) && (
+                      <Button onClick={() => void startOIDCLogin(oidcConfig).catch((e) => setAuthModalError(errorText(toErrorValue(e) as ErrorLike)))}>
+                        使用 OIDC 单点登录
+                      </Button>
+                    )}
+                    {auth.token && (
+                      <Button danger onClick={() => void clearAuth()}>
+                        退出登录
+                      </Button>
+                    )}
+                  </Space>
+                </Form>
+              ),
+            },
+            {
+              key: "token",
+              label: "访问令牌",
+              children: (
+                <Form layout="vertical" initialValues={{ role: auth.role || "operator" }} onFinish={saveAuth}>
+                  <Form.Item
+                    name="role"
+                    label={<FieldLabel tip="界面角色仅预判按钮，服务端执行最终授权。">界面角色</FieldLabel>}
+                    rules={[{ required: true }]}
+                  >
+                    <Select
+                      options={[
+                        { value: "admin", label: "管理员" },
+                        { value: "operator", label: "操作员" },
+                        { value: "qa", label: "测试工程师" },
+                        { value: "product", label: "产品经理" },
+                        { value: "viewer", label: "只读" },
+                      ]}
+                    />
+                  </Form.Item>
+                  <Form.Item name="token" label="Bearer Token" rules={[{ required: true, message: "请输入访问令牌" }]}>
+                    <Input.Password autoComplete="off" aria-label="Bearer Token" placeholder="仅用于 API Bearer 认证" />
+                  </Form.Item>
+                  <Space wrap>
+                    <Button type="primary" htmlType="submit">
+                      保存令牌
+                    </Button>
+                    <Button danger disabled={!auth.token} onClick={() => void clearAuth()}>
+                      清除认证
+                    </Button>
+                    {oidcLoginConfigured(oidcConfig) && (
+                      <Button onClick={() => void startOIDCLogin(oidcConfig).catch((e) => setAuthModalError(errorText(toErrorValue(e) as ErrorLike)))}>
+                        使用 OIDC 登录
+                      </Button>
+                    )}
+                  </Space>
+                </Form>
+              ),
+            },
+            ...(auth.token && (auth.source === "local" || auth.authType === "local")
+              ? [
+                  {
+                    key: "password",
+                    label: "修改密码",
+                    children: (
+                      <Form layout="vertical" onFinish={(values) => void submitChangePassword(values)}>
+                        <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, message: "请输入当前密码" }]}>
+                          <Input.Password autoComplete="current-password" />
+                        </Form.Item>
+                        <Form.Item
+                          name="newPassword"
+                          label="新密码"
+                          rules={[
+                            { required: true, message: "请输入新密码" },
+                            { min: 8, message: "密码长度至少 8 位" },
+                            { max: 72, message: "密码长度不超过 72 位" },
+                          ]}
+                        >
+                          <Input.Password autoComplete="new-password" />
+                        </Form.Item>
+                        <Form.Item name="confirmPassword" label="确认新密码" rules={[{ required: true, message: "请再次输入新密码" }]}>
+                          <Input.Password autoComplete="new-password" />
+                        </Form.Item>
+                        <Button type="primary" htmlType="submit" loading={authSubmitting}>
+                          更新密码
+                        </Button>
+                      </Form>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
         />
-        <Form layout="vertical" initialValues={{ role: auth.role || "operator" }} onFinish={saveAuth}>
-          <Form.Item
-            name="role"
-            label={<FieldLabel tip="界面角色仅预判按钮。QA 独立验收候选；产品经理只写产品说明；操作员写研发说明；stable 终审与策略回滚由管理员执行。服务端最终授权。">界面角色</FieldLabel>}
-            rules={[{ required: true }]}
-          >
-            <Select
-              options={[
-                { value: "admin", label: "管理员" },
-                { value: "operator", label: "操作员" },
-                { value: "qa", label: "测试工程师" },
-                { value: "product", label: "产品经理" },
-                { value: "viewer", label: "只读" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="token" label="Bearer Token" rules={[{ required: true, message: "请输入访问令牌" }]}>
-            <Input.Password autoComplete="off" aria-label="Bearer Token" placeholder="仅用于 API Bearer 认证" />
-          </Form.Item>
-          <Space>
-            <Button type="primary" htmlType="submit">
-              保存令牌
-            </Button>
-            <Button danger disabled={!auth.token} onClick={() => void clearAuth()}>
-              清除认证
-            </Button>
-            {oidcLoginConfigured(oidcConfig) && (
-              <Button onClick={() => void startOIDCLogin(oidcConfig).catch((e) => setError(toErrorValue(e)))}>
-                使用 OIDC 登录
-              </Button>
-            )}
-          </Space>
-        </Form>
-        {!oidcLoginConfigured(oidcConfig) && <Text type="secondary">OIDC 未配置；可使用本地访问令牌。</Text>}
       </Modal>
       <AgentCopilotPanel
         open={agentOpen}
@@ -2113,14 +2277,77 @@ interface PageProps {
 function Page(props: PageProps) {
   const { page } = props;
   if (page === "overview") return <Overview {...props} />;
-  if (page === "create") return <CreateForm {...props} />;
-  if (page === "builds") return <BuildTable {...props} />;
+  if (page === "create") {
+    return (
+      <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Breadcrumb
+          items={[
+            {
+              title: (
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<ArrowLeftOutlined />}
+                  style={{ padding: 0 }}
+                  onClick={() => props.changePage("builds")}
+                >
+                  安装包构建
+                </Button>
+              ),
+            },
+            { title: "新建构建" },
+          ]}
+        />
+        <CreateForm {...props} />
+      </Space>
+    );
+  }
+  if (page === "builds" || page === "logs") {
+    return (
+      <Tabs
+        destroyOnHidden
+        activeKey={page === "logs" ? "logs" : "builds"}
+        onChange={(key) => props.changePage(key)}
+        items={[
+          { key: "builds", label: "构建记录", children: <BuildTable {...props} /> },
+          {
+            key: "logs",
+            label: "日志与锁定",
+            children: (
+              <LogsWorkspace
+                builds={props.allBuilds || props.builds}
+                selectedBuildId={props.logBuildId}
+                onSelectBuild={props.setLogBuildId}
+              />
+            ),
+          },
+        ]}
+      />
+    );
+  }
   if (page === "releases") return <ProductReleasePage products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} />;
-  if (page === "registries") return <OCIRegistryPage canManage={can(props.auth, "storage.manage")} />;
-  if (page === "runners") return <RunnerTable runners={props.runners} builds={props.allBuilds || props.builds} inspect={props.inspect} />;
-  if (page === "uploads") return <Uploads {...props} />;
-  if (page === "products") return <Manifest {...props} />;
-  if (page === "overlays") return <Overlays {...props} />;
+  if (page === "storage" || page === "uploads" || page === "registries") {
+    const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
+    return (
+      <ComponentDeliveryPage
+        canManage={can(props.auth, "storage.manage")}
+        canOperate={can(props.auth, "pipeline.trigger")}
+        initialTab={activeTab}
+        onTabSelect={(key) => {
+          if (key === "uploads" || key === "registries") {
+            props.changePage(key);
+          } else if (page !== "storage") {
+            props.changePage("storage");
+          }
+        }}
+        uploadsTab={<Uploads {...props} />}
+        registriesTab={<OCIRegistryPage canManage={can(props.auth, "storage.manage")} />}
+      />
+    );
+  }
+  if (page === "products" || page === "overlays") {
+    return <ProductsWorkbench {...props} initialSection={page === "overlays" ? "overlays" : "basics"} />;
+  }
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") {
     return (
@@ -2135,14 +2362,32 @@ function Page(props: PageProps) {
       /> }]} />
     );
   }
-  if (page === "storage") return <ComponentDeliveryPage canManage={can(props.auth, "storage.manage")} canOperate={can(props.auth, "pipeline.trigger")} />;
-  if (page === "secrets") {
-    return <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} />;
+  if (page === "runners" || page === "automation" || page === "notifications") {
+    return (
+      <Tabs
+        destroyOnHidden
+        activeKey={page}
+        onChange={(key) => props.changePage(key)}
+        items={[
+          { key: "runners", label: "Runner 节点", children: <RunnerTable runners={props.runners} builds={props.allBuilds || props.builds} inspect={props.inspect} /> },
+          { key: "automation", label: "交付工作流", children: <AutomationWorkflowPage canManage={can(props.auth, "security.manage")} /> },
+          { key: "notifications", label: "通知路由", children: <NotificationRoutingPage canManage={can(props.auth, "security.manage")} /> },
+        ]}
+      />
+    );
   }
-  if (page === "security") return <SecuritySettingsPage canManage={can(props.auth, "security.manage")} />;
-  if (page === "notifications") return <NotificationRoutingPage canManage={can(props.auth, "security.manage")} />;
-  if (page === "automation") return <AutomationWorkflowPage canManage={can(props.auth, "security.manage")} />;
-  return <LogsWorkspace builds={props.allBuilds || props.builds} selectedBuildId={props.logBuildId} onSelectBuild={props.setLogBuildId} />;
+  return (
+    <Tabs
+      destroyOnHidden
+      activeKey={page === "users" || page === "secrets" ? page : "security"}
+      onChange={(key) => props.changePage(key)}
+      items={[
+        { key: "users", label: "用户管理", children: <UserManagementPage canManage={can(props.auth, "security.manage")} currentUsername={props.auth.username} /> },
+        { key: "secrets", label: "密钥引用", children: <SecretReferencePage canManage={can(props.auth, "secret.manage")} canVerify={can(props.auth, "secret.verify")} /> },
+        { key: "security", label: "认证与密钥后端", children: <SecuritySettingsPage canManage={can(props.auth, "security.manage")} /> },
+      ]}
+    />
+  );
 }
 
 function Overview({
@@ -2197,10 +2442,10 @@ function Overview({
     <div className="vela-overview">
       <section className="vela-queue-summary" aria-label="发布流水线概览">
         {metrics.map(([title, value, filter]) => (
-          <button type="button" key={filter} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}>
+          <Button type="text" className="vela-metric-btn" key={filter} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}>
             <span>{title}</span>
             <strong>{value}</strong>
-          </button>
+          </Button>
         ))}
       </section>
       <section className="vela-recent" aria-labelledby="recent-title">
@@ -2235,18 +2480,18 @@ function Overview({
       </section>
       <nav className="vela-resource-links" aria-label="平台资源">
         <span>平台资源</span>
-        <button type="button" onClick={() => changePage("products")}>
+        <Button type="text" size="small" onClick={() => changePage("products")}>
           产品定义 <strong>{products.length}</strong>
-        </button>
-        <button type="button" onClick={() => changePage("runners")}>
+        </Button>
+        <Button type="text" size="small" onClick={() => changePage("runners")}>
           Runner <strong>{runners.length}</strong>
-        </button>
-        <button type="button" onClick={() => changePage("uploads")}>
+        </Button>
+        <Button type="text" size="small" onClick={() => changePage("uploads")}>
           上传制品 <strong>{uploads.length}</strong>
-        </button>
-        <button type="button" onClick={() => queue("all")}>
+        </Button>
+        <Button type="text" size="small" onClick={() => queue("all")}>
           构建记录 <strong>{records.length}</strong>
-        </button>
+        </Button>
       </nav>
     </div>
   );
@@ -2822,13 +3067,14 @@ function CreateForm({
           </div>
         ))}
       </div>
-      <Alert
-        className="vela-inline-alert"
-        type="info"
-        showIcon
-        message={product?.candidateApprovalRequired ? "提交后等待候选审批" : "提交后自动排队"}
-        description={product?.candidateApprovalRequired ? "本产品要求候选审批。BuildLock 生成后等待 QA 或操作员审批，随后调度 Runner。" : "本产品不要求候选审批。BuildLock 生成后立即排队；成功后由 QA 验收，正式发布在产品发布单完成。"}
-      />
+      <Space wrap style={{ marginTop: 12 }}>
+        <Tag color={product?.candidateApprovalRequired ? "warning" : "processing"}>
+          {product?.candidateApprovalRequired ? "提交后等待候选审批" : "提交后自动排队"}
+        </Tag>
+        <Text type="secondary">
+          {product?.candidateApprovalRequired ? "BuildLock 生成后等待审批" : "BuildLock 生成后自动入队，正式发布在产品发布单完成"}
+        </Text>
+      </Space>
     </section>
   );
 
@@ -3194,12 +3440,6 @@ function RunnerTable({
           <strong>{attentionCount}</strong>
         </div>
       </section>
-      <div className="vela-section-heading">
-        <div>
-          <Title level={2}>执行节点</Title>
-          <Text type="secondary">状态由 Builds、日志和心跳记录派生</Text>
-        </div>
-      </div>
       <div className="vela-table-surface">
         <Table<RunnerStatus>
           size="small"
@@ -3376,7 +3616,7 @@ function validateManifest(data: JSONObject): JSONObject {
   return data;
 }
 
-function Manifest({
+function ProductsWorkbench({
   products,
   product,
   selectProduct,
@@ -3389,6 +3629,9 @@ function Manifest({
   dryRun,
   busy,
   auth,
+  overlay,
+  changePage,
+  initialSection = "basics",
 }: Pick<
   PageProps,
   | "products"
@@ -3403,51 +3646,252 @@ function Manifest({
   | "dryRun"
   | "busy"
   | "auth"
->) {
+  | "overlay"
+  | "changePage"
+> & { initialSection?: "basics" | "overlays" }) {
+  const [section, setSection] = useState<string>(initialSection);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
   const dirty = manifest !== savedManifest;
   const syntax = useMemo(() => inspectJson(manifest), [manifest]);
+  const parsedManifest = useMemo<Product | null>(() => {
+    if (!syntax.valid) return null;
+    try {
+      const value = JSON.parse(manifest) as unknown;
+      return value && typeof value === "object" && !Array.isArray(value) ? (value as Product) : null;
+    } catch {
+      return null;
+    }
+  }, [manifest, syntax.valid]);
+  const canWrite = can(auth, "manifest.write");
   const dryRunErrors = Array.isArray(dryRun?.errors) ? dryRun.errors : [];
-  return (
-    <div className="vela-editor-layout">
-      <aside className="vela-resource-nav">
-        <div className="vela-resource-nav-heading">
-          <div>
-            <Text strong>产品定义</Text>
-            <Text type="secondary">{products.length} 个产品</Text>
-          </div>
-        </div>
-        <List
-          dataSource={products}
-          locale={{ emptyText: "没有产品定义" }}
-          renderItem={(item) => (
-            <List.Item className={item.id === product?.id ? "is-active" : ""}>
-              <button type="button" onClick={() => void selectProduct(item)}>
-                <strong>{item.name || item.id}</strong>
-                <span>
-                  {item.id} / {(item.targets || []).join(", ") || "无目标"}
-                </span>
-              </button>
-            </List.Item>
-          )}
+
+  const patchManifest = (updater: (current: Product) => Product) => {
+    if (!parsedManifest || !canWrite) return;
+    setManifest(asJson(updater(parsedManifest) as unknown as JSONObject));
+  };
+
+  const patchTarget = (target: string, patch: Partial<TargetConfig>) => {
+    patchManifest((current) => ({
+      ...current,
+      targetConfig: {
+        ...(current.targetConfig || {}),
+        [target]: {
+          ...((current.targetConfig || {})[target] || {}),
+          ...patch,
+        },
+      },
+    }));
+  };
+
+  const targets = parsedManifest?.targets?.length ? parsedManifest.targets : Object.keys(parsedManifest?.targetConfig || {});
+
+  const basicsContent = !parsedManifest ? (
+    <InlineNotice
+      title="Manifest JSON 语法待修正"
+      detail={!syntax.valid && syntax.message ? syntax.message : "请点击右上角「源码 (JSON)」修正 JSON 语法后继续结构化编辑。"}
+    />
+  ) : (
+    <div className="vela-product-basics">
+      {dryRun && (
+        <Alert
+          type={dryRun.valid ? "success" : "warning"}
+          showIcon
+          message={dryRun.valid ? "试运行通过" : `试运行未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
+          description={
+            dryRun.valid ? (
+              <div>
+                <Text>当前定义可以解析为不可变 BuildLock。</Text>
+                {dryRun.buildLock && (
+                  <div className="vela-result-meta">
+                    <Tag color="success">BuildLock 已生成</Tag>
+                    <code>{dryRun.buildLock.buildId || "预览锁"}</code>
+                  </div>
+                )}
+              </div>
+            ) : dryRunErrors.length ? (
+              <ul className="vela-validation-list">
+                {dryRunErrors.map((item, index) => (
+                  <li key={`${item}-${index}`}>{item}</li>
+                ))}
+              </ul>
+            ) : (
+              <Text>服务端未返回具体错误；请检查 Manifest 结构和所选目标。</Text>
+            )
+          }
         />
-      </aside>
-      <main className="vela-editor-main">
-        <ContextNote title="先验证，再保存">
-          浏览器先检查 JSON 语法，试运行再验证 Manifest 语义；最终仍以服务端的 valid、errors[] 与 BuildLock 为准。
-        </ContextNote>
-        <div className="vela-editor-toolbar">
+      )}
+      <Form layout="vertical" disabled={!canWrite}>
+        <div className="vela-form-grid">
+          <Form.Item label="产品名称">
+            <Input
+              aria-label="产品名称"
+              value={parsedManifest.name || ""}
+              onChange={(event) => patchManifest((current) => ({ ...current, name: event.target.value }))}
+            />
+          </Form.Item>
+          <Form.Item label="预设版本">
+            <Select
+              aria-label="预设版本"
+              mode="tags"
+              tokenSeparators={[","]}
+              placeholder="输入版本号后回车"
+              value={parsedManifest.versions || []}
+              onChange={(versions: string[]) => patchManifest((current) => ({ ...current, versions }))}
+            />
+          </Form.Item>
+          <Form.Item className="is-wide" label="产品描述">
+            <Input
+              aria-label="产品描述"
+              value={parsedManifest.description || ""}
+              onChange={(event) => patchManifest((current) => ({ ...current, description: event.target.value }))}
+            />
+          </Form.Item>
+        </div>
+        <div className="vela-switch-row">
           <div>
-            <Space>
-              <Title level={2}>Manifest</Title>
-              {dirty && <Tag color="warning">未保存</Tag>}
-            </Space>
-            <Text type="secondary">{product?.name || "请选择产品"} / JSON 产品定义</Text>
+            <strong>候选构建需要审批</strong>
+            <Text type="secondary">关闭时，候选构建创建并锁定输入后直接排队，仅影响新构建。</Text>
           </div>
-          <Space wrap>
-            <Button disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
+          <Switch
+            aria-label="候选构建需要审批"
+            disabled={!canWrite}
+            checked={Boolean(parsedManifest.candidateApprovalRequired)}
+            onChange={(checked) => patchManifest((current) => ({ ...current, candidateApprovalRequired: checked }))}
+          />
+        </div>
+        <div className="vela-target-grid">
+          {targets.map((target) => {
+            const cfg = parsedManifest.targetConfig?.[target] || {};
+            const modeKey = target === "windows" ? "installer" : "runtime";
+            const modeLabel = target === "windows" ? "安装器类型" : "运行方式";
+            const modeValue = String((cfg.config || {})[modeKey] || "");
+            const templateEntries = Object.entries(cfg.templates || {});
+            return (
+              <section key={target} className="vela-target-pane" aria-label={`目标平台 ${target}`}>
+                <div className="vela-target-pane-head">
+                  <Text strong>{target === "windows" ? "Windows 安装包" : target === "linux" ? "Linux 安装包" : target}</Text>
+                  <Tag>{target}</Tag>
+                </div>
+                <Form.Item label="默认安装目录">
+                  <Input
+                    aria-label={`${target} 默认安装目录`}
+                    value={cfg.installDir || ""}
+                    onChange={(event) => patchTarget(target, { installDir: event.target.value })}
+                  />
+                </Form.Item>
+                <Form.Item label="安装包前缀">
+                  <Input
+                    aria-label={`${target} 安装包前缀`}
+                    value={cfg.packageName || ""}
+                    onChange={(event) => patchTarget(target, { packageName: event.target.value })}
+                  />
+                </Form.Item>
+                <Form.Item label={modeLabel}>
+                  <Input
+                    aria-label={`${target} ${modeLabel}`}
+                    value={modeValue}
+                    onChange={(event) =>
+                      patchTarget(target, {
+                        config: { ...(cfg.config || {}), [modeKey]: event.target.value },
+                      })
+                    }
+                  />
+                </Form.Item>
+                <div className="vela-target-templates">
+                  <Text type="secondary">打包模板</Text>
+                  <Space wrap size={4}>
+                    {templateEntries.length ? (
+                      templateEntries.map(([outFile, tplPath]) => (
+                        <Tooltip key={outFile} title={tplPath}>
+                          <Tag>{outFile}</Tag>
+                        </Tooltip>
+                      ))
+                    ) : (
+                      <Text type="secondary">无</Text>
+                    )}
+                  </Space>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </Form>
+    </div>
+  );
+
+  const revisionsContent = (
+    <div className="vela-table-surface">
+      <Table<ManifestRevision>
+        size="small"
+        rowKey={(rev) => rev.id || rev.revisionId || String(rev.revision || "")}
+        dataSource={revisions}
+        pagination={{ pageSize: 10, hideOnSinglePage: true }}
+        locale={{ emptyText: "还没有历史修订" }}
+        columns={[
+          { title: "修订版本", render: (_, rev) => <Text strong>{rev.id || rev.revision || "—"}</Text> },
+          { title: "创建时间", dataIndex: "createdAt", render: (value?: string) => when(value) },
+          { title: "操作者", dataIndex: "actorId", render: (value?: string) => value || "—" },
+          {
+            title: "操作",
+            key: "actions",
+            width: 130,
+            render: (_, rev) => (
+              <Popconfirm
+                title="确认恢复此历史版本？"
+                description="恢复会创建新的当前修订，不会改写既有 BuildLock。"
+                onConfirm={() => {
+                  if (!product) return;
+                  void restoreProductManifestRevision(product.id, rev.id || rev.revisionId || "").then(() => selectProduct(product));
+                }}
+              >
+                <Button size="small" disabled={!canWrite}>
+                  恢复为新版本
+                </Button>
+              </Popconfirm>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+
+  return (
+    <div className="vela-product-workbench">
+      <Tabs
+        destroyOnHidden
+        activeKey={section}
+        onChange={(key) => {
+          setSection(key);
+          if (key === "overlays") changePage("overlays");
+          else if (initialSection === "overlays") changePage("products");
+        }}
+        tabBarExtraContent={
+          <Space wrap align="center" size={6}>
+            <Select
+              aria-label="选择产品 Manifest"
+              size="small"
+              style={{ minWidth: 180 }}
+              value={product?.id}
+              options={products.map((item) => ({ value: item.id, label: `${item.name || item.id} (${item.id})` }))}
+              onChange={(id) => {
+                const chosen = products.find((item) => item.id === id);
+                if (chosen) void selectProduct(chosen);
+              }}
+            />
+            {dirty && <Tag color="warning">未保存</Tag>}
+            {!syntax.valid && <Tag color="error">JSON 待修正</Tag>}
+            <Button size="small" icon={<CodeOutlined />} onClick={() => setSourceOpen(true)}>
+              源码 (JSON)
+            </Button>
+            <Button size="small" disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
               试运行
             </Button>
             <Button
+              size="small"
               onClick={() => {
                 if (dirty && !window.confirm("确认丢弃未保存修改并重新加载 Manifest")) return;
                 void selectProduct(product);
@@ -3458,6 +3902,7 @@ function Manifest({
             <GuardedButton
               auth={auth}
               permission="manifest.write"
+              size="small"
               type="primary"
               disabled={!syntax.valid}
               loading={busy === "manifest"}
@@ -3466,167 +3911,287 @@ function Manifest({
               保存 Manifest
             </GuardedButton>
           </Space>
-        </div>
-        <Form.Item label="候选构建需要审批" help="关闭时，候选构建创建并锁定输入后直接排队。仅影响新构建。">
-          <Switch aria-label="候选构建需要审批" disabled={!syntax.valid || !can(auth, "manifest.write")} checked={Boolean(syntax.valid && parseObject(manifest, "Manifest").candidateApprovalRequired)} onChange={(checked) => setManifest(asJson({ ...parseObject(manifest, "Manifest"), candidateApprovalRequired: checked }))} />
-        </Form.Item>
-        <JsonEditor label="Manifest JSON" rows={22} value={manifest} onChange={setManifest} />
-        {syntax.valid && <AdvancedWorkloadEditor manifestText={manifest} onChange={setManifest} disabled={!can(auth, "manifest.write")} />}
-        {syntax.valid && <ManifestComponentSources manifestText={manifest} onChange={setManifest} disabled={!can(auth, "manifest.write")} />}
-        {dryRun && (
-          <Alert
-            className="vela-editor-result"
-            type={dryRun.valid ? "success" : "warning"}
-            showIcon
-            message={dryRun.valid ? "试运行通过" : `试运行未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
-            description={
-              dryRun.valid ? (
-                <div>
-                  <Text>当前定义可以解析为不可变 BuildLock。</Text>
-                  {dryRun.buildLock && (
-                    <div className="vela-result-meta">
-                      <Tag color="success">BuildLock 已生成</Tag>
-                      <code>{dryRun.buildLock.buildId || "预览锁"}</code>
-                    </div>
-                  )}
-                </div>
-              ) : dryRunErrors.length ? (
-                <ul className="vela-validation-list">
-                  {dryRunErrors.map((item, index) => (
-                    <li key={`${item}-${index}`}>{item}</li>
-                  ))}
-                </ul>
-              ) : (
-                <Text>服务端未返回具体错误；请检查 Manifest 结构和所选目标。</Text>
-              )
-            }
-          />
-        )}
-        <section className="vela-revision-list">
-          <div className="vela-section-heading">
-            <div>
-              <Title level={2}>版本记录</Title>
-              <Text type="secondary">每次保存或恢复都会形成新修订；已生成的构建锁不会随修订变化</Text>
-            </div>
-          </div>
-          <List
-            dataSource={revisions}
-            locale={{ emptyText: "还没有历史版本" }}
-            renderItem={(revision) => (
-              <List.Item
-                actions={[
-                  <Popconfirm
-                    key="restore"
-                    title="确认恢复此历史版本？"
-                    description="恢复会创建新的当前修订，不会改写既有 BuildLock。"
-                    onConfirm={() => {
-                      if (!product) return;
-                      void restoreProductManifestRevision(product.id, revision.id || revision.revisionId || "").then(() => selectProduct(product));
-                    }}
-                  >
-                    <Button size="small" disabled={!can(auth, "manifest.write")}>恢复为新版本</Button>
-                  </Popconfirm>,
-                ]}
-              >
-                <List.Item.Meta
-                  title={revision.id || revision.revision}
-                  description={
-                    <Space size={8}>
-                      <span>{when(revision.createdAt)}</span>
-                      {revision.actorId && <span>{revision.actorId}</span>}
-                    </Space>
-                  }
-                />
-              </List.Item>
-            )}
-          />
-        </section>
-      </main>
+        }
+        items={[
+          { key: "basics", label: "基础与目标平台", children: basicsContent },
+          {
+            key: "components",
+            label: `组件来源 (${parsedManifest?.components?.length || 0})`,
+            children: <ManifestComponentSources manifestText={manifest} onChange={setManifest} disabled={!canWrite} />,
+          },
+          {
+            key: "workloads",
+            label: `工作负载 (${parsedManifest?.workloads?.length || 0})`,
+            children: <AdvancedWorkloadEditor manifestText={manifest} onChange={setManifest} disabled={!canWrite} />,
+          },
+          {
+            key: "overlays",
+            label: "覆盖配置",
+            children: <Overlays product={product} overlay={overlay} auth={auth} />,
+          },
+          {
+            key: "revisions",
+            label: `修订历史 (${revisions.length})`,
+            children: revisionsContent,
+          },
+        ]}
+      />
+      <Drawer
+        title="Manifest 原始 JSON"
+        open={sourceOpen}
+        onClose={() => setSourceOpen(false)}
+        width={720}
+        extra={
+          <Space size="small">
+            <Button size="small" disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
+              试运行
+            </Button>
+            <GuardedButton
+              auth={auth}
+              permission="manifest.write"
+              size="small"
+              type="primary"
+              disabled={!syntax.valid}
+              loading={busy === "manifest"}
+              onClick={() => void saveManifest()}
+            >
+              保存 Manifest
+            </GuardedButton>
+          </Space>
+        }
+      >
+        <JsonEditor label="Manifest JSON" rows={26} value={manifest} onChange={setManifest} />
+      </Drawer>
     </div>
   );
 }
 
-function Overlays({ product, overlay, auth }: Pick<PageProps, "product" | "overlay" | "auth">) {
-  const names = overlay.overlays[overlay.overlayKind] || [];
+function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "auth">) {
+  const [kindFilter, setKindFilter] = useState<"all" | OverlayKind>("all");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const canWrite = can(auth, "overlay.write");
   const dirty = overlay.overlayText !== overlay.savedOverlay;
   const syntax = useMemo(() => inspectJson(overlay.overlayText), [overlay.overlayText]);
-  const startNew = () => {
+
+  const parsedOverlay = useMemo<JSONObject | null>(() => {
+    if (!syntax.valid) return null;
+    try {
+      const value = JSON.parse(overlay.overlayText) as unknown;
+      return value && typeof value === "object" && !Array.isArray(value) ? (value as JSONObject) : null;
+    } catch {
+      return null;
+    }
+  }, [overlay.overlayText, syntax.valid]);
+
+  const rows = useMemo(() => {
+    const profiles = (overlay.overlays.profiles || []).map((item) => ({ ...item, kind: "profiles" as OverlayKind }));
+    const customers = (overlay.overlays.customers || []).map((item) => ({ ...item, kind: "customers" as OverlayKind }));
+    const all = [...profiles, ...customers];
+    return kindFilter === "all" ? all : all.filter((item) => item.kind === kindFilter);
+  }, [overlay.overlays, kindFilter]);
+
+  const patchOverlay = (updater: (current: JSONObject) => JSONObject) => {
+    if (!canWrite) return;
+    const base = parsedOverlay || {};
+    overlay.setOverlayText(asJson(updater(base)));
+  };
+
+  const patchSection = (sectionKey: string, key: string, value: unknown) => {
+    patchOverlay((current) => {
+      const prevSection =
+        current[sectionKey] && typeof current[sectionKey] === "object" && !Array.isArray(current[sectionKey])
+          ? { ...(current[sectionKey] as JSONObject) }
+          : {};
+      if (value === "" || value === undefined || value === null) delete prevSection[key];
+      else prevSection[key] = value;
+      const next = { ...current };
+      if (Object.keys(prevSection).length === 0) delete next[sectionKey];
+      else next[sectionKey] = prevSection;
+      return next;
+    });
+  };
+
+  const openNew = () => {
+    overlay.setOverlayKind(kindFilter === "customers" ? "customers" : "profiles");
     overlay.setOverlayName("");
     overlay.setOverlayText("{}");
+    setDrawerOpen(true);
   };
-  const changeKind = (kindValue: string) => {
-    const kind: OverlayKind = kindValue === "customers" ? "customers" : "profiles";
-    const first = overlay.overlays[kind]?.[0];
-    if (first) void overlay.loadOverlay(kind, first.name);
-    else {
-      overlay.setOverlayKind(kind);
-      overlay.setOverlayName("");
-      overlay.setOverlayText("{}");
-    }
+
+  const openEdit = (kind: OverlayKind, name: string) => {
+    void overlay.loadOverlay(kind, name);
+    setDrawerOpen(true);
   };
+
+  const customerCfg = (parsedOverlay?.customer as Record<string, unknown> | undefined) || {};
+  const portsCfg = (parsedOverlay?.ports as Record<string, unknown> | undefined) || {};
+  const dbCfg = (parsedOverlay?.database as Record<string, unknown> | undefined) || {};
+  const modulesCfg = (parsedOverlay?.modules as Record<string, unknown> | undefined) || {};
+
   return (
-    <div className="vela-editor-layout">
-      <aside className="vela-resource-nav">
-        <Tabs
-          activeKey={overlay.overlayKind}
-          onChange={changeKind}
-          items={[
-            { key: "profiles", label: "Profile" },
-            { key: "customers", label: "客户" },
+    <div className="vela-overlays-workbench">
+      <div className="vela-panel-bar">
+        <Radio.Group
+          optionType="button"
+          size="small"
+          value={kindFilter}
+          onChange={(event) => setKindFilter(event.target.value as "all" | OverlayKind)}
+          options={[
+            { value: "all", label: `全部 (${(overlay.overlays.profiles?.length || 0) + (overlay.overlays.customers?.length || 0)})` },
+            { value: "profiles", label: `环境 Profile (${overlay.overlays.profiles?.length || 0})` },
+            { value: "customers", label: `客户覆盖 (${overlay.overlays.customers?.length || 0})` },
           ]}
         />
-        <Button block onClick={startNew}>
+        <Button type="primary" size="small" icon={<PlusOutlined />} onClick={openNew}>
           新建覆盖
         </Button>
-        <List
-          dataSource={names}
-          locale={{ emptyText: "当前分类没有覆盖配置" }}
-          renderItem={(item) => (
-            <List.Item className={item.name === overlay.overlayName ? "is-active" : ""}>
-              <button type="button" onClick={() => void overlay.loadOverlay(overlay.overlayKind, item.name)}>
-                <strong>{item.name}</strong>
-                <span>{overlay.overlayKind === "profiles" ? "运行环境" : "客户配置"}</span>
-              </button>
-            </List.Item>
-          )}
+      </div>
+      <div className="vela-table-surface">
+        <Table<OverlayRecord & { kind: OverlayKind }>
+          size="small"
+          rowKey={(item) => `${item.kind}:${item.name}`}
+          dataSource={rows}
+          pagination={false}
+          locale={{ emptyText: "尚无覆盖配置，点击「新建覆盖」添加。" }}
+          columns={[
+            { title: "覆盖名称", dataIndex: "name", render: (name: string) => <Text strong>{name}</Text> },
+            {
+              title: "分类",
+              dataIndex: "kind",
+              width: 140,
+              render: (kind: OverlayKind) => <Tag>{kind === "customers" ? "客户覆盖" : "环境 Profile"}</Tag>,
+            },
+            {
+              title: "文件路径",
+              dataIndex: "file",
+              render: (file?: string) => <Text type="secondary">{file || "—"}</Text>,
+            },
+            {
+              title: "操作",
+              key: "actions",
+              width: 96,
+              render: (_, item) => (
+                <Button size="small" onClick={() => openEdit(item.kind, item.name)}>
+                  编辑
+                </Button>
+              ),
+            },
+          ]}
         />
-      </aside>
-      <main className="vela-editor-main">
-        <ContextNote title="最终值按优先级覆盖">
-          请求 overrides ＞ variables ＞ customer ＞ profile ＞ target ＞ base。靠左的来源覆盖靠右的同名字段，未声明字段继续继承。
-        </ContextNote>
-        <div className="vela-editor-toolbar">
-          <div>
-            <Space>
-              <Title level={2}>{overlay.overlayName || "新建覆盖"}</Title>
-              {dirty && <Tag color="warning">未保存</Tag>}
-            </Space>
-            <Text type="secondary">
-              {product?.name || product?.id || "未选择产品"} / {overlay.overlayKind === "profiles" ? "Profile" : "客户"}
-            </Text>
+      </div>
+      <Drawer
+        title={overlay.overlayName ? `编辑覆盖 · ${overlay.overlayName}` : "新建覆盖"}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        width={560}
+        destroyOnHidden
+        footer={
+          <Space>
+            <GuardedButton
+              auth={auth}
+              permission="overlay.write"
+              type="primary"
+              disabled={!syntax.valid || !overlay.overlayName.trim()}
+              onClick={() => void overlay.saveOverlay().then(() => setDrawerOpen(false))}
+            >
+              保存覆盖
+            </GuardedButton>
+            <Button onClick={() => setDrawerOpen(false)}>取消</Button>
+            {dirty && <Tag color="warning">未保存</Tag>}
+          </Space>
+        }
+      >
+        <Form layout="vertical" disabled={!canWrite}>
+          <div className="vela-form-grid">
+            <Form.Item label="覆盖分类" required>
+              <Select
+                aria-label="覆盖分类"
+                value={overlay.overlayKind}
+                onChange={(value: OverlayKind) => overlay.setOverlayKind(value)}
+                options={[
+                  { value: "profiles", label: "环境 Profile" },
+                  { value: "customers", label: "客户覆盖" },
+                ]}
+              />
+            </Form.Item>
+            <Form.Item label="名称" required>
+              <Input
+                aria-label="覆盖名称"
+                placeholder="例如 staging 或 city-bank"
+                value={overlay.overlayName}
+                onChange={(event) => overlay.setOverlayName(event.target.value)}
+              />
+            </Form.Item>
+            <Form.Item label="客户名称（可选）">
+              <Input
+                aria-label="覆盖客户名称"
+                placeholder="例如 城市商业银行"
+                value={typeof customerCfg.name === "string" ? customerCfg.name : ""}
+                onChange={(event) => patchSection("customer", "name", event.target.value)}
+              />
+            </Form.Item>
+            <Form.Item label="授权类型（可选）">
+              <Input
+                aria-label="覆盖授权类型"
+                placeholder="例如 enterprise"
+                value={typeof customerCfg.license === "string" ? customerCfg.license : ""}
+                onChange={(event) => patchSection("customer", "license", event.target.value)}
+              />
+            </Form.Item>
+            <Form.Item label="Web 端口覆盖（可选）">
+              <InputNumber
+                aria-label="覆盖 Web 端口"
+                min={1}
+                max={65535}
+                style={{ width: "100%" }}
+                value={typeof portsCfg.web === "number" ? portsCfg.web : undefined}
+                onChange={(value) => patchSection("ports", "web", value ?? undefined)}
+              />
+            </Form.Item>
+            <Form.Item label="数据库密码策略（可选）">
+              <Select
+                aria-label="覆盖密码策略"
+                allowClear
+                placeholder="继承默认"
+                value={typeof dbCfg.passwordPolicy === "string" ? dbCfg.passwordPolicy : undefined}
+                onChange={(value: string | undefined) => patchSection("database", "passwordPolicy", value)}
+                options={[
+                  { value: "standard", label: "standard（标准）" },
+                  { value: "strong", label: "strong（高强度）" },
+                ]}
+              />
+            </Form.Item>
           </div>
-          <GuardedButton auth={auth} permission="overlay.write" type="primary" disabled={!syntax.valid} onClick={() => void overlay.saveOverlay()}>
-            保存覆盖
-          </GuardedButton>
-        </div>
-        <Form layout="vertical">
-          <Form.Item
-            label={<FieldLabel tip="名称会成为构建请求中的 profile 或 customer 标识。">名称</FieldLabel>}
-            extra="可使用字母、数字、点、下划线和连字符"
-          >
-            <Input aria-label="覆盖名称" value={overlay.overlayName} onChange={(e) => overlay.setOverlayName(e.target.value)} />
-          </Form.Item>
-          <Form.Item label={<FieldLabel tip="只写需要覆盖的字段；空对象表示不改变上游配置。">覆盖配置 JSON</FieldLabel>}>
-            <JsonEditor label="覆盖配置 JSON" rows={22} value={overlay.overlayText} onChange={overlay.setOverlayText} />
-          </Form.Item>
+          <div className="vela-overlay-modules">
+            <Text type="secondary">功能模块开关</Text>
+            <Space wrap size={16}>
+              {(["camera", "push", "map"] as const).map((mod) => (
+                <Space key={mod} size={6}>
+                  <Switch
+                    size="small"
+                    aria-label={`模块 ${mod}`}
+                    checked={Boolean(modulesCfg[mod])}
+                    onChange={(checked) => patchSection("modules", mod, checked)}
+                  />
+                  <Text>{mod}</Text>
+                </Space>
+              ))}
+            </Space>
+          </div>
+          <Collapse
+            ghost
+            size="small"
+            style={{ marginTop: 12 }}
+            items={[
+              {
+                key: "overlay-json",
+                label: "高级覆盖 JSON",
+                children: <JsonEditor label="覆盖配置 JSON" rows={12} value={overlay.overlayText} onChange={overlay.setOverlayText} />,
+              },
+            ]}
+          />
         </Form>
-        <Alert
-          type="info"
-          showIcon
-          message="保存覆盖不会改写历史构建"
-          description="新配置只会在后续创建构建时参与合并；既有构建继续使用各自的不可变 BuildLock。"
-        />
-      </main>
+      </Drawer>
     </div>
   );
 }
@@ -3691,18 +4256,6 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
         列表展示独立审计事件；导出归档时服务端才生成整体 digest，并可附带签名、保留策略与法律保全信息。
       </ContextNote>
       <section className="vela-query-workbench">
-        <div className="vela-query-heading">
-          <div>
-            <Title level={2}>定位审计事件</Title>
-            <Text type="secondary">可组合多个条件；空条件返回最近 100 条记录。</Text>
-          </div>
-          <Space>
-            <Button onClick={clear}>清空筛选</Button>
-            <Button type="primary" onClick={() => void loadAudit()}>
-              查询事件
-            </Button>
-          </Space>
-        </div>
         <div className="vela-query-grid">
           <Form.Item label="动作">
             <Input placeholder="例如 build.download" value={auditFilter.action} onChange={(e) => set("action", e.target.value)} />
@@ -3725,31 +4278,33 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
         </div>
       </section>
       <section className="vela-audit-summary">
-        <div>
-          <Text type="secondary">当前事件</Text>
-          <strong>{events.length}</strong>
+        <div className="vela-audit-metrics">
+          <div>
+            <Text type="secondary">当前事件</Text>
+            <strong>{events.length}</strong>
+          </div>
+          <div>
+            <Text type="secondary">涉及操作者</Text>
+            <strong>{actors}</strong>
+          </div>
+          <div>
+            <Text type="secondary">查询范围</Text>
+            <strong>最近 100 条</strong>
+          </div>
         </div>
-        <div>
-          <Text type="secondary">涉及操作者</Text>
-          <strong>{actors}</strong>
-        </div>
-        <div>
-          <Text type="secondary">查询范围</Text>
-          <strong>最近 100 条</strong>
-        </div>
-        <Button
-          icon={<DownloadOutlined />}
-          onClick={async () => downloadJson(await exportAuditArchive({ ...auditFilter, limit: 100 }), "audit-evidence.json")}
-        >
-          导出审计归档
-        </Button>
+        <Space wrap>
+          <Button onClick={clear}>清空筛选</Button>
+          <Button type="primary" onClick={() => void loadAudit()}>
+            查询事件
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            onClick={async () => downloadJson(await exportAuditArchive({ ...auditFilter, limit: 100 }), "audit-evidence.json")}
+          >
+            导出审计归档
+          </Button>
+        </Space>
       </section>
-      <div className="vela-section-heading">
-        <div>
-          <Title level={2}>审计事件</Title>
-          <Text type="secondary">按服务端返回顺序展示；requestId 与 correlationId 可用于故障追踪</Text>
-        </div>
-      </div>
       <div className="vela-table-surface">
         <Table<AuditEvent>
           size="small"
@@ -3832,33 +4387,19 @@ function LogsWorkspace({
   if (!builds.length || !build) return <Empty description="还没有构建，创建构建后可在这里查看日志与锁定配置" />;
   return (
     <div className="vela-logs-workspace">
-      <aside className="vela-log-builds">
-        <div>
-          <Text strong>选择构建</Text>
-          <Text type="secondary">{builds.length} 个构建记录</Text>
-        </div>
-        <Select value={build.id} onChange={(value) => chooseBuild(value)} options={builds.map((item) => ({ value: item.id, label: `${item.productId} / ${item.id}` }))} />
-        <List
-          dataSource={builds.slice(0, 10)}
-          renderItem={(item) => (
-            <List.Item className={item.id === build.id ? "is-active" : ""}>
-              <button type="button" onClick={() => chooseBuild(item.id)}>
-                <span>{buildStatus(item)}</span>
-                <strong>{item.id}</strong>
-                <small>
-                  {item.target || "—"} / {item.profile || "—"}
-                </small>
-              </button>
-            </List.Item>
-          )}
-        />
-      </aside>
       <main className="vela-log-main">
         <div className="vela-log-heading">
           <div>
-            <Space>
+            <Space wrap align="center">
               {buildStatus(build)}
               <Title level={2}>{build.id}</Title>
+              <Select
+                aria-label="切换构建记录"
+                style={{ minWidth: 220 }}
+                value={build.id}
+                onChange={(value) => chooseBuild(value)}
+                options={builds.map((item) => ({ value: item.id, label: `${item.productId} / ${item.id} (${item.target || "-"})` }))}
+              />
             </Space>
             <Text type="secondary">
               {build.productId} / {build.target || "—"} / {build.profile || "—"} / {build.version || "—"}

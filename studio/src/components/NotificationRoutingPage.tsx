@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Alert,
   Badge,
   Button,
-  Card,
+  Drawer,
+  Form,
   Input,
   Popconfirm,
   Select,
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
   Typography,
   message,
   type TableColumnsType,
 } from "antd";
-import { DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { InlineNotice } from "./InlineNotice";
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from "@ant-design/icons";
 import {
   getNotificationRoutingSettings,
   listNotificationDeliveries,
@@ -45,9 +47,10 @@ const eventOptions = [
   "storage.unavailable",
 ].map((value) => ({ value, label: value }));
 const severityOptions = ["critical", "error", "warning", "info", "success"].map((value) => ({ value, label: value }));
-const newRoute = (): NotificationRoute => ({
+
+const defaultRoute = (): NotificationRoute => ({
   id: `route-${Date.now().toString(36)}`,
-  name: "新通知路由",
+  name: "",
   kind: "webhook",
   enabled: true,
   endpointSecretRef: "",
@@ -76,7 +79,18 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
   const [retryingId, setRetryingId] = useState("");
   const [testingId, setTestingId] = useState("");
   const [error, setError] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingDraft, setEditingDraft] = useState<NotificationRoute>(defaultRoute);
+  const [form] = Form.useForm<NotificationRoute>();
+  const watchedKind = Form.useWatch("kind", form) || "webhook";
   const [notice, holder] = message.useMessage();
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    form.setFieldsValue(editingDraft);
+  }, [drawerOpen, editingDraft, form]);
+
   const secretOptions = useMemo(
     () =>
       references
@@ -84,6 +98,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
         .map((item) => ({ value: item.secretRef, label: `${item.name} · ${item.secretRef}` })),
     [references],
   );
+
   const load = async () => {
     setLoading(true);
     setError("");
@@ -102,35 +117,86 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
       setLoading(false);
     }
   };
+
   useEffect(() => {
     void load();
   }, []);
-  const updateRoute = <K extends keyof NotificationRoute>(
-    index: number,
-    key: K,
-    value: NotificationRoute[K],
-  ) =>
-    setSettings((current) => ({
-      ...current,
-      routes: current.routes.map((route, routeIndex) => (routeIndex === index ? { ...route, [key]: value } : route)),
-    }));
-  const save = async () => {
+
+  const persistSettings = async (next: NotificationRoutingSettings, successText: string) => {
     setSaving(true);
     setError("");
     try {
       const result = await updateNotificationRoutingSettings({
-        enabled: settings.enabled,
-        routes: settings.routes,
+        enabled: next.enabled,
+        routes: next.routes,
       });
-      setSettings(result);
-      notice.success("通知路由已保存");
+      setSettings({ ...empty, ...result, routes: result.routes || [] });
+      notice.success(successText);
       await load();
+      return true;
     } catch (cause) {
       setError(toErrorMessage(cause));
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  const openCreateDrawer = () => {
+    setEditingIndex(null);
+    setEditingDraft(defaultRoute());
+    setDrawerOpen(true);
+  };
+
+  const openEditDrawer = (route: NotificationRoute, index: number) => {
+    setEditingIndex(index);
+    setEditingDraft({
+      ...defaultRoute(),
+      ...route,
+      eventTypes: route.eventTypes || [],
+      severities: route.severities || [],
+    });
+    setDrawerOpen(true);
+  };
+
+  const submitRoute = async () => {
+    try {
+      const values = await form.validateFields();
+      const normalized: NotificationRoute = {
+        ...values,
+        id: values.id.trim(),
+        name: values.name.trim(),
+        endpointSecretRef: values.endpointSecretRef || "",
+        signingSecretRef: values.kind === "dingtalk" ? values.signingSecretRef || "" : "",
+        eventTypes: values.eventTypes || [],
+        severities: values.severities || [],
+      };
+      const nextRoutes =
+        editingIndex === null
+          ? [...settings.routes, normalized]
+          : settings.routes.map((item, idx) => (idx === editingIndex ? normalized : item));
+      const ok = await persistSettings(
+        { enabled: settings.enabled, routes: nextRoutes },
+        editingIndex === null ? "通知路由已新增" : "通知路由已更新",
+      );
+      if (ok) setDrawerOpen(false);
+    } catch {
+      // Form validation error is displayed inline.
+    }
+  };
+
+  const removeRoute = async (index: number) => {
+    const nextRoutes = settings.routes.filter((_, idx) => idx !== index);
+    await persistSettings({ enabled: settings.enabled, routes: nextRoutes }, "通知路由已删除");
+  };
+
+  const toggleMasterEnabled = async (enabled: boolean) => {
+    await persistSettings(
+      { enabled, routes: settings.routes },
+      enabled ? "已启用外部通知投递" : "已停用外部通知投递",
+    );
+  };
+
   const testRoute = async (route: NotificationRoute) => {
     setTestingId(route.id);
     setError("");
@@ -144,6 +210,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
       setTestingId("");
     }
   };
+
   const retryDelivery = async (delivery: NotificationDelivery) => {
     setRetryingId(delivery.id);
     setError("");
@@ -157,24 +224,113 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
       setRetryingId("");
     }
   };
-  const columns: TableColumnsType<NotificationDelivery> = [
+
+  const routeColumns: TableColumnsType<NotificationRoute> = [
+    {
+      title: "路由",
+      key: "name",
+      render: (_value, row) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{row.name || "未命名路由"}</Text>
+          <Text type="secondary">{row.id}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: "类型",
+      dataIndex: "kind",
+      width: 120,
+      render: (kind: string) => <Tag>{kind === "dingtalk" ? "钉钉机器人" : "通用 Webhook"}</Tag>,
+    },
+    {
+      title: "Endpoint 密钥",
+      dataIndex: "endpointSecretRef",
+      render: (value?: string) => (value ? <Text code>{value}</Text> : <Text type="secondary">未配置</Text>),
+    },
+    {
+      title: "筛选规则",
+      key: "filters",
+      render: (_value, row) => (
+        <Space size={4} wrap>
+          {row.eventTypes?.length ? (
+            <Tag>{row.eventTypes.length} 类事件</Tag>
+          ) : (
+            <Tag>全部事件</Tag>
+          )}
+          {row.severities?.length ? (
+            <Tag>{row.severities.join(", ")}</Tag>
+          ) : (
+            <Tag>全部级别</Tag>
+          )}
+        </Space>
+      ),
+    },
+    {
+      title: "状态",
+      dataIndex: "enabled",
+      width: 90,
+      render: (enabled?: boolean) => (
+        <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>
+      ),
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 220,
+      render: (_value, row, index) => (
+        <Space size="small">
+          <Button
+            size="small"
+            icon={<SendOutlined />}
+            loading={testingId === row.id}
+            disabled={!canManage || !settings.enabled || !row.enabled}
+            onClick={() => void testRoute(row)}
+          >
+            测试
+          </Button>
+          <Button
+            size="small"
+            icon={<EditOutlined />}
+            disabled={!canManage}
+            onClick={() => openEditDrawer(row, index)}
+          >
+            编辑
+          </Button>
+          <Popconfirm
+            title={`删除路由 ${row.name || row.id}？`}
+            okText="删除"
+            cancelText="取消"
+            onConfirm={() => void removeRoute(index)}
+          >
+            <Button size="small" danger icon={<DeleteOutlined />} disabled={!canManage}>
+              删除
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  const deliveryColumns: TableColumnsType<NotificationDelivery> = [
     {
       title: "时间",
       dataIndex: "updatedAt",
+      width: 170,
       render: (v?: string) => (v ? new Date(v).toLocaleString("zh-CN", { hour12: false }) : "—"),
     },
     {
       title: "路由",
       render: (_value, row) => (
-        <div>
+        <Space size={6}>
           <Text strong>{row.routeName || row.routeId}</Text>
-          <Text type="secondary">{row.kind}</Text>
-        </div>
+          <Tag>{row.kind}</Tag>
+        </Space>
       ),
     },
     {
       title: "状态",
       dataIndex: "status",
+      width: 100,
       render: (v?: string) => (
         <Tag color={v === "sent" ? "success" : v === "failed" ? "error" : "processing"}>{v || "queued"}</Tag>
       ),
@@ -185,6 +341,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
     },
     {
       title: "操作",
+      width: 90,
       render: (_value, row) =>
         row.status === "failed" && !row.id.startsWith("release_ntd_") ? (
           <Button
@@ -200,224 +357,146 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
         ),
     },
   ];
+
   return (
     <div className="storage-page notification-routing-page">
       {holder}
-      {error && (
-        <Alert type="error" showIcon closable onClose={() => setError("")} message="通知路由操作失败" description={error} />
-      )}
-      <section className="storage-status">
-        <div>
-          <Badge status={settings.enabled ? "success" : "default"} />
-          <span>外部投递</span>
-          <strong>{settings.enabled ? "已启用" : "未启用"}</strong>
-        </div>
-        <div>
-          <span>路由数量</span>
-          <strong>{settings.routes?.length || 0}</strong>
-        </div>
-        <div>
-          <span>最近 Delivery</span>
-          <strong>{deliveries.length}</strong>
-        </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
-          刷新
-        </Button>
-      </section>
-      <div className="storage-layout">
-        <aside className="storage-guidance">
-          <Title level={2}>通知路由</Title>
-          <Text>构建事件先进入 Vela 站内通知，再由启用的路由异步投递至 Webhook 或钉钉。</Text>
-          <div className="storage-boundary">
-            <strong>安全边界</strong>
-            <ul>
-              <li>endpoint 必须使用 Secret Reference。</li>
-              <li>钉钉签名 secret 也只能引用密钥。</li>
-              <li>投递失败不会阻塞构建和发布。</li>
-            </ul>
-          </div>
-        </aside>
-        <main className="storage-editor">
-          <div className="storage-editor-heading">
-            <div>
-              <Title level={2}>路由配置</Title>
-              <Text type="secondary">路由按事件类型和严重级别筛选。空筛选表示接收全部事件。</Text>
-            </div>
-            <Space>
-              <Switch
-                aria-label="启用外部通知投递"
-                checked={settings.enabled}
-                disabled={!canManage}
-                onChange={(enabled) => setSettings((value) => ({ ...value, enabled }))}
-              />
-              <Button
-                type="primary"
-                icon={<SaveOutlined />}
-                loading={saving}
-                disabled={!canManage}
-                onClick={() => void save()}
-              >
-                保存路由
-              </Button>
-            </Space>
-          </div>
-          {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以修改通知路由。" />}
-          <Space style={{ marginBottom: 12 }}>
-            <Button
-              icon={<PlusOutlined />}
-              disabled={!canManage}
-              onClick={() => setSettings((value) => ({ ...value, routes: [...value.routes, newRoute()] }))}
-            >
-              添加路由
+      <div className="vela-panel-bar">
+        <Space size={12} wrap>
+          <Badge status={settings.enabled ? "success" : "default"} text={settings.enabled ? "外部投递已启用" : "外部投递未启用"} />
+          {!canManage && <Tag>只读</Tag>}
+        </Space>
+        <Space wrap>
+          <Switch
+            aria-label="启用外部通知投递"
+            checked={settings.enabled}
+            loading={saving}
+            disabled={!canManage}
+            checkedChildren="已启用"
+            unCheckedChildren="已停用"
+            onChange={(checked) => void toggleMasterEnabled(checked)}
+          />
+          <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
+            刷新
+          </Button>
+          {canManage && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateDrawer}>
+              新建路由
             </Button>
-            <Text type="secondary">Webhook endpoint 与钉钉签名均从已启用的 Secret Reference 中选择。</Text>
-          </Space>
-          <div className="notification-route-list">
-            {settings.routes.map((route, index) => (
-              <Card
-                size="small"
-                key={`${route.id}-${index}`}
-                title={
-                  <Space>
-                    <Tag>{route.kind}</Tag>
-                    <Text strong>{route.name || "未命名路由"}</Text>
-                  </Space>
-                }
-                extra={
-                  <Space>
-                    <Button
-                      size="small"
-                      loading={testingId === route.id}
-                      disabled={!canManage || !settings.enabled || !route.enabled}
-                      onClick={() => void testRoute(route)}
-                    >
-                      测试投递
-                    </Button>
-                    <Popconfirm
-                      title={`删除路由 ${route.name || route.id}？`}
-                      okText="删除"
-                      cancelText="取消"
-                      onConfirm={() =>
-                        setSettings((value) => ({
-                          ...value,
-                          routes: value.routes.filter((_, routeIndex) => routeIndex !== index),
-                        }))
-                      }
-                    >
-                      <Button size="small" danger icon={<DeleteOutlined />} disabled={!canManage}>
-                        删除
-                      </Button>
-                    </Popconfirm>
-                  </Space>
-                }
-              >
-                <div className="storage-form-grid">
-                  <div>
-                    <Text type="secondary">路由 ID</Text>
-                    <Input
-                      value={route.id}
-                      disabled={!canManage}
-                      onChange={(event) => updateRoute(index, "id", event.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <Text type="secondary">名称</Text>
-                    <Input
-                      value={route.name}
-                      disabled={!canManage}
-                      onChange={(event) => updateRoute(index, "name", event.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <Text type="secondary">类型</Text>
-                    <Select
-                      value={route.kind}
-                      disabled={!canManage}
-                      onChange={(value: string) => updateRoute(index, "kind", value)}
-                      options={[
-                        { value: "webhook", label: "通用 Webhook" },
-                        { value: "dingtalk", label: "钉钉机器人" },
-                      ]}
-                    />
-                  </div>
-                  <div>
-                    <Text type="secondary">状态</Text>
-                    <Switch
-                      checked={route.enabled}
-                      disabled={!canManage}
-                      checkedChildren="启用"
-                      unCheckedChildren="停用"
-                      onChange={(value) => updateRoute(index, "enabled", value)}
-                    />
-                  </div>
-                  <div>
-                    <Text type="secondary">Endpoint Secret Reference</Text>
-                    <Select
-                      value={route.endpointSecretRef || undefined}
-                      disabled={!canManage}
-                      showSearch
-                      optionFilterProp="label"
-                      allowClear
-                      onChange={(value?: string) => updateRoute(index, "endpointSecretRef", value || "")}
-                      options={secretOptions}
-                      placeholder="选择 endpoint 密钥引用"
-                    />
-                  </div>
-                  {route.kind === "dingtalk" && (
-                    <div>
-                      <Text type="secondary">钉钉签名 Secret Reference</Text>
-                      <Select
-                        value={route.signingSecretRef || undefined}
-                        disabled={!canManage}
-                        showSearch
-                        optionFilterProp="label"
-                        allowClear
-                        onChange={(value?: string) => updateRoute(index, "signingSecretRef", value || "")}
-                        options={secretOptions}
-                        placeholder="可选：选择钉钉签名密钥引用"
-                      />
-                    </div>
-                  )}
-                  <div>
-                    <Text type="secondary">事件类型</Text>
-                    <Select
-                      mode="multiple"
-                      value={route.eventTypes || []}
-                      disabled={!canManage}
-                      onChange={(value: string[]) => updateRoute(index, "eventTypes", value)}
-                      options={eventOptions}
-                      placeholder="空表示全部事件"
-                    />
-                  </div>
-                  <div>
-                    <Text type="secondary">严重级别</Text>
-                    <Select
-                      mode="multiple"
-                      value={route.severities || []}
-                      disabled={!canManage}
-                      onChange={(value: string[]) => updateRoute(index, "severities", value)}
-                      options={severityOptions}
-                      placeholder="空表示全部严重级别"
-                    />
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-          <Card size="small" title="最近投递" style={{ marginTop: 16 }}>
-            <div className="vela-table-surface">
-              <Table<NotificationDelivery>
-                rowKey="id"
-                size="small"
-                dataSource={deliveries}
-                columns={columns}
-                pagination={false}
-                locale={{ emptyText: "尚无外部投递记录" }}
-              />
-            </div>
-          </Card>
-        </main>
+          )}
+        </Space>
       </div>
+
+      {error && (
+        <InlineNotice title="通知路由操作失败" detail={error} onClose={() => setError("")} />
+      )}
+
+      <Tabs
+        items={[
+          {
+            key: "routes",
+            label: `路由配置 (${settings.routes.length})`,
+            children: (
+              <div className="vela-table-surface">
+                <Table<NotificationRoute>
+                  rowKey={(item) => item.id}
+                  size="small"
+                  loading={loading}
+                  dataSource={settings.routes}
+                  columns={routeColumns}
+                  pagination={false}
+                  scroll={{ x: 860 }}
+                  locale={{ emptyText: "尚未配置外部通知路由" }}
+                />
+              </div>
+            ),
+          },
+          {
+            key: "deliveries",
+            label: `投递记录 (${deliveries.length})`,
+            children: (
+              <div className="vela-table-surface">
+                <Table<NotificationDelivery>
+                  rowKey="id"
+                  size="small"
+                  loading={loading}
+                  dataSource={deliveries}
+                  columns={deliveryColumns}
+                  pagination={{ pageSize: 12 }}
+                  scroll={{ x: 760 }}
+                  locale={{ emptyText: "尚无外部投递记录" }}
+                />
+              </div>
+            ),
+          },
+        ]}
+      />
+
+      <Drawer
+        title={editingIndex === null ? "新建通知路由" : "编辑通知路由"}
+        open={drawerOpen}
+        width={520}
+        destroyOnHidden
+        onClose={() => setDrawerOpen(false)}
+        extra={
+          <Space>
+            <Button onClick={() => setDrawerOpen(false)}>取消</Button>
+            <Button type="primary" loading={saving} onClick={() => void submitRoute()}>
+              保存路由
+            </Button>
+          </Space>
+        }
+      >
+        <Form form={form} layout="vertical" disabled={!canManage}>
+          <Form.Item name="id" label="路由 ID" rules={[{ required: true, message: "请输入路由 ID" }]}>
+            <Input placeholder="route-webhook-ops" />
+          </Form.Item>
+          <Form.Item name="name" label="路由名称" rules={[{ required: true, message: "请输入路由名称" }]}>
+            <Input placeholder="发布运维 Webhook" />
+          </Form.Item>
+          <Form.Item name="kind" label="通道类型" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: "webhook", label: "通用 Webhook" },
+                { value: "dingtalk", label: "钉钉机器人" },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="enabled" label="启用状态" valuePropName="checked">
+            <Switch checkedChildren="启用" unCheckedChildren="停用" />
+          </Form.Item>
+          <Form.Item
+            name="endpointSecretRef"
+            label="Endpoint Secret Reference"
+            rules={[{ required: true, message: "请选择 Endpoint 密钥引用" }]}
+          >
+            <Select
+              showSearch
+              optionFilterProp="label"
+              allowClear
+              options={secretOptions}
+              placeholder="选择已启用的密钥引用"
+            />
+          </Form.Item>
+          {watchedKind === "dingtalk" && (
+            <Form.Item name="signingSecretRef" label="钉钉签名 Secret Reference（可选）">
+              <Select
+                showSearch
+                optionFilterProp="label"
+                allowClear
+                options={secretOptions}
+                placeholder="选择钉钉加签密钥引用"
+              />
+            </Form.Item>
+          )}
+          <Form.Item name="eventTypes" label="事件类型（空表示全部）">
+            <Select mode="multiple" options={eventOptions} placeholder="选择事件类型" />
+          </Form.Item>
+          <Form.Item name="severities" label="严重级别（空表示全部）">
+            <Select mode="multiple" options={severityOptions} placeholder="选择严重级别" />
+          </Form.Item>
+        </Form>
+      </Drawer>
     </div>
   );
 }

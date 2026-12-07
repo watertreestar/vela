@@ -4,7 +4,7 @@
 .component-delivery .ant-table-wrapper { min-width: 0; }
 .component-raw-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .component-raw-toolbar .ant-input-search { max-width: 420px; flex: 1 1 240px; }
-.component-request-panel { padding: 16px; border: 1px solid var(--vela-line); border-radius: var(--vela-radius); background: var(--vela-subtle); }
+.component-request-panel { max-width: 1040px; padding: 4px 0 8px; }
 .component-expected { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: center; }
-.component-digest { overflow-wrap: anywhere; font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 12px; }
-@media (max-width: 700px) { .component-delivery .ant-tabs-tab + .ant-tabs-tab { margin-left: 14px !important; } .component-delivery .ant-tabs-tab { font-size: 12px; padding-block: 8px; } .component-expected { grid-template-columns: minmax(0, 1fr); } .component-expected .ant-form-item { margin-bottom: 0; } .component-expected { margin-bottom: 16px; } }
+.component-digest { overflow-wrap: anywhere; font-family: var(--vela-font-mono); font-size: var(--vela-text-meta); }
+@media (max-width: 700px) { .component-delivery .ant-tabs-nav-wrap { overflow: visible !important; } .component-delivery .ant-tabs-nav-list { flex-wrap: wrap; row-gap: 4px; column-gap: 12px; transform: none !important; } .component-delivery .ant-tabs-nav-operations, .component-delivery .ant-tabs-ink-bar { display: none !important; } .component-delivery .ant-tabs-tab + .ant-tabs-tab { margin-left: 0 !important; } .component-delivery .ant-tabs-tab { font-size: var(--vela-text-meta); padding-block: 6px; } .component-expected { grid-template-columns: minmax(0, 1fr); } .component-expected .ant-form-item { margin-bottom: 0; } .component-expected { margin-bottom: 16px; } }

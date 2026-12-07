@@ -1,0 +1,127 @@
+/* Vela Studio Semantic Design Tokens — 1:1 mirror of studio/src/theme/tokens.ts (verified by ui_quality_gate.py). */
+:root {
+  color-scheme: light;
+
+  /* Surface */
+  --vela-bg-canvas: #ffffff;
+  --vela-bg-surface: #ffffff;
+  --vela-bg-subtle: #f6f7f8;
+  --vela-bg-hover: #f2f4f6;
+  --vela-bg-selected: #eef1f4;
+  --vela-bg-code: #20252b;
+  --vela-bg-code-header: #17212b;
+  --vela-bg-code-light: #fbfcfd;
+  --vela-bg-code-gutter: #f3f5f7;
+  --vela-surface-overlay: rgb(255 255 255 / 72%);
+  --vela-code-hover-bg: rgb(255 255 255 / 8%);
+
+  /* Text / Foreground */
+  --vela-text-primary: #24282d;
+  --vela-text-secondary: #4d5b6b;
+  --vela-text-muted: #626a73;
+  --vela-text-subtle: #7b8794;
+  --vela-text-inverse: #ffffff;
+  --vela-text-code: #e6edf3;
+  --vela-text-code-muted: #aebdca;
+
+  /* Border */
+  --vela-border-default: #e1e3e6;
+  --vela-border-subtle: #e8ebef;
+  --vela-border-strong: #c7cbd0;
+  --vela-border-code: #263442;
+  --vela-border-code-light: #dfe4ea;
+
+  /* Brand & Interactive */
+  --vela-brand-primary: #245fa6;
+  --vela-brand-hover: #194b87;
+  --vela-brand-soft: #edf3fa;
+  --vela-brand-border: #7ca6e0;
+  --vela-focus-ring: rgb(36 95 166 / 72%);
+  --vela-focus-glow: rgb(36 95 166 / 14%);
+  --vela-selection-bg: rgb(36 95 166 / 20%);
+  --vela-neutral-glow: rgb(77 91 107 / 10%);
+
+  /* Status Semantic */
+  --vela-status-success: #27835f;
+  --vela-status-success-text: #176b4f;
+  --vela-status-success-bg: #edf8f2;
+  --vela-status-success-border: #9ad0b5;
+
+  --vela-status-warning: #c56a1a;
+  --vela-status-warning-text: #975013;
+  --vela-status-warning-bg: #fff6e9;
+  --vela-status-warning-border: #e8be8c;
+
+  --vela-status-danger: #c2413b;
+  --vela-status-danger-text: #a4332f;
+  --vela-status-danger-bg: #fdf0ef;
+  --vela-status-danger-border: #e0b5b2;
+  --vela-danger-glow: rgb(194 65 59 / 10%);
+
+  --vela-status-accent: #a96816;
+  --vela-status-accent-hover: #875312;
+  --vela-status-accent-bg: #fff7e8;
+  --vela-status-accent-border: #efc69e;
+
+  --vela-status-neutral: #8b949d;
+  --vela-status-neutral-bg: #f0f2f4;
+
+  /* Runtime Accent */
+  --vela-runtime-docker: #168aad;
+  --vela-runtime-systemd: #7654a5;
+
+  /* Code Syntax (Light Editor) */
+  --vela-syntax-key: #315f91;
+  --vela-syntax-string: #287052;
+  --vela-syntax-number: #a14c13;
+  --vela-syntax-boolean: #6e4aa1;
+  --vela-syntax-null: #7b8794;
+
+  /* Code Syntax (Dark Viewer) */
+  --vela-syntax-dark-key: #79b8ff;
+  --vela-syntax-dark-string: #8ed1a5;
+  --vela-syntax-dark-number: #f2a65a;
+  --vela-syntax-dark-boolean: #c9a7ff;
+  --vela-syntax-dark-null: #9aa8b5;
+
+  /* Typography */
+  --vela-font-sans: "Inter Variable", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
+  --vela-font-mono: "JetBrains Mono Variable", "SFMono-Regular", Consolas, ui-monospace, monospace;
+  --vela-text-page: 20px;
+  --vela-text-section: 15px;
+  --vela-text-body: 13px;
+  --vela-text-meta: 12px;
+
+  /* Radius & Elevation & Scrollbar */
+  --vela-radius-sm: 4px;
+  --vela-radius-md: 5px;
+  --vela-radius-lg: 7px;
+  --vela-shadow-popover: 0 10px 28px rgb(31 41 51 / 14%);
+  --vela-scrollbar-thumb: #b9bec5;
+  --vela-scrollbar-thumb-hover: #929aa4;
+
+  /* Compatibility Aliases (derived strictly from canonical semantic tokens) */
+  --vela-primary: var(--vela-brand-primary);
+  --vela-primary-hover: var(--vela-brand-hover);
+  --vela-primary-soft: var(--vela-brand-soft);
+  --vela-orange: var(--vela-status-accent);
+  --vela-orange-hover: var(--vela-status-accent-hover);
+  --vela-orange-soft: var(--vela-status-accent-bg);
+  --vela-success: var(--vela-status-success);
+  --vela-success-soft: var(--vela-status-success-bg);
+  --vela-danger: var(--vela-status-danger);
+  --vela-danger-soft: var(--vela-status-danger-bg);
+  --vela-warning: var(--vela-status-warning);
+  --vela-warning-soft: var(--vela-status-warning-bg);
+  --vela-muted-strong: var(--vela-text-secondary);
+  --vela-ink: var(--vela-text-primary);
+  --vela-muted: var(--vela-text-muted);
+  --vela-line: var(--vela-border-default);
+  --vela-border: var(--vela-border-default);
+  --vela-line-strong: var(--vela-border-strong);
+  --vela-workspace: var(--vela-bg-canvas);
+  --vela-surface: var(--vela-bg-surface);
+  --vela-subtle: var(--vela-bg-subtle);
+  --vela-code-bg: var(--vela-bg-code);
+  --vela-radius: var(--vela-radius-md);
+}

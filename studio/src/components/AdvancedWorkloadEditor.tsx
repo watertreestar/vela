@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Empty, Form, Input, Select, Space, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Drawer, Empty, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import type { DockerWorkload, JSONObject, SystemdWorkload, Workload } from "../types/vela";
 import "./advanced-workload-editor.css";
@@ -118,6 +118,7 @@ export interface AdvancedWorkloadEditorProps {
 
 export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: AdvancedWorkloadEditorProps) {
   const [selectedId, setSelectedId] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const parsed = useMemo<ParsedManifest | null>(() => {
     try {
       const result: unknown = JSON.parse(manifestText);
@@ -161,100 +162,96 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
     next.workloads.push({ id, runtime: "docker", component: "", docker: { ...emptyDocker } });
     onChange(JSON.stringify(next, null, 2));
     setSelectedId(id);
+    setDrawerOpen(true);
   };
   if (!parsed) {
     return (
       <Alert
-        type="info"
+        type="warning"
         showIcon
-        message="高级工作负载编辑器等待有效 JSON"
-        description="先修正上方 Manifest JSON 语法，再编辑 Docker 与 systemd 字段。"
+        message="工作负载编辑器需要有效的 Manifest JSON"
       />
     );
   }
   return (
     <section className="advanced-workload-editor">
       <header>
-        <div>
-          <Text className="advanced-workload-kicker">结构化高级字段</Text>
-          <Title level={2}>工作负载</Title>
-          <Text type="secondary">此编辑器直接更新 Manifest JSON；未覆盖字段会保持不变。</Text>
-        </div>
-        <Button icon={<PlusOutlined />} disabled={disabled} onClick={addWorkload}>
+        <span />
+        <Button size="small" type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={addWorkload}>
           添加工作负载
         </Button>
       </header>
       {!workloads.length ? (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="尚无工作负载；可创建 Docker 或 systemd 工作负载。"
-        />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无工作负载" />
       ) : (
-        <div className="advanced-workload-layout">
-          <aside>
-            {workloads.map((item, index) => (
-              <button
-                type="button"
-                key={item.id ?? index}
-                className={item.id === selectedId ? "is-active" : ""}
-                onClick={() => setSelectedId(item.id || "")}
-              >
-                <strong>{item.id}</strong>
-                <span>
-                  {item.runtime} / {item.component || "未绑定组件"}
-                </span>
-              </button>
-            ))}
-          </aside>
-          <main>
-            {workload && (
-              <>
-                <div className="advanced-workload-title">
-                  <Space>
-                    <Tag>{workload.runtime}</Tag>
-                    <Text strong>{workload.id}</Text>
-                  </Space>
-                </div>
-                <Form layout="vertical" disabled={disabled}>
-                  <div className="advanced-workload-grid">
-                    <Form.Item label="工作负载 ID">
-                      <Input value={workload.id || ""} onChange={(event) => patch(["id"], event.target.value)} />
-                    </Form.Item>
-                    <Form.Item label="关联组件">
-                      <Input
-                        value={workload.component || ""}
-                        onChange={(event) => patch(["component"], event.target.value)}
-                      />
-                    </Form.Item>
-                    <Form.Item label="模块条件">
-                      <Input
-                        value={workload.module || ""}
-                        onChange={(event) => patch(["module"], event.target.value)}
-                        placeholder="例如 map"
-                      />
-                    </Form.Item>
-                    <Form.Item label="运行时">
-                      <Select
-                        value={workload.runtime || "docker"}
-                        options={[
-                          { value: "docker", label: "Docker" },
-                          { value: "systemd", label: "systemd" },
-                        ]}
-                        onChange={(value: string) => patch(["runtime"], value)}
-                      />
-                    </Form.Item>
-                  </div>
-                  {workload.runtime === "systemd" ? (
-                    <SystemdFields value={workload.systemd || emptySystemd} patch={patch} />
-                  ) : (
-                    <DockerFields value={workload.docker || emptyDocker} patch={patch} />
-                  )}
-                </Form>
-              </>
-            )}
-          </main>
+        <div className="vela-table-surface">
+          <Table<EditableWorkload>
+            size="small"
+            rowKey={(item) => item.id || `${item.runtime || "workload"}-${item.component || ""}`}
+            pagination={false}
+            dataSource={workloads}
+            columns={[
+              { title: "ID", dataIndex: "id", render: (v?: string) => v || "—" },
+              { title: "运行时", dataIndex: "runtime", render: (v?: string) => <Tag>{v || "docker"}</Tag> },
+              { title: "关联组件", dataIndex: "component", render: (v?: string) => v || "—" },
+              { title: "模块条件", dataIndex: "module", render: (v?: string) => v || "—" },
+              {
+                title: "操作",
+                key: "actions",
+                render: (_, item) => (
+                  <Button size="small" onClick={() => { setSelectedId(item.id || ""); setDrawerOpen(true); }}>
+                    编辑
+                  </Button>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
+      <Drawer
+        title={workload ? `编辑工作负载 · ${workload.id || ""}` : "编辑工作负载"}
+        open={drawerOpen && Boolean(workload)}
+        onClose={() => setDrawerOpen(false)}
+        width={580}
+      >
+        {workload && (
+          <Form layout="vertical" disabled={disabled}>
+            <div className="advanced-workload-grid">
+              <Form.Item label="工作负载 ID">
+                <Input value={workload.id || ""} onChange={(event) => patch(["id"], event.target.value)} />
+              </Form.Item>
+              <Form.Item label="关联组件">
+                <Input
+                  value={workload.component || ""}
+                  onChange={(event) => patch(["component"], event.target.value)}
+                />
+              </Form.Item>
+              <Form.Item label="模块条件">
+                <Input
+                  value={workload.module || ""}
+                  onChange={(event) => patch(["module"], event.target.value)}
+                  placeholder="例如 map"
+                />
+              </Form.Item>
+              <Form.Item label="运行时">
+                <Select
+                  value={workload.runtime || "docker"}
+                  options={[
+                    { value: "docker", label: "Docker" },
+                    { value: "systemd", label: "systemd" },
+                  ]}
+                  onChange={(value: string) => patch(["runtime"], value)}
+                />
+              </Form.Item>
+            </div>
+            {workload.runtime === "systemd" ? (
+              <SystemdFields value={workload.systemd || emptySystemd} patch={patch} />
+            ) : (
+              <DockerFields value={workload.docker || emptyDocker} patch={patch} />
+            )}
+          </Form>
+        )}
+      </Drawer>
     </section>
   );
 }

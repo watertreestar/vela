@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, AutoComplete, Button, Descriptions, Form, Input, Radio, Select, Space } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { resolveComponentSource } from "../lib/api";
 import { listOCIRegistries, listOCIRegistryTags, ociErrorText } from "../lib/ociApi";
 import type { OCIRegistry } from "../lib/ociApi";
@@ -62,7 +63,7 @@ export function OCIImageSourceEditor({ value = {}, version = "", onChange }: OCI
     finally { if (mounted.current && request === sequence.current && key === currentIdentity.current) setResolving(false); }
   }
   return <div className="oci-source-editor">
-    {registryError && <Alert type="error" message="加载 OCI 仓库失败" description={registryError} action={<Button onClick={() => void loadRegistries()}>重试</Button>} />}
+    {registryError && <InlineNotice title="加载 OCI 仓库失败" detail={registryError} action={<Button size="small" onClick={() => void loadRegistries()}>重试</Button>} />}
     {!loading && !registryError && registries.length === 0 && <Alert type="info" message="没有已启用的 OCI 仓库，请联系管理员配置。" />}
     {!loading && source.providerId && !registry && <Alert type="warning" message="所选 OCI 仓库不存在或已停用，请重新选择。" />}
     <div className="oci-form-grid">
@@ -73,7 +74,7 @@ export function OCIImageSourceEditor({ value = {}, version = "", onChange }: OCI
       <Form.Item label="镜像平台" required extra="os/arch 或 os/arch/variant"><Input aria-label="镜像平台" value={source.platform} onChange={(event) => update({ platform: event.target.value })} /></Form.Item>
       <Form.Item label="交付模式" required><Select aria-label="OCI 交付模式" value={source.deliveryMode} options={[{ value: "reference", label: "镜像引用 (reference)" }, { value: "tarball", label: "离线归档 (tarball)" }]} onChange={(deliveryMode: string) => update({ deliveryMode })} /></Form.Item>
     </div>
-    {error && <Alert type="error" showIcon message="OCI 来源操作未完成" description={error} />}
+    {error && <InlineNotice title="OCI 来源操作未完成" detail={error} onClose={() => setError("")} />}
     <Button loading={resolving} disabled={!ready} onClick={() => void resolve()}>解析 OCI 来源</Button>
     {resolution && <Descriptions size="small" column={1} bordered title="精确解析结果" items={[
       { key: "uri", label: "精确 URI", children: <span className="oci-exact">{resolution.uri || "未返回"}</span> },

@@ -17,6 +17,7 @@ import type {
   GitLabProject,
   SourceProvider,
 } from "../types/vela";
+import { InlineNotice } from "./InlineNotice";
 import "./gitlab-package-source-editor.css";
 
 const { Text } = Typography;
@@ -344,12 +345,9 @@ export function GitLabJobArtifactSourceEditor({
         <Text type="warning">当前 Job Artifact 过期时间：{selectedJob.artifactsExpireAt}</Text>
       )}
       {error && (
-        <Alert
-          type="error"
-          showIcon
-          message="GitLab Job Artifact 读取失败"
-          description={error}
-          closable
+        <InlineNotice
+          title="GitLab Job Artifact 读取失败"
+          detail={error}
           onClose={() => setError("")}
         />
       )}

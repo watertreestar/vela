@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import {
   discoverAuthSettings,
@@ -224,13 +225,10 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
     <div className="storage-page">
       {holder}
       {Boolean(error) && (
-        <Alert
-          closable
+        <InlineNotice
+          title={getErrorMessage(error)}
+          code={getErrorCode(error)}
           onClose={() => setError("")}
-          type="error"
-          showIcon
-          message={getErrorMessage(error)}
-          description={getErrorCode(error)}
         />
       )}
       <section className="storage-status" aria-label="当前 Secret Backend 状态">
@@ -252,27 +250,15 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
         </Button>
       </section>
       <div className="storage-layout">
-        <aside className="storage-guidance">
-          <Title level={2}>Secret Backend</Title>
-          <Text>这里管理密钥引用的解析后端。页面和数据库都不会接收、保存或回显实际密钥值。</Text>
-          <div className="storage-boundary">
-            <strong>信任边界</strong>
-            <ul>
-              <li>Vault/Nomad token 只从服务启动环境读取。</li>
-              <li>测试结果只返回成功或失败，不返回密钥值。</li>
-              <li>保存前会验证全部已启用的密钥引用。</li>
-            </ul>
-          </div>
-          <Tag color={applied.origin === "managed" ? "success" : "warning"}>
-            {applied.origin === "managed" ? "已由控制面托管" : "仍使用启动兜底"}
-          </Tag>
-        </aside>
         <main className="storage-editor">
           <div className="storage-editor-heading">
-            <div>
-              <Title level={2}>后端配置</Title>
-              <Text type="secondary">先测试草稿，再保存并热应用；持久化失败会自动回滚。</Text>
-            </div>
+            <Space size={10} wrap>
+              <Title level={2}>Secret Backend</Title>
+              <Tag color={applied.origin === "managed" ? "success" : "warning"}>
+                {applied.origin === "managed" ? "已由控制面托管" : "启动兜底"}
+              </Tag>
+              {!canManage && <Tag>当前为只读视图</Tag>}
+            </Space>
             <Space>
               <Button
                 aria-label="测试 Secret Backend"
@@ -295,9 +281,6 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
               </Button>
             </Space>
           </div>
-          {!canManage && (
-            <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以测试、保存和热切换 Secret Backend。" />
-          )}
           <Form layout="vertical" disabled={!canManage}>
             <Form.Item label="密钥后端">
               <Select
@@ -611,37 +594,27 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
   return (
     <div className="storage-layout" aria-label="认证与会话设置">
       {holder}
-      <aside className="storage-guidance">
-        <Title level={2}>认证与会话</Title>
-        <Text>OIDC Provider 与会话策略由控制面托管。静态管理员令牌只作为启动恢复通道，不能在页面编辑或回显。</Text>
-        <div className="storage-boundary">
-          <strong>防锁死策略</strong>
-          <ul>
-            <li>保存操作必须由当前管理员发起。</li>
-            <li>启用认证时必须保留恢复令牌或完整 OIDC。</li>
-            <li>Client Secret 与 HMAC Key 只能使用密钥引用。</li>
-          </ul>
-        </div>
-        <Tag color={applied.bootstrapRecovery ? "warning" : "success"}>
-          {applied.bootstrapRecovery ? "启动恢复通道可用" : "无启动恢复令牌"}
-        </Tag>
-      </aside>
       <main className="storage-editor">
         {Boolean(error) && (
-          <Alert
-            closable
+          <InlineNotice
+            title={getErrorMessage(error)}
+            code={getErrorCode(error)}
             onClose={() => setError("")}
-            type="error"
-            showIcon
-            message={getErrorMessage(error)}
-            description={getErrorCode(error)}
           />
         )}
         <div className="storage-editor-heading">
-          <div>
-            <Title level={2}>OIDC Provider</Title>
-            <Text type="secondary">填写 Issuer 后可自动发现登录、Token 和 JWKS 端点。</Text>
-          </div>
+          <Space direction="vertical" size={2}>
+            <Space size={8} wrap>
+              <Title level={2}>OIDC Provider</Title>
+              <Tag color={applied.bootstrapRecovery ? "warning" : "success"}>
+                {applied.bootstrapRecovery ? "启动恢复通道可用" : "托管认证"}
+              </Tag>
+              {!canManage && <Tag>当前为只读视图</Tag>}
+            </Space>
+            <Text type="secondary">
+              标准 OpenID Connect（可选，兼容 Keycloak / Authentik / Dex / Okta / Entra ID / GitLab）；内置账号始终可独立登录。
+            </Text>
+          </Space>
           <Space wrap>
             <Button
               aria-label="发现 OIDC 配置"
@@ -672,9 +645,6 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
             </Button>
           </Space>
         </div>
-        {!canManage && (
-          <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以修改认证和会话策略。" />
-        )}
         <Form layout="vertical" disabled={!canManage}>
           <div className="storage-switches">
             <label>

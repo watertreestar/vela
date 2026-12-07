@@ -61,23 +61,23 @@
 }
 
 .vela-gitlab-job-source .ant-typography-warning {
-  color: #7a3500;
+  color: var(--vela-status-warning-text);
 }
 
 .vela-gitlab-job-source .ant-tag-success {
-  color: #14532d;
-  background: #e7f6ec;
-  border-color: #86c99a;
+  color: var(--vela-status-success-text);
+  background: var(--vela-status-success-bg);
+  border-color: var(--vela-status-success-border);
 }
 
 .vela-gitlab-job-source .ant-tag-warning {
-  color: #742a08;
-  background: #fff3df;
-  border-color: #d99a4e;
+  color: var(--vela-status-warning-text);
+  background: var(--vela-status-warning-bg);
+  border-color: var(--vela-status-warning-border);
 }
 
 .vela-gitlab-job-source .vela-gitlab-resolution .ant-descriptions-item-label {
-  color: #4b5563;
+  color: var(--vela-text-secondary);
 }
 
 @media (max-width: 1100px) {

@@ -469,6 +469,334 @@ def check(args: argparse.Namespace) -> int:
     return 0 if all(item.status != "fail" for item in results) else 1
 
 
+def try_request(api_url: str, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[bool, Any]:
+    try:
+        return True, request_json(api_url, method, path, body)
+    except Exception as exc:
+        return False, str(exc)
+
+
+def seed_demo(args: argparse.Namespace) -> int:
+    """Seed rich realistic data across artifacts, builds, releases, users, registries, secrets, runners, and workflows."""
+    api_url = args.api_url.rstrip("/")
+    namespace = args.namespace or "demo-acceptance"
+    progress = Progress(total=9)
+
+    progress.step("Run preflight health & manifest checks")
+    ensure_preflight(api_url, namespace, strict_queue=False)
+
+    progress.step("Seed built-in local accounts (5 roles)")
+    demo_users = [
+        ("admin", "系统管理员", "admin", "VelaDemo!2026"),
+        ("ops.chen", "陈明 · 交付运维", "operator", "VelaDemo!2026"),
+        ("qa.lin", "林静 · 质量测试", "qa", "VelaDemo!2026"),
+        ("pm.wang", "王磊 · 产品经理", "product", "VelaDemo!2026"),
+        ("viewer.zhou", "周敏 · 只读审计", "viewer", "VelaDemo!2026"),
+    ]
+    existing_users_ok, existing_users_resp = try_request(api_url, "GET", "/api/users")
+    existing_usernames = {
+        u.get("username")
+        for u in ((existing_users_resp or {}).get("items") or [])
+        if isinstance(u, dict)
+    } if existing_users_ok else set()
+    for username, display_name, role, password in demo_users:
+        if username in existing_usernames:
+            print(f"    {light('ok')} user exists: {username} ({role})")
+            continue
+        ok, res = try_request(api_url, "POST", "/api/users", {
+            "username": username,
+            "displayName": display_name,
+            "role": role,
+            "password": password,
+            "enabled": True,
+        })
+        print(f"    {light('ok' if ok else 'warn')} user {username} ({role}): {'created' if ok else res}")
+
+    progress.step("Seed product overlays (profiles & customers)")
+    overlays = [
+        ("profiles", "staging", {"ports": {"web": 48100}, "database": {"passwordPolicy": "strong"}, "modules": {"camera": True, "push": True, "map": True}}),
+        ("customers", "city-bank", {"customer": {"name": "城市商业银行", "license": "enterprise"}, "ports": {"web": 49200}, "database": {"passwordPolicy": "strong"}}),
+        ("customers", "north-grid", {"customer": {"name": "北方电网专网", "license": "offline-enterprise"}, "ports": {"web": 49300}, "modules": {"camera": False, "push": True, "map": True}}),
+    ]
+    for kind, name, payload in overlays:
+        ok, res = try_request(api_url, "PUT", f"/api/products/lsap/overlays/{kind}/{name}", payload)
+        print(f"    {light('ok' if ok else 'warn')} overlay {kind}/{name}: {'saved' if ok else res}")
+
+    progress.step("Seed secret references & verify resolution")
+    secrets = [
+        ("rustfs-access", "RustFS Access Key", "secret:storage/rustfs-access", "组件输入/输出 S3 访问键", "platform-infra"),
+        ("rustfs-secret", "RustFS Secret Key", "secret:storage/rustfs-secret", "组件输入/输出 S3 密钥", "platform-infra"),
+        ("harbor-oci-pull", "Harbor 镜像拉取凭据", "secret:oci/harbor-pull", "OCI 容器镜像仓库只读凭据", "release-ops"),
+        ("gitlab-corp-pat", "GitLab 组织只读 Token", "secret:gitlab/corp-pat", "GitLab 项目与流水线查询", "release-ops"),
+        ("ops-webhook-url", "运维通知 Webhook", "secret:notify/ops-webhook", "构建与发布事件外部通知", "sre-team"),
+        ("release-stable-token", "Stable 通道分发令牌", "secret:release/stable-token", "客户受控下载通道认证", "release-ops"),
+    ]
+    existing_secrets_ok, existing_secrets = try_request(api_url, "GET", "/api/secret-references")
+    existing_secret_ids = {s.get("id") for s in (existing_secrets or []) if isinstance(s, dict)} if existing_secrets_ok else set()
+    for sid, name, ref, purpose, owner in secrets:
+        if sid not in existing_secret_ids:
+            ok, res = try_request(api_url, "POST", "/api/secret-references", {
+                "id": sid,
+                "name": name,
+                "secretRef": ref,
+                "purpose": purpose,
+                "owner": owner,
+                "status": "enabled",
+                "version": "v1",
+            })
+            print(f"    {light('ok' if ok else 'warn')} secret {sid}: {'created' if ok else res}")
+        v_ok, _ = try_request(api_url, "POST", f"/api/secret-references/{sid}/verify", {})
+        if v_ok:
+            print(f"    {light('ok')} secret verified: {sid}")
+
+    progress.step("Seed OCI registries & manual artifact uploads")
+    registries = [
+        {
+            "id": "corp-harbor",
+            "name": "企业 Harbor 镜像仓库",
+            "driver": "harbor",
+            "endpoint": "https://harbor.internal.example.com",
+            "authMode": "basic",
+            "username": "vela-puller",
+            "secretRef": "secret:oci/harbor-pull",
+            "allowedRepositories": ["lsap/*", "platform/*"],
+            "enabled": True,
+        },
+        {
+            "id": "gitlab-registry",
+            "name": "GitLab Container Registry",
+            "driver": "gitlab",
+            "endpoint": "https://registry.gitlab.example.com",
+            "authMode": "bearer-robot",
+            "username": "gitlab-ci-token",
+            "secretRef": "secret:gitlab/corp-pat",
+            "allowedRepositories": ["platform/*"],
+            "enabled": True,
+        },
+        {
+            "id": "offline-mirror",
+            "name": "内网离线镜像缓存",
+            "driver": "registry-v2",
+            "endpoint": "https://mirror.registry.internal",
+            "authMode": "anonymous",
+            "allowedRepositories": ["library/*", "lsap/*"],
+            "enabled": False,
+        },
+    ]
+    reg_ok, reg_page = try_request(api_url, "GET", "/api/oci-registries")
+    existing_reg_ids = {r.get("id") for r in ((reg_page or {}).get("items") or []) if isinstance(r, dict)} if reg_ok else set()
+    for reg in registries:
+        if reg["id"] in existing_reg_ids:
+            print(f"    {light('ok')} registry exists: {reg['id']}")
+            continue
+        ok, res = try_request(api_url, "POST", "/api/oci-registries", reg)
+        print(f"    {light('ok' if ok else 'warn')} registry {reg['id']}: {'created' if ok else res}")
+
+    upload_specs = [
+        ("lsap-enterprise-license-2026.lic", "VELA-ENTERPRISE-LICENSE-2026-CITY-BANK\nvalidUntil=2027-12-31\n"),
+        ("city-bank-root-ca.pem", "-----BEGIN CERTIFICATE-----\nDEMO-CITY-BANK-ROOT-CA\n-----END CERTIFICATE-----\n"),
+        ("location-engine-2.4.0-linux-amd64.tar.gz", "demo tarball payload for location-engine 2.4.0 linux/amd64\n" * 64),
+        ("location-guard-2.4.0-linux-amd64.tar.gz", "demo tarball payload for location-guard 2.4.0 linux/amd64\n" * 48),
+        ("lsap-ui-bundle-2.4.0.zip", "demo zip bundle payload for lsap-ui 2.4.0\n" * 40),
+        ("north-grid-offline-config-pack.tar.gz", "demo offline config pack for north-grid\n" * 32),
+    ]
+    existing_uploads_ok, existing_uploads = try_request(api_url, "GET", "/api/uploads")
+    existing_upload_names = {u.get("fileName") for u in (existing_uploads or []) if isinstance(u, dict)} if existing_uploads_ok else set()
+    license_upload = None
+    for fname, content in upload_specs:
+        if fname in existing_upload_names:
+            found_u = next((u for u in (existing_uploads or []) if u.get("fileName") == fname), None)
+            if fname == "lsap-enterprise-license-2026.lic":
+                license_upload = found_u
+            print(f"    {light('ok')} upload exists: {fname}")
+            continue
+        uploaded = upload_seed_file(api_url, fname, content)
+        if fname == "lsap-enterprise-license-2026.lic":
+            license_upload = uploaded
+        print(f"    {light('ok')} uploaded: {fname} -> {uploaded.get('id')}")
+    if not license_upload:
+        license_upload = upload_seed_file(api_url, "validation-license.lic", "license for demo")
+    overrides = component_overrides(api_url, license_upload)
+    overrides["location-worker"] = {
+        "kind": "fixed-url",
+        "url": f"{api_url}/seed-artifacts/location-worker-2.4.0.tar.gz",
+    }
+
+    progress.step("Prepare runner telemetry via build executions")
+    print(f"    {light('ok')} runners will be populated via real claim + heartbeat lifecycle")
+
+    progress.step("Seed 12 installer builds across full lifecycle (Linux & Windows)")
+    existing = request_json(api_url, "GET", "/api/builds")
+    if not isinstance(existing, list):
+        raise RuntimeError(f"unexpected builds response: {existing!r}")
+
+    linux_pkg_240 = {"fileName": "lsap-2.4.0-linux-amd64-installer.tar.gz", "content": "LSAP 2.4.0 Linux Offline Installer Archive\n" * 256}
+    win_pkg_240 = {"fileName": "lsap-2.4.0-windows-x64-setup.exe", "content": "LSAP 2.4.0 Windows Setup Binary Fixture\n" * 256}
+    linux_pkg_230 = {"fileName": "lsap-2.3.0-linux-amd64-installer.tar.gz", "content": "LSAP 2.3.0 Linux Offline Installer Archive\n" * 200}
+    linux_pkg_250 = {"fileName": "lsap-2.5.0-linux-amd64-candidate.tar.gz", "content": "LSAP 2.5.0 Linux Candidate Installer Archive\n" * 220}
+    win_pkg_250 = {"fileName": "lsap-2.5.0-windows-x64-candidate.exe", "content": "LSAP 2.5.0 Windows Candidate Setup Fixture\n" * 220}
+
+    terminal_specs = [
+        ("demo-07-qa-eligible-240-linux", "linux", "prod", "2.4.0", "city-bank", overrides, "succeeded", "linux-packager-01", linux_pkg_240, "", True),
+        ("demo-08-qa-eligible-240-windows", "windows", "prod", "2.4.0", "city-bank", overrides, "succeeded", "windows-packager-01", win_pkg_240, "", True),
+        ("demo-09-qa-eligible-230-linux", "linux", "prod", "2.3.0", "example-customer", overrides, "succeeded", "linux-packager-02", linux_pkg_230, "", True),
+        ("demo-05-succeeded-unverified-linux", "linux", "qa", "2.5.0", "example-customer", overrides, "succeeded", "linux-packager-01", linux_pkg_250, "", False),
+        ("demo-06-succeeded-unverified-windows", "windows", "qa", "2.5.0", "north-grid", overrides, "succeeded", "windows-packager-01", win_pkg_250, "", False),
+        ("demo-10-blocked-latest", "linux", "qa", "latest", "example-customer", overrides, "succeeded", "linux-packager-02", linux_pkg_250, "", False),
+        ("demo-11-failed-retryable", "linux", "qa", "2.4.1", "city-bank", overrides, "failed", "linux-packager-02", None, "component location-guard sha256 verification failed: expected 9f8a... got 3b1c...", False),
+    ]
+    builds_map: dict[str, dict[str, Any]] = {}
+    for scenario, target, profile, version, customer, item_overrides, term_status, runner_id, artifact, err_msg, do_qualify in terminal_specs:
+        body = build_request(scenario, target, profile, version, namespace, item_overrides)
+        body["customer"] = customer
+        build = ensure_build(api_url, existing, namespace, scenario, body)
+        was_new = build["status"] in {"pending_approval", "queued"}
+        build = run_to_terminal_state(api_url, build, runner_id, term_status, artifact, err_msg, validate=do_qualify)
+        if was_new:
+            append_log(api_url, build["id"], runner_id, f"[stage:resolve] locked 5 components for lsap {version} ({target})")
+            append_log(api_url, build["id"], runner_id, f"[stage:package] assembled installer payload for customer={customer}")
+            if term_status == "succeeded":
+                append_log(api_url, build["id"], runner_id, "[stage:verify] sha256 manifest verified and uploaded to artifact storage")
+            else:
+                append_log(api_url, build["id"], runner_id, f"[stage:error] {err_msg}")
+        builds_map[scenario] = build
+
+    # Active running build with real-time logs
+    running_body = build_request("demo-04-running-linux", "linux", "qa", "2.5.0", namespace, overrides)
+    running_build = ensure_build(api_url, existing, namespace, "demo-04-running-linux", running_body)
+    if running_build["status"] == "pending_approval":
+        running_build = approve_build(api_url, running_build)
+    if running_build["status"] == "queued":
+        running_build = claim_build(api_url, running_build, "linux-packager-01")
+        try_request(api_url, "POST", f"/api/runner/tasks/{running_build['id']}/heartbeat", {
+            "runnerId": "linux-packager-01",
+            "message": "heartbeat stage=package progress=68%",
+        })
+        append_log(api_url, running_build["id"], "linux-packager-01", "[stage:resolve] BuildLock verified (6/6 components cached)")
+        append_log(api_url, running_build["id"], "linux-packager-01", "[stage:package] compressing runtime bundle (68%)...")
+    builds_map["demo-04-running-linux"] = running_build
+
+    # Rejected build
+    rejected_body = build_request("demo-12-rejected", "linux", "prod", "2.4.0-hotfix", namespace, overrides)
+    rejected_build = ensure_build(api_url, existing, namespace, "demo-12-rejected", rejected_body)
+    if rejected_build["status"] == "pending_approval":
+        try_request(api_url, "POST", f"/api/builds/{rejected_build['id']}/reject", {"reason": "待补充压测报告后再审批"})
+    builds_map["demo-12-rejected"] = rejected_build
+
+    # Pending & queued builds for interactive manual approval / claim testing
+    for scenario, target, profile, version, customer, do_approve in [
+        ("demo-01-pending-linux", "linux", "prod", "2.5.0", "city-bank", False),
+        ("demo-02-pending-windows", "windows", "qa", "2.5.0", "north-grid", False),
+        ("demo-03-queued-linux", "linux", "staging", "2.5.0", "example-customer", True),
+    ]:
+        body = build_request(scenario, target, profile, version, namespace, overrides)
+        body["customer"] = customer
+        build = ensure_build(api_url, existing, namespace, scenario, body)
+        if do_approve and build["status"] == "pending_approval":
+            build = approve_build(api_url, build)
+        builds_map[scenario] = build
+
+    progress.step("Seed product releases (2.4.0 beta/rc & 2.5.0 stable)")
+    rel_ok, existing_rels = try_request(api_url, "GET", "/api/product-releases?productId=lsap")
+    existing_rel_keys = {
+        (r.get("version"), r.get("targetChannel"))
+        for r in (existing_rels or [])
+        if isinstance(r, dict)
+    } if rel_ok else set()
+
+    release_specs = [
+        ("2.4.0", "beta", ["linux", "windows"], True),
+        ("2.4.0", "rc", ["linux"], False),
+        ("2.5.0", "stable", ["linux", "windows"], False),
+    ]
+    for version, channel, platforms, fill_notes in release_specs:
+        if (version, channel) in existing_rel_keys:
+            print(f"    {light('ok')} release exists: {version} / {channel}")
+            continue
+        ok, rel = try_request(api_url, "POST", "/api/product-releases", {
+            "productId": "lsap",
+            "version": version,
+            "targetChannel": channel,
+            "targetPlatforms": platforms,
+        })
+        if not ok or not isinstance(rel, dict):
+            print(f"    {light('warn')} release {version}/{channel}: {rel}")
+            continue
+        print(f"    {light('ok')} created release: {version} / {channel} ({rel['id']})")
+        if version == "2.4.0":
+            for key_name in ("demo-07-qa-eligible-240-linux", "demo-08-qa-eligible-240-windows"):
+                if key_name.endswith("windows") and "windows" not in platforms:
+                    continue
+                src_build = builds_map.get(key_name)
+                if src_build:
+                    b_ok, b_res = try_request(api_url, "POST", f"/api/product-releases/{rel['id']}/bind-build", {
+                        "expectedRevision": rel["revision"],
+                        "buildId": src_build["id"],
+                    })
+                    if b_ok and isinstance(b_res, dict):
+                        rel = b_res
+        if fill_notes:
+            p_ok, p_res = try_request(api_url, "PUT", f"/api/product-releases/{rel['id']}/product-notes", {
+                "expectedProductNotesRevision": rel["productNotesRevision"],
+                "releaseTitle": f"LSAP {version} {channel.upper()} 交付版本",
+                "releaseNotesMarkdown": "## 本次更新\n- 支持离线安装包一键部署与 SHA-256 校验\n- 强化组件核验目录与多平台并发构建能力\n",
+                "upgradeNotice": "升级前请确认 PostgreSQL 16 已完成备份。",
+                "audience": "企业版与专网交付客户",
+                "changeItems": [
+                    {"type": "feature", "text": "新增离线安装包 SHA-256 证据归档"},
+                    {"type": "fix", "text": "修复 Windows 安装包路径转义问题"},
+                ],
+                "confirmed": True,
+            })
+            if p_ok and isinstance(p_res, dict):
+                rel = p_res
+            try_request(api_url, "PUT", f"/api/product-releases/{rel['id']}/engineering-notes", {
+                "expectedEngineeringNotesRevision": rel["engineeringNotesRevision"],
+                "migrationGuide": "",
+                "noMigrationRequired": True,
+                "breakingChanges": [],
+                "noBreakingChanges": True,
+                "rollbackGuide": "通过通道回滚切回 2.3.0 稳定指针即可，无需改动历史对象。",
+                "minDependencies": "Docker 24+, PostgreSQL 16",
+                "baselineComponentCommits": {"location-engine": "a1b2c3d4", "location-guard": "e5f60718"},
+                "confirmed": True,
+            })
+
+    progress.step("Seed notification routing & automation workflow DAG")
+    try_request(api_url, "PUT", "/api/settings/notification-routing", {
+        "enabled": True,
+        "routes": [
+            {
+                "id": "route-ops-webhook",
+                "name": "运维发布 Webhook",
+                "kind": "webhook",
+                "enabled": True,
+                "endpointSecretRef": "secret:notify/ops-webhook",
+                "eventTypes": ["build.failed", "product_release.published"],
+                "severities": ["critical", "error", "warning"],
+            },
+        ],
+    })
+    try_request(api_url, "PUT", "/api/automation/workflow", {
+        "version": 1,
+        "nodes": [
+            {"id": "n-trigger", "kind": "build_trigger", "name": "安装包构建触发", "config": {}},
+            {"id": "n-approve", "kind": "approval", "name": "运维审批门禁", "config": {}},
+            {"id": "n-qa", "kind": "preview_validation", "name": "QA 质量验收", "config": {}},
+            {"id": "n-notify", "kind": "notify", "name": "发布通知投递", "config": {"routeId": "route-ops-webhook"}},
+        ],
+        "edges": [
+            {"id": "e-1", "source": "n-trigger", "target": "n-approve"},
+            {"id": "e-2", "source": "n-approve", "target": "n-qa"},
+            {"id": "e-3", "source": "n-qa", "target": "n-notify"},
+        ],
+    })
+
+    print(f"\n{light('ok')} Demo acceptance dataset ready at {api_url} (namespace={namespace})")
+    print("Demo built-in accounts (password: VelaDemo!2026): admin, ops.chen, qa.lin, pm.wang, viewer.zhou")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Vela seed CLI.")
     parser.add_argument("--api-url", default=DEFAULT_API_URL)
@@ -476,6 +804,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("seed", help="create flow-validation seed records")
+    subparsers.add_parser("demo", help="seed rich realistic manual-acceptance dataset")
     subparsers.add_parser("check", help="run preflight checks only")
     return parser
 
@@ -485,6 +814,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.command in {None, "seed"}:
         return seed(args)
+    if args.command == "demo":
+        return seed_demo(args)
     if args.command == "check":
         return check(args)
     parser.error(f"unknown command: {args.command}")

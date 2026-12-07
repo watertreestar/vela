@@ -4,15 +4,15 @@ import {
   Badge,
   Button,
   Descriptions,
-  Empty,
+  Drawer,
   Form,
   Input,
-  List,
   Modal,
   Popconfirm,
   Select,
   Space,
   Spin,
+  Table,
   Tag,
   Typography,
   message,
@@ -27,6 +27,7 @@ import {
   verifySecretReference,
 } from "../lib/api";
 import type { SecretReference, SecretReferenceReadiness } from "../types/vela";
+import { InlineNotice } from "./InlineNotice";
 import "./secret-reference-page.css";
 
 const { Title, Text } = Typography;
@@ -144,6 +145,7 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
   const [references, setReferences] = useState<SecretReference[]>([]);
   const [readiness, setReadiness] = useState<SecretReferenceReadiness | null>(null);
   const [selectedId, setSelectedId] = useState("");
+  const [detailOpen, setDetailOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState("");
@@ -188,9 +190,10 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
     };
   }, []);
 
-  function selectReference(id: string) {
+  function openDetail(id: string) {
     selectionSequence.current += 1;
     setSelectedId(id);
+    setDetailOpen(true);
   }
 
   function edit(reference: SecretReference | null) {
@@ -277,183 +280,153 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
     <div className="secret-page">
       {holder}
       {Boolean(error) && (
-        <Alert
-          closable
+        <InlineNotice
+          title={getErrorMessage(error)}
+          detail={getErrorDescription(error)}
           onClose={() => setError("")}
-          type="error"
-          showIcon
-          message={getErrorMessage(error)}
-          description={getErrorDescription(error)}
         />
       )}
-      <section className="secret-readiness" aria-label="密钥引用就绪状态">
-        <div>
-          <Badge
-            status={readiness?.status === "ready" ? "success" : readiness?.status === "degraded" ? "warning" : "error"}
-          />
-          <span>控制面状态</span>
-          <strong>
-            {readiness?.status === "ready" ? "就绪" : readiness?.status === "degraded" ? "需关注" : "未就绪"}
-          </strong>
-        </div>
-        <div>
-          <span>已启用 / 使用中</span>
-          <strong>
-            {readiness?.enabled ?? 0} / {readiness?.inUse ?? 0}
-          </strong>
-        </div>
-        <div>
-          <span>可用</span>
-          <strong>{readiness?.healthy ?? 0}</strong>
-        </div>
-        <div>
-          <span>需处理</span>
-          <strong>
-            {(readiness?.failing ?? 0) +
-              (readiness?.expired ?? 0) +
-              (readiness?.stale ?? 0) +
-              (readiness?.unmanaged ?? 0) +
-              (readiness?.disabledInUse ?? 0)}
-          </strong>
-        </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-          刷新
-        </Button>
-      </section>
-      {readiness && (
-        <Alert
-          type={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}
-          showIcon
-          message={
-            readiness.status === "ready"
-              ? "治理检查通过"
-              : readiness.status === "degraded"
-                ? "治理状态需要关注"
-                : "治理状态未就绪"
-          }
-          description={
+      <div className="vela-panel-bar">
+        <section className="secret-readiness" aria-label="密钥引用就绪状态">
+          <div>
+            <Badge status={readiness?.status === "ready" ? "success" : readiness?.status === "degraded" ? "warning" : "error"} />
+            <span>控制面状态</span>
+            <strong>{readiness?.status === "ready" ? "就绪" : readiness?.status === "degraded" ? "需关注" : "未就绪"}</strong>
+          </div>
+          <div>
+            <span>已启用 / 使用中</span>
+            <strong>{readiness?.enabled ?? 0} / {readiness?.inUse ?? 0}</strong>
+          </div>
+          <div>
+            <span>可用</span>
+            <strong>{readiness?.healthy ?? 0}</strong>
+          </div>
+          <div>
+            <span>需处理</span>
+            <strong>
+              {(readiness?.failing ?? 0) +
+                (readiness?.expired ?? 0) +
+                (readiness?.stale ?? 0) +
+                (readiness?.unmanaged ?? 0) +
+                (readiness?.disabledInUse ?? 0)}
+            </strong>
+          </div>
+          {governanceSignals.length > 0 && (
             <Space wrap>
               {governanceSignals.map((signal) => (
-                <Tag key={signal.label} color={signal.color}>
-                  {signal.label}
-                </Tag>
+                <Tag key={signal.label} color={signal.color}>{signal.label}</Tag>
               ))}
             </Space>
-          }
-        />
-      )}
-      <div className="secret-workspace">
-        <aside className="secret-index">
-          <div className="secret-index-heading">
-            <div>
-              <Text strong>引用目录</Text>
-              <Text type="secondary">{references.length} 个引用</Text>
-            </div>
-            <Button
-              aria-label="新建密钥引用"
-              type="text"
-              icon={<PlusOutlined />}
-              disabled={!canManage}
-              onClick={() => edit(null)}
-            />
-          </div>
-          <List
-            dataSource={references}
-            locale={{ emptyText: "尚未登记密钥引用" }}
-            renderItem={(item) => {
-              const state = health(item);
-              return (
-                <List.Item className={item.id === selected?.id ? "is-active" : ""}>
-                  <button type="button" onClick={() => selectReference(item.id)}>
-                    <span>
-                      <strong>{item.name}</strong>
-                      <Tag color={state[1]}>{state[0]}</Tag>
-                    </span>
-                    <code>{item.secretRef}</code>
-                  </button>
-                </List.Item>
-              );
-            }}
-          />
-        </aside>
-        <main className="secret-detail">
-          {selected ? (
-            <>
-              <div className="secret-detail-heading">
-                <div>
-                  <Space>
-                    <Title level={2}>{selected.name}</Title>
-                    <Tag>{selected.status === "enabled" ? "已启用" : "已停用"}</Tag>
-                  </Space>
-                  <code>{selected.secretRef}</code>
-                </div>
+          )}
+        </section>
+        <Space wrap>
+          <Button icon={<ReloadOutlined />} onClick={() => void load()}>刷新</Button>
+          <Button type="primary" icon={<PlusOutlined />} disabled={!canManage} onClick={() => edit(null)}>
+            新建密钥引用
+          </Button>
+        </Space>
+      </div>
+      <div className="vela-table-surface">
+        <Table<SecretReference>
+          size="small"
+          rowKey="id"
+          loading={loading}
+          dataSource={references}
+          scroll={{ x: 860 }}
+          pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          locale={{ emptyText: "尚未登记密钥引用" }}
+          columns={[
+            {
+              title: "名称",
+              key: "name",
+              render: (_, item) => (
+                <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => openDetail(item.id)}>
+                  {item.name}
+                </Button>
+              ),
+            },
+            { title: "密钥引用", dataIndex: "secretRef", render: (value: string) => <Text code>{value}</Text> },
+            { title: "状态", key: "status", render: (_, item) => <Tag>{item.status === "enabled" ? "已启用" : "已停用"}</Tag> },
+            { title: "健康度", key: "health", render: (_, item) => { const state = health(item); return <Tag color={state[1]}>{state[0]}</Tag>; } },
+            { title: "负责人", dataIndex: "owner", render: (v?: string) => v || "—" },
+            { title: "最近验证", dataIndex: "lastCheckAt", render: (v?: string) => when(v) },
+            {
+              title: "操作",
+              key: "actions",
+              render: (_, item) => (
                 <Space wrap>
-                  <Button
-                    disabled={!canVerify || selected.status !== "enabled"}
-                    loading={verifying === selected.id}
-                    icon={<CheckCircleOutlined />}
-                    onClick={() => void verify(selected)}
-                  >
-                    在线验证
-                  </Button>
-                  <Button disabled={!canManage} onClick={() => edit(selected)}>
-                    编辑
-                  </Button>
-                  <Popconfirm
-                    title="删除此引用元数据？"
-                    description="不会删除外部密钥，但 Vela 将失去其治理记录。"
-                    onConfirm={() => void remove(selected)}
-                  >
-                    <Button danger disabled={!canManage} icon={<DeleteOutlined />}>
-                      删除
-                    </Button>
+                  <Button size="small" onClick={() => openDetail(item.id)}>详情</Button>
+                  <Button size="small" disabled={!canVerify || item.status !== "enabled"} loading={verifying === item.id} onClick={() => void verify(item)}>验证</Button>
+                  <Button size="small" disabled={!canManage} onClick={() => edit(item)}>编辑</Button>
+                  <Popconfirm title="删除此引用元数据？" onConfirm={() => void remove(item)}>
+                    <Button size="small" danger disabled={!canManage}>删除</Button>
                   </Popconfirm>
                 </Space>
-              </div>
-              <Alert
-                type="info"
-                showIcon
-                message="Vela 只保存引用"
-                description="在线验证只确认外部后端能够解析且结果非空；密钥值不会保存、显示或写入审计。"
-              />
-              <Descriptions
-                className="secret-description"
-                bordered
-                size="small"
-                column={{ xs: 1, sm: 2 }}
-                items={[
-                  {
-                    key: "health",
-                    label: "当前状态",
-                    children: <Tag color={health(selected)[1]}>{health(selected)[0]}</Tag>,
-                  },
-                  { key: "owner", label: "负责人", children: selected.owner || "未填写" },
-                  { key: "purpose", label: "用途", children: selected.purpose || "未填写" },
-                  { key: "version", label: "外部版本", children: selected.version || "未填写" },
-                  { key: "lastCheck", label: "最近验证", children: when(selected.lastCheckAt) },
-                  { key: "lastSuccess", label: "最近成功", children: when(selected.lastSuccessAt) },
-                  { key: "rotated", label: "最近轮换", children: when(selected.rotatedAt) },
-                  { key: "expires", label: "到期时间", children: when(selected.expiresAt) },
-                  { key: "updated", label: "记录更新", children: when(selected.updatedAt) },
-                  {
-                    key: "failure",
-                    label: "最近失败",
-                    children: selected.lastFailureAt
-                      ? `${when(selected.lastFailureAt)} · ${selected.lastError || "解析失败"}`
-                      : "—",
-                  },
-                ]}
-              />
-            </>
-          ) : (
-            <Empty description="尚未登记密钥引用；管理员可先创建引用，再执行在线验证">
-              <Button type="primary" disabled={!canManage} onClick={() => edit(null)}>
-                新建密钥引用
-              </Button>
-            </Empty>
-          )}
-        </main>
+              ),
+            },
+          ]}
+        />
       </div>
+      <Drawer
+        title={selected ? selected.name : "密钥引用详情"}
+        open={detailOpen && Boolean(selected)}
+        onClose={() => setDetailOpen(false)}
+        width={560}
+        extra={
+          selected && (
+            <Space wrap>
+              <Button
+                size="small"
+                disabled={!canVerify || selected.status !== "enabled"}
+                loading={verifying === selected.id}
+                icon={<CheckCircleOutlined />}
+                onClick={() => void verify(selected)}
+              >
+                在线验证
+              </Button>
+              <Button size="small" disabled={!canManage} onClick={() => edit(selected)}>编辑</Button>
+              <Popconfirm
+                title="删除此引用元数据？"
+                onConfirm={() => {
+                  setDetailOpen(false);
+                  void remove(selected);
+                }}
+              >
+                <Button size="small" danger disabled={!canManage} icon={<DeleteOutlined />}>删除</Button>
+              </Popconfirm>
+            </Space>
+          )
+        }
+      >
+        {selected && (
+          <Descriptions
+            className="secret-description"
+            bordered
+            size="small"
+            column={1}
+            items={[
+              { key: "ref", label: "密钥引用", children: <Text code>{selected.secretRef}</Text> },
+              { key: "status", label: "启用状态", children: <Tag>{selected.status === "enabled" ? "已启用" : "已停用"}</Tag> },
+              { key: "health", label: "当前状态", children: <Tag color={health(selected)[1]}>{health(selected)[0]}</Tag> },
+              { key: "owner", label: "负责人", children: selected.owner || "—" },
+              { key: "purpose", label: "用途", children: selected.purpose || "—" },
+              { key: "version", label: "外部版本", children: selected.version || "—" },
+              { key: "lastCheck", label: "最近验证", children: when(selected.lastCheckAt) },
+              { key: "lastSuccess", label: "最近成功", children: when(selected.lastSuccessAt) },
+              { key: "rotated", label: "最近轮换", children: when(selected.rotatedAt) },
+              { key: "expires", label: "到期时间", children: when(selected.expiresAt) },
+              { key: "updated", label: "记录更新", children: when(selected.updatedAt) },
+              {
+                key: "failure",
+                label: "最近失败",
+                children: selected.lastFailureAt
+                  ? `${when(selected.lastFailureAt)} · ${selected.lastError || "解析失败"}`
+                  : "—",
+              },
+            ]}
+          />
+        )}
+      </Drawer>
       <Modal
         title={editorMode === "edit" ? "编辑密钥引用" : "新建密钥引用"}
         open={editorOpen}

@@ -1,15 +1,15 @@
 .automation-workflow-page .storage-editor { min-width: 0; }
 .automation-section { margin-top: 20px; }
 .automation-section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
-.automation-section-heading .ant-typography { margin:0; font-size:15px; }
+.automation-section-heading .ant-typography { margin:0; font-size: var(--vela-text-section); }
 .automation-node-card { margin-bottom:10px; border-color:var(--vela-line); box-shadow:none; }
 .automation-field-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; }
-.automation-field-grid label, .automation-edge label { display:grid; gap:5px; min-width:0; color:var(--vela-muted); font-size:12px; }
+.automation-field-grid label, .automation-edge label { display:grid; gap:5px; min-width:0; color:var(--vela-muted); font-size: var(--vela-text-meta); }
 .automation-field-wide { grid-column:1 / -1; }
 .automation-field-error { color:var(--vela-danger); }
 .automation-edge-list { display:grid; gap:8px; }
 .automation-edge { border-color:var(--vela-line); background:var(--vela-subtle); box-shadow:none; }
 .automation-edge .ant-space { width:100%; align-items:end; }
 .automation-edge label { flex:1 1 180px; }
-.automation-edge-arrow { color:var(--vela-muted-strong); font-size:18px; line-height:32px; }
+.automation-edge-arrow { color:var(--vela-muted-strong); font-size: var(--vela-text-page); line-height:32px; }
 @media (max-width: 760px) { .automation-field-grid { grid-template-columns:1fr; } .automation-field-wide { grid-column:auto; } }

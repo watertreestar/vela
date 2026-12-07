@@ -19,6 +19,7 @@ import type {
   GitLabProviderReadiness,
   SourceProvider,
 } from "../types/vela";
+import { InlineNotice } from "./InlineNotice";
 import "./gitlab-integration-page.css";
 import { GitLabProviderSettingsPanel } from "./GitLabProviderSettingsPanel";
 
@@ -316,12 +317,6 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
           void load();
         }}
       />
-      <Alert
-        type="info"
-        showIcon
-        message="GitLab success 不等于 Vela Release"
-        description="流水线成功只登记候选来源，候选构建按产品策略审批或自动排队。QA 验收与产品发布单双轨就绪检查仍由 Vela 独立裁决。"
-      />
       {readiness && (
         <Alert
           type={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}
@@ -360,12 +355,9 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         />
       )}
       {Boolean(error) && (
-        <Alert
-          closable
-          type="error"
-          showIcon
-          message="GitLab 联动请求失败"
-          description={errorMessage(error)}
+        <InlineNotice
+          title="GitLab 联动请求失败"
+          detail={errorMessage(error)}
           onClose={() => setError("")}
         />
       )}

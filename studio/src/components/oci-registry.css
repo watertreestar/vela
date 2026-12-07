@@ -1,8 +1,8 @@
 .oci-workspace { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .oci-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.oci-heading h2.ant-typography { margin: 0; font-size: 15px; font-weight: 600; line-height: 22px; }
+.oci-heading h2.ant-typography { margin: 0; font-size: var(--vela-text-section); font-weight: 600; line-height: 22px; }
 .oci-form-panel { padding: 16px; border: 1px solid var(--vela-line); border-radius: var(--vela-radius); background: var(--vela-subtle); }
-.oci-workspace h3.ant-typography { font-size: 14px; font-weight: 600; line-height: 20px; margin: 0 0 12px; }
+.oci-workspace h3.ant-typography { font-size: var(--vela-text-body); font-weight: 600; line-height: 20px; margin: 0 0 12px; }
 .oci-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .oci-form-grid .ant-form-item { margin-bottom: 12px; min-width: 0; }
 .oci-form-grid .ant-select, .oci-form-grid .ant-select-auto-complete { width: 100%; }

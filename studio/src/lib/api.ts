@@ -7,9 +7,12 @@ import type {
   ComponentStorageObject,
   ComponentVersion,
   AuditEvent,
+  AuthMeResponse,
   AuthSettings,
   AuthState,
   AutomationWorkflow,
+  LocalLoginResponse,
+  LocalUser,
   BuildAutomationRuns,
   BuildLogEntry,
   BuildLock,
@@ -191,9 +194,12 @@ function readStoredAuth(): AuthState {
       token: typeof parsed.token === "string" ? parsed.token : "",
       role: typeof parsed.role === "string" ? parsed.role : "",
       source: typeof parsed.source === "string" ? parsed.source : "",
+      username: typeof parsed.username === "string" ? parsed.username : "",
+      displayName: typeof parsed.displayName === "string" ? parsed.displayName : "",
+      authType: typeof parsed.authType === "string" ? parsed.authType : "",
     };
   } catch {
-    return { token: "", role: "", source: "" };
+    return { token: "", role: "", source: "", username: "", displayName: "", authType: "" };
   }
 }
 
@@ -227,6 +233,9 @@ export function setAuthState(auth: Partial<AuthState> | null | undefined): void 
     token: String(auth?.token || "").trim(),
     role: String(auth?.role || "").trim(),
     source: String(auth?.source || "").trim(),
+    username: String(auth?.username || "").trim() || undefined,
+    displayName: String(auth?.displayName || "").trim() || undefined,
+    authType: String(auth?.authType || "").trim() || undefined,
   };
   if (!next.token) {
     window.localStorage?.removeItem(AUTH_STORAGE_KEY);
@@ -1182,5 +1191,77 @@ export function createBuild(input: JSONObject): Promise<BuildRecord> {
   return request<BuildRecord>("/api/builds", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export function loginLocalUser(username: string, password: string): Promise<LocalLoginResponse> {
+  return request<LocalLoginResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function getCurrentAuthMe(): Promise<AuthMeResponse> {
+  return request<AuthMeResponse>("/api/auth/me");
+}
+
+export function changeOwnPassword(currentPassword: string, newPassword: string): Promise<LocalLoginResponse> {
+  return request<LocalLoginResponse>("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export async function listLocalUsers(): Promise<LocalUser[]> {
+  const payload = await request<{ items?: LocalUser[] }>("/api/users");
+  return Array.isArray(payload?.items) ? payload.items : [];
+}
+
+export function createLocalUser(input: {
+  username: string;
+  displayName?: string;
+  role: string;
+  password: string;
+  enabled?: boolean;
+  mustChangePassword?: boolean;
+}): Promise<LocalUser> {
+  return request<LocalUser>("/api/users", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateLocalUser(
+  id: string,
+  input: {
+    displayName?: string;
+    role?: string;
+    enabled?: boolean;
+    mustChangePassword?: boolean;
+  },
+): Promise<LocalUser> {
+  return request<LocalUser>(`/api/users/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function resetLocalUserPassword(
+  id: string,
+  newPassword: string,
+  mustChangePassword?: boolean,
+): Promise<LocalUser> {
+  return request<LocalUser>(`/api/users/${encodeURIComponent(id)}/reset-password`, {
+    method: "POST",
+    body: JSON.stringify({
+      newPassword,
+      ...(mustChangePassword === undefined ? {} : { mustChangePassword }),
+    }),
+  });
+}
+
+export function deleteLocalUser(id: string): Promise<{ status: string; id: string }> {
+  return request<{ status: string; id: string }>(`/api/users/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }

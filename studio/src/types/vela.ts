@@ -15,10 +15,46 @@ export interface AuthState {
   token: string;
   role: string;
   source?: string;
+  username?: string;
+  displayName?: string;
+  authType?: string;
+}
+
+export interface LocalUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: string;
+  enabled: boolean;
+  mustChangePassword?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  lastLoginAt?: string;
+  passwordUpdatedAt?: string;
+}
+
+export interface LocalLoginResponse {
+  status?: string;
+  token: string;
+  expiresAt?: string;
+  user: LocalUser;
+}
+
+export interface AuthMeResponse {
+  id: string;
+  role: string;
+  authType: "local" | "oidc" | "token" | "open" | string;
+  userId?: string;
+  username?: string;
+  displayName?: string;
+  mustChangePassword?: boolean;
 }
 
 export interface OIDCConfig {
   enabled?: boolean;
+  localLoginEnabled?: boolean;
+  oidcEnabled?: boolean;
+  staticTokenLoginEnabled?: boolean;
   authorizationUrl: string;
   tokenUrl: string;
   brokerUrl: string;

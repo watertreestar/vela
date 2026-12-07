@@ -16,6 +16,7 @@ import type {
   GitLabRegistryTag,
   SourceProvider,
 } from "../types/vela";
+import { InlineNotice } from "./InlineNotice";
 import "./gitlab-package-source-editor.css";
 
 const { Text } = Typography;
@@ -305,12 +306,9 @@ export function GitLabContainerImageSourceEditor({
         }
       />
       {error && (
-        <Alert
-          type="error"
-          showIcon
-          message="GitLab Container Registry 读取失败"
-          description={error}
-          closable
+        <InlineNotice
+          title="GitLab Container Registry 读取失败"
+          detail={error}
           onClose={() => setError("")}
         />
       )}

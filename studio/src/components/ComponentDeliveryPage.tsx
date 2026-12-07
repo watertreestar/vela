@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Alert, AutoComplete, Button, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
 import { getComponentRequestStatusMeta } from "../lib/statusLabels";
@@ -17,8 +18,29 @@ function errorText(error: unknown): string {
 }
 const choices = (values: string[]) => values.map((value) => ({ value, label: value }));
 
-export function ComponentDeliveryPage({ canManage = false, canOperate = false }: { canManage?: boolean; canOperate?: boolean }) {
-  const [activeTab, setActiveTab] = useState("catalog");
+export function ComponentDeliveryPage({
+  canManage = false,
+  canOperate = false,
+  initialTab = "catalog",
+  onTabSelect,
+  uploadsTab,
+  registriesTab,
+}: {
+  canManage?: boolean;
+  canOperate?: boolean;
+  initialTab?: string;
+  onTabSelect?: (key: string) => void;
+  uploadsTab?: ReactNode;
+  registriesTab?: ReactNode;
+}) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+  function selectTab(next: string) {
+    setActiveTab(next);
+    onTabSelect?.(next);
+  }
   const [policies, setPolicies] = useState<ComponentBuildPolicy[]>([]);
   const [requests, setRequests] = useState<ComponentBuildRequest[]>([]);
   const [versions, setVersions] = useState<ComponentVersion[]>([]);
@@ -84,15 +106,16 @@ export function ComponentDeliveryPage({ canManage = false, canOperate = false }:
   const valid = Boolean(policy && ref.trim() && expected.length && expected.every((row) => policy.componentIds.includes(row.componentId) && policy.platforms.includes(row.platform) && row.version.trim()) && new Set(expected.map((row) => `${row.componentId}\u0000${row.version}\u0000${row.platform}`)).size === expected.length);
 
   return <div className="component-delivery">
-    <div className="vela-panel-bar">
-      <Typography.Title level={2}>组件目录与交付</Typography.Title>
-      <div>
-        <Typography.Text type="secondary">核验目录、受控构建请求与独立输入/输出存储</Typography.Text>
-        <Button onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>刷新目录与请求</Button>
-      </div>
-    </div>
-    {error && <Alert type="error" showIcon message="组件交付操作未完成" description={error} />}
-    <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
+    {error && <InlineNotice title="组件交付操作未完成" detail={error} onClose={() => setError("")} />}
+    <Tabs
+      activeKey={activeTab}
+      onChange={selectTab}
+      tabBarExtraContent={
+        <Button size="small" onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
+          刷新目录与请求
+        </Button>
+      }
+      items={[
       { key: "catalog", label: "组件目录", children: <>
         <Input.Search aria-label="搜索组件目录" placeholder="搜索组件、版本或平台" allowClear onSearch={(value) => { setSearch(value); setOffset(0); }} />
         <div className="vela-table-surface">
@@ -107,14 +130,16 @@ export function ComponentDeliveryPage({ canManage = false, canOperate = false }:
           ]} />
         </div>
       </> },
+      ...(uploadsTab ? [{ key: "uploads", label: "手动上传", children: uploadsTab }] : []),
+      ...(registriesTab ? [{ key: "registries", label: "镜像仓库", children: registriesTab }] : []),
       { key: "raw", label: "原始存储", children: <>
         <Alert type="warning" showIcon message="受限原始存储浏览（未核验）" description="此处仅展示当前组件输入仓库中的原始对象，不执行 GitLab 来源与清单核验，也不会自动收录到组件目录；原始对象不能直接用于产品组装。" />
         <div className="component-raw-toolbar">
           <Input.Search aria-label="按前缀浏览原始存储" placeholder="输入对象前缀筛选（可选）" value={rawPrefix} onChange={(event) => setRawPrefix(event.target.value)} allowClear onSearch={(value) => { setRawPrefix(value); void loadRawObjects(value); }} />
           <Button onClick={() => void loadRawObjects(rawPrefix)} loading={rawLoading} disabled={busy}>刷新原始对象</Button>
+          {!canOperate && <Tag>只读浏览</Tag>}
         </div>
-        {!canOperate && <Alert type="info" message="只读浏览视图：仅测试工程师、操作员或管理员可以下载原始对象。" />}
-        {rawError && <Alert type="error" showIcon message="无法浏览原始组件存储" description={rawError} />}
+        {rawError && <InlineNotice title="无法浏览原始组件存储" detail={rawError} onClose={() => setRawError("")} />}
         <div className="vela-table-surface">
           <Table<ComponentStorageObject> size="small" loading={rawLoading} dataSource={rawObjects} rowKey={(row) => `${row.key}:${row.versionId || ""}`} scroll={{ x: 860 }} pagination={{ pageSize: 20, showSizeChanger: false }} locale={{ emptyText: rawPrefix ? "当前前缀下没有匹配对象。" : "输入仓库中暂无可浏览的原始对象。" }} columns={[
             { title: "对象 Key", render: (_, row) => <span className="component-digest">{row.key}</span> },
@@ -126,8 +151,8 @@ export function ComponentDeliveryPage({ canManage = false, canOperate = false }:
         </div>
       </> },
       { key: "requests", label: "构建请求", children: <>
-        {!canOperate && <Alert type="info" message="只读视图，只有测试工程师、操作员或管理员可以提交、取消和重试请求。" />}
-        {!loading && policies.length === 0 && <Alert type="info" message="尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、Ref、组件和平台。" />}
+        {!canOperate && <Typography.Text type="secondary">当前账号仅可查看构建请求。</Typography.Text>}
+        {!loading && policies.length === 0 && <Typography.Text type="secondary">尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、Ref、组件和平台。</Typography.Text>}
         <div className="component-request-panel">
           <Form layout="vertical" disabled={!canOperate || busy || loading} onFinish={() => { if (!policy || !valid) return; void mutate(async () => { await createComponentBuildRequest({ providerId: policy.providerId, project: policy.project, ref, expected, variables }, idempotencyKey); setIdempotencyKey(crypto.randomUUID()); }); }}>
             <div className="storage-form-grid"><Form.Item label="允许的项目" required><Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(crypto.randomUUID()); }} /></Form.Item>

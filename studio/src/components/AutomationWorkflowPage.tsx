@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Space, Typography, message } from "antd";
+import { Button, Space, Tag, Typography, message } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { getAutomationWorkflow, getNotificationRoutingSettings, updateAutomationWorkflow } from "../lib/api";
 import type {
@@ -126,7 +127,7 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
     <div className="storage-page automation-workflow-page">
       {holder}
       {error && (
-        <Alert type="error" showIcon closable onClose={() => setError("")} message="工作流操作失败" description={error} />
+        <InlineNotice title="工作流操作失败" detail={error} onClose={() => setError("")} />
       )}
       <section className="storage-status">
         <div>
@@ -146,24 +147,12 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
         </Button>
       </section>
       <div className="storage-layout">
-        <aside className="storage-guidance">
-          <Title level={2}>交付工作流</Title>
-          <Text>工作流定义受限节点与有向边。保存时服务端校验唯一 Build Trigger、节点类型与 DAG 结构。</Text>
-          <div className="storage-boundary">
-            <strong>执行边界</strong>
-            <ul>
-              <li>当前定义只保存和审计，不替代现有 Build 状态机。</li>
-              <li>不支持 Shell、JavaScript 或未治理的外部请求。</li>
-              <li>钉钉节点仅引用已配置的通知路由。</li>
-            </ul>
-          </div>
-        </aside>
         <main className="storage-editor">
           <div className="storage-editor-heading">
-            <div>
-              <Title level={2}>节点与连接</Title>
-              <Text type="secondary">先定义节点，再添加从上游到下游的连接。图必须无环。</Text>
-            </div>
+            <Space size={10} wrap>
+              <Tag>v{workflow.version || 1}</Tag>
+              {!canManage && <Tag>当前为只读视图</Tag>}
+            </Space>
             <Space>
               <Button
                 type="primary"
@@ -176,7 +165,6 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
               </Button>
             </Space>
           </div>
-          {!canManage && <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以编辑工作流。" />}
           <AutomationWorkflowPreview nodes={workflow.nodes} edges={workflow.edges} />
           <section className="automation-section">
             <div className="automation-section-heading">

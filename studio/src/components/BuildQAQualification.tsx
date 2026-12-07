@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Form, Input, Select, Space, Tag, Typography } from "antd";
+import { Button, Form, Input, Select, Space, Tag, Typography } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import type { AuthState, BuildQAQualification as Qualification, BuildRecord } from "../types/vela";
 import { qualifyBuild } from "../lib/releaseApi";
 import { canReleaseAction } from "../lib/releasePermissions";
@@ -29,9 +30,9 @@ export function BuildQAQualification({ build, auth, onSaved }: { build: BuildRec
   const qaMeta = getQAStatusMeta(build.qaQualification?.status);
   return <section className="vela-release-section">
     <Space wrap><Typography.Title level={4}>QA 资格</Typography.Title><Tag color={qaMeta.color}>{qaMeta.label}</Tag>{build.qaQualification?.verifiedBy && <Typography.Text type="secondary">验收人 {build.qaQualification.verifiedBy}</Typography.Text>}</Space>
-    {!eligible && <Alert type="info" message="仅成功的候选构建可以进行 QA 验收；重封包构建不能作为 QA 源。" />}
-    {!permitted && <Alert type="info" message="只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。" />}
-    {error && <Alert type="error" showIcon message={translateError(error)} description={error.code} />}
+    {!eligible && <Typography.Text type="secondary">仅成功的候选构建可以进行 QA 验收；重封包构建不能作为 QA 源。</Typography.Text>}
+    {!permitted && <Typography.Text type="secondary">只有测试工程师或管理员可以验收，操作员不能代替 QA。服务端仍执行最终授权。</Typography.Text>}
+    {error && <InlineNotice title={translateError(error)} code={error.code} />}
     <Form form={form} layout="vertical" disabled={!eligible || !permitted || busy} onFinish={(values) => void save(values)}>
       <Form.Item name="status" label="验收结论" rules={[{ required: true }]}><Select options={[{ value: "release_eligible", label: "具备发布资格" }, { value: "rejected", label: "拒绝 / 撤销资格" }]} /></Form.Item>
       <Form.Item noStyle shouldUpdate={(before, after) => before.status !== after.status}>{({ getFieldValue }) => <Form.Item name="eligibleChannels" label="允许通道" rules={getFieldValue("status") === "release_eligible" ? [{ required: true, type: "array", min: 1, message: "至少选择一个发布通道" }] : []}><Select mode="multiple" options={["beta", "rc", "stable"].map((value) => ({ value }))} /></Form.Item>}</Form.Item>

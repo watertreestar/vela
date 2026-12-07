@@ -3,6 +3,13 @@ import type { ApiErrorDetail } from "../types/vela";
 const errorMessages: Record<string, string> = {
   AUTH_REQUIRED: "请先登录后再继续",
   AUTH_FORBIDDEN: "当前账号没有执行该操作的权限",
+  AUTH_INVALID_CREDENTIALS: "用户名或密码不正确，或账号已停用",
+  AUTH_RATE_LIMITED: "登录失败次数过多，请稍后再试",
+  AUTH_LOCAL_ACCOUNT_REQUIRED: "仅内置本地账号支持在此修改密码",
+  USER_NOT_FOUND: "用户不存在",
+  USER_ALREADY_EXISTS: "用户名已存在",
+  USER_LAST_ADMIN_PROTECTED: "系统至少需要保留一个启用中的管理员账号",
+  USER_SELF_DELETE_FORBIDDEN: "不能删除当前已登录的管理员账号",
   VALIDATION_INVALID_JSON: "请求 JSON 无法解析",
   VALIDATION_REQUIRED_FIELD: "缺少必填字段",
   VALIDATION_INVALID_REQUEST: "请求参数不正确",

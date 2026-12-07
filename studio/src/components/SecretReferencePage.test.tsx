@@ -113,23 +113,26 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("shows governed metadata and verifies without rendering a secret value", async () => {
+it("shows governed metadata in table and detail drawer and verifies without rendering a secret value", async () => {
   const calls = setup();
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  expect(await screen.findByRole("heading", { name: "GitLab 制品读取" })).toBeInTheDocument();
-  expect(screen.getAllByText("secret:gitlab/corp-reader")).toHaveLength(2);
+  expect(await screen.findByText("GitLab 制品读取")).toBeInTheDocument();
+  expect(screen.getByText("secret:gitlab/corp-reader")).toBeInTheDocument();
   expect(screen.queryByText("top-secret-value")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /在线验证/ }));
+  await user.click(screen.getByRole("button", { name: /详\s*情/ }));
+  const drawer = await screen.findByRole("dialog", { name: "GitLab 制品读取" });
+  expect(within(drawer).getByText("secret:gitlab/corp-reader")).toBeInTheDocument();
+  await user.click(within(drawer).getByRole("button", { name: /在线验证/ }));
   await waitFor(() => expect(calls.some((call) => call.path.endsWith("/verify") && call.method === "POST")).toBe(true));
   expect(await screen.findByText("引用验证通过，密钥值未被返回")).toBeInTheDocument();
 });
 
-it("edits governance fields while keeping the reference value-only boundary explicit", async () => {
+it("edits governance fields via modal while keeping the reference value-only boundary explicit", async () => {
   const calls = setup();
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
+  await screen.findByText("GitLab 制品读取");
   await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
   const dialog = screen.getByRole("dialog", { name: "编辑密钥引用" });
   const name = within(dialog).getByPlaceholderText("GitLab 制品读取凭据");
@@ -153,7 +156,7 @@ it("formats UTC instants as local datetime values using the date timezone offset
   setup({ references: [{ ...reference, rotatedAt: "2026-10-20T06:30:00.000Z", expiresAt: "2026-10-21T07:45:00.000Z" }] });
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
+  await screen.findByText("GitLab 制品读取");
   await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
 
   const dialog = screen.getByRole("dialog", { name: "编辑密钥引用" });
@@ -167,7 +170,7 @@ it("round-trips unchanged datetime-local values back to the same UTC instants", 
   const calls = setup({ references: [{ ...reference, rotatedAt, expiresAt }] });
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
+  await screen.findByText("GitLab 制品读取");
   await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
   await user.click(within(screen.getByRole("dialog", { name: "编辑密钥引用" })).getByRole("button", { name: /保\s*存/ }));
 
@@ -182,8 +185,8 @@ it("keeps the custom ID field visible and always creates in create mode", async 
   const calls = setup();
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
-  await user.click(screen.getByRole("button", { name: "新建密钥引用" }));
+  await screen.findByText("GitLab 制品读取");
+  await user.click(screen.getByRole("button", { name: /新建密钥引用/ }));
 
   const dialog = screen.getByRole("dialog", { name: "新建密钥引用" });
   const id = within(dialog).getByPlaceholderText("gitlab-reader");
@@ -212,8 +215,8 @@ it("submits a duplicate selected ID as create and surfaces the conflict", async 
   const calls = setup({ createStatus: 409 });
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
-  await user.click(screen.getByRole("button", { name: "新建密钥引用" }));
+  await screen.findByText("GitLab 制品读取");
+  await user.click(screen.getByRole("button", { name: /新建密钥引用/ }));
 
   const dialog = screen.getByRole("dialog", { name: "新建密钥引用" });
   await user.type(within(dialog).getByPlaceholderText("gitlab-reader"), reference.id);
@@ -230,10 +233,10 @@ it("submits a duplicate selected ID as create and surfaces the conflict", async 
 it("disables management and verification actions without permission", async () => {
   setup();
   render(<SecretReferencePage canManage={false} canVerify={false} />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
+  await screen.findByText("GitLab 制品读取");
 
-  expect(screen.getByRole("button", { name: "新建密钥引用" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: /在线验证/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /新建密钥引用/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /验\s*证/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: /编\s*辑/ })).toBeDisabled();
   expect(screen.getByRole("button", { name: /删\s*除/ })).toBeDisabled();
 });
@@ -265,18 +268,18 @@ it("explains governance readiness and marks stale verification as needing rechec
   });
   render(<SecretReferencePage canManage canVerify />);
 
-  expect(await screen.findByText("治理状态未就绪")).toBeInTheDocument();
+  expect((await screen.findAllByText("未就绪")).length).toBeGreaterThan(0);
   expect(screen.getByText("解析后端未启用")).toBeInTheDocument();
   expect(screen.getByText("使用清单盘点不完整")).toBeInTheDocument();
   expect(screen.getByText("未登记且使用中 1")).toBeInTheDocument();
   expect(screen.getByText("已停用但使用中 1")).toBeInTheDocument();
   expect(screen.getByText("待复验 1")).toBeInTheDocument();
   expect(screen.getByText("1 / 3")).toBeInTheDocument();
-  expect(screen.getAllByText("待复验")).toHaveLength(2);
+  expect(screen.getByText("待复验")).toBeInTheDocument();
   expect(screen.queryByText("可用", { selector: ".ant-tag" })).not.toBeInTheDocument();
 });
 
-it("keeps the user's current selection when verification refresh completes", async () => {
+it("keeps the user's current drawer selection when verification refresh completes", async () => {
   const verification = deferred();
   const databaseReference: SecretReference = {
     ...reference,
@@ -287,17 +290,19 @@ it("keeps the user's current selection when verification refresh completes", asy
   setup({ references: [reference, databaseReference], verifyResponse: verification.promise });
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
+  await screen.findByText("GitLab 制品读取");
 
-  await user.click(screen.getByRole("button", { name: /在线验证/ }));
-  await user.click(screen.getByRole("button", { name: /数据库凭据/ }));
-  expect(screen.getByRole("heading", { name: "数据库凭据" })).toBeInTheDocument();
+  const detailButtons = screen.getAllByRole("button", { name: /详\s*情/ });
+  const verifyButtons = screen.getAllByRole("button", { name: /验\s*证/ });
+  await user.click(verifyButtons[0]!);
+  await user.click(detailButtons[1]!);
+  expect(await screen.findByRole("dialog", { name: "数据库凭据" })).toBeInTheDocument();
   verification.resolve(
     new Response(JSON.stringify(reference), { status: 200, headers: { "Content-Type": "application/json" } }),
   );
 
   expect(await screen.findByText("引用验证通过，密钥值未被返回")).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("heading", { name: "数据库凭据" })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "数据库凭据" })).toBeInTheDocument());
 });
 
 it("ignores an older refresh response that finishes after the latest refresh", async () => {
@@ -325,7 +330,7 @@ it("ignores an older refresh response that finishes after the latest refresh", a
   });
   const user = userEvent.setup();
   render(<SecretReferencePage canManage canVerify />);
-  await screen.findByRole("heading", { name: "GitLab 制品读取" });
+  await screen.findByText("GitLab 制品读取");
   const refresh = screen.getByRole("button", { name: /刷新/ });
   await user.click(refresh);
   await user.click(refresh);
@@ -342,7 +347,7 @@ it("ignores an older refresh response that finishes after the latest refresh", a
       ),
     );
   });
-  expect(await screen.findByRole("heading", { name: "最新记录" })).toBeInTheDocument();
+  expect(await screen.findByText("最新记录")).toBeInTheDocument();
 
   await act(async () => {
     oldList.resolve(
@@ -358,6 +363,6 @@ it("ignores an older refresh response that finishes after the latest refresh", a
       ),
     );
   });
-  expect(screen.getByRole("heading", { name: "最新记录" })).toBeInTheDocument();
+  expect(screen.getByText("最新记录")).toBeInTheDocument();
   expect(screen.queryByText("过期响应")).not.toBeInTheDocument();
 });

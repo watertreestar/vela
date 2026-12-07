@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentSource } from "../types/vela";
@@ -46,6 +46,11 @@ function Harness() {
 function manifest(): typeof product {
   return JSON.parse(screen.getByTestId("manifest").textContent || "null") as typeof product;
 }
+async function openComponentDrawer(id: string) {
+  const row = screen.getByText(id).closest("tr");
+  if (!row) throw new Error(`Row not found for ${id}`);
+  await userEvent.setup().click(within(row).getByRole("button", { name: /配\s*置/ }));
+}
 async function choose(label: string, option: string) {
   await userEvent.setup().click(screen.getByRole("combobox", { name: label }));
   await userEvent.setup().click(screen.getByText(option, { selector: ".ant-select-item-option-content" }));
@@ -64,8 +69,11 @@ it.each(["{", "null", "[]", '{"components":{}}', '{"components":[null]}', '{"tar
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it("switches source kinds without carrying legacy fields and preserves the rest of the manifest", async () => {
+it("renders component table first and switches source kinds inside Drawer without carrying legacy fields", async () => {
   render(<Harness />);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await openComponentDrawer("service");
+  expect(screen.getByLabelText("固定下载地址")).toHaveValue("https://artifacts.example/service.tgz");
   await choose("组件来源类型", "OCI 镜像");
   expect(manifest()).toEqual({ ...product, components: [{ ...product.components[0], source: { kind: "oci-image" } }, product.components[1]] });
   expect(screen.getByText("OCI editor 2.4.1")).toBeInTheDocument();
@@ -79,26 +87,30 @@ it.each([
   ["gitlab-package", "Package editor 2.4.1"],
   ["gitlab-job-artifact", "Job editor 2.4.1"],
   ["gitlab-container-image", "Image editor 2.4.1"],
-])("uses the existing %s editor without changing its source", (kind, label) => {
+])("uses the existing %s editor inside Drawer without changing its source", async (kind, label) => {
   const onChange = vi.fn();
   const text = JSON.stringify({ ...product, components: [{ ...product.components[0], source: { kind, providerId: "legacy", project: "group/service" } }] });
   render(<ManifestComponentSources manifestText={text} onChange={onChange} disabled={false} />);
+  await openComponentDrawer("service");
   expect(screen.getByText(label)).toBeInTheDocument();
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it("updates only the selected component source using the JSON editor", async () => {
+it("updates only the selected component source using collapsed advanced JSON editor", async () => {
   render(<Harness />);
-  await choose("Manifest 组件", "installer");
+  await openComponentDrawer("installer");
+  await userEvent.setup().click(screen.getByText("高级来源 JSON"));
   const field = screen.getByRole("textbox", { name: "组件来源 JSON" });
   fireEvent.change(field, { target: { value: JSON.stringify({ kind: "manual-upload", uploadId: "upload-2", accept: [".exe"] }) } });
   fireEvent.blur(field);
   expect(manifest()).toEqual({ ...product, components: [product.components[0], { ...product.components[1], source: { kind: "manual-upload", uploadId: "upload-2", accept: [".exe"] } }] });
 });
 
-it("retains invalid source drafts and refuses kind changes through JSON", () => {
+it("retains invalid source drafts and refuses kind changes through advanced JSON", async () => {
   const onChange = vi.fn();
   render(<ManifestComponentSources manifestText={JSON.stringify(product)} onChange={onChange} disabled={false} />);
+  await openComponentDrawer("service");
+  await userEvent.setup().click(screen.getByText("高级来源 JSON"));
   const field = screen.getByRole("textbox", { name: "组件来源 JSON" });
   fireEvent.change(field, { target: { value: "{" } });
   fireEvent.blur(field);
@@ -112,6 +124,7 @@ it("retains invalid source drafts and refuses kind changes through JSON", () => 
 
 it("selects component targets from the manifest and represents all platforms as an empty list", async () => {
   render(<Harness />);
+  await openComponentDrawer("service");
   await choose("组件适用平台", "windows");
   expect(manifest().components[0]?.targets).toEqual(["linux", "windows"]);
   expect(manifest().components[0]?.source).toEqual(product.components[0]?.source);
@@ -122,20 +135,23 @@ it("selects component targets from the manifest and represents all platforms as 
   expect(manifest().components[1]).toEqual(product.components[1]);
 });
 
-it("disables controls and blocks child callbacks while read-only", () => {
+it("disables controls and blocks child callbacks while read-only", async () => {
   const onChange = vi.fn();
   const text = JSON.stringify({ ...product, components: [{ ...product.components[0], source: { kind: "oci-image" } }] });
   render(<ManifestComponentSources manifestText={text} onChange={onChange} disabled />);
+  await openComponentDrawer("service");
   expect(screen.getByRole("combobox", { name: "组件来源类型" })).toBeDisabled();
   expect(screen.getByRole("combobox", { name: "组件适用平台" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Update OCI source" }));
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it("does not let a disabled JSON field commit a pending draft", () => {
+it("does not let a disabled JSON field commit a pending draft", async () => {
   const onChange = vi.fn();
   const text = JSON.stringify(product);
   const { rerender } = render(<ManifestComponentSources manifestText={text} onChange={onChange} disabled={false} />);
+  await openComponentDrawer("service");
+  await userEvent.setup().click(screen.getByText("高级来源 JSON"));
   const field = screen.getByRole("textbox", { name: "组件来源 JSON" });
   fireEvent.change(field, { target: { value: '{"kind":"fixed-url","url":"https://artifacts.example/updated"}' } });
   rerender(<ManifestComponentSources manifestText={text} onChange={onChange} disabled />);

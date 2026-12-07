@@ -261,6 +261,7 @@ def build_gates(
             make_cmd_gate("static", "static.conductor-vet", "Conductor go vet", ["go", "vet", "./..."], rel_cwd="conductor", runner_exec=runner_exec),
             make_cmd_gate("static", "static.lsapctl-vet", "lsapctl go vet", ["go", "vet", "./..."], rel_cwd="lsapctl", runner_exec=runner_exec),
             make_cmd_gate("static", "static.studio-typecheck", "Studio TypeScript check", ["npm", "run", "typecheck"], rel_cwd="studio", runner_exec=runner_exec),
+            make_cmd_gate("static", "static.studio-ui-gate", "Studio UI consistency and progressive layout gate", [py, "scripts/ui_quality_gate.py", "check"], runner_exec=runner_exec),
             lambda root: check_runner_bundle(root, runner_exec=runner_exec),
             make_cmd_gate("static", "static.observability-rules", "Prometheus rules check", [py, "scripts/observability_rules_cli.py", "check"], runner_exec=runner_exec),
             make_cmd_gate("static", "static.alertmanager-config", "Alertmanager config check", [py, "scripts/alertmanager_config_cli.py", "check"], runner_exec=runner_exec),

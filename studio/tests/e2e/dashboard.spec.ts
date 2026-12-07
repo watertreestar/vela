@@ -189,13 +189,36 @@ async function mockApi(page: Page): Promise<MockApiState> {
 }
 
 async function nav(page: Page, name: string, projectName: string): Promise<void> {
+  const routes: Record<string, { menu: string; tab?: string; button?: string }> = {
+    构建记录: { menu: "安装包构建" },
+    创建构建: { menu: "安装包构建", button: "创建构建" },
+    日志与锁定: { menu: "安装包构建", tab: "日志与锁定" },
+    组件与存储: { menu: "制品管理" },
+    制品上传: { menu: "制品管理", tab: "手动上传" },
+    镜像仓库: { menu: "制品管理", tab: "镜像仓库" },
+    覆盖配置: { menu: "产品配置", tab: "覆盖配置" },
+    Runner: { menu: "执行与自动化" },
+    交付工作流: { menu: "执行与自动化", tab: "交付工作流" },
+    通知路由: { menu: "执行与自动化", tab: "通知路由" },
+    用户管理: { menu: "账号与安全", tab: "用户管理" },
+    密钥引用: { menu: "账号与安全", tab: "密钥引用" },
+    安全设置: { menu: "账号与安全", tab: "认证与密钥后端" },
+    审计: { menu: "审计日志" },
+  };
+  const target = routes[name] || { menu: name };
   if (projectName === "mobile-chrome") {
     await page.locator("button[aria-label*='导航']").first().click();
-    await page.getByRole("dialog").getByRole("menuitem", { name: `导航：${name}` }).click();
+    await page.getByRole("dialog").getByRole("menuitem", { name: `导航：${target.menu}` }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
-    return;
+  } else {
+    await page.getByRole("menuitem", { name: `导航：${target.menu}` }).click();
   }
-  await page.getByRole("menuitem", { name: `导航：${name}` }).click();
+  if (target.tab) {
+    await page.getByRole("tab", { name: target.tab }).click();
+  }
+  if (target.button) {
+    await page.getByRole("button", { name: target.button }).first().click();
+  }
 }
 
 test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer", async ({ page }, testInfo) => {
@@ -277,15 +300,19 @@ test("构建记录适配可用宽高且详情使用可操作的细滚动条", as
   await page.screenshot({ path: testInfo.outputPath("compact-build-detail.png"), fullPage: true });
 });
 
-test("桌面侧栏默认是 64px 窄轨道且分组使用细线", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === "mobile-chrome", "desktop sidebar coverage");
+test("桌面侧栏默认是 64px 窄轨道并使用浅灰面域与留白分组", async ({ page }) => {
+  test.skip(test.info().project.name === "mobile-chrome", "desktop sidebar coverage");
   await mockApi(page);
   await page.goto("/");
   const sider = page.locator(".vela-sider");
   await expect(sider).toHaveClass(/ant-layout-sider-collapsed/);
   expect(Math.round((await requireBoundingBox(sider)).width)).toBe(64);
-  const divider = await page.locator(".vela-sider .ant-menu-item-group").nth(1).evaluate((element) => getComputedStyle(element).borderTopWidth);
-  expect(divider).toBe("1px");
+  const siderStyle = await sider.evaluate((element) => {
+    const cs = getComputedStyle(element);
+    return { bg: cs.backgroundColor, borderRight: cs.borderRightWidth };
+  });
+  expect(siderStyle.bg).toBe("rgb(246, 247, 248)");
+  expect(siderStyle.borderRight).toBe("0px");
   await page.getByRole("button", { name: "展开导航" }).click();
   await expect(sider).not.toHaveClass(/ant-layout-sider-collapsed/);
   await expect.poll(async () => Math.round((await requireBoundingBox(sider)).width)).toBe(236);
@@ -354,7 +381,7 @@ test("移动端通过导航 Drawer 使用 menuitem，详情 Drawer 适配视口"
   await page.goto("/");
   await page.locator("button[aria-label*='导航']").first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("dialog").getByRole("menuitem", { name: "导航：构建记录" }).click();
+  await page.getByRole("dialog").getByRole("menuitem", { name: "导航：安装包构建" }).click();
   await page.getByRole("button", { name: "build-success" }).click();
   await expect(page.getByText("构建详情")).toBeVisible();
 });
@@ -452,7 +479,7 @@ test("审计和日志工作区可定位证据上下文", async ({ page }, testIn
   await mockApi(page);
   await page.goto("/");
   await nav(page, "审计", testInfo.project.name);
-  await expect(page.getByRole("heading", { name: "定位审计事件" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "审计日志" })).toBeVisible();
   await expect(page.getByText("build.create")).toBeVisible();
   await nav(page, "日志与锁定", testInfo.project.name);
   await expect(page.getByRole("heading", { name: "build-pending" })).toBeVisible();
@@ -466,15 +493,19 @@ test("JSON 编辑器即时校验、格式化并高亮只读 BuildLock", async ({
   await mockApi(page);
   await page.goto("/");
   await nav(page, "产品配置", testInfo.project.name);
+  await expect(page.getByLabel("产品名称")).toBeVisible();
+  await expect(page.getByLabel("Manifest JSON")).toHaveCount(0);
+  await page.getByRole("button", { name: /源码 \(JSON\)/ }).click();
   const editor = page.getByLabel("Manifest JSON");
   await editor.fill('{"id":}');
   await expect(page.getByText("JSON 语法错误")).toBeVisible();
   await expect(editor).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByRole("button", { name: "保存 Manifest" })).toBeDisabled();
+  await expect(page.getByRole("dialog", { name: "Manifest 原始 JSON" }).getByRole("button", { name: "保存 Manifest" })).toBeDisabled();
   await editor.fill(JSON.stringify(product));
   await page.getByRole("button", { name: "格式化" }).click();
   await expect(page.getByText("JSON 语法有效")).toBeVisible();
   await expect(editor).toHaveValue(/\n  "name": "智能定位平台"/);
+  await page.keyboard.press("Escape");
   await nav(page, "日志与锁定", testInfo.project.name);
   await page.getByRole("tab", { name: "构建锁" }).click();
   await expect(page.locator(".vela-json-code .token-key").first()).toBeVisible();
@@ -502,7 +533,7 @@ test("总览待办指标直接进入对应构建队列", async ({ page }) => {
   await mockApi(page);
   await page.goto("/");
   await page.getByRole("button", { name: "需要处理：1，查看队列", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "构建记录", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "安装包构建", exact: true })).toBeVisible();
   await expect(page.getByRole("row", { name: /build-pending/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /build-success/ })).toHaveCount(0);
 });
@@ -537,7 +568,8 @@ test("窗口缩小后导航切换为移动抽屉且无页面横向溢出", async
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("button[aria-label*='导航']").first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("dialog").getByRole("menuitem", { name: "导航：创建构建" }).click();
+  await page.getByRole("dialog").getByRole("menuitem", { name: "导航：安装包构建" }).click();
+  await page.getByRole("button", { name: "创建构建" }).first().click();
   await expect(page.getByRole("heading", { name: "创建构建", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -580,21 +612,22 @@ test("空总览提供创建入口且资源链接保持可用", async ({ page }, 
   await page.screenshot({ path: testInfo.outputPath("create.png"), fullPage: true });
   await nav(page, "总览", testInfo.project.name);
   await page.getByRole("navigation", { name: "平台资源" }).getByRole("button", { name: /产品定义/ }).click();
-  await expect(page.getByLabel("Manifest JSON")).toBeVisible();
+  await expect(page.getByLabel("产品名称")).toBeVisible();
+  await expect(page.getByLabel("Manifest JSON")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("manifest.png"), fullPage: true });
 });
 
 test("工作区视觉检查保留可操作布局", async ({ page }, testInfo) => {
   await mockApi(page);
   await page.goto("/");
-  for (const [name, file] of [
-    ["制品上传", "uploads"],
-    ["审计", "audit"],
-    ["日志与锁定", "logs"],
-    ["创建构建", "create"],
+  for (const [name, heading, file] of [
+    ["制品上传", "手动上传", "uploads"],
+    ["审计", "审计日志", "audit"],
+    ["日志与锁定", "日志与锁定", "logs"],
+    ["创建构建", "创建构建", "create"],
   ] as const) {
     await nav(page, name, testInfo.project.name);
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     if (name === "日志与锁定") await expect(page.getByText("logs for build-pending")).toBeVisible();
     if (name === "创建构建") {
       for (let index = 0; index < 2; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
@@ -609,9 +642,19 @@ test("移动端所有工作区保持在视口内", async ({ page }, testInfo) =>
   test.skip(testInfo.project.name !== "mobile-chrome", "mobile responsive coverage");
   await mockApi(page);
   await page.goto("/");
-  for (const name of ["总览", "创建构建", "构建记录", "Runner", "制品上传", "产品配置", "覆盖配置", "审计", "日志与锁定"]) {
+  for (const [name, heading] of [
+    ["总览", "总览"],
+    ["创建构建", "创建构建"],
+    ["构建记录", "安装包构建"],
+    ["Runner", "执行与自动化"],
+    ["制品上传", "手动上传"],
+    ["产品配置", "产品配置"],
+    ["覆盖配置", "覆盖配置"],
+    ["审计", "审计日志"],
+    ["日志与锁定", "日志与锁定"],
+  ] as const) {
     if (name !== "总览") await nav(page, name, testInfo.project.name);
-    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
 });
@@ -622,30 +665,31 @@ test("自动化、通知与高级工作负载页面保持可视回归覆盖", as
   await page.goto("/");
   await nav(page, "交付工作流", testInfo.project.name);
   await expect(page.locator("h1", { hasText: "交付工作流" })).toBeVisible();
-  await expect(page.locator("h2", { hasText: "节点与连接" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /保存工作流/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("automation-workflow.png"), fullPage: true });
   await nav(page, "通知路由", testInfo.project.name);
   await expect(page.locator("h1", { hasText: "通知路由" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("notification-routing.png"), fullPage: true });
   await nav(page, "产品配置", testInfo.project.name);
-  await expect(page.getByText("结构化高级字段", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: /工作负载/ }).click();
+  await expect(page.getByRole("button", { name: /添加工作负载/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("advanced-workloads.png"), fullPage: true });
 });
 
 test("产品发布与镜像仓库路由直接加载且刷新后保持工作区", async ({ page }) => {
   const state = await mockApi(page);
   await page.goto("/releases");
-  await expect(page.getByRole("heading", { name: "产品发布单", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "产品发布", exact: true })).toBeVisible();
   await expect.poll(() => state.requests.some(({ path, method }) => path === "/api/product-releases" && method === "GET")).toBe(true);
   await expect.poll(() => state.requests.some(({ path, method }) => path === "/api/products/lsap/channels" && method === "GET")).toBe(true);
   await page.reload();
   await expect(page).toHaveURL(/\/releases$/);
-  await expect(page.getByRole("heading", { name: "产品发布单", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "产品发布", exact: true })).toBeVisible();
   await page.goto("/registries");
-  await expect(page.getByRole("heading", { name: "OCI 镜像仓库", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "镜像仓库", selected: true })).toBeVisible();
   await expect(page.getByText("尚未配置 OCI 镜像仓库，请联系管理员添加。")).toBeVisible();
   expect(state.requests).toContainEqual({ path: "/api/oci-registries", method: "GET" });
   await page.reload();
   await expect(page).toHaveURL(/\/registries$/);
-  await expect(page.getByRole("heading", { name: "OCI 镜像仓库", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "镜像仓库", selected: true })).toBeVisible();
 });

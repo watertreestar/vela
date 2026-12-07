@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Select, Space, Spin, Tag } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { getBuildReleaseCheck } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
 import type { ReleaseCheckResult } from "../types/vela";
@@ -18,5 +19,5 @@ export function BuildChannelGate({ buildId }: { buildId: string }) {
     void getBuildReleaseCheck(buildId, channel).then((value) => { if (sequence.current === id) setResult(value); }).catch((cause: unknown) => { if (sequence.current === id) setError(cause as ErrorLike); }).finally(() => { if (sequence.current === id) setLoading(false); });
     return () => { sequence.current += 1; };
   }, [buildId, channel, refresh]);
-  return <section className="vela-release-section"><Space wrap><Select aria-label="候选门禁通道" value={channel} options={["beta", "rc", "stable"].map((value) => ({ value }))} onChange={setChannel} /><Button onClick={() => setRefresh((value) => value + 1)} loading={loading}>检查此通道</Button>{result && <Tag color={result.releaseReady ? "success" : "warning"}>{result.releaseReady ? "具备通道资格" : "通道资格受阻"}</Tag>}</Space><Spin spinning={loading}>{error && <Alert type="error" message={translateError(error)} />}{result?.checks?.map((item) => <Alert key={item.id} type={item.status === "blocked" ? "warning" : "success"} message={item.title} description={item.reason} />)}</Spin></section>;
+  return <section className="vela-release-section"><Space wrap><Select aria-label="候选门禁通道" value={channel} options={["beta", "rc", "stable"].map((value) => ({ value }))} onChange={setChannel} /><Button onClick={() => setRefresh((value) => value + 1)} loading={loading}>检查此通道</Button>{result && <Tag color={result.releaseReady ? "success" : "warning"}>{result.releaseReady ? "具备通道资格" : "通道资格受阻"}</Tag>}</Space><Spin spinning={loading}>{error && <InlineNotice title={translateError(error)} />}{result?.checks?.map((item) => <Alert key={item.id} type={item.status === "blocked" ? "warning" : "success"} message={item.title} description={item.reason} />)}</Spin></section>;
 }

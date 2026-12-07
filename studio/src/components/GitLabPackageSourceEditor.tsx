@@ -15,6 +15,7 @@ import type {
   GitLabProject,
   SourceProvider,
 } from "../types/vela";
+import { InlineNotice } from "./InlineNotice";
 import "./gitlab-package-source-editor.css";
 
 const { Text } = Typography;
@@ -265,12 +266,9 @@ export function GitLabPackageSourceEditor({
         </Form.Item>
       </div>
       {error && (
-        <Alert
-          type="error"
-          showIcon
-          message="GitLab 来源读取失败"
-          description={error}
-          closable
+        <InlineNotice
+          title="GitLab 来源读取失败"
+          detail={error}
           onClose={() => setError("")}
         />
       )}

@@ -112,12 +112,33 @@ type LocalUserView struct {
 - 禁止用 `<Divider />` 切割常规表单分组；优先使用 `gap` / `margin` 间距与表面背景区分层级。
 - 删除页面顶部或表单内非必要的说明性 `<Alert type="info">` 与超过 1 行的常规教学文案（仅保留错误提示、关键风险确认与权限受限的极简标签）。
 
+### 2.4 语义化 Design Token 体系与防漂移契约
+- **单一事实源（SSOT）**：
+  - [tokens.ts](file:///C:/Users/Administrator/gearlic/vela/studio/src/theme/tokens.ts)：定义按语义分层的 `semanticTokens`（Surface / Text / Border / Brand / Status / Syntax / Typography / Radius / Shadow）并直接生成 Ant Design 5 `ThemeConfig`（`velaAntdTheme`）；[main.tsx](file:///C:/Users/Administrator/gearlic/vela/studio/src/main.tsx) 仅引用 `velaAntdTheme` 与 `tokens.css`，不得手写任何硬编码色值。
+  - [tokens.css](file:///C:/Users/Administrator/gearlic/vela/studio/src/theme/tokens.css)：在 `:root` 暴露一一对应的语义化 CSS 变量（`--vela-bg-*`、`--vela-text-*`、`--vela-border-*`、`--vela-brand-*`、`--vela-status-*`、`--vela-syntax-*`、`--vela-font-*`、`--vela-radius-*`、`--vela-shadow-*`），保留既有 `--vela-*` 别名为 `var(--vela-*)` 映射避免破坏兼容。
+- **防漂移规则**：
+  - 静态门禁 `ui.semantic-tokens-only`：禁止在 `studio/src/theme/` 之外的任意非测试 `.css`/`.ts`/`.tsx` 文件中使用硬编码 `#hex` 或 `rgb()/rgba()` 色值。
+  - 静态门禁 `ui.token-ssot-sync`：逐项比对 `tokens.ts` 中的 `semanticCssVars` 与 `tokens.css` 的 `:root` 声明，要求键值完全一致（防止 AntD 主题与自定义 CSS 各自演化漂移）。
+  - Playwright 浏览器门禁（`studio/tests/e2e/ui-acceptance.spec.ts`）：运行时读取 `:root` 语义 Token 并与实际渲染的 Ant Design 元素计算样式（`body`、`.ant-btn-primary`、`.ant-table-thead th`、`.vela-sider`、`.vela-header`）逐项比对。
+
+### 2.5 精简导航融合与低权重错误反馈契约
+- **9 项融合菜单**：侧栏固定收敛为 3 组 9 项（交付中心：`overview`, `builds`, `releases`；制品与配置：`storage`, `products`, `integrations`；平台治理：`runners`, `security`, `audit`）。所有历史子路由（`/create`, `/logs`, `/uploads`, `/registries`, `/overlays`, `/automation`, `/notifications`, `/users`, `/secrets`）继续完全可用，自动激活所属父菜单及对应页签/子视图。
+- **零抢眼红色错误 Alert**：非测试 `.tsx` 禁止使用 `<Alert type="error">`（由 `ui.no-loud-error-alerts` 静态门禁约束）；统一使用轻量单行组件 [InlineNotice.tsx](file:///C:/Users/Administrator/gearlic/vela/studio/src/components/InlineNotice.tsx)（仅消耗 `studio/src/theme/tokens.css` 语义 Token，32px 紧凑行高、中性浅底 + 2px 左侧状态线、可折叠详情），并在 Playwright 实时验收中断言全站核心页面零 `.ant-alert-error` 与零非预期接口错误提示。
+
+### 2.6 统一字体体系、极简去线与产品配置结构化契约
+- **离线自托管 2 字族**：`studio/package.json` 引入 `@fontsource-variable/inter`、`@fontsource-variable/noto-sans-sc` 与 `@fontsource-variable/jetbrains-mono`；[index.html](file:///C:/Users/Administrator/gearlic/vela/studio/index.html) 使用 `lang="zh-CN"`；`tokens.ts` 同时配置 `fontFamily` 与 `fontFamilyCode`。静态门禁 `ui.font-family-tokens-only` 禁止 `studio/src/theme/` 之外硬编码 `font-family`。
+- **严格 4 级语义字号 & 3 级字重**：`tokens.ts` / `tokens.css` 暴露 `--vela-text-page (20px)`、`--vela-text-section (15px)`、`--vela-text-body (13px)`、`--vela-text-meta (12px)`；静态门禁 `ui.typography-scale-discipline` 禁止非白名单散落字号（如 `10px/11px/17px/19px/21px`）及 `font-weight: 650`。数字统计与表格统一使用 `font-variant-numeric: tabular-nums`。
+- **顶栏承载页面定位、主内容区零冗余 Heading**：当前页面 `<h1>`（`15px / weight 600`）直接融入 48px 顶部 Header 栏左侧（紧邻侧栏切换按钮），彻底移除 `<Content>` 顶部的 `.vela-page-heading` 独立标题区块以及各 Tab 内部与 Tab 同名的冗余 `<h2>`（`OCI 镜像仓库`、`制品输出/输入存储`、`交付工作流`、`通知路由`、`用户管理`、`密钥引用`）；「产品配置」工具栏直接融合至 Tabs 右侧 `tabBarExtraContent`。Playwright 门禁断言 `<main>` 内 `.vela-page-heading` 数量为 `0` 且 `h1` 位于顶栏内（`14px–16px`）。
+- **产品配置 UI-first 结构化工作台**：移除 `.vela-editor-layout` 外层大框卡片；「产品配置」提供「基础与目标平台 / 组件来源 / 工作负载 / 环境与客户覆盖 / 修订历史」结构化工作台，为 `managed` / `fixed-url` / `manual-upload` / `artifact-repository` 补全表单字段；原始 Manifest JSON 降级为页头「源码 (JSON)」按需打开的右侧 Drawer，首屏默认不暴露裸 JSON 编辑器。
+
 ---
 
 ## 3. 前端样式 / 交互 / 布局自动验收闭环规格
 
 ### 3.1 静态 UI 质量门禁（`scripts/ui_quality_gate.py`，接入 `verify_cli.py --suite static`）
 1. **单组件库检查**：检查 `studio/package.json` 依赖禁止出现 `lucide-react`、`framer-motion`、`@radix-ui/`、`@mui/`、`@chakra-ui/`、`bootstrap`、`tailwindcss`（未经授权不得混用第二套组件库）；检查 `studio/src/` 无非 Ant Design 组件库 import。
+2. **语义化 Token 独占检查（`ui.semantic-tokens-only`）**：禁止在 `studio/src/theme/` 之外的非测试 `.css`/`.ts`/`.tsx` 中出现硬编码 `#hex` 或 `rgb()/rgba()` 色值。
+3. **Token SSOT 同步检查（`ui.token-ssot-sync`）**：校验 `studio/src/theme/tokens.ts` 与 `studio/src/theme/tokens.css` 的语义变量集合与字面值 100% 一致。
 2. **原生控件逃逸检查**：扫描 `studio/src/**/*.tsx`（排除 `*.test.tsx`），禁止原生 `<button`、`<textarea`、`<select`、`<table`、以及非 `type="file"` 的 `<input`。
 3. **分割线与边框棘轮检查**：禁止业务组件使用 `<Divider`（数量 = 0）；统计 `studio/src/**/*.css` 中 `border-(top|bottom|left|right)` 数量并设严格上限棘轮（较重构前 107 处显著下降）。
 4. **反同页分栏编辑器检查**：禁止在 CSS 中定义 `210px/220px/270px + 1fr` 或 `0.7fr 1.3fr` 这类列表+编辑左右分栏布局。

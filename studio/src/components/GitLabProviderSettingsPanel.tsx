@@ -8,6 +8,7 @@ import {
   updateGitLabProviderSettings,
 } from "../lib/api";
 import type { GitLabProviderSettings, JSONObject, SecretReference } from "../types/vela";
+import { InlineNotice } from "./InlineNotice";
 import "./gitlab-provider-settings-panel.css";
 
 const { Text, Title } = Typography;
@@ -225,23 +226,13 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
         <Tag color={applied.origin === "managed" ? "success" : "warning"}>
           {applied.origin === "managed" ? "控制面托管" : "启动配置兜底"}
         </Tag>
+        {!canManage && <Tag>当前为只读视图</Tag>}
       </div>
-      {!canManage && (
-        <Alert
-          type="info"
-          showIcon
-          message="当前为只读视图"
-          description="只有管理员可以测试或修改 Provider；项目选择仍可正常使用。"
-        />
-      )}
       {Boolean(error) && (
-        <Alert
-          closable
+        <InlineNotice
+          title={errorTitle(error)}
+          code={errorCode(error)}
           onClose={() => setError("")}
-          type="error"
-          showIcon
-          message={errorTitle(error)}
-          description={errorCode(error)}
         />
       )}
       <Form layout="vertical" disabled={!canManage} className="gitlab-provider-form">

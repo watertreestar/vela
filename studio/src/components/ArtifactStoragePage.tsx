@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import {
   getArtifactStorageSettings,
@@ -191,13 +192,10 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
     <div className="storage-page">
       {holder}
       {Boolean(error) && (
-        <Alert
-          closable
+        <InlineNotice
+          title={getErrorMessage(error)}
+          code={getErrorCode(error)}
           onClose={() => setError("")}
-          type="error"
-          showIcon
-          message={getErrorMessage(error)}
-          description={getErrorCode(error)}
         />
       )}
       <section className="storage-status" aria-label="当前制品存储状态">
@@ -235,27 +233,14 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
         </Button>
       </section>
       <div className="storage-layout">
-        <aside className="storage-guidance">
-          <Title level={2}>{input ? "组件输入存储" : "制品输出存储"}</Title>
-          <Text>{input ? "输入连接与凭据独立配置，不复用输出存储。" : "保存后立即生效，Product Manifest 继续只引用逻辑来源。"}</Text>
-          <div className="storage-boundary">
-            <strong>配置边界</strong>
-            <ul>
-              <li>页面只保存连接、策略和密钥引用。</li>
-              <li>Basic 密码、Bearer Token 与 S3 密钥均不在页面输入。</li>
-              <li>Runner 不接收对象存储凭据。</li>
-            </ul>
-          </div>
-          <Tag color={applied.origin === "managed" ? "success" : "warning"}>
-            {applied.origin === "managed" ? "已由控制面托管" : "仍使用启动兜底"}
-          </Tag>
-        </aside>
         <main className="storage-editor">
           <div className="storage-editor-heading">
-            <div>
-              <Title level={2}>连接配置</Title>
-              <Text type="secondary">S3-compatible 或 Astrum raw；Astrum 不支持 WORM。</Text>
-            </div>
+            <Space wrap align="center">
+              <Tag color={applied.origin === "managed" ? "success" : "warning"}>
+                {applied.origin === "managed" ? "控制面托管" : "启动兜底"}
+              </Tag>
+              {!canManage && <Tag>当前为只读视图</Tag>}
+            </Space>
             <Space>
               <Button
                 aria-label="测试连接"
@@ -278,9 +263,6 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
               </Button>
             </Space>
           </div>
-          {!canManage && (
-            <Alert type="info" showIcon message="当前为只读视图" description="只有管理员可以测试、保存和热切换制品存储。" />
-          )}
           <Form layout="vertical" disabled={!canManage}>
             <Form.Item label="存储后端">
               <Select

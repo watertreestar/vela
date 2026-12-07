@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GitLabProjectHubPage } from "./GitLabProjectHubPage";
 import { gitlabHubApi, type ManagedGitLabProject, type PipelineRun } from "../lib/gitlabHubApi";
@@ -20,13 +20,17 @@ beforeEach(() => {
 });
 
 describe("GitLabProjectHubPage", () => {
-  it("keeps read-only roles away from CRUD and pipeline mutation while exposing failure logs", async () => {
+  it("keeps read-only roles away from CRUD and pipeline mutation while exposing failure logs via progressive drill-down", async () => {
     render(<GitLabProjectHubPage canManage={false} canTrigger={false} />);
-    const failedJob = await screen.findByRole("button", { name: "compile-worker (build)" });
+    expect(await screen.findByRole("button", { name: "Worker" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "纳管项目" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
+    // Level 1 shows project list only; enter Level 2 by clicking project
+    fireEvent.click(screen.getByRole("button", { name: "Worker" }));
+    const failedJob = await screen.findByRole("button", { name: "compile-worker" });
     expect(screen.queryByRole("button", { name: "触发流水线" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^重\s*试$/ })).not.toBeInTheDocument();
+    // Click failed job to open Level 3 Jobs & Logs Drawer
     fireEvent.click(failedJob);
     expect(await screen.findByText("compiler exited with status 1")).toBeInTheDocument();
     expect(gitlabHubApi.log).toHaveBeenCalledWith(project.id, 201);
@@ -36,6 +40,7 @@ describe("GitLabProjectHubPage", () => {
   it("allows QA/operator retry without granting project administration", async () => {
     vi.mocked(gitlabHubApi.action).mockResolvedValue({ ...run, status: "pending" });
     render(<GitLabProjectHubPage canManage={false} canTrigger />);
+    fireEvent.click(await screen.findByRole("button", { name: "Worker" }));
     fireEvent.click(await screen.findByRole("button", { name: /^重\s*试$/ }));
     await waitFor(() => expect(gitlabHubApi.action).toHaveBeenCalledWith(project.id, 101, "retry"));
     expect(screen.queryByRole("button", { name: "纳管项目" })).not.toBeInTheDocument();
@@ -45,9 +50,13 @@ describe("GitLabProjectHubPage", () => {
     const error = new ApiError({ status: 403, code: "GITLAB_REF_NOT_ALLOWED", message: "ref denied" });
     vi.mocked(gitlabHubApi.trigger).mockRejectedValue(error);
     render(<GitLabProjectHubPage canManage canTrigger />);
-    const trigger = await screen.findByRole("button", { name: "触发流水线" });
-    await waitFor(() => expect(trigger).toBeEnabled());
-    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name: "Worker" }));
+    const openTrigger = await screen.findByRole("button", { name: /触发流水线/ });
+    fireEvent.click(openTrigger);
+    const dialog = await screen.findByRole("dialog");
+    const confirmTrigger = within(dialog).getByRole("button", { name: "触发流水线" });
+    await waitFor(() => expect(confirmTrigger).toBeEnabled());
+    fireEvent.click(confirmTrigger);
     expect(await screen.findByText(translateError(error))).toBeInTheDocument();
     expect(gitlabHubApi.trigger).toHaveBeenCalledWith(project.id, "main", {});
   });
@@ -57,6 +66,8 @@ describe("GitLabProjectHubPage", () => {
     vi.mocked(gitlabHubApi.list).mockResolvedValue([project, { ...project, id: "second", name: "Second" }]);
     vi.mocked(gitlabHubApi.pipelines).mockImplementation(id => id === project.id ? oldRuns : Promise.resolve([]));
     render(<GitLabProjectHubPage canManage={false} canTrigger={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Worker" }));
+    fireEvent.click(screen.getByRole("button", { name: /GitLab 项目中心/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Second" }));
     await waitFor(() => expect(gitlabHubApi.pipelines).toHaveBeenCalledWith("second"));
     resolveOld([run]);

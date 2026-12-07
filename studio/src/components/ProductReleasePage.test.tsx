@@ -169,7 +169,7 @@ describe("release server authority and action controls", () => {
     expect(await screen.findByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(screen.getByText("stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。")).toBeInTheDocument();
     expect(screen.getByLabelText("发布标题")).toHaveValue("Local draft before final approval");
-    expect(screen.getAllByText("待终审签发", { selector: ".ant-tag" }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("待终审签发", { selector: ".ant-tag" }).length).toBeGreaterThanOrEqual(1);
     await user.type(screen.getByLabelText("发布标题"), " retained");
     expect(screen.getByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(mutations).toEqual([{ path: "/api/product-releases/release-a/publish", method: "POST", body: { expectedRevision: 31, comment: "" } }]);
@@ -187,10 +187,15 @@ describe("release server authority and action controls", () => {
     const user = await openRelease(release, { token: "authenticated", role });
     expect(screen.getByLabelText("发布标题").hasAttribute("disabled")).toBe(!productNotes);
     expect(screen.getByLabelText("迁移指南").hasAttribute("disabled")).toBe(!engineeringNotes);
-    for (const [name, enabled] of [["保存产品说明", productNotes], ["保存研发说明", engineeringNotes], ["解绑", bind], ["创建发布单", mutate], ["开始 / 重试未完成封包", mutate], ["发布 / 刷新通道", mutate], ["取消发布单", mutate]] as const) {
-      expect(screen.getByRole("button", { name: name === "解绑" ? /^解\s*绑$/ : name }).hasAttribute("disabled")).toBe(!enabled);
+    for (const [name, enabled] of [["保存产品说明", productNotes], ["保存研发说明", engineeringNotes], ["开始 / 重试未完成封包", mutate], ["发布 / 刷新通道", mutate], ["取消发布单", mutate]] as const) {
+      expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(!enabled);
     }
-    await user.click(screen.getByRole("tab", { name: "通道与回滚" }));
+    await user.click(screen.getByRole("tab", { name: /平台绑定与封包/ }));
+    expect(screen.getByRole("button", { name: /^解\s*绑$/ }).hasAttribute("disabled")).toBe(!bind);
+    await user.click(screen.getByRole("button", { name: /产品发布单/ }));
+    expect(screen.getByRole("button", { name: /新建发布单/ }).hasAttribute("disabled")).toBe(!mutate);
+    await user.click(screen.getByRole("tab", { name: /通道与回滚/ }));
+    await user.click(screen.getByRole("button", { name: /通道访问策略/ }));
     expect(screen.getByRole("button", { name: "添加策略" }).hasAttribute("disabled")).toBe(!policy);
     expect(screen.getByRole("button", { name: "保存访问策略" }).hasAttribute("disabled")).toBe(!policy);
     expect(http.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
@@ -232,7 +237,7 @@ describe("release server authority and action controls", () => {
     vi.stubGlobal("fetch", http);
     const user = userEvent.setup();
     render(<ProductReleasePage products={[product]} builds={[]} auth={{ token: "viewer-token", role: "viewer" }} />);
-    await user.click(await screen.findByRole("tab", { name: "通道与回滚" }));
+    await user.click(await screen.findByRole("tab", { name: /通道与回滚/ }));
     expect(await screen.findByText("公开只读")).toBeInTheDocument();
     expect(screen.getByText("分发令牌")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下载当前成品" })).toBeEnabled();

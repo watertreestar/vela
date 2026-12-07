@@ -1,11 +1,11 @@
 .agent-copilot-root .ant-drawer-content {
-  background: #f7f7f8;
+  background: var(--vela-bg-subtle);
 }
 
 .agent-copilot-root .ant-drawer-header {
   padding: 18px 20px;
-  border-bottom: 1px solid #d9d9dc;
-  background: #ffffff;
+  border-bottom: 1px solid var(--vela-border-default);
+  background: var(--vela-bg-surface);
 }
 
 .agent-copilot-root .ant-drawer-body {
@@ -17,15 +17,15 @@
 
 .agent-copilot-root .ant-drawer-footer {
   padding: 12px 16px 16px;
-  border-top: 1px solid #d9d9dc;
-  background: #ffffff;
+  border-top: 1px solid var(--vela-border-default);
+  background: var(--vela-bg-surface);
 }
 
 .agent-copilot__title {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #202124;
+  color: var(--vela-text-primary);
 }
 
 .agent-copilot__context {
@@ -33,14 +33,14 @@
   gap: 9px;
   margin-bottom: 12px;
   padding: 9px 12px;
-  border: 1px solid #efc9a7;
-  border-radius: 5px;
-  background: #fff8f1;
+  border: 1px solid var(--vela-status-accent-border);
+  border-radius: var(--vela-radius-md);
+  background: var(--vela-status-accent-bg);
 }
 
 .agent-copilot__context > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.agent-copilot__context-details { display: flex; flex-wrap: wrap; gap: 6px 12px; border-top: 1px solid #f1d7c0; color: #6b5748; font-size: 11px; padding-top: 8px; }
-.agent-copilot__context-details span + span::before { color: #c7a98f; content: "·"; margin-right: 12px; }
+.agent-copilot__context-details { display: flex; flex-wrap: wrap; gap: 6px 12px; border-top: 1px solid var(--vela-status-accent-border); color: var(--vela-text-secondary); font-size: var(--vela-text-meta); padding-top: 8px; }
+.agent-copilot__context-details span + span::before { color: var(--vela-status-accent-border); content: "·"; margin-right: 12px; }
 
 .agent-copilot__mode-note,
 .agent-copilot__notice {
@@ -84,8 +84,8 @@
   align-items: center;
   gap: 6px;
   margin-bottom: 6px;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--vela-text-muted);
+  font-size: var(--vela-text-meta);
   font-weight: 600;
 }
 
@@ -98,10 +98,10 @@
   max-width: 94%;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid #dedee1;
+  border: 1px solid var(--vela-border-default);
   border-radius: 4px 10px 10px;
-  background: #ffffff;
-  color: #202124;
+  background: var(--vela-bg-surface);
+  color: var(--vela-text-primary);
   line-height: 1.65;
   white-space: pre-wrap;
 }
@@ -112,22 +112,22 @@
 }
 
 .agent-copilot__message--user .agent-copilot__message-text {
-  border-color: #a9c4ec;
+  border-color: var(--vela-brand-border);
   border-radius: 10px 4px 10px 10px;
-  background: #eef5ff;
+  background: var(--vela-brand-soft);
 }
 
 .agent-copilot__message--system .agent-copilot__message-text {
   border-style: dashed;
-  background: #f8fafc;
-  color: #475569;
+  background: var(--vela-bg-subtle);
+  color: var(--vela-text-secondary);
 }
 
 .agent-copilot__stage-summary {
   padding: 7px 10px;
-  border-left: 2px solid #94a3b8;
-  background: #f1f5f9;
-  font-size: 12px;
+  border-radius: var(--vela-radius-sm);
+  background: var(--vela-bg-selected);
+  font-size: var(--vela-text-meta);
 }
 
 .agent-copilot__tool-block {
@@ -137,7 +137,7 @@
 
 .agent-copilot__tool-card,
 .agent-copilot__approval-card {
-  border-color: #dbe3ee;
+  border-color: var(--vela-border-default);
   box-shadow: none;
 }
 
@@ -155,14 +155,14 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
-  color: #0051c3;
-  background: #e5effd;
+  border-radius: var(--vela-radius-lg);
+  color: var(--vela-brand-primary);
+  background: var(--vela-brand-soft);
 }
 
 .agent-copilot__risk-icon {
-  color: #b45309;
-  background: #fef3c7;
+  color: var(--vela-status-warning-text);
+  background: var(--vela-status-warning-bg);
 }
 
 .agent-copilot__tool-details {
@@ -176,18 +176,18 @@
   margin: 0;
   overflow: auto;
   padding: 8px;
-  border-radius: 6px;
-  background: #f1f5f9;
-  color: #334155;
-  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: var(--vela-radius-md);
+  background: var(--vela-bg-selected);
+  color: var(--vela-text-secondary);
+  font: 12px/1.5 var(--vela-font-mono);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .agent-copilot__approval-copy {
   margin: 6px 0 2px;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--vela-text-muted);
+  font-size: var(--vela-text-meta);
 }
 
 .agent-copilot__server-note {
@@ -195,7 +195,7 @@
 }
 
 .agent-copilot__server-note .ant-alert-message {
-  font-size: 12px;
+  font-size: var(--vela-text-meta);
 }
 
 .agent-copilot__approval-actions {
@@ -207,8 +207,8 @@
   align-items: center;
   gap: 5px;
   width: fit-content;
-  color: #0051c3;
-  font-size: 12px;
+  color: var(--vela-brand-primary);
+  font-size: var(--vela-text-meta);
 }
 
 .agent-copilot__typing {
@@ -216,8 +216,8 @@
   align-items: center;
   gap: 8px;
   margin: 4px 0 12px;
-  color: #64748b;
-  font-size: 12px;
+  color: var(--vela-text-muted);
+  font-size: var(--vela-text-meta);
 }
 
 .agent-copilot__composer {
@@ -233,13 +233,13 @@
 }
 
 .agent-copilot__composer-actions .ant-typography {
-  font-size: 11px;
+  font-size: var(--vela-text-meta);
 }
 
 .agent-copilot-root .ant-btn:focus-visible,
 .agent-copilot-root .ant-input:focus-visible,
 .agent-copilot-root a:focus-visible {
-  outline: 2px solid #0051c3;
+  outline: 2px solid var(--vela-focus-ring);
   outline-offset: 2px;
 }
 

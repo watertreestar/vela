@@ -235,7 +235,34 @@ function setupApi(): MockApiState {
 }
 
 async function open(user: UserEventInstance, name: string): Promise<void> {
-  await user.click(await screen.findByRole("menuitem", { name: `导航：${name}` }));
+  const routes: Record<string, { menu: string; tab?: string; button?: string }> = {
+    构建记录: { menu: "安装包构建" },
+    创建构建: { menu: "安装包构建", button: "创建构建" },
+    日志与锁定: { menu: "安装包构建", tab: "日志与锁定" },
+    组件与存储: { menu: "制品管理" },
+    制品上传: { menu: "制品管理", tab: "手动上传" },
+    镜像仓库: { menu: "制品管理", tab: "镜像仓库" },
+    覆盖配置: { menu: "产品配置", tab: "覆盖配置" },
+    Runner: { menu: "执行与自动化" },
+    交付工作流: { menu: "执行与自动化", tab: "交付工作流" },
+    通知路由: { menu: "执行与自动化", tab: "通知路由" },
+    用户管理: { menu: "账号与安全", tab: "用户管理" },
+    密钥引用: { menu: "账号与安全", tab: "密钥引用" },
+    安全设置: { menu: "账号与安全", tab: "认证与密钥后端" },
+    审计: { menu: "审计日志" },
+  };
+  const target = routes[name];
+  if (!target) {
+    await user.click(await screen.findByRole("menuitem", { name: `导航：${name}` }));
+    return;
+  }
+  await user.click(await screen.findByRole("menuitem", { name: `导航：${target.menu}` }));
+  if (target.tab) {
+    await user.click(await screen.findByRole("tab", { name: target.tab }));
+  }
+  if (target.button) {
+    await user.click(await screen.findByRole("button", { name: new RegExp(target.button) }));
+  }
 }
 
 async function action(user: UserEventInstance, buildId: string, label: string): Promise<void> {
@@ -339,7 +366,7 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "构建记录");
-    expect(screen.getByRole("heading", { name: "构建记录" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "安装包构建" })).toBeInTheDocument();
     expect(screen.getByRole("row", { name: /build-pending/ })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/builds");
   });
@@ -347,7 +374,7 @@ describe("AntD 控制台业务合约", () => {
   it("从 URL 恢复搜索、构建筛选、详情 ID 和标签页", async () => {
     window.history.replaceState({}, "", "/builds?q=gated&filter=blocked&build=build-gated&tab=release");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "构建记录" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "安装包构建" })).toBeInTheDocument();
     expect(screen.getByLabelText("搜索构建 ID、产品、状态")).toHaveValue("gated");
     expect(screen.getByRole("button", { name: /发布阻塞 2/ })).toHaveAttribute("aria-pressed", "true");
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
@@ -526,13 +553,14 @@ describe("AntD 控制台业务合约", () => {
 
   it("viewer 令牌禁用受保护的创建和审批操作", async () => {
     localStorage.setItem("packaging.auth", JSON.stringify({ token: "viewer-test", role: "viewer" }));
+    window.history.replaceState({}, "", "/create");
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "总览" });
-    await open(user, "创建构建");
+    await screen.findByRole("heading", { name: "创建构建" });
     await continueBuild(user, 4);
     expect(screen.getByRole("button", { name: "发起候选构建" })).toBeDisabled();
     await open(user, "构建记录");
+    expect(screen.getByRole("button", { name: /创建构建/ })).toBeDisabled();
     const row = screen.getByRole("row", { name: /build-pending/ });
     await user.click(within(row).getByRole("button", { name: /操\s*作/ }));
     expect(await screen.findByRole("menuitem", { name: "审批通过" })).toHaveAttribute("aria-disabled", "true");
@@ -554,12 +582,15 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
+    expect(screen.queryByLabelText("Manifest JSON")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("产品名称")).toHaveValue("智能定位平台");
+    await user.click(screen.getByRole("button", { name: /源码 \(JSON\)/ }));
     const editor = await screen.findByLabelText("Manifest JSON");
     await user.clear(editor);
     await user.paste(JSON.stringify(product));
-    await user.click(screen.getByRole("button", { name: "试运行" }));
+    await user.click(screen.getAllByRole("button", { name: "试运行" })[0]);
     expect(await screen.findByText("试运行通过")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "保存 Manifest" }));
+    await user.click(screen.getAllByRole("button", { name: "保存 Manifest" })[0]);
     await waitFor(() => expect(state.calls.some((c) => c.path.endsWith("/manifest") && c.method === "PUT")).toBe(true));
   });
 
@@ -581,7 +612,7 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "覆盖配置");
-    await user.click(screen.getByRole("button", { name: "新建覆盖" }));
+    await user.click(screen.getByRole("button", { name: /新建覆盖/ }));
     await user.type(screen.getByLabelText("覆盖名称"), "bad name");
     await user.click(screen.getByRole("button", { name: "保存覆盖" }));
     expect(await screen.findByText("覆盖名称只能包含字母、数字、点、下划线或连字符")).toBeInTheDocument();
@@ -593,13 +624,14 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
+    await user.click(screen.getByRole("button", { name: /源码 \(JSON\)/ }));
     const editor = await screen.findByLabelText("Manifest JSON");
     await user.clear(editor);
     await user.paste('{"id":}');
     expect(await screen.findByText("JSON 语法错误")).toBeInTheDocument();
     expect(editor).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByRole("button", { name: "试运行" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "保存 Manifest" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "试运行" })[0]).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "保存 Manifest" })[0]).toBeDisabled();
   });
 
   it("JSON 编辑器支持格式化并恢复有效状态", async () => {
@@ -607,6 +639,8 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "覆盖配置");
+    await user.click(screen.getByRole("button", { name: /新建覆盖/ }));
+    await user.click(await screen.findByText("高级覆盖 JSON"));
     const editor = await screen.findByLabelText("覆盖配置 JSON");
     await user.clear(editor);
     await user.paste('{"enabled":true,"retries":2}');
@@ -640,7 +674,7 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "审计");
-    expect(await screen.findByRole("heading", { name: "定位审计事件" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "审计日志" })).toBeInTheDocument();
     expect(await screen.findByText("build.create")).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText("例如 build.download"), "build.download");
     await user.click(screen.getByRole("button", { name: "查询事件" }));
@@ -716,13 +750,13 @@ describe("AntD 控制台业务合约", () => {
     expect(state.fetchMock.mock.calls).toHaveLength(count);
   });
 
-  it("页面级 Agent 入口携带上下文和建议问题", async () => {
+  it("顶栏 Agent 入口携带当前页面上下文和建议问题", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
-    await user.click(screen.getByRole("button", { name: "检查本页" }));
+    expect(screen.queryByRole("button", { name: "检查本页" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "打开构建助手" }));
     expect(await screen.findByLabelText("当前 Agent 上下文")).toHaveTextContent("总览工作区");
-    expect(screen.getByLabelText("Agent 消息输入")).toHaveValue("检查当前工作台的首要风险");
     expect(screen.getByText("1 项需要处理")).toBeInTheDocument();
   });
 
@@ -740,5 +774,40 @@ describe("AntD 控制台业务合约", () => {
     expect(apiEnvironmentLabel("/api")).toBe("同源环境");
     expect(apiEnvironmentLabel("http://localhost:8080/api")).toBe("本地环境");
     expect(apiEnvironmentLabel("https://api.example.com")).toBe("远程环境");
+  });
+
+  it("支持内置账号登录并更新头部身份与修改密码入口", async () => {
+    const state = setupApi();
+    const baseFetch = state.fetchMock;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+        const url = new URL(typeof input === "string" ? input : input.toString(), "http://localhost:8080");
+        if (url.pathname === "/api/auth/login" && options?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              token: "pps_local_demo_token",
+              expiresAt: "2026-12-07T00:00:00Z",
+              user: { id: "usr_admin", username: "admin", displayName: "系统管理员", role: "admin", enabled: true },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return baseFetch(input, options);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await user.click(screen.getByRole("button", { name: "认证与角色" }));
+    expect(await screen.findByText("内置账号登录")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("用户名"), "admin");
+    await user.type(screen.getByLabelText("密码"), "AdminPass123!");
+    await user.click(screen.getByRole("button", { name: /^登\s*录$/ }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "认证与角色" })).toHaveTextContent("系统管理员 (admin)"),
+    );
+    await user.click(screen.getByRole("button", { name: "认证与角色" }));
+    expect(await screen.findByRole("tab", { name: "修改密码" })).toBeInTheDocument();
   });
 });

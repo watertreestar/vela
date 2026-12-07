@@ -1,31 +1,26 @@
 .vela-gitlab-page {
   display: grid;
-  gap: 24px;
+  gap: 28px;
 }
 
 .vela-gitlab-trigger {
   display: grid;
-  grid-template-columns: minmax(220px, 0.7fr) minmax(480px, 1.3fr);
-  gap: 32px;
-  padding: 20px;
-  border: 1px solid var(--vela-line);
-  border-radius: var(--vela-radius);
-  background: var(--vela-surface);
+  gap: 14px;
+  max-width: 1040px;
+  padding: 0;
 }
 
 .vela-gitlab-webhook {
   display: grid;
-  gap: 16px;
-  padding: 20px;
-  border: 1px solid var(--vela-line);
-  border-radius: var(--vela-radius);
-  background: var(--vela-surface);
+  gap: 14px;
+  max-width: 1040px;
+  padding: 0;
 }
 
 .vela-gitlab-webhook h2.ant-typography,
 .vela-gitlab-trigger h2.ant-typography,
 .vela-gitlab-events-heading h2.ant-typography {
-  font-size: 15px;
+  font-size: var(--vela-text-section);
   font-weight: 600;
   line-height: 22px;
 }
@@ -38,9 +33,9 @@
   gap: 12px;
 }
 
-.vela-gitlab-webhook-status { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--vela-line); }
+.vela-gitlab-webhook-status { display: grid; gap: 12px; padding-top: 8px; }
 .vela-gitlab-webhook-status > div:first-child { display: flex; align-items: center; gap: 8px; }
-.vela-gitlab-webhook-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--vela-line); }
+.vela-gitlab-webhook-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border-radius: var(--vela-radius); background: var(--vela-subtle); }
 
 .vela-gitlab-trigger-copy {
   max-width: 42ch;
