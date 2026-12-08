@@ -114,7 +114,8 @@ func verifyOIDCJWT(ctx context.Context, token string, config oidcConfig, now tim
 	if err := decodeJWTJSON(parts[1], &claims); err != nil {
 		return authPrincipal{}, err
 	}
-	if !claimEquals(claims["iss"], config.issuer) {
+	issuer, issuerOK := claims["iss"].(string)
+	if !issuerOK || issuer != config.issuer {
 		return authPrincipal{}, errors.New("jwt issuer mismatch")
 	}
 	if !audienceContains(claims["aud"], config.audience) {
@@ -134,7 +135,13 @@ func verifyOIDCJWT(ctx context.Context, token string, config oidcConfig, now tim
 	if !ok || subject == "" {
 		return authPrincipal{}, errors.New("jwt subject missing")
 	}
-	return authPrincipal{ID: "oidc:" + subject, Role: role}, nil
+	// subjectClaim may be configured as a display/audit alias. Inbox identity
+	// always uses the standard immutable sub, preserving its exact bytes.
+	stableSub, subOK := claims["sub"].(string)
+	if !subOK || strings.TrimSpace(stableSub) == "" {
+		return authPrincipal{}, errors.New("jwt stable subject missing")
+	}
+	return authPrincipal{ID: "oidc:" + subject, Role: role, ReaderKey: oidcReaderKey(issuer, stableSub)}, nil
 }
 
 func fetchOIDCJWK(ctx context.Context, jwksURL string, kid string) (*rsa.PublicKey, error) {

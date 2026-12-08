@@ -322,6 +322,7 @@ func (s Server) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	body := buildMetrics(builds, uploads, now)
+	body += s.notificationMetrics()
 	references, err := s.store.ListSecretReferences()
 	if err != nil {
 		// Secret-reference governance is an independent subsystem. Keep the
@@ -1815,13 +1816,13 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if updated.Status == domain.BuildSucceeded && candidateBuild(updated) {
-		s.recordBuildNotification("build.preview_ready", "info", "Preview 已生成",
-			buildNotificationMessage(updated, "Runner 已生成 Preview 制品，等待人工验证。"),
+		s.recordBuildNotification("build.preview_ready", "info", "候选构建已完成",
+			buildNotificationMessage(updated, "Runner 已生成候选制品，等待人工验证。"),
 			updated, map[string]string{"artifactUri": updated.ArtifactURI, "downloadUrl": updated.DownloadURL})
 	}
 	if updated.Status == domain.BuildFailed {
 		s.recordBuildNotification("build.failed", "critical", "构建失败",
-			buildNotificationMessage(updated, firstNonEmpty(updated.Error, "Runner 报告构建失败。")),
+			buildNotificationMessage(updated, "构建失败："+firstNonEmpty(updated.Error, "Runner 未提供错误详情。")),
 			updated, map[string]string{"error": updated.Error})
 	}
 	if updated.Status == domain.BuildSucceeded {
@@ -2203,7 +2204,18 @@ func buildReleaseEvidenceArchive(report domain.ReproducibilityReport, workflow *
 
 func (s Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	cursor, err := decodeNotificationCursor(r.URL.Query().Get("cursor"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid notification cursor", nil)
+		return
+	}
+	reader := notificationReader(r)
 	notifications, err := s.store.ListNotifications(domain.NotificationFilter{
+		Reader:       &reader,
+		Before:       cursor,
 		Type:         r.URL.Query().Get("type"),
 		Severity:     r.URL.Query().Get("severity"),
 		ResourceType: r.URL.Query().Get("resourceType"),
@@ -2219,20 +2231,29 @@ func (s Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	unread, err := s.store.CountNotifications(domain.NotificationFilter{Reader: &reader, ReadStatus: "unread"})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("X-Vela-Unread-Count", strconv.FormatInt(unread, 10))
+	if len(notifications) == limit {
+		w.Header().Set("X-Vela-Next-Cursor", encodeNotificationCursor(notifications[len(notifications)-1]))
+	}
 	writeJSON(w, http.StatusOK, notifications)
 }
 
 func (s Server) markNotificationRead(w http.ResponseWriter, r *http.Request) {
-	notification, err := s.store.MarkNotificationRead(r.PathValue("id"))
+	notification, err := s.store.MarkNotificationRead(r.PathValue("id"), notificationReader(r))
 	if err != nil {
-		writeError(w, http.StatusNotFound, err)
+		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, notification)
 }
 
 func (s Server) markAllNotificationsRead(w http.ResponseWriter, r *http.Request) {
-	notifications, err := s.store.MarkAllNotificationsRead()
+	notifications, err := s.store.MarkAllNotificationsRead(notificationReader(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -2411,8 +2432,8 @@ func (s Server) recordBuildNotification(notificationType string, severity string
 		CreatedAt:    time.Now().UTC(),
 		Type:         notificationType,
 		Severity:     severity,
-		Title:        title,
-		Message:      message,
+		Title:        notificationErrorText(title),
+		Message:      notificationErrorText(message),
 		ResourceType: "build",
 		ResourceID:   build.ID,
 		ProductID:    build.ProductID,
@@ -2428,7 +2449,7 @@ func (s Server) recordBuildNotification(notificationType string, severity string
 	}
 	for key, value := range metadata {
 		if value != "" {
-			notification.Metadata[key] = value
+			notification.Metadata[key] = notificationErrorText(value)
 		}
 	}
 	if err := s.store.SaveNotification(notification); err != nil {
@@ -2450,8 +2471,8 @@ func (s Server) recordStorageNotification(operation string, resourceID string, p
 		CreatedAt:    time.Now().UTC(),
 		Type:         "storage.unavailable",
 		Severity:     "critical",
-		Title:        title,
-		Message:      message,
+		Title:        notificationErrorText(title),
+		Message:      notificationErrorText(message),
 		ResourceType: "artifact_store",
 		ResourceID:   resourceID,
 		ProductID:    productID,
@@ -2459,7 +2480,7 @@ func (s Server) recordStorageNotification(operation string, resourceID string, p
 		ActionURL:    "/uploads",
 		Metadata: map[string]string{
 			"operation": operation,
-			"error":     cause.Error(),
+			"error":     notificationErrorText(cause.Error()),
 		},
 	}
 	if err := s.store.SaveNotification(notification); err != nil {
@@ -3671,6 +3692,7 @@ func cors(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Request-Id,X-Correlation-Id,X-Release-Token,X-Runner-Execution")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Vela-Unread-Count,X-Vela-Next-Cursor")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

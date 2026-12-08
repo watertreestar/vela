@@ -180,6 +180,19 @@ create index if not exists notifications_resource_idx on notifications(resource_
 create index if not exists notifications_build_idx on notifications(build_id, created_at desc);
 create index if not exists notifications_product_idx on notifications(product_id, created_at desc);
 
+-- Existing notifications.read_at is an immutable legacy baseline for every
+-- current and future reader. No backfill rewrites notification/outbox payloads.
+create table if not exists notification_reader_states (
+  notification_id text not null references notifications(id),
+  reader_key text not null,
+  read_at timestamptz,
+  compacted boolean not null default false,
+  primary key (notification_id, reader_key),
+  check ((compacted and read_at is null) or (not compacted and read_at is not null))
+);
+create index if not exists notification_reader_expiry_idx
+  on notification_reader_states(read_at) where not compacted;
+
 create table if not exists notification_deliveries (
   id text primary key,
   notification_id text not null,
@@ -994,130 +1007,6 @@ func (s *PostgresStore) ReadNotification(id string) (domain.Notification, error)
 		return domain.Notification{}, err
 	}
 	return notification, nil
-}
-
-func (s *PostgresStore) ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	rows, err := s.db.Query(`
-select payload
-from notifications
-where ($1 = '' or type = $1)
-  and ($2 = '' or severity = $2)
-  and ($3 = '' or resource_type = $3)
-  and ($4 = '' or resource_id = $4)
-  and ($5 = '' or build_id = $5)
-  and ($6 = '' or product_id = $6)
-  and ($7 = '' or upload_id = $7)
-  and ($8 = '' or runner_id = $8)
-  and ($9 = '' or ($9 = 'read' and read_at is not null) or ($9 = 'unread' and read_at is null))
-order by created_at desc
-limit $10
-`, filter.Type, filter.Severity, filter.ResourceType, filter.ResourceID, filter.BuildID,
-		filter.ProductID, filter.UploadID, filter.RunnerID, filter.ReadStatus, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	notifications := []domain.Notification{}
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var notification domain.Notification
-		if err := json.Unmarshal(raw, &notification); err != nil {
-			return nil, err
-		}
-		notifications = append(notifications, notification)
-	}
-	return notifications, rows.Err()
-}
-
-func (s *PostgresStore) MarkNotificationRead(id string) (domain.Notification, error) {
-	var raw []byte
-	if err := s.db.QueryRow(`select payload from notifications where id = $1`, id).Scan(&raw); err != nil {
-		if err == sql.ErrNoRows {
-			return domain.Notification{}, apperr.NotFound("notification", id)
-		}
-		return domain.Notification{}, err
-	}
-	var notification domain.Notification
-	if err := json.Unmarshal(raw, &notification); err != nil {
-		return domain.Notification{}, err
-	}
-	if notification.ReadAt == nil {
-		now := time.Now().UTC()
-		notification.ReadAt = &now
-	}
-	payload, err := json.Marshal(notification)
-	if err != nil {
-		return domain.Notification{}, err
-	}
-	_, err = s.db.Exec(`
-update notifications
-set read_at = $2, payload = $3::jsonb
-where id = $1
-`, notification.ID, notification.ReadAt, string(payload))
-	if err != nil {
-		return domain.Notification{}, err
-	}
-	return notification, nil
-}
-
-func (s *PostgresStore) MarkAllNotificationsRead() ([]domain.Notification, error) {
-	rows, err := s.db.Query(`select payload from notifications where read_at is null order by created_at desc`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	now := time.Now().UTC()
-	notifications := []domain.Notification{}
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var notification domain.Notification
-		if err := json.Unmarshal(raw, &notification); err != nil {
-			return nil, err
-		}
-		notification.ReadAt = &now
-		notifications = append(notifications, notification)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, notification := range notifications {
-		payload, err := json.Marshal(notification)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := s.db.Exec(`
-update notifications
-set read_at = $2, payload = $3::jsonb
-where id = $1
-`, notification.ID, notification.ReadAt, string(payload)); err != nil {
-			return nil, err
-		}
-	}
-	return notifications, nil
-}
-
-func (s *PostgresStore) PruneReadNotificationsBefore(before time.Time) (int, error) {
-	result, err := s.db.Exec(`delete from notifications where read_at is not null and read_at < $1`, before)
-	if err != nil {
-		return 0, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return int(count), nil
 }
 
 func (s *PostgresStore) ListSecretReferences() ([]domain.SecretReference, error) {

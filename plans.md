@@ -4,7 +4,7 @@
 
 当前为 **Milestone MVP：交付外环**；Milestone A（远程 Dagger Engine 实验）、Milestone B（受控研发内环）未开始。规划仅保留 Milestone / Phase 两层；验收使用 static、unit、e2e、live 检查集合，不再另立开发阶段编号。
 
-需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
+站内信多账号升级的已确认增量需求以 [精简版](docs/requirements/inbox-multi-reader.human.md) 与 [详细版](docs/requirements/inbox-multi-reader.ai-spec.md) 为准（Phase 14 后端及 Phase 15 Studio 已实现并通过专项验证；累计门禁尚未全绿，独立复审与部署未执行）；需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
 
 | Phase | 范围 | 当前证据状态 |
 |---|---|---|
@@ -20,9 +20,19 @@
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 已实现；真实 Astrum/RustFS 输入输出全部四组合（Astrum→Astrum、Astrum→S3、S3→Astrum、S3→S3）+ PG18 重启后历史 Provider 懒恢复（81 项断言）通过 |
 | 11 | Studio 双轨发布、QA 与通道工作台 | 已实现并完成收口：补齐通道分发下载/端点复制、旧 Preview 文案收口及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器核查通过 |
 | 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现并完成收口：补齐「原始存储」只读未核验浏览页签及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器核查通过；真实上游接入不由空目录证明 |
-| 13 | CI 模板、发布证据、隔离环境验收 | 已达成 MVP 范围闭环（Windows 生产可信签名经用户确认暂缓）：最新 HEAD 累计 `e2e`（18/18）通过；单部署端到端隔离集成 live（真实 GitLab CE/Runner + RustFS 输入与 Object Lock 输出 + PG18 + Nomad 1.9.6 Windows `raw_exec`/ACL + Bun Runner + Inno Setup 7 + Webhook/签名钉钉双路由 + 通道策略/回滚 + 证据归档 + 重启持久化，87/87 断言）全部通过 |
+| 13 | CI 模板、发布证据、隔离环境验收 | 已达成 MVP 范围闭环（Windows 生产可信签名经用户确认暂缓）：Phase 13 历史检查点累计 `e2e`（18/18）通过；单部署端到端隔离集成 live（真实 GitLab CE/Runner + RustFS 输入与 Object Lock 输出 + PG18 + Nomad 1.9.6 Windows `raw_exec`/ACL + Bun Runner + Inno Setup 7 + Webhook/签名钉钉双路由 + 通道策略/回滚 + 证据归档 + 重启持久化，87/87 断言）全部通过 |
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
+
+## 站内信多账号升级（Studio 检查点已验证，累计门禁未全绿）
+
+用户确认：按通知类型映射五角色；固定角色 Token 按共享身份；旧全局已读所有账号继承、旧未读维持未读；按每读者 `readAt` 计算保留期，只清理过期个人已读详情，仍有未读用户时不得删除通知。通知类型矩阵、首次提醒基线、可见态轮询、合并/筛选/深链、清理不复活已读的契约见上述双文档。Phase 14 已实现五角色类型权限、服务端读者身份、双存储个人已读、旧全局基线继承、超期个人时间压缩与中文通知；Conductor vet/test/全包 race 及真实隔离 PG18 迁移、回滚、双账号进程重启通过。最后收紧标准 OIDC `sub` 后，受影响 API/store race 再次通过。实现与证据边界见 [后端交付记录](docs/plan/reviews/inbox-multi-reader-backend-2026-12-08.md)。Phase 15 已实现 12 秒可见态轮询、首次静默基线、切号隔离、合并提醒、筛选和五类安全深链；Studio 类型检查、全量 Vitest/Playwright、生产构建及 Kettu 桌面/手机检查通过。最终累计 19 项中 17 项通过，Runner 缺少 `tsc`；Python 145 项测试出现 1 个 error，单独复跑 145/145 通过，原错误原因未确定。详见 [Studio 交付记录](docs/plan/reviews/inbox-multi-reader-studio-2026-12-08.md)。Phase 16 的独立复审、部署及 live 未执行，未推送。
+
+| 增量 Phase（Milestone MVP 内） | 可独立验收交付 | 验收集合与边界 |
+|---|---|---|
+| 14 | Conductor 身份作用域、类型角色矩阵、JSONStore/PG per-reader 已读、旧数据迁移/清理、中文通知 | 已实现并验证：Conductor `go vet ./...`、`go test ./...`、`go test -race ./...`，PG18.7 迁移/并发/事务回滚/双账号实际进程重启均通过；未运行全仓累计验收，不覆盖无关本地改动 |
+| 15 | Studio 可见态轮询/首次基线、Ant Design 合并提醒、筛选及五类跳转 | 已实现；Studio typecheck、全量 Vitest/Playwright 与生产构建通过，站内信专项 Vitest 23/23、Playwright 10/10；Kettu 1280×900 / 390×844 合成数据交互检查完成 |
+| 16 | 累计 `python scripts/verify_cli.py check --suite e2e --json`、独立复审、受控 ubuntu-a 协作部署 | 累计已执行但未全绿：最终 17/19，Runner 缺 `tsc`，Python 单次错误后单独复跑通过；独立复审、部署及真实构建通知/PG18 双账号重启 live 未执行，不碰 `*:8081` 或既有容器 |
 
 ## 阶段一与阶段二交付与 live 证据（2026-12-07）
 

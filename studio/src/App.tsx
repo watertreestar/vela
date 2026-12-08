@@ -91,6 +91,7 @@ import {
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   getAuthState,
+  getAuthGeneration,
   getBuildLock,
   getHealth,
   getPublicAuthConfig,
@@ -113,14 +114,11 @@ import {
   getProductOverlay,
   listAuditEvents,
   listBuilds,
-  listNotifications,
   listProductManifestRevisions,
   listProductOverlays,
   listProducts,
   listRunners,
   listUploads,
-  markAllNotificationsRead,
-  markNotificationRead,
   rejectBuild,
   restoreProductManifestRevision,
   retryBuild,
@@ -176,6 +174,8 @@ import { BuildChannelGate } from "./components/BuildChannelGate";
 import { ManifestComponentSources } from "./components/ManifestComponentSources";
 import { UserManagementPage } from "./components/UserManagementPage";
 import { InlineNotice, StudioNotificationProvider } from "./components/InlineNotice";
+import { InboxBell } from "./components/InboxBell";
+import { resolveInboxTarget } from "./lib/inboxTarget";
 import { LoginPage } from "./components/LoginPage";
 import {
   ROLE_OPTIONS,
@@ -1025,17 +1025,6 @@ function downloadJson(value: unknown, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function notificationStatus(severity?: string): BadgeProps["status"] {
-  const map: Record<string, BadgeProps["status"]> = {
-    critical: "error",
-    error: "error",
-    warning: "warning",
-    info: "processing",
-    success: "success",
-  };
-  return (severity && map[severity]) || "default";
-}
-
 export default function App() {
   const initialRoute = useRef<BrowserRouteState>(readBrowserRoute()).current;
   const [screens, setScreens] = useState(() => ({
@@ -1057,7 +1046,6 @@ export default function App() {
   const [builds, setBuilds] = useState<BuildRecord[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
   const [runners, setRunners] = useState<RunnerStatus[]>([]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [auditFilter, setAuditFilterState] = useState<AuditFilterState>(initialRoute.auditFilter);
   const [auth, setAuth] = useState<AuthState>(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
@@ -1111,6 +1099,8 @@ export default function App() {
   const [routeBuildId, setRouteBuildId] = useState(initialRoute.buildId);
   const [detailTab, setDetailTab] = useState<DetailTabKey>(initialRoute.detailTab);
   const [routeProductId, setRouteProductId] = useState(initialRoute.productId);
+  const [resourceRoute, setResourceRoute] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
+  const [inboxNavigation, setInboxNavigation] = useState(0);
   const [logBuildId, setLogBuildId] = useState(initialRoute.logBuildId);
   const [busy, setBusy] = useState("");
   const [search, setSearch] = useState(initialRoute.search);
@@ -1183,6 +1173,8 @@ export default function App() {
       filter: value === "builds" ? buildFilter : null,
       product: productScoped ? form.productId || routeProductId || null : null,
       logBuild: value === "logs" ? logBuildId || null : null,
+      release: null,
+      managedProject: null,
       action: value === "audit" ? auditFilter.action : null,
       resourceType: value === "audit" ? auditFilter.resourceType : null,
       resourceId: value === "audit" ? auditFilter.resourceId : null,
@@ -1191,6 +1183,9 @@ export default function App() {
       uploadId: value === "audit" ? auditFilter.uploadId : null,
       ...routeUpdates,
     });
+    // pushState does not emit popstate. Navigation must update React even for
+    // the same page/URL; unrelated query edits must not reset the project tab.
+    setResourceRoute(new URLSearchParams(window.location.search));
   };
 
   const changeLogBuild = (id: string, options: RouteSyncOptions = {}) => {
@@ -1208,18 +1203,16 @@ export default function App() {
     setLoading(!manual);
     setError("");
     try {
-      const [p, b, u, r, n] = await Promise.all([
+      const [p, b, u, r] = await Promise.all([
         listProducts(),
         listBuilds(),
         listUploads(),
         listRunners(),
-        listNotifications({ limit: 50 }),
       ]);
       setProducts(p);
       setBuilds(b);
       setUploads(u);
       setRunners(r);
-      setNotifications(n);
       const selectedProduct = p.find((item) => item.id === routeProductId) || p.find((item) => item.id === form.productId) || p[0];
       if (selectedProduct && selectedProduct.id !== product?.id) {
         await selectProduct(selectedProduct, true, { syncRoute: false, confirmDirty: false });
@@ -1310,7 +1303,6 @@ export default function App() {
       setBuilds([]);
       setUploads([]);
       setRunners([]);
-      setNotifications([]);
       setAudit([]);
       if (window.location.pathname !== "/login") {
         postLoginPathRef.current = `${routePath(readBrowserRoute().page)}${window.location.search}${window.location.hash}`;
@@ -1330,9 +1322,22 @@ export default function App() {
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
   }, [notify]);
 
+  const detailAuth = useRef(auth);
+  useEffect(() => {
+    if (detailAuth.current === auth) return;
+    detailAuth.current = auth;
+    detailRequest.current += 1;
+    setDetailOpen(false);
+    setDetail(null);
+    setDetailData(emptyBuildDetail());
+    setDetailError("");
+    setDetailLoading(false);
+  }, [auth]);
+
   useEffect(() => {
     const applyRoute = () => {
       const route = readBrowserRoute();
+      setResourceRoute(new URLSearchParams(window.location.search));
       setPageState(route.page);
       setSearch(route.search);
       setBuildFilterState(route.buildFilter);
@@ -1491,6 +1496,8 @@ export default function App() {
   async function inspect(build: BuildRecord, options: InspectOptions = {}) {
     if (!build?.id) return;
     const requestId = ++detailRequest.current;
+    const generation = getAuthGeneration();
+    const current = () => requestId === detailRequest.current && generation === getAuthGeneration();
     setRouteBuildId(build.id);
     if (options.syncRoute !== false) updateBrowserRoute(page, { build: build.id, tab: null });
     if (options.resetTab ?? options.syncRoute !== false) setDetailTab("logs");
@@ -1509,13 +1516,13 @@ export default function App() {
         getBuildReleaseCheck(build.id),
         getBuildReproducibilityReport(build.id),
       ]);
-      if (requestId === detailRequest.current) {
+      if (current()) {
         setDetailData({ automationRuns, deliveries, graph, logs, lock, release, reproducibility });
       }
     } catch (e) {
-      if (requestId === detailRequest.current) setDetailError(toErrorValue(e));
+      if (current()) setDetailError(toErrorValue(e));
     } finally {
-      if (requestId === detailRequest.current) setDetailLoading(false);
+      if (current()) setDetailLoading(false);
     }
   }
 
@@ -1693,18 +1700,14 @@ export default function App() {
     }
   }
 
-  async function readNotification(n: NotificationItem) {
-    try {
-      await markNotificationRead(n.id);
-      setNotifications((old) => old.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
-      if (n.buildId) {
-        changePage("builds", { build: n.buildId });
-        const build = builds.find((b) => b.id === n.buildId);
-        if (build) await inspect(build, { syncRoute: false, resetTab: true });
-      }
-    } catch (e) {
-      setError(toErrorValue(e));
-    }
+  async function openInboxTarget(item: NotificationItem, isCurrent: () => boolean) {
+    const target = await resolveInboxTarget(item, auth.token ? auth.role : "admin");
+    if (!isCurrent()) return;
+    changePage(target.page, target.params);
+    // A notification click is a new navigation even if its URL is unchanged.
+    setInboxNavigation((value) => value + 1);
+    if (target.fallback) notice.info("资源已不可用或无权访问，已返回可访问页面");
+    if (target.build) await inspect(target.build, { syncRoute: false, resetTab: true });
   }
 
   const shownBuilds = useMemo(
@@ -1857,7 +1860,6 @@ export default function App() {
       setBuilds([]);
       setUploads([]);
       setRunners([]);
-      setNotifications([]);
       setAudit([]);
     }
     notice.success("已退出登录");
@@ -2007,85 +2009,7 @@ export default function App() {
                 助手
               </Button>
             </Tooltip>
-            <Dropdown
-              trigger={["click"]}
-              popupRender={() => (
-                <Card
-                  className="vela-notification-card"
-                  title="通知中心"
-                  size="small"
-                  style={{ width: "min(380px, calc(100vw - 24px))" }}
-                  extra={
-                    <Button
-                      type="link"
-                      onClick={async () => {
-                        try {
-                          await markAllNotificationsRead();
-                          setNotifications((x) => x.map((n) => ({ ...n, readAt: new Date().toISOString() })));
-                        } catch (e) {
-                          setError(toErrorValue(e));
-                        }
-                      }}
-                    >
-                      全部已读
-                    </Button>
-                  }
-                >
-                  <Text type="secondary">
-                    {notifications.filter((n) => !n.readAt).length
-                      ? `${notifications.filter((n) => !n.readAt).length} 条未读`
-                      : "没有未读通知"}
-                  </Text>
-                  <List
-                    dataSource={notifications}
-                    locale={{ emptyText: "暂无平台通知" }}
-                    renderItem={(n) => (
-                      <List.Item
-                        className={!n.readAt ? "is-unread" : ""}
-                        actions={[
-                          ...(!n.readAt
-                            ? [
-                                <Button key="read" size="small" onClick={() => void readNotification(n)}>
-                                  已读
-                                </Button>,
-                              ]
-                            : []),
-                          ...(n.buildId
-                            ? [
-                                <Button
-                                  key="view"
-                                  size="small"
-                                  onClick={() => {
-                                    const b = builds.find((x) => x.id === n.buildId);
-                                    if (b) void inspect(b);
-                                  }}
-                                >
-                                  查看
-                                </Button>,
-                              ]
-                            : []),
-                        ]}
-                      >
-                        <List.Item.Meta
-                          avatar={<Badge status={notificationStatus(n.severity)} />}
-                          title={n.title || n.type || "平台通知"}
-                          description={
-                            <div className="vela-notification-copy">
-                              <span>{n.message || "没有详细说明"}</span>
-                              <time>{when(n.createdAt)}</time>
-                            </div>
-                          }
-                        />
-                      </List.Item>
-                    )}
-                  />
-                </Card>
-              )}
-            >
-              <Badge count={notifications.filter((n) => !n.readAt).length}>
-                <Button aria-label={`通知，${notifications.filter((n) => !n.readAt).length} 条未读`} icon={<BellOutlined />} />
-              </Badge>
-            </Dropdown>
+            <InboxBell auth={auth} enabled={authChecked && (!authEnabled || Boolean(auth.token)) && auth.role !== "runner"} onNavigate={openInboxTarget} />
           </Space>
         </Header>
         <Content className="vela-content">
@@ -2109,6 +2033,8 @@ export default function App() {
               <Page
                 key={auth.token || "anon"}
                 page={page}
+                resourceRoute={resourceRoute}
+                inboxNavigation={inboxNavigation}
                 products={products}
                 product={product}
                 builds={shownBuilds}
@@ -2384,6 +2310,8 @@ interface AuditSectionProps {
 
 interface PageProps {
   page: PageKey;
+  resourceRoute: URLSearchParams;
+  inboxNavigation: number;
   products: Product[];
   product: Product | undefined;
   builds: BuildRecord[];
@@ -2420,6 +2348,13 @@ interface PageProps {
 
 function Page(props: PageProps) {
   const { page } = props;
+  const [integrationTab, setIntegrationTab] = useState("projects");
+  const releaseId = props.resourceRoute.get("release") || "";
+  const productId = props.resourceRoute.get("product") || "";
+  const managedProjectId = props.resourceRoute.get("managedProject") || "";
+  useEffect(() => {
+    if (managedProjectId) setIntegrationTab("projects");
+  }, [props.resourceRoute, managedProjectId]);
   if (page === "overview") return <Overview {...props} />;
   if (page === "create") {
     return (
@@ -2469,7 +2404,7 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "releases") return <ProductReleasePage products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} />;
+  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} />;
   if (page === "storage" || page === "uploads" || page === "registries") {
     const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
     return (
@@ -2495,7 +2430,7 @@ function Page(props: PageProps) {
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") {
     return (
-      <Tabs items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
+      <Tabs activeKey={integrationTab} onChange={setIntegrationTab} items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage key={`${managedProjectId || "list"}:${props.inboxNavigation}`} initialProjectId={managedProjectId} canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
         builds={props.allBuilds || props.builds}
         canTrigger={can(props.auth, "pipeline.trigger")}
         canManage={can(props.auth, "integration.manage")}
