@@ -798,6 +798,9 @@ type AutomationWorkflowEdge struct {
 }
 
 type NotificationFilter struct {
+	// A nil Reader is reserved for internal delivery/diagnostic callers.
+	Reader       *NotificationReader
+	Before       *NotificationCursor
 	Type         string
 	Severity     string
 	ResourceType string
@@ -808,6 +811,18 @@ type NotificationFilter struct {
 	RunnerID     string
 	ReadStatus   string
 	Limit        int
+}
+
+type NotificationCursor struct {
+	CreatedAt time.Time `json:"createdAt"`
+	ID        string    `json:"id"`
+}
+
+type NotificationStorageStats struct {
+	Notifications int64
+	Details       int64
+	Tombstones    int64
+	Bytes         int64
 }
 
 type APIErrorDetail struct {

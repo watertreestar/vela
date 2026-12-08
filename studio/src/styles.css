@@ -745,3 +745,15 @@ select { font: inherit; }
   .vela-json-workbench,
   .vela-json-status > span { transition: none !important; }
 }
+
+.vela-inbox-filters { display: flex; margin-block: 8px; }
+.vela-inbox-filters .ant-select { min-width: 100px; max-width: 100%; }
+.vela-inbox-error { color: var(--vela-text-muted); margin-block: 8px; }
+.vela-notification-copy { overflow-wrap: anywhere; }
+.vela-notification-card .ant-list-item-meta { min-width: 0; }
+.vela-notification-card .ant-list-item-action { margin-inline-start: 8px; }
+.vela-inbox-toast { max-width: calc(100vw - 32px); }
+@media (max-width: 575px) {
+  .ant-notification-bottomRight:has(.vela-inbox-toast) { bottom: 64px !important; }
+  .vela-inbox-toast .ant-notification-notice-description { max-height: 44px; overflow-y: auto; }
+}

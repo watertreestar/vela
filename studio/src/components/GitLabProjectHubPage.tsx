@@ -9,7 +9,7 @@ import { gitlabHubApi, type JobLogTail, type ManagedGitLabProject, type Pipeline
 import { InlineNotice } from "./InlineNotice";
 import "./gitlab-project-hub-page.css";
 
-export interface GitLabProjectHubPageProps { canManage: boolean; canTrigger: boolean }
+export interface GitLabProjectHubPageProps { canManage: boolean; canTrigger: boolean; initialProjectId?: string }
 type EditorValues = ManagedGitLabProject & { variablesText: string };
 const failureText = (error: unknown) => translateError(error instanceof Error ? error : { code: "REQUEST_FAILED" });
 
@@ -26,7 +26,7 @@ function status(value?: string) {
   return <Tag color={meta.color}>{meta.label}</Tag>;
 }
 
-export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHubPageProps) {
+export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId = "" }: GitLabProjectHubPageProps) {
   const [notice, holder] = message.useMessage();
   const [projects, setProjects] = useState<ManagedGitLabProject[]>([]);
   const [selected, setSelected] = useState<string>();
@@ -81,7 +81,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger }: GitLabProjectHub
       .then((items) => {
         if (active) {
           setProjects(items);
-          setSelected((old) => (old && items.some((item) => item.id === old) ? old : undefined));
+          setSelected((old) => (old && items.some((item) => item.id === old) ? old : items.some((item) => item.id === initialProjectId) ? initialProjectId : undefined));
         }
       })
       .catch((err) => { if (active) setError(failureText(err)); })

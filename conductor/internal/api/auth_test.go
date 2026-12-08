@@ -488,7 +488,7 @@ func TestSessionTokensPreserveAllUserRoles(t *testing.T) {
 			now := time.Now().UTC()
 			for _, role := range []string{roleAdmin, roleOperator, roleQA, roleProduct, roleViewer} {
 				t.Run(role, func(t *testing.T) {
-					principal := authPrincipal{ID: "oidc:" + role, Role: role}
+					principal := authPrincipal{ID: "oidc:" + role, Role: role, ReaderKey: oidcReaderKey("https://idp.example", role)}
 					token, sessionID, expiresAt, err := server.issueSessionToken(principal, now)
 					if err != nil {
 						t.Fatal(err)

@@ -188,3 +188,25 @@ groups:
         annotations:
           summary: Vela still uses deprecated GITLAB_PACKAGE_TOKEN configuration
           description: Migrate the credential into the configured Secret Backend and set GITLAB_PROVIDER_SECRET_REF before enabling deny policy.
+
+  - name: vela-notification-inventory
+    rules:
+      - alert: VelaNotificationInventoryUnavailable
+        expr: packaging_notification_inventory_available == 0
+        for: 5m
+        labels:
+          severity: warning
+          category: notifications
+        annotations:
+          summary: Vela notification inventory cannot be read
+          description: Inspect notification storage and reader-state health; do not delete tombstones to recover space.
+
+      - alert: VelaNotificationStorageGrowing
+        expr: packaging_notification_storage_bytes > 1073741824
+        for: 30m
+        labels:
+          severity: warning
+          category: notifications
+        annotations:
+          summary: Vela notification storage exceeds one GiB
+          description: Review growth and plan an approved archive policy. Personal compaction preserves read tombstones and never deletes notification bodies.

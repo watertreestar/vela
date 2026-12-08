@@ -60,8 +60,10 @@ type Store interface {
 	SaveNotification(notification domain.Notification) error
 	ReadNotification(id string) (domain.Notification, error)
 	ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error)
-	MarkNotificationRead(id string) (domain.Notification, error)
-	MarkAllNotificationsRead() ([]domain.Notification, error)
+	CountNotifications(filter domain.NotificationFilter) (int64, error)
+	NotificationStorageStats() (domain.NotificationStorageStats, error)
+	MarkNotificationRead(id string, reader domain.NotificationReader) (domain.Notification, error)
+	MarkAllNotificationsRead(reader domain.NotificationReader) ([]domain.Notification, error)
 	PruneReadNotificationsBefore(before time.Time) (int, error)
 	CreateNotificationDelivery(delivery domain.NotificationDelivery) error
 	ReadNotificationDelivery(id string) (domain.NotificationDelivery, error)
