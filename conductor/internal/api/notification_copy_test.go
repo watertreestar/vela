@@ -9,6 +9,14 @@ import (
 	"vela/conductor/internal/domain"
 )
 
+func TestReleaseDeliveryStatusCopyIsChinese(t *testing.T) {
+	for status, want := range map[string]string{"delivery_unknown": "投递结果待确认", "failed": "投递失败", "sending": "投递中", "pending": "待投递"} {
+		if got := releaseDeliveryStatusLabel(status); got != want {
+			t.Errorf("%s: got %q, want %q", status, got, want)
+		}
+	}
+}
+
 func TestNotificationCopyRedactionThroughWriters(t *testing.T) {
 	cases := []struct {
 		name, text string

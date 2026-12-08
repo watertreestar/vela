@@ -1817,12 +1817,12 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if updated.Status == domain.BuildSucceeded && candidateBuild(updated) {
 		s.recordBuildNotification("build.preview_ready", "info", "候选构建已完成",
-			buildNotificationMessage(updated, "Runner 已生成候选制品，等待人工验证。"),
+			buildNotificationMessage(updated, "构建器已产出候选安装包，可前往核验或发起发布。"),
 			updated, map[string]string{"artifactUri": updated.ArtifactURI, "downloadUrl": updated.DownloadURL})
 	}
 	if updated.Status == domain.BuildFailed {
 		s.recordBuildNotification("build.failed", "critical", "构建失败",
-			buildNotificationMessage(updated, "构建失败："+firstNonEmpty(updated.Error, "Runner 未提供错误详情。")),
+			buildNotificationMessage(updated, "构建失败："+firstNonEmpty(updated.Error, "构建器未提供错误详情。")),
 			updated, map[string]string{"error": updated.Error})
 	}
 	if updated.Status == domain.BuildSucceeded {

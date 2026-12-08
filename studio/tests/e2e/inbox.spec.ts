@@ -38,6 +38,7 @@ async function setup(page: Page, role = "admin") {
     if (path === "/api/products") return json([product]);
     if (path === "/api/products/p/manifest") return json(product);
     if (path === "/api/builds") return json([build]);
+    if (path === "/api/builds/older") return json({ ...build, id: "older" });
     if (path === "/api/product-releases") return json([release, releaseB]);
     if (path === "/api/product-releases/r") return json(release);
     if (path === "/api/product-releases/r-b") return json(releaseB);
@@ -143,6 +144,22 @@ test("历史联动当前项目通知激活项目中心", async ({ page }) => {
   await expect(page.locator(".vela-content").getByText(project.projectPath, { exact: true })).toBeVisible();
 });
 
+test("通知查看与单条弹窗可直达资源并标记已读", async ({ page }) => {
+  const state = await setup(page);
+  state.items = [item("old", { buildId: "b" })];
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => state.calls).toBeGreaterThan(1);
+  await openNotice(page, "old");
+  await expect(page).toHaveURL(/\/builds\?.*build=b/);
+  await expect.poll(() => state.mutations).toContain("/api/notifications/old/read");
+  state.items.unshift(item("new", { buildId: "older", type: "build.preview_ready", severity: "info" }));
+  await page.clock.fastForward(12_000);
+  await expect(page.locator(".vela-inbox-toast")).toContainText("构建通知 new");
+  await page.locator(".vela-inbox-toast").getByRole("button", { name: "查看详情" }).click();
+  await expect(page).toHaveURL(/\/builds\?.*build=older/);
+  await expect.poll(() => state.mutations).toContain("/api/notifications/new/read");
+});
+
 test("首次基线静默、跨页积压合并、关闭不已读、筛选及个人已读", async ({ page }) => {
   const state = await setup(page);
   await expect(page.locator(".vela-inbox-toast")).toHaveCount(0);
@@ -180,7 +197,7 @@ test("隐藏暂停、恢复补拉、失败保留基线并恢复去重", async ({
   await expect.poll(() => state.calls).toBeGreaterThan(calls);
   await expect(page.getByRole("button", { name: "通知，1 条未读" })).toBeVisible();
   state.fail = false; await page.clock.fastForward(12_000);
-  await expect(page.locator(".vela-inbox-toast")).toContainText("收到 1 条新通知");
+  await expect(page.locator(".vela-inbox-toast")).toContainText("构建通知 new");
   await page.clock.fastForward(12_000); await expect(page.locator(".vela-inbox-toast")).toHaveCount(0);
 });
 
@@ -188,7 +205,7 @@ test("短时多次补拉累计合并到同一个提醒", async ({ page }) => {
   const state = await setup(page);
   state.items.unshift(item("first-new"));
   await page.clock.fastForward(12_000);
-  await expect(page.locator(".vela-inbox-toast")).toContainText("收到 1 条新通知");
+  await expect(page.locator(".vela-inbox-toast")).toContainText("构建通知 first-new");
   state.items.unshift(item("second-new"), item("third-new"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.locator(".vela-inbox-toast")).toContainText("收到 3 条新通知");

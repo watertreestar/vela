@@ -49,6 +49,21 @@ func notificationErrorText(text string) string {
 	return text
 }
 
+func releaseDeliveryStatusLabel(status string) string {
+	switch status {
+	case "delivery_unknown":
+		return "投递结果待确认"
+	case "failed":
+		return "投递失败"
+	case "sending":
+		return "投递中"
+	case "pending":
+		return "待投递"
+	default:
+		return "投递异常"
+	}
+}
+
 func pipelineNotificationStatus(status string) string {
 	switch status {
 	case "success":

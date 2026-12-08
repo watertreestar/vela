@@ -79,7 +79,7 @@ describe("inbox session polling", () => {
     let done: (() => void) | undefined;
     vi.mocked(markNotificationRead).mockImplementation(() => new Promise((resolve) => { done = () => resolve(item("old")); }));
     const { result, rerender } = renderHook(({ user }) => useInbox(user, true, vi.fn()), { initialProps: { user: auth } }); await flush();
-    let pending: Promise<void> | undefined;
+    let pending: Promise<boolean> | undefined;
     await act(async () => { pending = result.current.markRead("old"); });
     const other = { ...auth, token: "test-session-b" }; setAuthState(other); rerender({ user: other }); await flush();
     const calls = vi.mocked(listNotificationPage).mock.calls.length;

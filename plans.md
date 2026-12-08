@@ -24,7 +24,7 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
-## 站内信多账号升级（Studio 检查点已验证，累计门禁未全绿）
+## 站内信多账号升级（通知缺口修复后累计门禁通过，live 尚未执行）
 
 用户确认：按通知类型映射五角色；固定角色 Token 按共享身份；旧全局已读所有账号继承、旧未读维持未读；按每读者 `readAt` 计算保留期，只清理过期个人已读详情，仍有未读用户时不得删除通知。通知类型矩阵、首次提醒基线、可见态轮询、合并/筛选/深链、清理不复活已读的契约见上述双文档。Phase 14 已实现五角色类型权限、服务端读者身份、双存储个人已读、旧全局基线继承、超期个人时间压缩与中文通知；Conductor vet/test/全包 race 及真实隔离 PG18 迁移、回滚、双账号进程重启通过。最后收紧标准 OIDC `sub` 后，受影响 API/store race 再次通过。实现与证据边界见 [后端交付记录](docs/plan/reviews/inbox-multi-reader-backend-2026-12-08.md)。Phase 15 已实现 12 秒可见态轮询、首次静默基线、切号隔离、合并提醒、筛选和五类安全深链；Studio 类型检查、全量 Vitest/Playwright、生产构建及 Kettu 桌面/手机检查通过。最终累计 19 项中 17 项通过，Runner 缺少 `tsc`；Python 145 项测试出现 1 个 error，单独复跑 145/145 通过，原错误原因未确定。详见 [Studio 交付记录](docs/plan/reviews/inbox-multi-reader-studio-2026-12-08.md)。Phase 16 的独立复审、部署及 live 未执行，未推送。
 
@@ -32,7 +32,7 @@
 |---|---|---|
 | 14 | Conductor 身份作用域、类型角色矩阵、JSONStore/PG per-reader 已读、旧数据迁移/清理、中文通知 | 已实现并验证：Conductor `go vet ./...`、`go test ./...`、`go test -race ./...`，PG18.7 迁移/并发/事务回滚/双账号实际进程重启均通过；未运行全仓累计验收，不覆盖无关本地改动 |
 | 15 | Studio 可见态轮询/首次基线、Ant Design 合并提醒、筛选及五类跳转 | 已实现；Studio typecheck、全量 Vitest/Playwright 与生产构建通过，站内信专项 Vitest 23/23、Playwright 10/10；Kettu 1280×900 / 390×844 合成数据交互检查完成 |
-| 16 | 累计 `python scripts/verify_cli.py check --suite e2e --json`、独立复审、受控 ubuntu-a 协作部署 | 累计已执行但未全绿：最终 17/19，Runner 缺 `tsc`，Python 单次错误后单独复跑通过；独立复审、部署及真实构建通知/PG18 双账号重启 live 未执行，不碰 `*:8081` 或既有容器 |
+| 16 | 累计 `python scripts/verify_cli.py check --suite e2e --json`、独立复审、受控 ubuntu-a 协作部署 | 2026-12-08 通知缺口修复后累计 static/unit/e2e 19/19 通过（包括 Runner Windows `tar` 路径修正）；Playwright 通知专项 Chromium 9/9。独立复审、部署及真实构建通知/PG18 双账号重启 live 尚未执行；不碰 `*:8081` 或既有容器。 |
 
 ## 阶段一与阶段二交付与 live 证据（2026-12-07）
 

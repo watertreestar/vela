@@ -93,14 +93,17 @@ export function useInbox(auth: AuthState, enabled: boolean, onNew: (items: Notif
     };
   }, [scope]);
 
-  const markRead = async (id?: string) => {
-    if (!enabled || !current()) return;
+  const markRead = async (id?: string): Promise<boolean> => {
+    if (!enabled || !current()) return false;
     try {
       if (id) await markNotificationRead(id);
       else await markAllNotificationsRead();
-      if (current()) await runner.current();
+      if (!current()) return false;
+      await runner.current();
+      return current();
     } catch (cause) {
       if (current()) setState((old) => ({ ...old, error: cause instanceof Error ? cause.message : "标记已读失败" }));
+      return false;
     }
   };
   return {

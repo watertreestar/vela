@@ -863,7 +863,7 @@ async function packageLinux(build: RunnerBuild, workspace: string): Promise<stri
   const custom = process.env.LINUX_PACKAGER_CMD;
   const result = custom
     ? runShell(custom, workspace, { OUTPUT: output })
-    : run("tar", ["-czf", output, "-C", path.join(workspace, "context"), "."], workspace);
+    : run("tar", ["-czf", path.join("output", name), "-C", "context", "."], workspace);
   if (!result.ok) {
     throw new Error(result.output || "linux packaging failed");
   }

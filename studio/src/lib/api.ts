@@ -995,6 +995,10 @@ export function listBuilds(): Promise<BuildRecord[]> {
   return request<BuildRecord[]>("/api/builds");
 }
 
+export function getBuild(id: string): Promise<BuildRecord> {
+  return request<BuildRecord>(`/api/builds/${encodeURIComponent(id)}`);
+}
+
 export function getProductManifest(productId: string): Promise<Product> {
   return request<Product>(`/api/products/${productId}/manifest`);
 }
