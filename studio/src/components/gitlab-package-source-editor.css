@@ -66,14 +66,16 @@
 
 .vela-gitlab-job-source .ant-tag-success {
   color: var(--vela-status-success-text);
-  background: var(--vela-status-success-bg);
-  border-color: var(--vela-status-success-border);
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
 }
 
 .vela-gitlab-job-source .ant-tag-warning {
   color: var(--vela-status-warning-text);
-  background: var(--vela-status-warning-bg);
-  border-color: var(--vela-status-warning-border);
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
 }
 
 .vela-gitlab-job-source .vela-gitlab-resolution .ant-descriptions-item-label {

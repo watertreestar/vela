@@ -42,6 +42,10 @@ it("separates unverified raw storage browsing from verified catalog and enforces
   expect(requests.some((entry) => entry.startsWith("/api/component-storage/objects"))).toBe(false);
   await user.click(screen.getByRole("tab", { name: "原始存储" }));
   expect(await screen.findByText("未核验 · 不可用于组装")).toBeInTheDocument();
+  expect(screen.getByText("原始对象未核验 · 不可用于组装")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "查看原始存储使用说明" }));
+  expect(await screen.findByText(/原始对象不能直接用于产品组装/)).toBeInTheDocument();
   expect(screen.getByText("raw/app-1.0.tar.gz")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "下载原始对象" })).toBeDisabled();
   await user.type(screen.getByRole("searchbox", { name: "按前缀浏览原始存储" }), "raw/{enter}");

@@ -99,7 +99,8 @@ it("tests the current connection and saves it through the managed settings endpo
 
   await user.click(screen.getByRole("button", { name: "测试连接" }));
   await waitFor(() => expect(calls.some((call) => call.path.endsWith("/test") && call.method === "POST")).toBe(true));
-  expect(await screen.findByText("连接可用")).toBeInTheDocument();
+  expect(await screen.findByText(/连接可用：Endpoint、凭据、bucket 访问和 Object Lock 能力已验证/)).toBeInTheDocument();
+  expect(screen.queryByRole("alert", { name: "连接可用" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "保存并应用" }));
   await waitFor(() =>

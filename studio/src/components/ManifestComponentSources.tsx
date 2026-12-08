@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Alert, Button, Collapse, Drawer, Empty, Form, Input, Select, Table, Tag, Typography } from "antd";
+import { Button, Collapse, Drawer, Empty, Form, Input, Select, Table, Tag, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
 import type { ComponentSource, Product, ProductComponent } from "../types/vela";
 import { formatTargetLabel } from "../lib/statusLabels";
@@ -375,7 +375,7 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
               ) : kind ? (
                 <StructuredCommonSourceFields source={source} onChange={editorProps.onChange} />
               ) : (
-                <Alert type="info" message="此组件尚未配置来源，请选择来源类型。" />
+                <Text type="secondary">此组件尚未配置来源，请选择来源类型。</Text>
               )}
               {kind && (
                 <Collapse

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Drawer, Form, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import { Button, Drawer, Form, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { listSecretReferences } from "../lib/api";
@@ -20,7 +20,7 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [secretError, setSecretError] = useState("");
-  const [result, setResult] = useState("");
+  const [messageApi, messageHolder] = message.useMessage();
 
   async function refresh() {
     setLoading(true);
@@ -48,7 +48,6 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
     if (!canManage || busy) return;
     setBusy(true);
     setError("");
-    setResult("");
     try { await work(); } catch (cause) { setError(ociErrorText(cause)); } finally { setBusy(false); }
   }
 
@@ -84,6 +83,7 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
 
   return (
     <section className="oci-workspace">
+      {messageHolder}
       <div className="oci-heading">
         <Space align="center">
           {!canManage && <Tag>只读</Tag>}
@@ -91,14 +91,13 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
         <Space wrap>
           <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} disabled={busy} onClick={() => void refresh()}>刷新仓库</Button>
           {canManage && (
-            <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} disabled={busy} onClick={() => { setEditing(false); setDraft(blank()); setResult(""); }}>
+            <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} disabled={busy} onClick={() => { setEditing(false); setDraft(blank()); }}>
               新增仓库
             </Button>
           )}
         </Space>
       </div>
       {error && <InlineNotice title="仓库操作未完成" detail={error} onClose={() => setError("")} />}
-      {result && <Alert type="success" showIcon message={result} />}
       <div className="vela-table-surface">
         <Table<OCIRegistry>
           size="small"
@@ -119,7 +118,7 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
               render: (_: unknown, row: OCIRegistry) => (
                 <Space wrap>
                   <Button size="small" disabled={busy} onClick={() => void action(async () => { const detail = await getOCIRegistry(row.id); setEditing(true); setDraft(detail); })}>编辑</Button>
-                  <Button size="small" disabled={busy} onClick={() => void action(async () => { const check = await testOCIRegistry(row.id); setResult(`${row.name}：${check.status} (${check.checkedAt})`); })}>测试连接</Button>
+                  <Button size="small" disabled={busy} onClick={() => void action(async () => { const check = await testOCIRegistry(row.id); messageApi.success(`${row.name}：${check.status} (${check.checkedAt})`); })}>测试连接</Button>
                   <Popconfirm title={`删除仓库 ${row.name}？`} onConfirm={() => action(async () => { await deleteOCIRegistry(row.id); if (draft?.id === row.id) setDraft(null); await refresh(); })}>
                     <Button size="small" danger disabled={busy}>删除</Button>
                   </Popconfirm>

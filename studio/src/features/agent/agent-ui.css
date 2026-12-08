@@ -32,20 +32,12 @@
   display: grid;
   gap: 9px;
   margin-bottom: 12px;
-  padding: 9px 12px;
-  border: 1px solid var(--vela-status-accent-border);
-  border-radius: var(--vela-radius-md);
-  background: var(--vela-status-accent-bg);
+  padding: 4px 0 12px;
 }
 
 .agent-copilot__context > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.agent-copilot__context-details { display: flex; flex-wrap: wrap; gap: 6px 12px; border-top: 1px solid var(--vela-status-accent-border); color: var(--vela-text-secondary); font-size: var(--vela-text-meta); padding-top: 8px; }
+.agent-copilot__context-details { display: flex; flex-wrap: wrap; gap: 6px 12px; color: var(--vela-text-secondary); font-size: var(--vela-text-meta); }
 .agent-copilot__context-details span + span::before { color: var(--vela-status-accent-border); content: "·"; margin-right: 12px; }
-
-.agent-copilot__mode-note,
-.agent-copilot__notice {
-  margin-bottom: 12px;
-}
 
 .agent-copilot__error {
   margin-bottom: 12px;
@@ -248,7 +240,7 @@
     width: 100% !important;
   }
 
-  .agent-copilot__composer-actions .ant-typography {
+  .agent-copilot__composer-actions:not(.agent-copilot__composer-actions--unavailable) .ant-typography {
     display: none;
   }
 }

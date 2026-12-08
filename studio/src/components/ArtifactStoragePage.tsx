@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
 import { InlineNotice } from "./InlineNotice";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import {
@@ -152,8 +152,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
     try {
       const result = (await (input ? testComponentStorageSettings(payload()) : testArtifactStorageSettings(payload()))) as StorageTestState;
       setTestState(result);
-      if (result.status === "bucket_missing") notice.warning("连接可用；保存配置时将创建存储桶");
-      else notice.success(input ? "输入仓库访问验证通过，未执行写入" : isAstrum ? "Astrum 制品仓访问验证通过" : "存储连接与存储桶访问验证通过");
+      if (result.status === "ready") notice.success(input ? "输入仓库访问验证通过，未执行写入" : isAstrum ? "Astrum 制品仓访问验证通过" : "存储连接与存储桶访问验证通过");
     } catch (cause) {
       setError(cause);
       setTestState({ status: "failed" });
@@ -277,7 +276,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
               />
             </Form.Item>
             {isAstrum && <>
-              <Alert type="warning" message="Astrum 制品仓不支持防篡改锁定（Object Lock）" description="已有保留策略不会自动清除；请先在 S3 中关闭保留期与合规锁定（Legal Hold）。" />
+              <InlineNotice inline tone="warning" title="Astrum 制品仓不支持防篡改锁定（Object Lock）" detail="已有保留策略不会自动清除；请先在 S3 中关闭保留期与合规锁定（Legal Hold）。" />
               <Form.Item required label="服务地址"><Input aria-label="Astrum Endpoint" value={settings.endpoint} onChange={(event) => patch("endpoint", event.target.value)} /></Form.Item>
               <Form.Item required label="制品仓库名"><Input aria-label="Raw repository" value={settings.repository} onChange={(event) => patch("repository", event.target.value)} /></Form.Item>
               <Form.Item label="允许路径前缀"><Input aria-label="允许路径前缀" value={settings.allowedPrefix} onChange={(event) => patch("allowedPrefix", event.target.value)} /></Form.Item>
@@ -445,24 +444,14 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
             )}
           </Form>
           {testState?.status === "ready" && (
-            <Alert
-              type="success"
-              showIcon
-              message="连接可用"
-              description={
-                settings.archiveRetentionMode || settings.archiveLegalHold
-                  ? "Endpoint、凭据、bucket 访问和 Object Lock 能力已验证；测试不会写入对象。"
-                  : "Endpoint、凭据和 bucket 访问已验证；测试不会自动创建 bucket。"
-              }
-            />
+            <Text type="secondary">
+              连接可用：{settings.archiveRetentionMode || settings.archiveLegalHold
+                ? "Endpoint、凭据、bucket 访问和 Object Lock 能力已验证；测试未写入对象。"
+                : "Endpoint、凭据和 bucket 访问已验证；测试未自动创建 bucket。"}
+            </Text>
           )}
           {testState?.status === "bucket_missing" && (
-            <Alert
-              type="warning"
-              showIcon
-              message="连接可用，Bucket 尚不存在"
-              description="测试没有执行写操作；保存配置时将按当前“自动创建 Bucket”策略创建它。"
-            />
+            <InlineNotice inline tone="warning" title="连接可用，Bucket 尚不存在" detail="测试没有执行写操作；保存配置时将按当前“自动创建 Bucket”策略创建它。" />
           )}
         </main>
       </div>

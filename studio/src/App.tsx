@@ -11,7 +11,6 @@ import {
   type UIEvent,
 } from "react";
 import {
-  Alert,
   Badge,
   Breadcrumb,
   Button,
@@ -2255,10 +2254,10 @@ export default function App() {
           ]);
         }}
         status="ready"
-        notice={
+        unavailableReason={
           import.meta.env.VITE_AGENT_API_URL
-            ? "Agent BFF 传输层尚未接入；当前不会发送模型请求或执行工具。"
-            : "Agent 服务未配置；不会发起 API 请求。"
+            ? "Agent 连接尚未接入，暂不能发送消息。"
+            : "尚未配置 Agent 服务，暂不能发送消息。"
         }
       />
     </Layout>
@@ -3185,7 +3184,7 @@ function CreateForm({
           }}
         />
         <div className="vela-form-step">{panels[step]}</div>
-        {stepError && <Alert className="vela-inline-alert" type="warning" showIcon message={stepError} />}
+        {stepError && <InlineNotice inline tone="warning" title={stepError} />}
         <div className="vela-step-tools">
           <Space wrap>
             <Button
@@ -3221,7 +3220,7 @@ function CreateForm({
           </Space>
         </div>
         <Drawer title="高级构建输入" open={advancedOpen} onClose={() => setAdvancedOpen(false)} width="min(680px, 100vw)">
-          <Alert type="warning" showIcon message="高级输入会参与服务端合并，请勿填写凭据" style={{ marginBottom: 16 }} />
+          <InlineNotice inline tone="warning" title="高级输入会参与服务端合并，请勿填写凭据" />
           <Form.Item label={<FieldLabel tip="必须是 JSON 对象。">构建变量 JSON</FieldLabel>}>
             <JsonEditor label="构建变量 JSON" rows={9} value={form.variablesText} onChange={(value) => patch("variablesText", value)} />
           </Form.Item>
@@ -3864,34 +3863,19 @@ function ProductsWorkbench({
     />
   ) : (
     <div className="vela-product-basics">
-      {dryRun && (
-        <Alert
-          type={dryRun.valid ? "success" : "warning"}
-          showIcon
-          message={dryRun.valid ? "配置预检通过" : `配置预检未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
-          description={
-            dryRun.valid ? (
-              <div>
-                <Text>当前产品配置可以解析为不可变构建快照。</Text>
-                {dryRun.buildLock && (
-                  <div className="vela-result-meta">
-                    <Tag color="success">构建快照已生成</Tag>
-                    <code>{dryRun.buildLock.buildId || "预览快照"}</code>
-                  </div>
-                )}
-              </div>
-            ) : dryRunErrors.length ? (
-              <ul className="vela-validation-list">
-                {dryRunErrors.map((item, index) => (
-                  <li key={`${item}-${index}`}>{item}</li>
-                ))}
-              </ul>
-            ) : (
-              <Text>服务端未返回具体错误；请检查产品配置结构和所选目标平台。</Text>
-            )
-          }
-        />
-      )}
+      {dryRun && (dryRun.valid ? (
+        <div className="vela-source-guidance" role="status">
+          <Tag color="success">配置预检通过</Tag>
+          <Text type="secondary">当前产品配置可以解析为不可变构建快照。</Text>
+          {dryRun.buildLock && <code>{dryRun.buildLock.buildId || "预览快照"}</code>}
+        </div>
+      ) : (
+        <InlineNotice inline tone="warning" title={`配置预检未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`} detail={dryRunErrors.length ? (
+          <ul className="vela-validation-list">
+            {dryRunErrors.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+          </ul>
+        ) : "服务端未返回具体错误；请检查产品配置结构和所选目标平台。"} />
+      ))}
       <Form layout="vertical" disabled={!canWrite}>
         <div className="vela-form-grid">
           <Form.Item label="产品名称">

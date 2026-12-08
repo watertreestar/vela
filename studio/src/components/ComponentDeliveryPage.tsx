@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Alert, AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Popover, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions, listSourceProviderProjects, listSourceProviders, updateComponentBuildPolicy } from "../lib/api";
@@ -219,11 +219,16 @@ export function ComponentDeliveryPage({
       ...(uploadsTab ? [{ key: "uploads", label: "手动上传", children: uploadsTab }] : []),
       ...(registriesTab ? [{ key: "registries", label: "镜像仓库", children: registriesTab }] : []),
       { key: "raw", label: "原始存储", children: <>
-        <Alert type="warning" showIcon message="受限原始存储浏览（未核验）" description="此处仅展示当前组件输入仓库中的原始对象，不执行 GitLab 来源与清单核验，也不会自动收录到组件目录；原始对象不能直接用于产品组装。" />
         <div className="component-raw-toolbar">
           <Input.Search aria-label="按前缀浏览原始存储" placeholder="输入对象前缀筛选（可选）" value={rawPrefix} onChange={(event) => setRawPrefix(event.target.value)} allowClear onSearch={(value) => { setRawPrefix(value); void loadRawObjects(value); }} />
-          <Button onClick={() => void loadRawObjects(rawPrefix)} loading={rawLoading} disabled={busy}>刷新原始对象</Button>
-          {!canOperate && <Tag>只读浏览</Tag>}
+          <Space wrap size={8}>
+            <Tag color="warning">原始对象未核验 · 不可用于组装</Tag>
+            <Popover title="原始存储使用说明" content={<Typography.Text>这里只展示输入仓库的原始对象，不核验 GitLab 来源或清单，也不会自动收录到组件目录。原始对象不能直接用于产品组装。</Typography.Text>} trigger="click">
+              <Button size="small" aria-label="查看原始存储使用说明">使用说明</Button>
+            </Popover>
+            <Button onClick={() => void loadRawObjects(rawPrefix)} loading={rawLoading} disabled={busy}>刷新原始对象</Button>
+            {!canOperate && <Tag>只读浏览</Tag>}
+          </Space>
         </div>
         {rawError && <InlineNotice title="无法浏览原始组件存储" detail={rawError} onClose={() => setRawError("")} />}
         <div className="vela-table-surface">
@@ -371,12 +376,10 @@ export function ComponentDeliveryPage({
           <Space direction="vertical" size={12} style={{ width: "100%" }}>
             {policyError && <InlineNotice title="保存构建策略失败" detail={policyError} onClose={() => setPolicyError("")} />}
             {draftPolicies.length === 0 ? (
-              <Alert
-                type="info"
-                showIcon
-                message="当前没有组件构建策略"
-                description="点击右上角「添加策略」配置允许发起组件构建的 GitLab 项目、分支/标签、组件与平台；保存空列表将禁止所有组件构建请求。"
-              />
+              <div className="vela-source-guidance" role="status">
+                <Tag>当前没有组件构建策略</Tag>
+                <Typography.Text type="secondary">点击右上角「添加策略」配置允许发起组件构建的 GitLab 项目、分支/标签、组件与平台；保存空列表将禁止所有组件构建请求。</Typography.Text>
+              </div>
             ) : (
               draftPolicies.map((item, index) => {
                 const projectOptions = (policyProjectsByProvider[item.providerId] || []).map((proj) => ({

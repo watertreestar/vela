@@ -90,6 +90,7 @@ describe("SecuritySettingsPage", () => {
     fireEvent.change(screen.getByLabelText("OIDC 测试角色值"), { target: { value: "release-qa" } });
     fireEvent.change(screen.getByLabelText("OIDC 产品角色值"), { target: { value: "release-product" } });
     fireEvent.click(screen.getByRole("button", { name: "测试认证配置" }));
+    expect(await screen.findByText(/认证草稿已验证/)).toBeInTheDocument();
     await waitFor(() =>
       expect(testAuthSettings).toHaveBeenCalledWith(
         expect.not.objectContaining({ clientSecret: expect.anything(), sessionHmacKey: expect.anything() }),

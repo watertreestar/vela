@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, AutoComplete, Button, Descriptions, Form, Input, Radio, Select, Space } from "antd";
+import { AutoComplete, Button, Descriptions, Form, Input, Radio, Select, Space, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
 import { resolveComponentSource } from "../lib/api";
 import { listOCIRegistries, listOCIRegistryTags, ociErrorText } from "../lib/ociApi";
@@ -64,8 +64,8 @@ export function OCIImageSourceEditor({ value = {}, version = "", onChange }: OCI
   }
   return <div className="oci-source-editor">
     {registryError && <InlineNotice title="加载 OCI 仓库失败" detail={registryError} action={<Button size="small" onClick={() => void loadRegistries()}>重试</Button>} />}
-    {!loading && !registryError && registries.length === 0 && <Alert type="info" message="没有已启用的 OCI 仓库，请联系管理员配置。" />}
-    {!loading && source.providerId && !registry && <Alert type="warning" message="所选 OCI 仓库不存在或已停用，请重新选择。" />}
+    {!loading && !registryError && registries.length === 0 && !source.providerId && <Typography.Text type="secondary">没有已启用的 OCI 仓库，请联系管理员配置。</Typography.Text>}
+    {!loading && !registryError && source.providerId && !registry && <InlineNotice inline tone="warning" title="所选 OCI 仓库不存在或已停用，请重新选择。" />}
     <div className="oci-form-grid">
       <Form.Item label="OCI 仓库" required><Select aria-label="OCI 仓库" loading={loading} value={source.providerId} options={registries.map((row) => ({ value: row.id, label: `${row.name} (${row.driver})` }))} onChange={(providerId: string) => update({ providerId, imageRepository: undefined, tag: undefined, digest: undefined })} /></Form.Item>
       <Form.Item label="镜像仓库路径" required extra="填写仓库内路径，不包含主机名。"><Input aria-label="镜像仓库路径" value={source.imageRepository || ""} onChange={(event) => update({ imageRepository: event.target.value, tag: undefined, digest: undefined })} /></Form.Item>

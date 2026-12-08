@@ -12,7 +12,9 @@ test("组件交付切换标签只显示活动面板并保留安全空态", async
   await page.goto("/storage");
   await expect(page.getByRole("tabpanel", { name: "组件目录" })).toBeVisible();
   await page.getByRole("tab", { name: "原始存储", exact: true }).click();
-  await expect(page.getByText("受限原始存储浏览（未核验）")).toBeVisible();
+  await expect(page.getByText("原始对象未核验")).toBeVisible();
+  await page.getByRole("button", { name: "使用说明" }).click();
+  await expect(page.getByText(/原始对象不能直接用于产品组装/)).toBeVisible();
   await expect(page.getByText("输入仓库中暂无可浏览的原始对象。")).toBeVisible();
   await expect(page.locator('[role="tabpanel"][aria-hidden="true"]')).toBeHidden();
   await page.getByRole("tab", { name: "构建请求", exact: true }).click();

@@ -2,26 +2,10 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  min-height: 32px;
-  padding: 6px 10px;
-  border-radius: var(--vela-radius-sm);
-  background: var(--vela-bg-subtle);
+  padding: 4px 0;
   color: var(--vela-text-secondary);
   font-size: var(--vela-text-meta);
   line-height: 1.45;
-  box-shadow: inset 2px 0 0 var(--vela-border-strong);
-}
-
-.vela-inline-notice.is-error {
-  box-shadow: inset 2px 0 0 var(--vela-status-danger);
-}
-
-.vela-inline-notice.is-warning {
-  box-shadow: inset 2px 0 0 var(--vela-status-warning);
-}
-
-.vela-inline-notice.is-info {
-  box-shadow: inset 2px 0 0 var(--vela-brand-primary);
 }
 
 .vela-inline-notice-icon {

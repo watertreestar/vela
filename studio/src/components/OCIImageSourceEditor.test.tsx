@@ -41,6 +41,13 @@ it("renders the backend exact resolution and digest", async () => {
   expect(await screen.findByText(`oci://registry.internal/apps/service@${digest}`)).toBeInTheDocument();
   expect(resolveComponentSource).toHaveBeenCalledWith(source, "1.2");
 });
+it("shows a compact empty-state hint when no OCI registry is enabled", async () => {
+  vi.mocked(listOCIRegistries).mockResolvedValue({ items: [] });
+  render(<OCIImageSourceEditor value={{ kind: "oci-image", platform: "linux/amd64", deliveryMode: "reference" }} />);
+  expect(await screen.findByText("没有已启用的 OCI 仓库，请联系管理员配置。")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "解析 OCI 来源" })).toBeDisabled();
+});
 it("displays resolver failure and disables resolution for unavailable registries", async () => {
   vi.mocked(resolveComponentSource).mockRejectedValue({ code: "OCI_REGISTRY_AUTH_FAILED", message: "denied" });
   const { rerender } = render(<OCIImageSourceEditor value={source} />);
@@ -50,4 +57,5 @@ it("displays resolver failure and disables resolution for unavailable registries
   expect(screen.queryByText("精确解析结果")).not.toBeInTheDocument();
   rerender(<OCIImageSourceEditor value={{ ...source, providerId: "disabled-registry" }} />);
   expect(screen.getByRole("button", { name: "解析 OCI 来源" })).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("所选 OCI 仓库不存在或已停用");
 });

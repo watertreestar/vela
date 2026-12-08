@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { Badge, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
 import { InlineNotice } from "./InlineNotice";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import {
@@ -432,9 +432,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
               </Form.Item>
             )}
           </Form>
-          {tested && (
-            <Alert type="success" showIcon message="草稿验证通过" description="保存时服务端还会验证全部已启用的密钥引用。" />
-          )}
+          {tested && <Text type="secondary">草稿已验证；保存时服务端仍会验证全部已启用的密钥引用。</Text>}
         </main>
       </div>
       <AuthenticationSettings canManage={canManage} references={references} />
@@ -804,14 +802,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
             </Form.Item>
           </div>
         </Form>
-        {tested && (
-          <Alert
-            type="success"
-            showIcon
-            message="认证草稿验证通过"
-            description="JWKS 可访问，Secret Reference 可解析；保存后新请求立即使用新策略。"
-          />
-        )}
+        {tested && <Text type="secondary">认证草稿已验证；保存后新请求立即使用新策略。</Text>}
       </main>
     </div>
   );

@@ -100,7 +100,8 @@ describe("GitLab Container Image source editor", () => {
     await user.click(screen.getByRole("combobox", { name: "GitLab Image Platform" }));
     await user.click(await screen.findByText("Linux arm64", { selector: ".ant-select-item-option-content" }));
     await user.click(screen.getByText("离线归档"));
-    expect(screen.getByText("镜像将进入离线安装包")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("镜像将进入离线安装包");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "解析并锁定摘要" }));
 
     await waitFor(() =>

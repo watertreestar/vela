@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Drawer, Empty, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { Button, Drawer, Empty, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { InlineNotice } from "./InlineNotice";
 import { PlusOutlined } from "@ant-design/icons";
 import type { DockerWorkload, JSONObject, SystemdWorkload, Workload } from "../types/vela";
 import { formatRuntimeLabel } from "../lib/statusLabels";
@@ -167,11 +168,7 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
   };
   if (!parsed) {
     return (
-      <Alert
-        type="warning"
-        showIcon
-        message="工作负载编辑器需要有效的产品配置 JSON"
-      />
+      <InlineNotice inline tone="warning" title="工作负载编辑器需要有效的产品配置 JSON" detail="请修正产品配置 JSON 后再编辑工作负载。" />
     );
   }
   return (
