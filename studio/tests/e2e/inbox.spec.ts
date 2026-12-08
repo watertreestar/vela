@@ -8,6 +8,7 @@ const release = { id: "r", productId: "p", version: "1.0.0", targetChannel: "bet
 const project = { id: "managed", providerId: "corp", projectId: 42, projectPath: "platform/test", name: "站内信项目", stack: "go", allowedTriggerRefs: ["main"], defaultVariables: {}, notificationRouteIds: [], notifyOn: ["failed"], webhookManaged: true, enabled: true };
 const releaseB = { ...release, id: "r-b", version: "2.0.0" };
 const projectB = { ...project, id: "managed-b", projectId: 43, projectPath: "platform/second", name: "第二个站内信项目" };
+const projectDetailName = (page: Page) => page.locator(".gitlab-project-hub .ant-breadcrumb li").last();
 
 async function setup(page: Page, role = "admin") {
   await page.clock.install();
@@ -99,19 +100,19 @@ test("同页项目通知 A→B 与历史联动→项目中心", async ({ page })
   await page.clock.fastForward(12_000);
   await openNotice(page, "project-a");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
+  await expect(projectDetailName(page)).toHaveText(project.name);
   await page.getByRole("button", { name: "GitLab 项目中心" }).click();
   await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toHaveCount(0);
   await openNotice(page, "project-a");
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
+  await expect(projectDetailName(page)).toHaveText(project.name);
   await openNotice(page, "project-b");
   await expect(page).toHaveURL(/managedProject=managed-b(?:&|$)/);
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(projectB.name);
+  await expect(projectDetailName(page)).toHaveText(projectB.name);
   await page.getByRole("button", { name: "GitLab 项目中心" }).click();
   await page.locator(".gitlab-project-hub .ant-table").getByRole("button", { name: project.name, exact: true }).click();
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
+  await expect(projectDetailName(page)).toHaveText(project.name);
   await openNotice(page, "project-b");
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(projectB.name);
+  await expect(projectDetailName(page)).toHaveText(projectB.name);
   await page.getByRole("tab", { name: "历史联动", exact: true }).click();
   await expect(page.getByRole("tab", { name: "历史联动", exact: true })).toHaveAttribute("aria-selected", "true");
   const search = page.getByRole("textbox", { name: "搜索构建 ID、产品、状态" });
@@ -122,11 +123,11 @@ test("同页项目通知 A→B 与历史联动→项目中心", async ({ page })
   // Reopening the same project must activate its tab even when the URL is unchanged.
   await openNotice(page, "project-b");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(projectB.name);
+  await expect(projectDetailName(page)).toHaveText(projectB.name);
   await page.getByRole("tab", { name: "历史联动", exact: true }).click();
   await openNotice(page, "project-a");
   await expect(page.getByRole("tab", { name: "项目中心", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".gitlab-project-hub .ant-breadcrumb")).toContainText(project.name);
+  await expect(projectDetailName(page)).toHaveText(project.name);
 });
 
 test("历史联动当前项目通知激活项目中心", async ({ page }) => {
