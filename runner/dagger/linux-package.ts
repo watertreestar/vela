@@ -59,7 +59,21 @@ export interface PipelinePlan {
   lsapctlBuildCommand?: string;
   lsapctlSourceDir?: string;
   packageCommand?: string;
-  components?: unknown[];
+  components?: Array<{
+    id?: string;
+    type?: string;
+    version?: string;
+    targetPath?: string;
+    extract?: boolean;
+    sha256?: string;
+    [key: string]: unknown;
+  }>;
+  configFiles?: Array<{
+    path: string;
+    sha256?: string;
+    sourceScope?: string;
+    sourceScopeName?: string;
+  }>;
   contextFiles?: string[];
   workloads?: PipelineWorkload[];
   config?: Record<string, unknown>;
@@ -242,7 +256,29 @@ function renderLsapctlRuntime(
       config: "rendered/install-config.json",
       buildLock: "rendered/build-lock.json",
       workloads: "rendered/workloads.json",
+      ...(currentPlan.configFiles?.length ? { configFiles: "rendered/config-files.json" } : {}),
     },
+    ...(currentPlan.components?.length
+      ? {
+          components: currentPlan.components.map((item) => ({
+            id: item.id || "",
+            type: item.type || "",
+            version: item.version || "",
+            targetPath: item.targetPath || "",
+            extract: Boolean(item.extract),
+            sha256: item.sha256 || "",
+          })),
+        }
+      : {}),
+    ...(currentPlan.configFiles?.length
+      ? {
+          configFiles: currentPlan.configFiles.map((item) => ({
+            path: item.path,
+            sha256: item.sha256 || "",
+            sourceScope: item.sourceScope || "",
+          })),
+        }
+      : {}),
     workloads: [
       ...dockerWorkloads.map((workload) => ({
         id: workload.id,

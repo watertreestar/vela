@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
-import { Button, Collapse, Drawer, Empty, Form, Input, Select, Table, Tag, Typography } from "antd";
+import { AutoComplete, Button, Collapse, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Table, Typography } from "antd";
+import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { MonoText, PrimaryCell, SubtleChip, TableCard } from "./TablePrimitives";
 import type { ComponentSource, Product, ProductComponent } from "../types/vela";
@@ -11,6 +12,18 @@ import { OCIImageSourceEditor } from "./OCIImageSourceEditor";
 import "./advanced-workload-editor.css";
 
 const { Text } = Typography;
+
+const componentTypes = [
+  { value: "docker-image", label: "docker-image（容器镜像）" },
+  { value: "database", label: "database（数据库引擎/升级包）" },
+  { value: "binary", label: "binary（可执行程序）" },
+  { value: "archive", label: "archive（压缩归档包）" },
+  { value: "config", label: "config（配置文件包）" },
+  { value: "license", label: "license（授权许可）" },
+  { value: "artifact", label: "artifact（通用制品）" },
+];
+
+const componentIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const sourceKinds = [
   { value: "oci-image", label: "OCI 镜像" },
@@ -231,13 +244,24 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
   const parsed = useMemo(() => parseManifest(manifestText), [manifestText]);
   const [selectedId, setSelectedId] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newId, setNewId] = useState("");
+  const [newType, setNewType] = useState("archive");
+  const [newRequired, setNewRequired] = useState(true);
+  const [newSourceKind, setNewSourceKind] = useState("manual-upload");
+  const [newTargetPath, setNewTargetPath] = useState("");
+  const [newExtract, setNewExtract] = useState(false);
+  const [createError, setCreateError] = useState("");
   const components = parsed.manifest?.components || [];
+  const workloads = parsed.manifest?.workloads || [];
   const selectedIndex = components.findIndex((component) => component.id === selectedId);
   const component = selectedIndex >= 0 ? components[selectedIndex] : undefined;
   const latest = useRef({ manifest: parsed.manifest, component, selectedIndex, disabled, onChange });
   latest.current = { manifest: parsed.manifest, component, selectedIndex, disabled, onChange };
 
-  function patchComponent(patch: Partial<Pick<ProductComponent, "source" | "targets">>) {
+  function patchComponent(
+    patch: Partial<Pick<ProductComponent, "source" | "targets" | "type" | "version" | "required" | "targetPath" | "extract">>,
+  ) {
     const current = latest.current;
     if (
       current.disabled ||
@@ -249,16 +273,74 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
     ) {
       return;
     }
-    if (current.component.source?.kind !== component.source?.kind) return;
+    if (patch.source && current.component.source?.kind !== component.source?.kind) return;
     const nextComponents = [...(current.manifest.components || [])];
-    nextComponents[selectedIndex] = { ...current.component, ...patch };
+    const merged: ProductComponent = { ...current.component, ...patch };
+    if (merged.targetPath !== undefined && merged.targetPath.trim() === "") delete merged.targetPath;
+    if (merged.version !== undefined && merged.version.trim() === "") delete merged.version;
+    if (!merged.extract) delete merged.extract;
+    if (merged.source?.kind === "oci-image" || merged.source?.kind === "gitlab-container-image") {
+      delete merged.extract;
+    }
+    nextComponents[selectedIndex] = merged;
     current.onChange(JSON.stringify({ ...current.manifest, components: nextComponents }, null, 2));
+  }
+
+  function removeComponent(id: string) {
+    const current = latest.current;
+    if (current.disabled || !current.manifest) return;
+    const nextComponents = (current.manifest.components || []).filter((item) => item.id !== id);
+    current.onChange(JSON.stringify({ ...current.manifest, components: nextComponents }, null, 2));
+    if (selectedId === id) {
+      setDrawerOpen(false);
+      setSelectedId("");
+    }
+  }
+
+  function openCreateDrawer() {
+    setNewId("");
+    setNewType("database");
+    setNewRequired(true);
+    setNewSourceKind("manual-upload");
+    setNewTargetPath("");
+    setNewExtract(false);
+    setCreateError("");
+    setCreateOpen(true);
+  }
+
+  function submitCreateComponent() {
+    const current = latest.current;
+    if (current.disabled || !current.manifest) return;
+    const trimmedId = newId.trim();
+    if (!componentIdPattern.test(trimmedId)) {
+      setCreateError("组件 ID 仅支持字母/数字开头，包含字母、数字、点、下划线或连字符（1-64 字符）。");
+      return;
+    }
+    if ((current.manifest.components || []).some((item) => item.id === trimmedId)) {
+      setCreateError(`组件 ID「${trimmedId}」已存在，请更换其他标识。`);
+      return;
+    }
+    const isContainer = newSourceKind === "oci-image" || newSourceKind === "gitlab-container-image";
+    const created: ProductComponent = {
+      id: trimmedId,
+      type: newType.trim() || "artifact",
+      required: newRequired,
+      source: { kind: newSourceKind },
+      ...(newTargetPath.trim() ? { targetPath: newTargetPath.trim() } : {}),
+      ...(!isContainer && newExtract ? { extract: true } : {}),
+    };
+    const nextComponents = [...(current.manifest.components || []), created];
+    current.onChange(JSON.stringify({ ...current.manifest, components: nextComponents }, null, 2));
+    setCreateOpen(false);
+    setSelectedId(trimmedId);
+    setDrawerOpen(true);
   }
 
   if (!parsed.manifest) return <InlineNotice title="组件来源编辑器等待有效产品配置" detail={parsed.error} />;
 
   const source = component?.source || {};
   const kind = source.kind;
+  const isContainerKind = kind === "oci-image" || kind === "gitlab-container-image";
   const options = kind && !sourceKinds.some((option) => option.value === kind)
     ? [...sourceKinds, { value: kind, label: kind }]
     : sourceKinds;
@@ -270,52 +352,84 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
 
   return (
     <section className="advanced-workload-editor" aria-label="组件来源配置">
-      {components.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无组件，可在「查看 JSON 源码」中添加组件配置。" />
-      ) : (
-        <TableCard>
-          <Table<ProductComponent>
-            size="small"
-            rowKey="id"
-            pagination={false}
-            dataSource={components}
-            scroll={{ x: 760 }}
-            columns={[
-              {
-                title: "组件 / 类型",
-                dataIndex: "id",
-                render: (id: string, item) => (
-                  <PrimaryCell
-                    title={id}
-                    badge={item.required ? <SubtleChip tone="accent">必需</SubtleChip> : undefined}
-                    subtitle={item.type || "未声明类型"}
-                    monoSubtitle
-                  />
+      <TableCard
+        toolbar={
+          <>
+            <div className="vela-table-card-toolbar-meta">
+              <Text strong>产品组件清单</Text>
+              <Text type="secondary">共 {components.length} 个组件 · 支持数据库引擎、容器镜像、二进制与授权文件</Text>
+            </div>
+            <div className="vela-table-card-toolbar-actions">
+              <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} disabled={disabled} onClick={openCreateDrawer}>
+                新增组件
+              </Button>
+            </div>
+          </>
+        }
+      >
+        <Table<ProductComponent>
+          size="small"
+          rowKey="id"
+          pagination={false}
+          dataSource={components}
+          scroll={{ x: 860 }}
+          locale={{
+            emptyText: (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无组件，点击「新增组件」添加产品组件或数据库升级包。" />
+            ),
+          }}
+          columns={[
+            {
+              title: "组件 / 类型",
+              dataIndex: "id",
+              render: (id: string, item) => (
+                <PrimaryCell
+                  title={id}
+                  badge={item.required ? <SubtleChip tone="accent">必需</SubtleChip> : undefined}
+                  subtitle={[item.type || "未声明类型", item.version ? `默认 ${item.version}` : ""].filter(Boolean).join(" · ")}
+                  monoSubtitle
+                />
+              ),
+            },
+            {
+              title: "来源类型",
+              key: "sourceKind",
+              width: 148,
+              render: (_, item) => <SubtleChip>{sourceKindLabel(item.source?.kind)}</SubtleChip>,
+            },
+            {
+              title: "来源目标",
+              key: "sourceSummary",
+              render: (_, item) => <MonoText>{summarizeSource(item.source)}</MonoText>,
+            },
+            {
+              title: "包内落盘",
+              key: "placement",
+              width: 184,
+              render: (_, item) =>
+                item.targetPath || item.extract ? (
+                  <Space size={4} wrap>
+                    <MonoText>{item.targetPath || `components/${item.id}`}</MonoText>
+                    {item.extract && <SubtleChip tone="info">自动解压</SubtleChip>}
+                  </Space>
+                ) : (
+                  <Text type="secondary">默认 components/</Text>
                 ),
-              },
-              {
-                title: "来源类型",
-                key: "sourceKind",
-                width: 150,
-                render: (_, item) => <SubtleChip>{sourceKindLabel(item.source?.kind)}</SubtleChip>,
-              },
-              {
-                title: "来源目标",
-                key: "sourceSummary",
-                render: (_, item) => <MonoText>{summarizeSource(item.source)}</MonoText>,
-              },
-              {
-                title: "适用平台",
-                dataIndex: "targets",
-                width: 140,
-                render: (targets?: string[]) => (targets?.length ? targets.map((target) => formatTargetLabel(target)).join(" / ") : "全部平台"),
-              },
-              {
-                title: "操作",
-                key: "actions",
-                align: "right",
-                width: 88,
-                render: (_, item) => (
+            },
+            {
+              title: "适用平台",
+              dataIndex: "targets",
+              width: 132,
+              render: (targets?: string[]) => (targets?.length ? targets.map((target) => formatTargetLabel(target)).join(" / ") : "全部平台"),
+            },
+            {
+              title: "操作",
+              key: "actions",
+              align: "right",
+              width: 132,
+              render: (_, item) => {
+                const refs = workloads.filter((w) => w.component === item.id).map((w) => w.id);
+                return (
                   <span className="vela-table-actions">
                     <Button
                       type="text"
@@ -327,23 +441,105 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
                     >
                       配置
                     </Button>
+                    <Popconfirm
+                      title={`确认删除组件「${item.id}」？`}
+                      description={
+                        refs.length
+                          ? `注意：工作负载 ${refs.join("、")} 当前引用此组件，删除后请同步调整工作负载。`
+                          : "删除组件仅影响当前草稿，保存产品配置后生效。"
+                      }
+                      onConfirm={() => removeComponent(item.id)}
+                    >
+                      <Button type="text" size="small" danger icon={<DeleteOutlined aria-hidden="true" />} disabled={disabled}>
+                        删除
+                      </Button>
+                    </Popconfirm>
                   </span>
-                ),
+                );
               },
-            ]}
-          />
-        </TableCard>
-      )}
+            },
+          ]}
+        />
+      </TableCard>
+      <Drawer
+        title="新增产品组件"
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        width={520}
+        destroyOnHidden
+        extra={
+          <Space>
+            <Button onClick={() => setCreateOpen(false)}>取消</Button>
+            <Button type="primary" disabled={disabled || !newId.trim()} onClick={submitCreateComponent}>
+              创建并配置来源
+            </Button>
+          </Space>
+        }
+      >
+        <Form component="div" layout="vertical" disabled={disabled}>
+          {createError && <InlineNotice inline tone="warning" title={createError} onClose={() => setCreateError("")} />}
+          <div className="advanced-workload-grid">
+            <Form.Item label="组件 ID" required extra="唯一标识，例如 postgres-engine、app-server。">
+              <Input aria-label="新组件 ID" placeholder="例如 postgres-engine" value={newId} onChange={(e) => { setNewId(e.target.value); setCreateError(""); }} />
+            </Form.Item>
+            <Form.Item label="组件类型" required>
+              <AutoComplete
+                aria-label="新组件类型"
+                value={newType}
+                options={componentTypes}
+                placeholder="选择或输入类型"
+                onChange={setNewType}
+              />
+            </Form.Item>
+            <Form.Item label="默认来源类型">
+              <Select aria-label="新组件来源类型" value={newSourceKind} options={sourceKinds} onChange={(v) => { setNewSourceKind(v); if (v === "oci-image" || v === "gitlab-container-image") setNewExtract(false); }} />
+            </Form.Item>
+            <Form.Item label="必需组件">
+              <Switch aria-label="新组件是否必需" checked={newRequired} onChange={setNewRequired} checkedChildren="必需" unCheckedChildren="可选" />
+            </Form.Item>
+            <Form.Item label="包内落盘路径（可选）" extra="以 / 结尾表示目录（如 components/db/），否则为精确文件路径。">
+              <Input aria-label="新组件落盘路径" placeholder="例如 components/db/" value={newTargetPath} onChange={(e) => setNewTargetPath(e.target.value)} />
+            </Form.Item>
+            <Form.Item label="自动解压归档" extra="仅支持 .tar.gz/.tgz/.zip 文件制品；容器镜像不可用。">
+              <Switch
+                aria-label="新组件自动解压"
+                checked={newExtract}
+                disabled={newSourceKind === "oci-image" || newSourceKind === "gitlab-container-image"}
+                onChange={setNewExtract}
+                checkedChildren="解压"
+                unCheckedChildren="原样"
+              />
+            </Form.Item>
+          </div>
+        </Form>
+      </Drawer>
       <Drawer
         title={component ? `配置组件来源 · ${component.id}` : "配置组件来源"}
         open={drawerOpen && Boolean(component)}
         onClose={() => setDrawerOpen(false)}
-        width={560}
+        width={580}
         destroyOnHidden
       >
         {component && (
           <Form component="div" layout="vertical" disabled={disabled}>
             <div className="advanced-workload-grid">
+              <Form.Item label="组件类型">
+                <AutoComplete
+                  aria-label="组件类型"
+                  value={component.type || ""}
+                  options={componentTypes}
+                  placeholder="例如 database / archive / docker-image"
+                  onChange={(value: string) => patchComponent({ type: value })}
+                />
+              </Form.Item>
+              <Form.Item label="默认版本（可选）">
+                <Input
+                  aria-label="组件默认版本"
+                  placeholder="留空则跟随构建版本"
+                  value={component.version || ""}
+                  onChange={(event) => patchComponent({ version: event.target.value })}
+                />
+              </Form.Item>
               <Form.Item label="来源类型" extra="切换类型会清除原来源的不兼容字段。">
                 <Select
                   aria-label="组件来源类型"
@@ -365,6 +561,33 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
                   placeholder="全部平台"
                   onChange={(targets: string[]) => patchComponent({ targets })}
                 />
+              </Form.Item>
+              <Form.Item label="包内落盘路径（可选）" extra="相对安装包根目录，如 components/db/ 或 conf/license.lic。">
+                <Input
+                  aria-label="组件包内落盘路径"
+                  placeholder="留空默认放至 components/"
+                  value={component.targetPath || ""}
+                  onChange={(event) => patchComponent({ targetPath: event.target.value })}
+                />
+              </Form.Item>
+              <Form.Item label="必需与解压策略">
+                <Space size={16}>
+                  <Switch
+                    aria-label="组件是否必需"
+                    checked={Boolean(component.required)}
+                    onChange={(required) => patchComponent({ required })}
+                    checkedChildren="必需"
+                    unCheckedChildren="可选"
+                  />
+                  <Switch
+                    aria-label="组件自动解压"
+                    checked={Boolean(component.extract)}
+                    disabled={disabled || isContainerKind}
+                    onChange={(extract) => patchComponent({ extract })}
+                    checkedChildren="自动解压"
+                    unCheckedChildren="原样放置"
+                  />
+                </Space>
               </Form.Item>
             </div>
             <div key={`${component.id}:${kind || ""}`}>

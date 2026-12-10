@@ -18,7 +18,10 @@ import (
 	"vela/conductor/internal/domain"
 )
 
-var envNamePattern = regexp.MustCompile(`[^A-Z0-9]+`)
+var (
+	envNamePattern    = regexp.MustCompile(`[^A-Z0-9]+`)
+	inlineSecretRefRe = regexp.MustCompile(`secret:(?://)?([A-Za-z0-9._/-]+)`)
+)
 
 var runSOPSDecrypt = func(command string, file string) ([]byte, error) {
 	cmd := exec.Command(command, "--decrypt", "--output-type", "json", file)
@@ -422,12 +425,29 @@ func SecretRefs(build domain.Build) []string {
 	collect(build.Workloads, refs)
 	collect(build.BuildLock.Config, refs)
 	collect(build.BuildLock.Workloads, refs)
+	for _, cf := range build.BuildLock.ConfigFiles {
+		collectInlineSecretRefs(cf.Content, refs)
+	}
 	result := make([]string, 0, len(refs))
 	for ref := range refs {
 		result = append(result, ref)
 	}
 	sort.Strings(result)
 	return result
+}
+
+func collectInlineSecretRefs(text string, refs map[string]bool) {
+	if !strings.Contains(text, "secret:") {
+		return
+	}
+	for _, match := range inlineSecretRefRe.FindAllStringSubmatch(text, -1) {
+		if len(match) >= 2 {
+			name := strings.TrimSpace(match[1])
+			if name != "" {
+				refs[name] = true
+			}
+		}
+	}
 }
 
 func collect(value any, refs map[string]bool) {

@@ -1,8 +1,12 @@
 package resolver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"vela/conductor/internal/apperr"
@@ -22,6 +26,14 @@ type ArtifactSourceResolver interface {
 type ProductTemplateReader interface {
 	ReadProductTemplate(productID string, name string) (string, error)
 }
+
+type ProductConfigFileReader interface {
+	ListProductConfigFiles(productID string) ([]domain.ProductConfigFile, error)
+}
+
+var templatePlaceholderPattern = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}`)
+
+const maxBuildConfigFileOverrides = 64
 
 func ResolveBuild(
 	product domain.Product,
@@ -117,6 +129,15 @@ func ResolveBuild(
 		return nil, nil, domain.BuildLock{}, err
 	}
 
+	configFiles, err := resolveConfigFiles(product, request, config, templates, overlays)
+	if err != nil {
+		return nil, nil, domain.BuildLock{}, err
+	}
+
+	if err := checkComponentConfigPathCollisions(resolved, configFiles); err != nil {
+		return nil, nil, domain.BuildLock{}, err
+	}
+
 	lock := domain.BuildLock{
 		BuildID:        buildID,
 		ProductID:      product.ID,
@@ -129,6 +150,7 @@ func ResolveBuild(
 		Components:     resolved,
 		Workloads:      workloads,
 		Templates:      templates,
+		ConfigFiles:    configFiles,
 	}
 	return config, resolved, lock, nil
 }
@@ -282,6 +304,16 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 				WithParam("componentId", component.ID)
 		}
 	}
+	if strings.TrimSpace(component.TargetPath) != "" && !manifest.ValidComponentTargetPath(component.TargetPath) {
+		return domain.ResolvedComponent{}, apperr.Validation("COMPONENT_TARGET_PATH_INVALID", fmt.Sprintf("component %s targetPath %q is invalid or reserved", component.ID, component.TargetPath)).
+			WithField("components.targetPath").
+			WithParam("componentId", component.ID)
+	}
+	if component.Extract && (source.Kind == "oci-image" || source.Kind == "gitlab-container-image") {
+		return domain.ResolvedComponent{}, apperr.Validation("COMPONENT_EXTRACT_UNSUPPORTED", fmt.Sprintf("component %s container image source does not support extract", component.ID)).
+			WithField("components.extract").
+			WithParam("componentId", component.ID)
+	}
 	return domain.ResolvedComponent{
 		ID:             component.ID,
 		Type:           component.Type,
@@ -290,6 +322,8 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 		URI:            uri,
 		SHA256:         sha256,
 		Required:       component.Required,
+		TargetPath:     strings.TrimSpace(component.TargetPath),
+		Extract:        component.Extract,
 		SourceIdentity: sourceIdentity,
 	}, nil
 }
@@ -422,4 +456,191 @@ func setPath(dst map[string]any, parts []string, value any) {
 		current = next
 	}
 	current[parts[len(parts)-1]] = value
+}
+
+func resolveConfigFiles(
+	product domain.Product,
+	request domain.BuildRequest,
+	config map[string]any,
+	diskTemplates map[string]string,
+	overlays OverlayReader,
+) ([]domain.ResolvedConfigFile, error) {
+	if len(request.ConfigFileOverrides) > maxBuildConfigFileOverrides {
+		return nil, apperr.Validation("CONFIG_FILE_OVERRIDES_TOO_MANY", fmt.Sprintf("at most %d build configFileOverrides are allowed", maxBuildConfigFileOverrides)).
+			WithField("configFileOverrides")
+	}
+
+	type candidate struct {
+		path            string
+		content         string
+		sourceScope     string
+		sourceScopeName string
+		renderTemplate  bool
+	}
+	merged := map[string]candidate{}
+
+	// Layer 0: disk templates fallback from targetConfig.<target>.templates
+	for outFile, content := range diskTemplates {
+		merged[outFile] = candidate{
+			path:           outFile,
+			content:        content,
+			sourceScope:    "disk",
+			renderTemplate: true,
+		}
+	}
+
+	// Layers 1-3: managed product config files (default -> profile -> customer)
+	if reader, ok := overlays.(ProductConfigFileReader); ok {
+		managed, err := reader.ListProductConfigFiles(product.ID)
+		if err != nil {
+			return nil, err
+		}
+		applyScope := func(scope string, scopeName string) error {
+			for _, item := range managed {
+				if item.Scope != scope || item.ScopeName != scopeName {
+					continue
+				}
+				if err := manifest.ValidateConfigFileContent(item.Path, item.Content); err != nil {
+					return err
+				}
+				merged[item.Path] = candidate{
+					path:            item.Path,
+					content:         item.Content,
+					sourceScope:     scope,
+					sourceScopeName: scopeName,
+					renderTemplate:  item.RenderTemplate,
+				}
+			}
+			return nil
+		}
+		if err := applyScope(domain.ConfigFileScopeDefault, ""); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(request.Profile) != "" {
+			if err := applyScope(domain.ConfigFileScopeProfile, strings.TrimSpace(request.Profile)); err != nil {
+				return nil, err
+			}
+		}
+		if strings.TrimSpace(request.Customer) != "" {
+			if err := applyScope(domain.ConfigFileScopeCustomer, strings.TrimSpace(request.Customer)); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Layer 4: one-shot build configFileOverrides
+	overridePaths := make([]string, 0, len(request.ConfigFileOverrides))
+	for p := range request.ConfigFileOverrides {
+		overridePaths = append(overridePaths, p)
+	}
+	sort.Strings(overridePaths)
+	for _, p := range overridePaths {
+		content := request.ConfigFileOverrides[p]
+		if err := manifest.ValidateConfigFileContent(p, content); err != nil {
+			return nil, err
+		}
+		renderTpl := true
+		if prev, ok := merged[p]; ok {
+			renderTpl = prev.renderTemplate
+		}
+		merged[p] = candidate{
+			path:            p,
+			content:         content,
+			sourceScope:     domain.ConfigFileScopeBuild,
+			sourceScopeName: "build",
+			renderTemplate:  renderTpl,
+		}
+	}
+
+	if len(merged) == 0 {
+		return nil, nil
+	}
+
+	renderContext := cloneAnyMap(config)
+	renderContext["version"] = request.Version
+	renderContext["profile"] = request.Profile
+	renderContext["customer"] = request.Customer
+	renderContext["target"] = request.Target
+	renderContext["productId"] = product.ID
+
+	paths := make([]string, 0, len(merged))
+	for p := range merged {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	result := make([]domain.ResolvedConfigFile, 0, len(paths))
+	for _, p := range paths {
+		item := merged[p]
+		rendered := item.content
+		if item.renderTemplate {
+			rendered = renderTemplateText(item.content, renderContext)
+		}
+		sum := sha256.Sum256([]byte(rendered))
+		result = append(result, domain.ResolvedConfigFile{
+			Path:            item.path,
+			Content:         rendered,
+			SHA256:          hex.EncodeToString(sum[:]),
+			SourceScope:     item.sourceScope,
+			SourceScopeName: item.sourceScopeName,
+			RenderTemplate:  item.renderTemplate,
+		})
+	}
+	return result, nil
+}
+
+func renderTemplateText(template string, values map[string]any) string {
+	return templatePlaceholderPattern.ReplaceAllStringFunc(template, func(match string) string {
+		sub := templatePlaceholderPattern.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		if resolved, ok := lookupPath(values, strings.Split(sub[1], ".")); ok {
+			return fmt.Sprint(resolved)
+		}
+		return match
+	})
+}
+
+func lookupPath(values map[string]any, parts []string) (any, bool) {
+	var current any = values
+	for _, part := range parts {
+		m, ok := current.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		next, exists := m[part]
+		if !exists || next == nil {
+			return nil, false
+		}
+		current = next
+	}
+	switch current.(type) {
+	case map[string]any, []any:
+		return nil, false
+	default:
+		return current, true
+	}
+}
+
+func checkComponentConfigPathCollisions(components []domain.ResolvedComponent, configFiles []domain.ResolvedConfigFile) error {
+	if len(components) == 0 || len(configFiles) == 0 {
+		return nil
+	}
+	cfgPaths := make(map[string]bool, len(configFiles))
+	for _, cf := range configFiles {
+		cfgPaths[strings.ToLower(cf.Path)] = true
+	}
+	for _, comp := range components {
+		tp := strings.TrimSpace(comp.TargetPath)
+		if tp == "" || strings.HasSuffix(tp, "/") || comp.Extract {
+			continue
+		}
+		if cfgPaths[strings.ToLower(tp)] {
+			return apperr.Validation("COMPONENT_TARGET_PATH_CONFLICT", fmt.Sprintf("component %s targetPath %q collides with config file path", comp.ID, tp)).
+				WithField("components.targetPath").
+				WithParam("componentId", comp.ID)
+		}
+	}
+	return nil
 }

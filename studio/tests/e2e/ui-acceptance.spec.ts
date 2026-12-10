@@ -120,6 +120,9 @@ async function installMockAPI(page: Page, options: { oidcEnabled?: boolean } = {
     if (pathname.endsWith("/manifest")) {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(sampleProduct) });
     }
+    if (pathname.endsWith("/config-files")) {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], resolved: [] }) });
+    }
     if (pathname === "/api/product-releases") {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([sampleRelease]) });
     }

@@ -24,6 +24,7 @@ import {
   safeTemplatePath, verifyLinuxReleaseArchive, verifyWindowsExecutable, writeReleaseDocuments,
   type ReleaseDocsSnapshot,
 } from "./repackage.ts";
+import { extractArchiveSafely, validateSafePackagePath } from "./archive-extract.ts";
 import { renderWorkloadFiles, type PipelinePlan } from "./dagger/linux-package.ts";
 
 export interface ComponentSourceIdentity {
@@ -46,11 +47,23 @@ export interface ComponentSource {
 
 export interface RunnerComponent {
   id: string;
+  type?: string;
   uri?: string;
   sha256?: string;
+  targetPath?: string;
+  extract?: boolean;
   source?: ComponentSource;
   sourceIdentity?: ComponentSourceIdentity;
   [key: string]: unknown;
+}
+
+export interface RunnerConfigFile {
+  path: string;
+  content: string;
+  sha256?: string;
+  sourceScope?: string;
+  sourceScopeName?: string;
+  renderTemplate?: boolean;
 }
 
 export interface RunnerBuildLock {
@@ -64,6 +77,7 @@ export interface RunnerBuildLock {
   windowsSigningStatus?: string;
   config?: Record<string, unknown>;
   templates?: Record<string, string>;
+  configFiles?: RunnerConfigFile[];
   workloads?: unknown[];
 }
 
@@ -388,6 +402,20 @@ function resolveSecretRefs(value: unknown, stats: { count: number } = { count: 0
     );
   }
   return value;
+}
+
+function resolveInlineSecretRefs(text: string, stats: { count: number } = { count: 0 }): string {
+  if (!text.includes("secret:")) return text;
+  return text.replace(/secret:(?:\/\/)?([A-Za-z0-9._/-]+)/g, (_match, rawName: string) => {
+    const name = String(rawName || "").trim();
+    if (!name) return _match;
+    const envName = secretEnvName(name);
+    if (!(envName in process.env)) {
+      throw new Error(`missing secret environment ${envName}`);
+    }
+    stats.count += 1;
+    return process.env[envName] || "";
+  });
 }
 
 async function resolveBuildSecrets(build: RunnerBuild): Promise<RunnerBuild> {
@@ -759,12 +787,54 @@ export async function downloadComponents(build: RunnerBuild, workspace: string):
       }
     }
     if (imageSource) {
+      if (locked?.extract) {
+        throw new Error(`container image component does not support extract: ${component.id}`);
+      }
       await verifyOCIArchive(target, locked?.sourceIdentity?.imageDigest);
     } else if (locked?.sha256 && (await sha256(target)).toLowerCase() !== locked.sha256.toLowerCase()) {
       throw new Error(`component sha256 mismatch: ${component.id}`);
     }
-    manifest.push({ ...component, file: path.relative(path.join(workspace, "context"), target) });
-    await log(build, `component downloaded: ${component.id}`);
+    const targetPath = String(locked?.targetPath || component.targetPath || "").trim();
+    const shouldExtract = Boolean(locked?.extract ?? component.extract);
+    if (!imageSource && shouldExtract) {
+      const destRel = targetPath
+        ? validateSafePackagePath(targetPath, true).replace(/\/+$/, "")
+        : `components/${component.id}`;
+      const destAbs = path.join(workspace, "context", ...destRel.split("/"));
+      const extracted = await extractArchiveSafely(target, destAbs);
+      await rm(target, { force: true });
+      manifest.push({
+        ...component,
+        file: null,
+        targetPath: targetPath || destRel,
+        extracted: true,
+        extractedDir: destRel,
+        entryCount: extracted.entryCount,
+        extractedBytes: extracted.totalBytes,
+      });
+      await log(build, `component extracted: ${component.id} -> ${destRel} (${extracted.entryCount} entries)`);
+    } else if (!imageSource && targetPath) {
+      const safeTarget = validateSafePackagePath(targetPath, true);
+      const destRel = safeTarget.endsWith("/")
+        ? path.posix.join(safeTarget, path.basename(target))
+        : safeTarget;
+      const destAbs = path.join(workspace, "context", ...destRel.split("/"));
+      await mkdir(path.dirname(destAbs), { recursive: true });
+      await copyFile(target, destAbs);
+      if (path.resolve(destAbs) !== path.resolve(target)) {
+        await rm(target, { force: true });
+      }
+      manifest.push({
+        ...component,
+        file: destRel,
+        targetPath: safeTarget,
+        extracted: false,
+      });
+      await log(build, `component placed: ${component.id} -> ${destRel}`);
+    } else {
+      manifest.push({ ...component, file: path.relative(path.join(workspace, "context"), target) });
+      await log(build, `component downloaded: ${component.id}`);
+    }
   }
   await writeJSON(path.join(workspace, "context", "rendered", "components.json"), manifest);
 }
@@ -786,9 +856,32 @@ export async function renderConfigs(build: RunnerBuild, workspace: string): Prom
       `RELEASE_CHANNEL=${build.releaseChannel || build.profile || ""}`,
     ].join("\n") + "\n",
   );
+  const writtenConfigPaths = new Set<string>();
+  const configFilesIndex: Array<{ path: string; sha256: string; sourceScope: string; sourceScopeName?: string }> = [];
+  const secretStats = { count: 0 };
+  for (const item of build.buildLock?.configFiles || []) {
+    const safePath = validateSafePackagePath(safeTemplatePath(item.path), false);
+    const resolvedContent = resolveInlineSecretRefs(item.content || "", secretStats);
+    const destination = path.join(workspace, "context", ...safePath.split("/"));
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, resolvedContent, "utf8");
+    const actualHash = createHash("sha256").update(resolvedContent, "utf8").digest("hex");
+    writtenConfigPaths.add(safePath);
+    configFilesIndex.push({
+      path: safePath,
+      sha256: actualHash,
+      sourceScope: item.sourceScope || "default",
+      sourceScopeName: item.sourceScopeName || undefined,
+    });
+  }
+  if (configFilesIndex.length > 0) {
+    await writeJSON(path.join(renderedDir, "config-files.json"), configFilesIndex);
+  }
   const values = { ...(build.buildLock?.config || build.finalConfig || {}), version: build.version || "", profile: build.profile || "" };
   for (const [name, template] of Object.entries(build.buildLock?.templates || {})) {
-    const destination = path.join(workspace, "context", safeTemplatePath(name));
+    const safeName = safeTemplatePath(name);
+    if (writtenConfigPaths.has(safeName)) continue;
+    const destination = path.join(workspace, "context", safeName);
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, renderTemplate(template, values), { flag: "wx" });
   }
@@ -816,8 +909,28 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
     lsapctlBuildCommand: build.kind === "release_repackage" ? "" : process.env.LSAPCTL_BUILD_CMD || "",
     lsapctlSourceDir: build.kind !== "release_repackage" && process.env.LSAPCTL_SOURCE_DIR ? "lsapctl-src" : "",
     packageCommand: process.env.DAGGER_LINUX_PACKAGE_CMD || process.env.LINUX_PACKAGER_CMD || "",
-    components: build.components || [],
-    contextFiles: ["build-lock.json", "final-config.json", "build-info.json", "components/", "rendered/", ...(build.kind === "release_repackage" ? ["release-docs/", "docker-compose.yml"] : [])],
+    components: (build.buildLock?.components || build.components || []).map((item) => ({
+      id: item.id,
+      type: item.type,
+      version: typeof item.version === "string" ? item.version : undefined,
+      targetPath: item.targetPath,
+      extract: item.extract,
+      sha256: item.sha256,
+    })),
+    configFiles: (build.buildLock?.configFiles || []).map((item) => ({
+      path: item.path,
+      sha256: item.sha256,
+      sourceScope: item.sourceScope,
+      sourceScopeName: item.sourceScopeName,
+    })),
+    contextFiles: [
+      "build-lock.json",
+      "final-config.json",
+      "build-info.json",
+      "components/",
+      "rendered/",
+      ...(build.kind === "release_repackage" ? ["release-docs/", "docker-compose.yml"] : []),
+    ],
     workloads: build.workloads as PipelinePlan["workloads"] || build.buildLock?.workloads as PipelinePlan["workloads"] || [],
     config: build.finalConfig || {},
   };

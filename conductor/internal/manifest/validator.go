@@ -3,10 +3,13 @@ package manifest
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
 )
 
@@ -73,6 +76,7 @@ func ValidateProduct(raw json.RawMessage) (domain.Product, []string) {
 		errors = append(errors, "components 或 artifacts 必须至少定义一个组件来源")
 	}
 	componentIDs := map[string]bool{}
+	exactTargetPaths := map[string]string{}
 	for index, component := range product.Components {
 		prefix := fmt.Sprintf("components[%d]", index)
 		if strings.TrimSpace(component.ID) == "" {
@@ -91,6 +95,21 @@ func ValidateProduct(raw json.RawMessage) (domain.Product, []string) {
 				errors = append(errors, prefix+" targets 必须是产品目标平台的非重复子集")
 			}
 			componentTargets[target] = true
+		}
+		if strings.TrimSpace(component.TargetPath) != "" {
+			if !ValidComponentTargetPath(component.TargetPath) {
+				errors = append(errors, prefix+" targetPath 必须为非保留的安全相对路径")
+			} else if !strings.HasSuffix(component.TargetPath, "/") && !component.Extract {
+				normalized := strings.ToLower(strings.TrimSpace(component.TargetPath))
+				if prev, exists := exactTargetPaths[normalized]; exists {
+					errors = append(errors, fmt.Sprintf("%s targetPath 与组件 %s 冲突：%s", prefix, prev, component.TargetPath))
+				} else {
+					exactTargetPaths[normalized] = component.ID
+				}
+			}
+		}
+		if component.Extract && (component.Source.Kind == "oci-image" || component.Source.Kind == "gitlab-container-image") {
+			errors = append(errors, prefix+" 容器镜像来源不支持自动解压（extract）")
 		}
 		validateSource(&errors, prefix+".source", component.Source)
 	}
@@ -252,4 +271,128 @@ func ValidTemplatePath(name string) bool {
 	return lower != "build-lock.json" && lower != "build-info.json" && lower != "final-config.json"
 }
 
-var ociDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+var (
+	ociDigestPattern          = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	configFileScopeNameRegexp = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	privateKeyPattern         = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+)
+
+const MaxConfigFileBytes = 1 << 20
+
+func isReservedSystemPath(lower string) bool {
+	if lower == "build-lock.json" ||
+		lower == "build-info.json" ||
+		lower == "final-config.json" ||
+		lower == "lsapctl" ||
+		lower == "lsapctl.exe" ||
+		lower == "lsapctl-src" ||
+		strings.HasPrefix(lower, "lsapctl-src/") ||
+		lower == "release-docs" ||
+		strings.HasPrefix(lower, "release-docs/") ||
+		lower == "rendered/install-config.json" ||
+		lower == "rendered/build-lock.json" ||
+		lower == "rendered/workloads.json" ||
+		lower == "rendered/components.json" ||
+		lower == "rendered/config-files.json" ||
+		lower == "rendered/release.env" ||
+		lower == "rendered/lsapctl-runtime.json" ||
+		lower == "rendered/linux_package_packager.py" ||
+		strings.HasPrefix(lower, "rendered/runner-cache-") {
+		return true
+	}
+	return false
+}
+
+func validPathSegments(path string) bool {
+	if path == "" || len(path) > 240 || strings.ContainsAny(path, "\\:%?*<>|") || strings.ContainsFunc(path, unicode.IsControl) {
+		return false
+	}
+	if !fs.ValidPath(path) {
+		return false
+	}
+	for _, part := range strings.Split(path, "/") {
+		base := strings.ToLower(strings.SplitN(part, ".", 2)[0])
+		if base == "con" || base == "prn" || base == "aux" || base == "nul" ||
+			(len(base) == 4 && (strings.HasPrefix(base, "com") || strings.HasPrefix(base, "lpt")) && base[3] >= '1' && base[3] <= '9') {
+			return false
+		}
+		if part == "" || part == "." || part == ".." || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidConfigFilePath validates relative package paths for online-managed config files.
+func ValidConfigFilePath(name string) bool {
+	if strings.TrimSpace(name) != name || strings.HasSuffix(name, "/") {
+		return false
+	}
+	if !validPathSegments(name) {
+		return false
+	}
+	lower := strings.ToLower(name)
+	if isReservedSystemPath(lower) {
+		return false
+	}
+	if lower == "components" || strings.HasPrefix(lower, "components/") || lower == "rendered" || strings.HasPrefix(lower, "rendered/") {
+		return false
+	}
+	return true
+}
+
+// ValidComponentTargetPath validates relative package paths for component placement (file or trailing-slash directory).
+func ValidComponentTargetPath(name string) bool {
+	if strings.TrimSpace(name) != name || name == "" {
+		return false
+	}
+	trimmed := strings.TrimSuffix(name, "/")
+	if !validPathSegments(trimmed) {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if isReservedSystemPath(lower) {
+		return false
+	}
+	if lower == "rendered" || strings.HasPrefix(lower, "rendered/") {
+		return false
+	}
+	return true
+}
+
+func ContainsPlaintextPrivateKey(content string) bool {
+	return privateKeyPattern.MatchString(content)
+}
+
+func ValidateConfigFileScope(scope string, scopeName string) error {
+	switch scope {
+	case domain.ConfigFileScopeDefault:
+		if strings.TrimSpace(scopeName) != "" {
+			return apperr.Validation("CONFIG_FILE_SCOPE_INVALID", "default scope must not specify scopeName").WithField("scopeName")
+		}
+		return nil
+	case domain.ConfigFileScopeProfile, domain.ConfigFileScopeCustomer:
+		if !configFileScopeNameRegexp.MatchString(scopeName) {
+			return apperr.Validation("CONFIG_FILE_SCOPE_INVALID", "scopeName must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$").WithField("scopeName")
+		}
+		return nil
+	default:
+		return apperr.Validation("CONFIG_FILE_SCOPE_INVALID", "scope must be default, profile, or customer").WithField("scope")
+	}
+}
+
+func ValidateConfigFileContent(path string, content string) error {
+	if !ValidConfigFilePath(path) {
+		return apperr.Validation("CONFIG_FILE_PATH_INVALID", fmt.Sprintf("config file path %q is invalid or reserved", path)).WithField("path")
+	}
+	if !utf8.ValidString(content) {
+		return apperr.Validation("CONFIG_FILE_NOT_UTF8", "config file content must be valid UTF-8 text").WithField("content")
+	}
+	if len(content) > MaxConfigFileBytes {
+		return apperr.Validation("CONFIG_FILE_TOO_LARGE", "config file content exceeds 1 MiB limit").WithField("content")
+	}
+	if ContainsPlaintextPrivateKey(content) {
+		return apperr.Validation("CONFIG_FILE_PLAINTEXT_SECRET_FORBIDDEN", "plaintext private key is forbidden in config files; use secret:<name> references instead").WithField("content")
+	}
+	return nil
+}

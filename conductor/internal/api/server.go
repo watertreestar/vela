@@ -171,6 +171,10 @@ func (d resolveDependencies) ReadProductTemplate(productID string, name string) 
 	return d.store.ReadProductTemplate(productID, name)
 }
 
+func (d resolveDependencies) ListProductConfigFiles(productID string) ([]domain.ProductConfigFile, error) {
+	return d.store.ListProductConfigFiles(productID)
+}
+
 func (d resolveDependencies) ReadUpload(id string) (domain.UploadRecord, error) {
 	return d.store.ReadUpload(id)
 }
@@ -266,6 +270,9 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/products/{id}/overlays/{kind}", s.withAuth(s.listProductOverlays, roleViewer))
 	mux.HandleFunc("GET /api/products/{id}/overlays/{kind}/{name}", s.withAuth(s.getProductOverlay, roleViewer))
 	mux.HandleFunc("PUT /api/products/{id}/overlays/{kind}/{name}", s.withAuth(s.updateProductOverlay, roleOperator, roleAdmin))
+	mux.HandleFunc("GET /api/products/{id}/config-files", s.withAuth(s.listProductConfigFiles, roleViewer, roleProduct, roleQA, roleOperator, roleAdmin))
+	mux.HandleFunc("PUT /api/products/{id}/config-files", s.withAuth(s.saveProductConfigFile, roleOperator, roleAdmin))
+	mux.HandleFunc("DELETE /api/products/{id}/config-files", s.withAuth(s.deleteProductConfigFile, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/products/{id}/versions", s.withAuth(s.getProductVersions, roleViewer))
 	mux.HandleFunc("GET /api/builds", s.withAuth(s.listBuilds, roleViewer))
 	mux.HandleFunc("POST /api/builds", s.withAuth(s.createBuild, roleQA, roleOperator, roleAdmin))
@@ -600,6 +607,10 @@ func (s Server) createProduct(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if err := s.store.CloneProductConfigFiles(req.CloneFromProductID, created.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
 	}
 	s.recordAudit(r, domain.AuditEvent{
 		Action:       "product.create",
@@ -682,16 +693,17 @@ func (s Server) dryRunProductManifest(w http.ResponseWriter, r *http.Request) {
 		product.ID = r.PathValue("id")
 	}
 	buildRequest := domain.BuildRequest{
-		ProductID:          product.ID,
-		Target:             firstNonEmpty(request.Target, firstString(product.Targets, "linux")),
-		Profile:            firstNonEmpty(request.Profile, firstString(product.Profiles, "")),
-		Customer:           request.Customer,
-		Version:            firstNonEmpty(request.Version, firstString(product.Versions, "latest")),
-		ReleaseChannel:     firstNonEmpty(request.ReleaseChannel, "preview"),
-		Variables:          request.Variables,
-		ConfigOverrides:    request.ConfigOverrides,
-		ComponentOverrides: request.ComponentOverrides,
-		ComponentVersions:  request.ComponentVersions,
+		ProductID:           product.ID,
+		Target:              firstNonEmpty(request.Target, firstString(product.Targets, "linux")),
+		Profile:             firstNonEmpty(request.Profile, firstString(product.Profiles, "")),
+		Customer:            request.Customer,
+		Version:             firstNonEmpty(request.Version, firstString(product.Versions, "latest")),
+		ReleaseChannel:      firstNonEmpty(request.ReleaseChannel, "preview"),
+		Variables:           request.Variables,
+		ConfigOverrides:     request.ConfigOverrides,
+		ConfigFileOverrides: request.ConfigFileOverrides,
+		ComponentOverrides:  request.ComponentOverrides,
+		ComponentVersions:   request.ComponentVersions,
 	}
 	config, components, lock, err := resolver.ResolveBuild(product, buildRequest, "dry-run", s.resolveDependencies())
 	if err != nil {
@@ -699,11 +711,12 @@ func (s Server) dryRunProductManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, domain.ManifestDryRunResult{
-		Valid:      true,
-		Errors:     []string{},
-		BuildLock:  lock,
-		Config:     config,
-		Components: components,
+		Valid:       true,
+		Errors:      []string{},
+		BuildLock:   lock,
+		Config:      config,
+		Components:  components,
+		ConfigFiles: lock.ConfigFiles,
 	})
 }
 

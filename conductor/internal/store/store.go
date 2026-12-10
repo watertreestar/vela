@@ -12,6 +12,7 @@ type Store interface {
 	GitLabHubStore
 	OCIRegistryStore
 	LocalUserStore
+	ProductConfigFileStore
 	ReleaseTransaction(update func(*ReleaseTransaction) error) error
 	ListProducts() ([]domain.Product, error)
 	ReadProduct(id string) (domain.Product, error)

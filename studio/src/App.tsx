@@ -114,6 +114,7 @@ import {
   getProductOverlay,
   listAuditEvents,
   listBuilds,
+  listProductConfigFiles,
   listProductManifestRevisions,
   listProductOverlays,
   listProducts,
@@ -148,6 +149,7 @@ import type {
   ProductComponent,
   ReleaseCheckResult,
   ResolvedComponent,
+  ResolvedConfigFile,
   RunnerStatus,
   TargetConfig,
   UploadRecord,
@@ -178,6 +180,7 @@ import { InlineNotice, StudioNotificationProvider } from "./components/InlineNot
 import { InboxBell } from "./components/InboxBell";
 import { resolveInboxTarget } from "./lib/inboxTarget";
 import { LoginPage } from "./components/LoginPage";
+import { ProductConfigFilesPanel } from "./components/ProductConfigFilesPanel";
 import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./components/TablePrimitives";
 import {
   ROLE_OPTIONS,
@@ -266,6 +269,7 @@ interface BuildFormState {
   variablesText: string;
   componentOverridesText: string;
   componentVersionsText: string;
+  configFileOverrides: Record<string, string>;
 }
 
 type LogsData = BuildLogEntry[] | { items?: Array<BuildLogEntry | string> };
@@ -1078,6 +1082,7 @@ export default function App() {
     variablesText: "{}",
     componentOverridesText: "{}",
     componentVersionsText: "{}",
+    configFileOverrides: {},
   });
   const [manifest, setManifest] = useState("{}");
   const [savedManifest, setSavedManifest] = useState("{}");
@@ -1411,6 +1416,7 @@ export default function App() {
       modules: next.config?.modules || {},
       componentOverridesText: "{}",
       componentVersionsText: "{}",
+      configFileOverrides: {},
     }));
     if (!load) return;
     try {
@@ -1469,6 +1475,9 @@ export default function App() {
       variables: parseObject(form.variablesText, "构建变量"),
       componentOverrides: parseObject(form.componentOverridesText, "组件覆盖"),
       componentVersions: parseObject(form.componentVersionsText, "组件版本"),
+      ...(Object.keys(form.configFileOverrides || {}).length > 0
+        ? { configFileOverrides: form.configFileOverrides }
+        : {}),
       configOverrides: {
         installDir: form.installDir,
         serviceVersion: form.serviceVersion,
@@ -2659,6 +2668,33 @@ function CreateForm({
   const [step, setStep] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [stepError, setStepError] = useState("");
+  const [resolvedConfigFiles, setResolvedConfigFiles] = useState<ResolvedConfigFile[]>([]);
+  const [configOverrideDrawer, setConfigOverrideDrawer] = useState<{ open: boolean; isNew: boolean; path: string; content: string }>({
+    open: false,
+    isNew: false,
+    path: "",
+    content: "",
+  });
+
+  useEffect(() => {
+    if (step !== 3 || !form.productId) return;
+    let active = true;
+    void listProductConfigFiles(form.productId, {
+      resolve: true,
+      target: form.target,
+      profile: form.profile,
+      customer: form.customer || undefined,
+    })
+      .then((resp) => {
+        if (active) setResolvedConfigFiles(resp.resolved || []);
+      })
+      .catch(() => {
+        if (active) setResolvedConfigFiles([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [step, form.productId, form.target, form.profile, form.customer]);
   const patch = <K extends keyof BuildFormState>(key: K, value: BuildFormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
   const components = (product?.components || []).filter((item) => !item.targets?.length || item.targets.includes(form.target));
@@ -3156,6 +3192,156 @@ function CreateForm({
           <strong>{form.webPort || "—"}</strong>
         </div>
       </div>
+      <div style={{ marginTop: 18, maxWidth: 760 }}>
+        <TableCard
+          toolbar={
+            <>
+              <div className="vela-table-card-toolbar-meta">
+                <Text strong>配置文件（本次构建可临时覆盖）</Text>
+                <Text type="secondary">
+                  {Object.keys(form.configFileOverrides || {}).length > 0
+                    ? `已覆盖 ${Object.keys(form.configFileOverrides || {}).length} 份（仅对本次构建生效）`
+                    : "默认继承产品/环境/客户配置"}
+                </Text>
+              </div>
+              <div className="vela-table-card-toolbar-actions">
+                <Button
+                  size="small"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  onClick={() => setConfigOverrideDrawer({ open: true, isNew: true, path: "", content: "" })}
+                >
+                  新增临时配置文件
+                </Button>
+              </div>
+            </>
+          }
+        >
+          <Table<{ path: string; base?: ResolvedConfigFile; overridden: boolean }>
+            size="small"
+            rowKey="path"
+            pagination={false}
+            locale={{ emptyText: "当前无继承配置文件；可点击右上角新增本次构建临时配置文件。" }}
+            dataSource={Array.from(
+              new Set([
+                ...resolvedConfigFiles.map((item) => item.path),
+                ...Object.keys(form.configFileOverrides || {}),
+              ]),
+            )
+              .sort()
+              .map((filePath) => ({
+                path: filePath,
+                base: resolvedConfigFiles.find((item) => item.path === filePath),
+                overridden: Object.prototype.hasOwnProperty.call(form.configFileOverrides || {}, filePath),
+              }))}
+            columns={[
+              {
+                title: "文件路径",
+                dataIndex: "path",
+                render: (filePath: string, row) => (
+                  <PrimaryCell
+                    title={<MonoText>{filePath}</MonoText>}
+                    subtitle={row.overridden ? "本次构建临时覆盖" : row.base ? `继承自 ${row.base.sourceScope}` : "默认"}
+                  />
+                ),
+              },
+              {
+                title: "状态",
+                width: 132,
+                render: (_, row) =>
+                  row.overridden ? (
+                    <StatusDot label="本次构建覆盖" tone="info" />
+                  ) : (
+                    <StatusDot label="继承配置" tone="default" />
+                  ),
+              },
+              {
+                title: "操作",
+                align: "right",
+                width: 148,
+                render: (_, row) => (
+                  <span className="vela-table-actions">
+                    <Button
+                      type="text"
+                      size="small"
+                      onClick={() =>
+                        setConfigOverrideDrawer({
+                          open: true,
+                          isNew: false,
+                          path: row.path,
+                          content: row.overridden ? form.configFileOverrides[row.path] : row.base?.content || "",
+                        })
+                      }
+                    >
+                      {row.overridden ? "编辑覆盖" : "临时覆盖"}
+                    </Button>
+                    {row.overridden && (
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        onClick={() => {
+                          const next = { ...(form.configFileOverrides || {}) };
+                          delete next[row.path];
+                          patch("configFileOverrides", next);
+                        }}
+                      >
+                        撤销
+                      </Button>
+                    )}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </TableCard>
+      </div>
+      <Drawer
+        title={configOverrideDrawer.isNew ? "新增本次构建临时配置文件" : `本次构建临时覆盖 · ${configOverrideDrawer.path}`}
+        open={configOverrideDrawer.open}
+        onClose={() => setConfigOverrideDrawer((prev) => ({ ...prev, open: false }))}
+        width={620}
+        destroyOnHidden
+        extra={
+          <Space>
+            <Button onClick={() => setConfigOverrideDrawer((prev) => ({ ...prev, open: false }))}>取消</Button>
+            <Button
+              type="primary"
+              disabled={!configOverrideDrawer.path.trim()}
+              onClick={() => {
+                const targetPath = configOverrideDrawer.path.trim();
+                patch("configFileOverrides", {
+                  ...(form.configFileOverrides || {}),
+                  [targetPath]: configOverrideDrawer.content,
+                });
+                setConfigOverrideDrawer((prev) => ({ ...prev, open: false }));
+              }}
+            >
+              应用到本次构建
+            </Button>
+          </Space>
+        }
+      >
+        <Form component="div" layout="vertical">
+          <Form.Item label="包内相对路径" required extra="例如 conf/app.yaml；仅影响本次构建快照，不会改写产品/客户持久配置。">
+            <Input
+              aria-label="临时配置文件路径"
+              disabled={!configOverrideDrawer.isNew}
+              placeholder="例如 conf/db.conf"
+              value={configOverrideDrawer.path}
+              onChange={(event) => setConfigOverrideDrawer((prev) => ({ ...prev, path: event.target.value }))}
+            />
+          </Form.Item>
+          <Form.Item label="配置文件正文（支持 {{变量}} 与 secret:<name> 引用）">
+            <Input.TextArea
+              aria-label="临时配置文件正文"
+              rows={14}
+              style={{ fontFamily: "var(--vela-font-mono)" }}
+              value={configOverrideDrawer.content}
+              onChange={(event) => setConfigOverrideDrawer((prev) => ({ ...prev, content: event.target.value }))}
+            />
+          </Form.Item>
+        </Form>
+      </Drawer>
     </section>
   );
 
@@ -4150,6 +4336,11 @@ function ProductsWorkbench({
             children: <Overlays product={product} overlay={overlay} auth={auth} />,
           },
           {
+            key: "configFiles",
+            label: "配置文件",
+            children: <ProductConfigFilesPanel product={product || null} canWrite={canWrite} />,
+          },
+          {
             key: "revisions",
             label: `修订历史 (${revisions.length})`,
             children: revisionsContent,
@@ -5020,10 +5211,53 @@ function BuildDrawer({
   const lockedComponentColumns: ColumnsType<ResolvedComponent> = [
     {
       title: "组件 / 版本",
-      render: (_value, item) => <PrimaryCell title={item.id} subtitle={item.version || "—"} monoSubtitle />,
+      render: (_value, item) => (
+        <PrimaryCell
+          title={item.id}
+          badge={item.type ? <SubtleChip>{item.type}</SubtleChip> : undefined}
+          subtitle={item.version || "—"}
+          monoSubtitle
+        />
+      ),
+    },
+    {
+      title: "包内落盘",
+      render: (_value, item) =>
+        item.targetPath || item.extract ? (
+          <Space size={4} wrap>
+            <MonoText>{item.targetPath || `components/${item.id}`}</MonoText>
+            {item.extract && <SubtleChip tone="info">自动解压</SubtleChip>}
+          </Space>
+        ) : (
+          <Text type="secondary">默认 components/</Text>
+        ),
     },
     { title: "制品地址", dataIndex: "uri", render: (v?: string) => <MonoText>{v || "—"}</MonoText> },
     { title: "SHA-256", dataIndex: "sha256", render: (v?: string) => <MonoText className="vela-digest">{v || "—"}</MonoText> },
+  ];
+
+  const lockedConfigFiles = data.lock?.configFiles || [];
+  const lockedConfigColumns: ColumnsType<ResolvedConfigFile> = [
+    {
+      title: "文件路径",
+      dataIndex: "path",
+      render: (filePath: string, item) => (
+        <PrimaryCell
+          title={<MonoText>{filePath}</MonoText>}
+          subtitle={item.sourceScopeName ? `${item.sourceScope} (${item.sourceScopeName})` : item.sourceScope}
+        />
+      ),
+    },
+    {
+      title: "模板渲染",
+      width: 100,
+      render: (_value, item) => <SubtleChip>{item.renderTemplate ? "已渲染" : "原文"}</SubtleChip>,
+    },
+    {
+      title: "SHA-256",
+      dataIndex: "sha256",
+      render: (value?: string) => <MonoText className="vela-digest">{value || "—"}</MonoText>,
+    },
   ];
 
   const tabs = build
@@ -5083,6 +5317,28 @@ function BuildDrawer({
             </TableCard>
           ),
         },
+        ...(lockedConfigFiles.length > 0
+          ? [
+              {
+                key: "configFiles",
+                label: `配置文件 ${lockedConfigFiles.length}`,
+                children: (
+                  <TableCard>
+                    <Table<ResolvedConfigFile>
+                      size="small"
+                      rowKey="path"
+                      dataSource={lockedConfigFiles}
+                      pagination={false}
+                      columns={lockedConfigColumns}
+                      expandable={{
+                        expandedRowRender: (item) => <pre className="vela-code">{item.content}</pre>,
+                      }}
+                    />
+                  </TableCard>
+                ),
+              },
+            ]
+          : []),
         {
           key: "workloads",
           label: `工作负载 ${data.lock?.workloads?.length || 0}`,

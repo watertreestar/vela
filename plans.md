@@ -24,6 +24,15 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
+## 产品自定义组件、在线配置文件覆盖与升级制品打包锁定（2026-12-10）
+
+需求以 [精简版](docs/requirements/product-components-config-files-and-packaging.human.md) 与 [详细版](docs/requirements/product-components-config-files-and-packaging.ai-spec.md) 为准。按 4 步完成交付（升级执行动作 `lsapctl upgrade` 明确留待后续 Phase）：
+
+1. **Step 1（Conductor 模型、双存储与 API）**：扩展 `Component` / `ResolvedComponent` 支持 `targetPath`、`extract`；新增 `ProductConfigFile` / `ResolvedConfigFile` 与 `BuildRequest.configFileOverrides`、`BuildLock.configFiles`；实现 `JSONStore`（`product_config_files.json`）与 `PostgresStore`（`product_config_files` 表）双存储及产品克隆复制；实现四层配置文件覆盖（`disk < default < profile < customer < build`）+ 占位符渲染 + 路径黑名单/UTF-8/1 MiB/明文私钥拦截 + `secret:<name>` 扫描治理 + `GET/PUT/DELETE /api/products/{id}/config-files` 与审计事件。
+2. **Step 2（Runner 配置落盘与组件安全解压）**：新增纯 TS 安全归档解压模块 `runner/archive-extract.ts`（支持 `.tar.gz`/`.tgz`/`.zip`，拦截 TarSlip/ZipSlip/外链/超限炸弹）；升级 `runner/package-runner.ts` 与 `runner/dagger/linux-package.ts` 支持配置文件落盘 + 行内 `secret:` 注入、组件 `targetPath` 原样放置或安全解压（移除冗余临时归档）、输出 `rendered/config-files.json` 与 `lsapctl-runtime.json` 扩展元数据；同步更新 `runner/Dockerfile`。
+3. **Step 3（Studio 界面闭环）**：升级 `ManifestComponentSources.tsx` 支持自助新增/编辑/删除产品组件与落盘/解压配置；新增 `ProductConfigFilesPanel.tsx` 在线配置文件工作台（默认/环境/客户三层切换、在线编辑、生效渲染预览、恢复继承）；在创建构建向导接入单次构建临时配置覆盖，在构建详情抽屉展示组件落盘路径与锁定配置文件内容。
+4. **Step 4（全仓门禁与 `ubuntu-a` 实测）**：执行累计 `python scripts/verify_cli.py check --suite e2e --json` 并在 `ubuntu-a` 部署验证。
+
 ## Studio 全站表格视觉统一（方案 B 卡片容器 + 方案 A 状态圆点与双行主列，2026-12-10）
 
 基于用户选定的「方案 B（Shadcn 卡片容器）+ 方案 A（Linear 状态圆点与双行主列）」融合方案，在严格保持 Ant Design 5 单组件库与 `--vela-*` 语义令牌体系下完成全站 11 个页面/编辑组件共 24 张表格视觉统一：

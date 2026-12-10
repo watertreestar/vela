@@ -119,6 +119,7 @@ async function mockApi(page: Page): Promise<MockApiState> {
     if (method === "GET" && path === "/api/products/lsap/manifest") return json(product);
     if (method === "GET" && path === "/api/products/single-target/manifest") return json(singleTargetProduct);
     if (method === "GET" && /\/(manifest\/revisions|overlays\/profiles|overlays\/customers)$/.test(path)) return json([]);
+    if (method === "GET" && /\/products\/[^/]+\/config-files$/.test(path)) return json({ items: [], resolved: [] });
     if (method === "POST" && path === "/api/builds") {
       const payload = JSON.parse(request.postData() || "{}") as Record<string, unknown>;
       state.creates.push(payload);

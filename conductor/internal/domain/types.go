@@ -37,12 +37,43 @@ type TargetConfig struct {
 }
 
 type Component struct {
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
-	Version  string          `json:"version,omitempty"`
-	Targets  []string        `json:"targets,omitempty"`
-	Required bool            `json:"required"`
-	Source   ComponentSource `json:"source"`
+	ID         string          `json:"id"`
+	Type       string          `json:"type"`
+	Version    string          `json:"version,omitempty"`
+	Targets    []string        `json:"targets,omitempty"`
+	Required   bool            `json:"required"`
+	TargetPath string          `json:"targetPath,omitempty"`
+	Extract    bool            `json:"extract,omitempty"`
+	Source     ComponentSource `json:"source"`
+}
+
+const (
+	ConfigFileScopeDefault  = "default"
+	ConfigFileScopeProfile  = "profile"
+	ConfigFileScopeCustomer = "customer"
+	ConfigFileScopeBuild    = "build"
+)
+
+type ProductConfigFile struct {
+	ProductID      string    `json:"productId"`
+	Scope          string    `json:"scope"`
+	ScopeName      string    `json:"scopeName,omitempty"`
+	Path           string    `json:"path"`
+	Content        string    `json:"content"`
+	RenderTemplate bool      `json:"renderTemplate"`
+	SHA256         string    `json:"sha256"`
+	Origin         string    `json:"origin,omitempty"`
+	UpdatedBy      string    `json:"updatedBy,omitempty"`
+	UpdatedAt      time.Time `json:"updatedAt,omitempty"`
+}
+
+type ResolvedConfigFile struct {
+	Path            string `json:"path"`
+	Content         string `json:"content"`
+	SHA256          string `json:"sha256"`
+	SourceScope     string `json:"sourceScope"`
+	SourceScopeName string `json:"sourceScopeName,omitempty"`
+	RenderTemplate  bool   `json:"renderTemplate"`
 }
 
 type Workload struct {
@@ -154,6 +185,8 @@ type ResolvedComponent struct {
 	URI            string                   `json:"uri"`
 	SHA256         string                   `json:"sha256"`
 	Required       bool                     `json:"required"`
+	TargetPath     string                   `json:"targetPath,omitempty"`
+	Extract        bool                     `json:"extract,omitempty"`
 	SourceIdentity *ComponentSourceIdentity `json:"sourceIdentity,omitempty"`
 }
 
@@ -495,22 +528,24 @@ type BuildLock struct {
 	Components     []ResolvedComponent     `json:"components"`
 	Workloads      []ResolvedWorkload      `json:"workloads"`
 	Templates      map[string]string       `json:"templates,omitempty"`
+	ConfigFiles    []ResolvedConfigFile    `json:"configFiles,omitempty"`
 	GitLabPipeline *GitLabPipelineIdentity `json:"gitlabPipeline,omitempty"`
 }
 
 type BuildRequest struct {
-	Kind               string                     `json:"kind,omitempty"`
-	ProductID          string                     `json:"productId"`
-	Target             string                     `json:"target"`
-	Profile            string                     `json:"profile"`
-	Customer           string                     `json:"customer"`
-	Version            string                     `json:"version"`
-	ReleaseChannel     string                     `json:"releaseChannel"`
-	WindowsSigning     *bool                      `json:"windowsSigning,omitempty"`
-	Variables          map[string]any             `json:"variables"`
-	ConfigOverrides    map[string]any             `json:"configOverrides"`
-	ComponentOverrides map[string]ComponentSource `json:"componentOverrides"`
-	ComponentVersions  map[string]string          `json:"componentVersions,omitempty"`
+	Kind                string                     `json:"kind,omitempty"`
+	ProductID           string                     `json:"productId"`
+	Target              string                     `json:"target"`
+	Profile             string                     `json:"profile"`
+	Customer            string                     `json:"customer"`
+	Version             string                     `json:"version"`
+	ReleaseChannel      string                     `json:"releaseChannel"`
+	WindowsSigning      *bool                      `json:"windowsSigning,omitempty"`
+	Variables           map[string]any             `json:"variables"`
+	ConfigOverrides     map[string]any             `json:"configOverrides"`
+	ConfigFileOverrides map[string]string          `json:"configFileOverrides,omitempty"`
+	ComponentOverrides  map[string]ComponentSource `json:"componentOverrides"`
+	ComponentVersions   map[string]string          `json:"componentVersions,omitempty"`
 }
 
 type ServerCapabilities struct {
@@ -518,24 +553,26 @@ type ServerCapabilities struct {
 }
 
 type ManifestDryRunRequest struct {
-	Manifest           json.RawMessage            `json:"manifest"`
-	Target             string                     `json:"target"`
-	Profile            string                     `json:"profile"`
-	Customer           string                     `json:"customer"`
-	Version            string                     `json:"version"`
-	ReleaseChannel     string                     `json:"releaseChannel"`
-	Variables          map[string]any             `json:"variables"`
-	ConfigOverrides    map[string]any             `json:"configOverrides"`
-	ComponentOverrides map[string]ComponentSource `json:"componentOverrides"`
-	ComponentVersions  map[string]string          `json:"componentVersions,omitempty"`
+	Manifest            json.RawMessage            `json:"manifest"`
+	Target              string                     `json:"target"`
+	Profile             string                     `json:"profile"`
+	Customer            string                     `json:"customer"`
+	Version             string                     `json:"version"`
+	ReleaseChannel      string                     `json:"releaseChannel"`
+	Variables           map[string]any             `json:"variables"`
+	ConfigOverrides     map[string]any             `json:"configOverrides"`
+	ConfigFileOverrides map[string]string          `json:"configFileOverrides,omitempty"`
+	ComponentOverrides  map[string]ComponentSource `json:"componentOverrides"`
+	ComponentVersions   map[string]string          `json:"componentVersions,omitempty"`
 }
 
 type ManifestDryRunResult struct {
-	Valid      bool                `json:"valid"`
-	Errors     []string            `json:"errors"`
-	BuildLock  BuildLock           `json:"buildLock,omitempty"`
-	Config     map[string]any      `json:"config,omitempty"`
-	Components []ResolvedComponent `json:"components,omitempty"`
+	Valid       bool                 `json:"valid"`
+	Errors      []string             `json:"errors"`
+	BuildLock   BuildLock            `json:"buildLock,omitempty"`
+	Config      map[string]any       `json:"config,omitempty"`
+	Components  []ResolvedComponent  `json:"components,omitempty"`
+	ConfigFiles []ResolvedConfigFile `json:"configFiles,omitempty"`
 }
 
 type ReleaseCheckResult struct {

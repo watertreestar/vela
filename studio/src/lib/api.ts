@@ -42,6 +42,9 @@ import type {
   OIDCConfig,
   OverlayRecord,
   Product,
+  ProductConfigFile,
+  ProductConfigFilesResponse,
+  ConfigFileScope,
   ReleaseCheckResult,
   RunnerStatus,
   SecretBackendSettings,
@@ -1049,6 +1052,58 @@ export function updateProductOverlay(
     method: "PUT",
     body: JSON.stringify(data),
   });
+}
+
+export function listProductConfigFiles(
+  productId: string,
+  params: {
+    scope?: ConfigFileScope;
+    scopeName?: string;
+    resolve?: boolean;
+    target?: string;
+    profile?: string;
+    customer?: string;
+  } = {},
+): Promise<ProductConfigFilesResponse> {
+  const qs = new URLSearchParams();
+  if (params.scope) qs.set("scope", params.scope);
+  if (params.scopeName) qs.set("scopeName", params.scopeName);
+  if (params.resolve) qs.set("resolve", "true");
+  if (params.target) qs.set("target", params.target);
+  if (params.profile) qs.set("profile", params.profile);
+  if (params.customer) qs.set("customer", params.customer);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request<ProductConfigFilesResponse>(`/api/products/${encodeURIComponent(productId)}/config-files${suffix}`);
+}
+
+export function saveProductConfigFile(
+  productId: string,
+  payload: {
+    scope: ConfigFileScope;
+    scopeName?: string;
+    path: string;
+    content: string;
+    renderTemplate?: boolean;
+  },
+): Promise<ProductConfigFile> {
+  return request<ProductConfigFile>(`/api/products/${encodeURIComponent(productId)}/config-files`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteProductConfigFile(
+  productId: string,
+  scope: ConfigFileScope,
+  scopeName: string,
+  filePath: string,
+): Promise<{ deleted: boolean; path: string }> {
+  const qs = new URLSearchParams({ scope, path: filePath });
+  if (scopeName) qs.set("scopeName", scopeName);
+  return request<{ deleted: boolean; path: string }>(
+    `/api/products/${encodeURIComponent(productId)}/config-files?${qs.toString()}`,
+    { method: "DELETE" },
+  );
 }
 
 export function approveBuild(id: string): Promise<BuildRecord> {

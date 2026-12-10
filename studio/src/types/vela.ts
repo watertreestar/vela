@@ -371,7 +371,38 @@ export interface ProductComponent {
   version?: string;
   required?: boolean;
   targets?: string[];
+  targetPath?: string;
+  extract?: boolean;
   source?: ComponentSource;
+}
+
+export type ConfigFileScope = "default" | "profile" | "customer";
+
+export interface ProductConfigFile {
+  productId: string;
+  scope: ConfigFileScope;
+  scopeName?: string;
+  path: string;
+  content: string;
+  renderTemplate: boolean;
+  sha256: string;
+  origin?: "managed" | "disk";
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface ResolvedConfigFile {
+  path: string;
+  content: string;
+  sha256: string;
+  sourceScope: "disk" | "default" | "profile" | "customer" | "build";
+  sourceScopeName?: string;
+  renderTemplate: boolean;
+}
+
+export interface ProductConfigFilesResponse {
+  items: ProductConfigFile[];
+  resolved?: ResolvedConfigFile[];
 }
 
 export interface TargetConfig {
@@ -643,6 +674,7 @@ export interface ManifestDryRunResult {
   valid: boolean;
   errors?: string[];
   buildLock?: BuildLock;
+  configFiles?: ResolvedConfigFile[];
 }
 
 export interface ExecutionGraphNode {
@@ -717,6 +749,8 @@ export interface ResolvedComponent {
   uri?: string;
   sha256?: string;
   required?: boolean;
+  targetPath?: string;
+  extract?: boolean;
   sourceIdentity?: ComponentSourceIdentity;
 }
 
@@ -732,6 +766,7 @@ export interface BuildLock {
   components?: ResolvedComponent[];
   workloads?: Workload[];
   templates?: Record<string, string>;
+  configFiles?: ResolvedConfigFile[];
   gitlabPipeline?: {
     providerId?: string;
     projectId?: number;
