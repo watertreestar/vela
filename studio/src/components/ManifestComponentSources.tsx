@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Button, Collapse, Drawer, Empty, Form, Input, Select, Table, Tag, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, SubtleChip, TableCard } from "./TablePrimitives";
 import type { ComponentSource, Product, ProductComponent } from "../types/vela";
 import { formatTargetLabel } from "../lib/statusLabels";
 import { GitLabContainerImageSourceEditor } from "./GitLabContainerImageSourceEditor";
@@ -272,7 +273,7 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
       {components.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无组件，可在「查看 JSON 源码」中添加组件配置。" />
       ) : (
-        <div className="vela-table-surface">
+        <TableCard>
           <Table<ProductComponent>
             size="small"
             rowKey="id"
@@ -281,54 +282,57 @@ export function ManifestComponentSources({ manifestText, onChange, disabled }: M
             scroll={{ x: 760 }}
             columns={[
               {
-                title: "组件",
+                title: "组件 / 类型",
                 dataIndex: "id",
                 render: (id: string, item) => (
-                  <div>
-                    <Text strong>{id}</Text>
-                    {item.required ? <Tag style={{ marginLeft: 8 }}>必需</Tag> : null}
-                  </div>
+                  <PrimaryCell
+                    title={id}
+                    badge={item.required ? <SubtleChip tone="accent">必需</SubtleChip> : undefined}
+                    subtitle={item.type || "未声明类型"}
+                    monoSubtitle
+                  />
                 ),
-              },
-              {
-                title: "类型",
-                dataIndex: "type",
-                render: (type?: string) => <Text type="secondary">{type || "—"}</Text>,
               },
               {
                 title: "来源类型",
                 key: "sourceKind",
-                render: (_, item) => <Tag>{sourceKindLabel(item.source?.kind)}</Tag>,
+                width: 150,
+                render: (_, item) => <SubtleChip>{sourceKindLabel(item.source?.kind)}</SubtleChip>,
               },
               {
                 title: "来源目标",
                 key: "sourceSummary",
-                render: (_, item) => <Text type="secondary">{summarizeSource(item.source)}</Text>,
+                render: (_, item) => <MonoText>{summarizeSource(item.source)}</MonoText>,
               },
               {
                 title: "适用平台",
                 dataIndex: "targets",
+                width: 140,
                 render: (targets?: string[]) => (targets?.length ? targets.map((target) => formatTargetLabel(target)).join(" / ") : "全部平台"),
               },
               {
                 title: "操作",
                 key: "actions",
+                align: "right",
                 width: 88,
                 render: (_, item) => (
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      setSelectedId(item.id);
-                      setDrawerOpen(true);
-                    }}
-                  >
-                    配置
-                  </Button>
+                  <span className="vela-table-actions">
+                    <Button
+                      type="text"
+                      size="small"
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        setDrawerOpen(true);
+                      }}
+                    >
+                      配置
+                    </Button>
+                  </span>
                 ),
               },
             ]}
           />
-        </div>
+        </TableCard>
       )}
       <Drawer
         title={component ? `配置组件来源 · ${component.id}` : "配置组件来源"}

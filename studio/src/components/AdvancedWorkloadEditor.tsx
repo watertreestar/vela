@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AutoComplete, Button, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, SubtleChip, TableCard } from "./TablePrimitives";
 import { CopyOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import type { DockerWorkload, JSONObject, SystemdWorkload, Workload } from "../types/vela";
 import { formatRuntimeLabel } from "../lib/statusLabels";
@@ -287,26 +288,38 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
       {!workloads.length ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚无工作负载" />
       ) : (
-        <div className="vela-table-surface">
+        <TableCard>
           <Table<EditableWorkload>
             size="small"
             rowKey={(item) => item.id || `${item.runtime || "workload"}-${item.component || ""}`}
             pagination={false}
             dataSource={workloads}
             columns={[
-              { title: "ID", dataIndex: "id", render: (v?: string) => v || "—" },
-              { title: "运行时", dataIndex: "runtime", render: (v?: string) => <Tag>{formatRuntimeLabel(v || "docker")}</Tag> },
-              { title: "关联组件", dataIndex: "component", render: (v?: string) => v || "—" },
-              { title: "模块条件", dataIndex: "module", render: (v?: string) => v || "—" },
+              {
+                title: "工作负载 / 关联组件",
+                dataIndex: "id",
+                render: (v: string | undefined, item) => (
+                  <PrimaryCell
+                    title={v || "—"}
+                    badge={<SubtleChip tone={item.runtime === "systemd" ? "info" : "default"}>{formatRuntimeLabel(item.runtime || "docker")}</SubtleChip>}
+                    subtitle={item.component ? `组件：${item.component}` : "未绑定组件"}
+                    monoSubtitle
+                  />
+                ),
+              },
+              { title: "模块条件", dataIndex: "module", render: (v?: string) => (v ? <MonoText>{v}</MonoText> : "—") },
               {
                 title: "操作",
                 key: "actions",
+                align: "right",
+                width: 210,
                 render: (_, item) => (
-                  <Space size={4}>
-                    <Button size="small" onClick={() => { setSelectedId(item.id || ""); setDrawerOpen(true); }}>
+                  <span className="vela-table-actions">
+                    <Button type="text" size="small" onClick={() => { setSelectedId(item.id || ""); setDrawerOpen(true); }}>
                       编辑
                     </Button>
                     <Button
+                      type="text"
                       size="small"
                       icon={<CopyOutlined />}
                       disabled={disabled}
@@ -318,16 +331,16 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
                       title={`确认删除工作负载「${item.id || "未命名"}」？`}
                       onConfirm={() => removeWorkload(item.id || "")}
                     >
-                      <Button size="small" danger icon={<DeleteOutlined />} disabled={disabled}>
+                      <Button type="text" size="small" danger icon={<DeleteOutlined />} disabled={disabled}>
                         删除
                       </Button>
                     </Popconfirm>
-                  </Space>
+                  </span>
                 ),
               },
             ]}
           />
-        </div>
+        </TableCard>
       )}
       <Drawer
         title={workload ? `编辑工作负载 · ${workload.id || ""}` : "编辑工作负载"}

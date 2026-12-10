@@ -892,6 +892,7 @@ export interface ManifestRevision {
 export interface OverlayRecord {
   name: string;
   kind?: string;
+  file?: string;
   data?: JSONObject;
 }
 

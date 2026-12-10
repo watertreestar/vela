@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Popover, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
 import { componentBuildAction, createComponentBuildRequest, downloadComponentStorageObject, downloadComponentVersion, getComponentBuildPolicy, listComponentBuildRequests, listComponentStorageObjects, listComponentVersions, listSourceProviderProjects, listSourceProviders, updateComponentBuildPolicy } from "../lib/api";
 import { translateError, type ErrorLike } from "../lib/i18n";
 import { getComponentRequestStatusMeta } from "../lib/statusLabels";
@@ -202,93 +203,217 @@ export function ComponentDeliveryPage({
         </Button>
       }
       items={[
-      { key: "catalog", label: "组件目录", children: <>
-        <Input.Search aria-label="搜索组件目录" placeholder="搜索组件、版本或平台" allowClear onSearch={(value) => { setSearch(value); setOffset(0); }} />
-        <div className="vela-table-surface">
+      { key: "catalog", label: "组件目录", children: (
+        <TableCard
+          toolbar={
+            <>
+              <div className="vela-table-card-toolbar-meta">
+                <Typography.Text strong>已收录组件</Typography.Text>
+                <Typography.Text type="secondary">共 {total} 条</Typography.Text>
+              </div>
+              <div className="vela-table-card-toolbar-actions">
+                <Input.Search aria-label="搜索组件目录" placeholder="搜索组件、版本或平台" allowClear style={{ width: 280 }} onSearch={(value) => { setSearch(value); setOffset(0); }} />
+              </div>
+            </>
+          }
+        >
           <Table<ComponentVersion> size="small" loading={loading} dataSource={versions} rowKey={(row) => row.id || `${row.output.componentId}:${row.output.version}:${row.output.platform}`} scroll={{ x: 1100 }} locale={{ emptyText: search ? "没有匹配的组件，请调整搜索条件。" : "尚无组件版本，提交构建后等待清单与文件验证。" }} pagination={{ current: offset / 50 + 1, pageSize: 50, total, showSizeChanger: false, onChange: (page) => setOffset((page - 1) * 50) }} columns={[
-            { title: "组件 / 目录 ID", render: (_, row) => <><div>{row.output.componentId}</div><Typography.Text type="secondary" copyable={Boolean(row.id)}>{row.id || "历史记录，无目录 ID"}</Typography.Text></> },
-            { title: "版本", render: (_, row) => row.output.version },
-            { title: "平台", render: (_, row) => row.output.platform },
-            { title: "验证", render: (_, row) => <Tag color={row.verification?.status === "verified" ? "success" : "warning"}>{row.verification?.status === "verified" ? "已验证" : "历史版本，未验证"}</Tag> },
-            { title: "位置 / 字节", render: (_, row) => <><div>{row.location?.backend || "历史声明"} / {row.output.objectKey}</div><Typography.Text type="secondary">{row.output.size.toLocaleString()} B</Typography.Text></> },
-            { title: "SHA-256 / 来源", render: (_, row) => <><span className="component-digest">{row.output.sha256}</span>{row.gitlab && <div>项目 {row.gitlab.projectId} / 流水线 {row.gitlab.pipelineId} / 任务 {row.gitlab.jobId}<br />{row.gitlab.commit}</div>}</> },
-            { title: "下载", render: (_, row) => <Button size="small" disabled={!row.id || row.verification?.status !== "verified" || busy} onClick={() => void mutate(() => downloadComponentVersion(row.id || "", row.output.objectKey.split("/").at(-1) || "component"))}>授权下载</Button> },
+            {
+              title: "组件 / 目录 ID",
+              width: "24%",
+              render: (_, row) => (
+                <PrimaryCell
+                  title={row.output.componentId}
+                  badge={<SubtleChip>{row.output.version}</SubtleChip>}
+                  subtitle={row.id ? <Typography.Text type="secondary" copyable>{row.id}</Typography.Text> : "历史记录，无目录 ID"}
+                  monoSubtitle
+                />
+              ),
+            },
+            { title: "平台", width: 120, render: (_, row) => <SubtleChip>{row.output.platform}</SubtleChip> },
+            {
+              title: "验证",
+              width: 140,
+              render: (_, row) => (
+                <StatusDot
+                  label={row.verification?.status === "verified" ? "已验证" : "历史版本，未验证"}
+                  tone={row.verification?.status === "verified" ? "success" : "warning"}
+                />
+              ),
+            },
+            {
+              title: "位置 / 字节",
+              render: (_, row) => (
+                <PrimaryCell
+                  title={<MonoText>{row.location?.backend || "历史声明"} / {row.output.objectKey}</MonoText>}
+                  subtitle={`${row.output.size.toLocaleString()} B`}
+                  monoSubtitle
+                />
+              ),
+            },
+            {
+              title: "SHA-256 / 来源",
+              render: (_, row) => (
+                <PrimaryCell
+                  title={<MonoText className="component-digest">{row.output.sha256}</MonoText>}
+                  subtitle={row.gitlab ? `项目 ${row.gitlab.projectId} · 流水线 #${row.gitlab.pipelineId} · 任务 #${row.gitlab.jobId} · ${row.gitlab.commit}` : undefined}
+                  monoSubtitle
+                />
+              ),
+            },
+            {
+              title: "操作",
+              align: "right",
+              width: 110,
+              render: (_, row) => (
+                <span className="vela-table-actions">
+                  <Button type="text" size="small" disabled={!row.id || row.verification?.status !== "verified" || busy} onClick={() => void mutate(() => downloadComponentVersion(row.id || "", row.output.objectKey.split("/").at(-1) || "component"))}>
+                    授权下载
+                  </Button>
+                </span>
+              ),
+            },
           ]} />
-        </div>
-      </> },
+        </TableCard>
+      ) },
       ...(uploadsTab ? [{ key: "uploads", label: "手动上传", children: uploadsTab }] : []),
       ...(registriesTab ? [{ key: "registries", label: "镜像仓库", children: registriesTab }] : []),
       { key: "raw", label: "原始存储", children: <>
-        <div className="component-raw-toolbar">
-          <Input.Search aria-label="按前缀浏览原始存储" placeholder="输入对象前缀筛选（可选）" value={rawPrefix} onChange={(event) => setRawPrefix(event.target.value)} allowClear onSearch={(value) => { setRawPrefix(value); void loadRawObjects(value); }} />
-          <Space wrap size={8}>
-            <Tag color="warning">原始对象未核验 · 不可用于组装</Tag>
-            <Popover title="原始存储使用说明" content={<Typography.Text>这里只展示输入仓库的原始对象，不核验 GitLab 来源或清单，也不会自动收录到组件目录。原始对象不能直接用于产品组装。</Typography.Text>} trigger="click">
-              <Button size="small" aria-label="查看原始存储使用说明">使用说明</Button>
-            </Popover>
-            <Button onClick={() => void loadRawObjects(rawPrefix)} loading={rawLoading} disabled={busy}>刷新原始对象</Button>
-            {!canOperate && <Tag>只读浏览</Tag>}
-          </Space>
-        </div>
         {rawError && <InlineNotice title="无法浏览原始组件存储" detail={rawError} onClose={() => setRawError("")} />}
-        <div className="vela-table-surface">
+        <TableCard
+          toolbar={
+            <>
+              <div className="vela-table-card-toolbar-meta">
+                <Input.Search aria-label="按前缀浏览原始存储" placeholder="输入对象前缀筛选（可选）" value={rawPrefix} onChange={(event) => setRawPrefix(event.target.value)} allowClear style={{ width: 280 }} onSearch={(value) => { setRawPrefix(value); void loadRawObjects(value); }} />
+                <StatusDot label="原始对象未核验 · 不可用于组装" tone="warning" />
+              </div>
+              <div className="vela-table-card-toolbar-actions">
+                <Popover title="原始存储使用说明" content={<Typography.Text>这里只展示输入仓库的原始对象，不核验 GitLab 来源或清单，也不会自动收录到组件目录。原始对象不能直接用于产品组装。</Typography.Text>} trigger="click">
+                  <Button size="small" aria-label="查看原始存储使用说明">使用说明</Button>
+                </Popover>
+                <Button size="small" onClick={() => void loadRawObjects(rawPrefix)} loading={rawLoading} disabled={busy}>刷新原始对象</Button>
+                {!canOperate && <SubtleChip>只读浏览</SubtleChip>}
+              </div>
+            </>
+          }
+        >
           <Table<ComponentStorageObject> size="small" loading={rawLoading} dataSource={rawObjects} rowKey={(row) => `${row.key}:${row.versionId || ""}`} scroll={{ x: 860 }} pagination={{ pageSize: 20, showSizeChanger: false }} locale={{ emptyText: rawPrefix ? "当前前缀下没有匹配对象。" : "输入仓库中暂无可浏览的原始对象。" }} columns={[
-            { title: "对象 Key", render: (_, row) => <span className="component-digest">{row.key}</span> },
-            { title: "大小", render: (_, row) => `${row.size.toLocaleString()} B` },
-            { title: "版本 ID", render: (_, row) => row.versionId || "—" },
-            { title: "核验状态", render: (_, row) => <Tag color={row.verified ? "success" : "warning"}>{row.verified ? "已在目录核验" : "未核验 · 不可用于组装"}</Tag> },
-            { title: "下载", render: (_, row) => <Button size="small" disabled={!canOperate || busy} onClick={() => void downloadRaw(row)}>下载原始对象</Button> },
+            {
+              title: "对象 Key",
+              render: (_, row) => (
+                <PrimaryCell
+                  title={<MonoText className="component-digest">{row.key}</MonoText>}
+                  subtitle={row.versionId ? `版本 ID：${row.versionId}` : "无版本 ID"}
+                  monoSubtitle
+                />
+              ),
+            },
+            { title: "大小", align: "right", width: 130, render: (_, row) => <span className="vela-num-cell">{row.size.toLocaleString()} B</span> },
+            {
+              title: "核验状态",
+              width: 190,
+              render: (_, row) => (
+                <StatusDot
+                  label={row.verified ? "已在目录核验" : "未核验 · 不可用于组装"}
+                  tone={row.verified ? "success" : "warning"}
+                />
+              ),
+            },
+            {
+              title: "操作",
+              align: "right",
+              width: 128,
+              render: (_, row) => (
+                <span className="vela-table-actions">
+                  <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void downloadRaw(row)}>
+                    下载原始对象
+                  </Button>
+                </span>
+              ),
+            },
           ]} />
-        </div>
+        </TableCard>
       </> },
       { key: "requests", label: "构建请求", children: <>
-        <div className="vela-panel-bar">
-          <Space wrap size={8}>
-            {!canOperate && <Tag>只读</Tag>}
-            {!loading && policies.length === 0 && (
-              <Typography.Text type="secondary">
-                尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、分支/标签、组件和平台。
-              </Typography.Text>
-            )}
-          </Space>
-          <Space wrap size="small">
-            {canManage && (
-              <Button
-                icon={<SettingOutlined aria-hidden="true" />}
-                disabled={busy}
-                onClick={() => void openPolicyDrawer()}
-              >
-                管理构建策略
-              </Button>
-            )}
-            <Button
-              type="primary"
-              icon={<PlusOutlined aria-hidden="true" />}
-              disabled={!canOperate || loading || policies.length === 0}
-              onClick={() => setRequestDrawerOpen(true)}
-            >
-              创建构建请求
-            </Button>
-          </Space>
-        </div>
-        <div className="vela-table-surface">
+        <TableCard
+          toolbar={
+            <>
+              <div className="vela-table-card-toolbar-meta">
+                <Typography.Text strong>组件构建请求</Typography.Text>
+                {!canOperate && <SubtleChip>只读</SubtleChip>}
+                {!loading && policies.length === 0 && (
+                  <Typography.Text type="secondary">
+                    尚未配置组件构建策略，创建请求已禁用。请联系管理员配置允许的项目、分支/标签、组件和平台。
+                  </Typography.Text>
+                )}
+              </div>
+              <div className="vela-table-card-toolbar-actions">
+                {canManage && (
+                  <Button
+                    icon={<SettingOutlined aria-hidden="true" />}
+                    disabled={busy}
+                    onClick={() => void openPolicyDrawer()}
+                  >
+                    管理构建策略
+                  </Button>
+                )}
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  disabled={!canOperate || loading || policies.length === 0}
+                  onClick={() => setRequestDrawerOpen(true)}
+                >
+                  创建构建请求
+                </Button>
+              </div>
+            </>
+          }
+        >
           <Table<ComponentBuildRequest> size="small" dataSource={requests} rowKey="id" loading={loading} scroll={{ x: 950 }} locale={{ emptyText: "尚无组件构建请求。" }} columns={[
-            { title: "请求 / 项目", render: (_, row) => <><div>{row.id}</div><div>{row.projectPath} / {row.ref}</div><Typography.Text type="secondary">{row.commitSha}</Typography.Text></> },
-            { title: "预期输出", render: (_, row) => (row.expected || []).map((item) => <div key={`${item.componentId}:${item.version}:${item.platform}`}>{item.componentId} {item.version} / {item.platform}</div>) },
-            { title: "状态", render: (_, row) => { const meta = getComponentRequestStatusMeta(row.status); return <><Tag color={meta.color}>{meta.label}</Tag><div>流水线：{row.pipelineId || "未绑定"} / 任务：{row.jobId || "未绑定"}</div><Typography.Text type="secondary">{row.updatedAt}</Typography.Text>{row.deadline && <div>截止：{row.deadline}</div>}</>; } },
-            { title: "错误", render: (_, row) => <><div>{row.errorCode}</div><div>{row.message}</div>{row.cancellationError && <div>取消错误：{row.cancellationError}</div>}</> },
-            { title: "操作", render: (_, row) => <Space direction="vertical">
-              {!["succeeded", "failed", "canceled"].includes(row.status) && <Button size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "cancel"))}>取消</Button>}
-              {["failed", "canceled"].includes(row.status) && <Button size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "retry"))}>重试为新请求</Button>}
-              {row.status === "submission_unknown" && canManage && <>
-                <InputNumber aria-label={`流水线 ID ${row.id}`} min={1} precision={0} value={resolution[row.id]?.pipelineId} disabled={busy} onChange={(value) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], pipelineId: value ?? undefined } }))} />
-                <Button size="small" type="primary" disabled={busy || !resolution[row.id]?.pipelineId || !Number.isSafeInteger(resolution[row.id]?.pipelineId)} onClick={() => void mutate(() => componentBuildAction(row.id, "bind-pipeline", { pipelineId: resolution[row.id]?.pipelineId || 0 }))}>绑定流水线</Button>
-                <Input aria-label={`失败原因 ${row.id}`} value={resolution[row.id]?.reason || ""} disabled={busy} onChange={(event) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} placeholder="人工判定失败原因" />
-                <Button danger size="small" disabled={busy || !resolution[row.id]?.reason?.trim()} onClick={() => void mutate(() => componentBuildAction(row.id, "fail", { reason: resolution[row.id]?.reason?.trim() || "" }))}>标记失败</Button>
-              </>}
-            </Space> },
+            {
+              title: "请求 / 项目",
+              render: (_, row) => (
+                <PrimaryCell
+                  title={row.id}
+                  subtitle={`${row.projectPath} / ${row.ref}${row.commitSha ? ` · ${row.commitSha.slice(0, 10)}` : ""}`}
+                  monoSubtitle
+                />
+              ),
+            },
+            { title: "预期输出", render: (_, row) => (row.expected || []).map((item) => <div key={`${item.componentId}:${item.version}:${item.platform}`}><MonoText>{item.componentId} {item.version} / {item.platform}</MonoText></div>) },
+            {
+              title: "状态",
+              render: (_, row) => {
+                const meta = getComponentRequestStatusMeta(row.status);
+                return (
+                  <Space direction="vertical" size={2}>
+                    <StatusDot meta={meta} />
+                    <Typography.Text type="secondary" className="vela-num-cell">
+                      流水线：{row.pipelineId || "未绑定"} · 任务：{row.jobId || "未绑定"}
+                    </Typography.Text>
+                    {row.updatedAt && <Typography.Text type="secondary" className="vela-num-cell">{row.updatedAt}</Typography.Text>}
+                    {row.deadline && <Typography.Text type="secondary" className="vela-num-cell">截止：{row.deadline}</Typography.Text>}
+                  </Space>
+                );
+              },
+            },
+            { title: "错误", render: (_, row) => row.errorCode || row.message || row.cancellationError ? <><div><MonoText>{row.errorCode}</MonoText></div><div>{row.message}</div>{row.cancellationError && <div>取消错误：{row.cancellationError}</div>}</> : "—" },
+            {
+              title: "操作",
+              align: "right",
+              render: (_, row) => <Space direction="vertical" size={4}>
+                {!["succeeded", "failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "cancel"))}>取消</Button>}
+                {["failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "retry"))}>重试为新请求</Button>}
+                {row.status === "submission_unknown" && canManage && <>
+                  <InputNumber aria-label={`流水线 ID ${row.id}`} min={1} precision={0} value={resolution[row.id]?.pipelineId} disabled={busy} onChange={(value) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], pipelineId: value ?? undefined } }))} />
+                  <Button size="small" type="primary" disabled={busy || !resolution[row.id]?.pipelineId || !Number.isSafeInteger(resolution[row.id]?.pipelineId)} onClick={() => void mutate(() => componentBuildAction(row.id, "bind-pipeline", { pipelineId: resolution[row.id]?.pipelineId || 0 }))}>绑定流水线</Button>
+                  <Input aria-label={`失败原因 ${row.id}`} value={resolution[row.id]?.reason || ""} disabled={busy} onChange={(event) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} placeholder="人工判定失败原因" />
+                  <Button danger size="small" disabled={busy || !resolution[row.id]?.reason?.trim()} onClick={() => void mutate(() => componentBuildAction(row.id, "fail", { reason: resolution[row.id]?.reason?.trim() || "" }))}>标记失败</Button>
+                </>}
+              </Space>,
+            },
           ]} />
-        </div>
+        </TableCard>
         <Drawer
           title="创建组件构建请求"
           open={requestDrawerOpen}

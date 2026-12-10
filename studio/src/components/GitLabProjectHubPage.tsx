@@ -7,6 +7,7 @@ import { translateError } from "../lib/i18n";
 import { formatStackLabel, getPipelineStatusMeta } from "../lib/statusLabels";
 import { gitlabHubApi, type JobLogTail, type ManagedGitLabProject, type PipelineRun, type ProjectRefs } from "../lib/gitlabHubApi";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
 import "./gitlab-project-hub-page.css";
 
 export interface GitLabProjectHubPageProps { canManage: boolean; canTrigger: boolean; initialProjectId?: string }
@@ -23,7 +24,7 @@ function parseVariables(text: string): Record<string, string> {
 
 function status(value?: string) {
   const meta = getPipelineStatusMeta(value);
-  return <Tag color={meta.color}>{meta.label}</Tag>;
+  return <StatusDot meta={meta} />;
 }
 
 export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId = "" }: GitLabProjectHubPageProps) {
@@ -304,15 +305,21 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
       {holder}
       {!project ? (
         <>
-          <div className="vela-panel-bar gitlab-hub-toolbar">
-            <span />
-            <Space wrap size="small">
-              <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>刷新</Button>
-              {canManage && <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => openEditor("new")}>纳管项目</Button>}
-            </Space>
-          </div>
           {error && <InlineNotice title="GitLab 项目操作失败" detail={error} onClose={() => setError("")} />}
-          <div className="vela-table-surface">
+          <TableCard
+            toolbar={
+              <>
+                <div className="vela-table-card-toolbar-meta">
+                  <Typography.Text strong>纳管项目</Typography.Text>
+                  <Typography.Text type="secondary">共 {projects.length} 个项目</Typography.Text>
+                </div>
+                <div className="vela-table-card-toolbar-actions">
+                  <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} onClick={() => setRefresh((value) => value + 1)}>刷新</Button>
+                  {canManage && <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => openEditor("new")}>纳管项目</Button>}
+                </div>
+              </>
+            }
+          >
             <Table<ManagedGitLabProject>
               size="small"
               rowKey="id"
@@ -323,51 +330,59 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
               locale={{ emptyText: "尚无纳管项目" }}
               columns={[
                 {
-                  title: "项目",
+                  title: "项目 / 路径",
                   key: "name",
+                  width: "28%",
                   render: (_, item) => (
-                    <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => setSelected(item.id)}>
-                      {item.name}
-                    </Button>
+                    <PrimaryCell
+                      title={
+                        <Button type="link" size="small" onClick={() => setSelected(item.id)}>
+                          {item.name}
+                        </Button>
+                      }
+                      subtitle={`${item.projectPath} · ${item.providerId}`}
+                      monoSubtitle
+                    />
                   ),
                 },
-                { title: "GitLab 路径", dataIndex: "projectPath" },
-                { title: "代码源", dataIndex: "providerId" },
-                { title: "技术栈", dataIndex: "stack", render: (v: string) => <Tag>{formatStackLabel(v)}</Tag> },
-                { title: "触发白名单", render: (_, item) => item.allowedTriggerRefs.join(", ") || "禁止触发" },
+                { title: "技术栈", dataIndex: "stack", width: 110, render: (v: string) => <SubtleChip>{formatStackLabel(v)}</SubtleChip> },
+                { title: "触发白名单", render: (_, item) => <MonoText>{item.allowedTriggerRefs.join(", ") || "禁止触发"}</MonoText> },
                 {
                   title: "状态",
+                  width: 150,
                   render: (_, item) => (
-                    <Space>
-                      <Tag color={item.enabled ? "success" : "default"}>{item.enabled ? "启用" : "停用"}</Tag>
-                      {item.webhookManaged && <Tag>Webhook</Tag>}
+                    <Space size={8}>
+                      <StatusDot label={item.enabled ? "启用" : "停用"} tone={item.enabled ? "success" : "default"} />
+                      {item.webhookManaged && <SubtleChip tone="info">Webhook</SubtleChip>}
                     </Space>
                   ),
                 },
                 {
                   title: "操作",
                   key: "actions",
+                  align: "right",
+                  width: 184,
                   render: (_, item) => (
-                    <Space wrap>
-                      <Button size="small" onClick={() => setSelected(item.id)}>流水线</Button>
+                    <span className="vela-table-actions">
+                      <Button type="text" size="small" onClick={() => setSelected(item.id)}>流水线</Button>
                       {canManage && (
                         <>
-                          <Button size="small" disabled={busy} onClick={() => openEditor(item)}>编辑</Button>
+                          <Button type="text" size="small" disabled={busy} onClick={() => openEditor(item)}>编辑</Button>
                           <Popconfirm
                             title={`删除纳管项目 ${item.name}？`}
                             description="仅移除 Vela 配置，不删除 GitLab 仓库。"
                             onConfirm={() => mutate(() => gitlabHubApi.remove(item.id), () => setRefresh((value) => value + 1))}
                           >
-                            <Button size="small" danger disabled={busy}>删除</Button>
+                            <Button type="text" size="small" danger disabled={busy}>删除</Button>
                           </Popconfirm>
                         </>
                       )}
-                    </Space>
+                    </span>
                   ),
                 },
               ]}
             />
-          </div>
+          </TableCard>
         </>
       ) : (
         <>
@@ -377,28 +392,31 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
               { title: project.name },
             ]}
           />
-          <div className="vela-panel-bar gitlab-hub-toolbar">
-            <Space wrap align="center">
-              <Typography.Title level={2}>{project.name}</Typography.Title>
-              <Typography.Text type="secondary">{project.projectPath}</Typography.Text>
-              <Tag color={project.enabled ? "success" : "default"}>{project.enabled ? "启用" : "停用"}</Tag>
-            </Space>
-            <Space wrap>
-              <Button icon={<ReloadOutlined aria-hidden="true" />} loading={detailLoading} onClick={() => setRefresh((value) => value + 1)}>刷新流水线</Button>
-              {canManage && <Button onClick={() => openEditor(project)}>项目配置</Button>}
-              {canTrigger && (
-                <Button
-                  type="primary"
-                  disabled={!project.enabled || !project.allowedTriggerRefs.length || busy}
-                  onClick={() => setTriggerModalOpen(true)}
-                >
-                  触发流水线
-                </Button>
-              )}
-            </Space>
-          </div>
           {error && <InlineNotice title="GitLab 项目操作失败" detail={error} onClose={() => setError("")} />}
-          <div className="vela-table-surface">
+          <TableCard
+            toolbar={
+              <>
+                <div className="vela-table-card-toolbar-meta">
+                  <Typography.Title level={2} style={{ margin: 0, fontSize: "var(--vela-text-section)", lineHeight: "22px" }}>{project.name}</Typography.Title>
+                  <MonoText>{project.projectPath}</MonoText>
+                  <StatusDot label={project.enabled ? "启用" : "停用"} tone={project.enabled ? "success" : "default"} />
+                </div>
+                <div className="vela-table-card-toolbar-actions">
+                  <Button icon={<ReloadOutlined aria-hidden="true" />} loading={detailLoading} onClick={() => setRefresh((value) => value + 1)}>刷新流水线</Button>
+                  {canManage && <Button onClick={() => openEditor(project)}>项目配置</Button>}
+                  {canTrigger && (
+                    <Button
+                      type="primary"
+                      disabled={!project.enabled || !project.allowedTriggerRefs.length || busy}
+                      onClick={() => setTriggerModalOpen(true)}
+                    >
+                      触发流水线
+                    </Button>
+                  )}
+                </div>
+              </>
+            }
+          >
             <Table<PipelineRun>
               size="small"
               rowKey="pipelineId"
@@ -408,31 +426,45 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
               pagination={{ pageSize: 10, hideOnSinglePage: true }}
               locale={{ emptyText: "尚无已观测流水线" }}
               columns={[
-                { title: "流水线", dataIndex: "pipelineId", render: (id: number) => <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => { setJob(undefined); setPipeline(id); }}>#{id}</Button> },
-                { title: "状态", render: (_, run) => status(run.status) },
-                { title: "分支 / 标签", dataIndex: "ref" },
-                { title: "提交", render: (_, run) => <code>{run.commitSha?.slice(0, 12)}</code> },
-                { title: "任务汇总", render: (_, run) => Object.entries(run.jobsSummary || {}).map(([key, count]) => `${getPipelineStatusMeta(key).label}: ${count}`).join(" · ") || "—" },
-                { title: "失败任务", render: (_, run) => run.failedJobs?.map((item) => <Button key={item.id} size="small" type="link" onClick={() => { setPipeline(run.pipelineId); setJob(item.id); }}>{item.name}</Button>) },
+                {
+                  title: "流水线 / 提交",
+                  dataIndex: "pipelineId",
+                  width: 190,
+                  render: (id: number, run) => (
+                    <PrimaryCell
+                      title={
+                        <Button type="link" size="small" onClick={() => { setJob(undefined); setPipeline(id); }}>
+                          #{id}
+                        </Button>
+                      }
+                      subtitle={`${run.ref || "—"}${run.commitSha ? ` · ${run.commitSha.slice(0, 10)}` : ""}`}
+                      monoSubtitle
+                    />
+                  ),
+                },
+                { title: "状态", width: 112, render: (_, run) => status(run.status) },
+                { title: "任务汇总", render: (_, run) => <span className="vela-num-cell">{Object.entries(run.jobsSummary || {}).map(([key, count]) => `${getPipelineStatusMeta(key).label}: ${count}`).join(" · ") || "—"}</span> },
+                { title: "失败任务", render: (_, run) => run.failedJobs?.length ? run.failedJobs.map((item) => <Button key={item.id} size="small" type="link" onClick={() => { setPipeline(run.pipelineId); setJob(item.id); }}>{item.name}</Button>) : "—" },
                 { title: "触发人", render: (_, run) => run.triggeredBy || run.source },
                 {
                   title: "操作",
+                  align: "right",
                   render: (_, run) => (
-                    <Space wrap>
-                      <Button size="small" onClick={() => { setJob(undefined); setPipeline(run.pipelineId); }}>查看任务</Button>
-                      {run.webUrl && <a href={run.webUrl} target="_blank" rel="noreferrer">GitLab</a>}
+                    <span className="vela-table-actions">
+                      <Button type="text" size="small" onClick={() => { setJob(undefined); setPipeline(run.pipelineId); }}>查看任务</Button>
+                      {run.webUrl && <Button type="link" size="small" href={run.webUrl} target="_blank" rel="noreferrer">GitLab</Button>}
                       {canTrigger && (
                         <>
-                          <Button size="small" disabled={busy || !["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"].includes(run.status)} onClick={() => pipelineAction(run, "cancel")}>取消</Button>
-                          <Button size="small" disabled={busy || !["failed", "canceled"].includes(run.status)} onClick={() => pipelineAction(run, "retry")}>重试</Button>
+                          <Button type="text" size="small" disabled={busy || !["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "manual"].includes(run.status)} onClick={() => pipelineAction(run, "cancel")}>取消</Button>
+                          <Button type="text" size="small" disabled={busy || !["failed", "canceled"].includes(run.status)} onClick={() => pipelineAction(run, "retry")}>重试</Button>
                         </>
                       )}
-                    </Space>
+                    </span>
                   ),
                 },
               ]}
             />
-          </div>
+          </TableCard>
           <Modal
             title={`触发流水线 · ${project.name}`}
             open={triggerModalOpen}

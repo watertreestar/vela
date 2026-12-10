@@ -170,7 +170,7 @@ describe("release server authority and action controls", () => {
     expect(await screen.findByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(screen.getByText("Stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。")).toBeInTheDocument();
     expect(screen.getByLabelText("发布标题")).toHaveValue("Local draft before final approval");
-    expect(screen.getAllByText("待终审签发", { selector: ".ant-tag" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("待终审签发", { selector: ".vela-status-dot-label" }).length).toBeGreaterThanOrEqual(1);
     await user.type(screen.getByLabelText("发布标题"), " retained");
     expect(screen.getByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(mutations).toEqual([{ path: "/api/product-releases/release-a/publish", method: "POST", body: { expectedRevision: 31, comment: "" } }]);

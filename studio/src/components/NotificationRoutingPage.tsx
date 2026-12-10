@@ -17,6 +17,7 @@ import {
   type TableColumnsType,
 } from "antd";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SendOutlined } from "@ant-design/icons";
 import {
   getNotificationRoutingSettings,
@@ -230,56 +231,44 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
       title: "路由",
       key: "name",
       render: (_value, row) => (
-        <Space direction="vertical" size={0}>
-          <Text strong>{row.name || "未命名路由"}</Text>
-          <Text type="secondary">{row.id}</Text>
-        </Space>
+        <PrimaryCell
+          title={row.name || "未命名路由"}
+          badge={<SubtleChip>{row.kind === "dingtalk" ? "钉钉机器人" : "通用 Webhook"}</SubtleChip>}
+          subtitle={row.id}
+          monoSubtitle
+        />
       ),
-    },
-    {
-      title: "类型",
-      dataIndex: "kind",
-      width: 120,
-      render: (kind: string) => <Tag>{kind === "dingtalk" ? "钉钉机器人" : "通用 Webhook"}</Tag>,
     },
     {
       title: "回调地址密钥",
       dataIndex: "endpointSecretRef",
-      render: (value?: string) => (value ? <Text code>{value}</Text> : <Text type="secondary">未配置</Text>),
+      render: (value?: string) => (value ? <MonoText>{value}</MonoText> : <Text type="secondary">未配置</Text>),
     },
     {
       title: "筛选规则",
       key: "filters",
       render: (_value, row) => (
         <Space size={4} wrap>
-          {row.eventTypes?.length ? (
-            <Tag>{row.eventTypes.length} 类事件</Tag>
-          ) : (
-            <Tag>全部事件</Tag>
-          )}
-          {row.severities?.length ? (
-            <Tag>{row.severities.join(", ")}</Tag>
-          ) : (
-            <Tag>全部级别</Tag>
-          )}
+          <SubtleChip>{row.eventTypes?.length ? `${row.eventTypes.length} 类事件` : "全部事件"}</SubtleChip>
+          <SubtleChip>{row.severities?.length ? row.severities.join(", ") : "全部级别"}</SubtleChip>
         </Space>
       ),
     },
     {
       title: "状态",
       dataIndex: "enabled",
-      width: 90,
-      render: (enabled?: boolean) => (
-        <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>
-      ),
+      width: 100,
+      render: (enabled?: boolean) => <StatusDot label={enabled ? "启用" : "停用"} tone={enabled ? "success" : "default"} />,
     },
     {
       title: "操作",
       key: "actions",
-      width: 220,
+      align: "right",
+      width: 210,
       render: (_value, row, index) => (
-        <Space size="small">
+        <span className="vela-table-actions">
           <Button
+            type="text"
             size="small"
             icon={<SendOutlined />}
             loading={testingId === row.id}
@@ -289,6 +278,7 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
             测试
           </Button>
           <Button
+            type="text"
             size="small"
             icon={<EditOutlined />}
             disabled={!canManage}
@@ -302,56 +292,63 @@ export function NotificationRoutingPage({ canManage }: NotificationRoutingPagePr
             cancelText="取消"
             onConfirm={() => void removeRoute(index)}
           >
-            <Button size="small" danger icon={<DeleteOutlined />} disabled={!canManage}>
+            <Button type="text" size="small" danger icon={<DeleteOutlined />} disabled={!canManage}>
               删除
             </Button>
           </Popconfirm>
-        </Space>
+        </span>
       ),
     },
   ];
 
   const deliveryColumns: TableColumnsType<NotificationDelivery> = [
     {
-      title: "时间",
-      dataIndex: "updatedAt",
-      width: 170,
-      render: (v?: string) => (v ? new Date(v).toLocaleString("zh-CN", { hour12: false }) : "—"),
-    },
-    {
       title: "路由",
       render: (_value, row) => (
-        <Space size={6}>
-          <Text strong>{row.routeName || row.routeId}</Text>
-          <Tag>{row.kind}</Tag>
-        </Space>
+        <PrimaryCell
+          title={row.routeName || row.routeId}
+          badge={<SubtleChip>{row.kind}</SubtleChip>}
+          subtitle={row.id}
+          monoSubtitle
+        />
       ),
     },
     {
       title: "状态",
       dataIndex: "status",
-      width: 100,
+      width: 112,
       render: (v?: string) => (
-        <Tag color={v === "sent" ? "success" : v === "failed" ? "error" : "processing"}>{v || "queued"}</Tag>
+        <StatusDot label={v || "queued"} tone={v === "sent" ? "success" : v === "failed" ? "error" : "processing"} />
       ),
     },
     {
       title: "结果",
-      render: (_value, row) => row.error || (row.httpStatus ? `HTTP ${row.httpStatus}` : "等待投递"),
+      render: (_value, row) => row.error || (row.httpStatus ? <MonoText>HTTP {row.httpStatus}</MonoText> : "等待投递"),
+    },
+    {
+      title: "时间",
+      dataIndex: "updatedAt",
+      align: "right",
+      width: 164,
+      render: (v?: string) => <span className="vela-num-cell">{v ? new Date(v).toLocaleString("zh-CN", { hour12: false }) : "—"}</span>,
     },
     {
       title: "操作",
+      align: "right",
       width: 90,
       render: (_value, row) =>
         row.status === "failed" && !row.id.startsWith("release_ntd_") ? (
-          <Button
-            size="small"
-            disabled={!canManage}
-            loading={retryingId === row.id}
-            onClick={() => void retryDelivery(row)}
-          >
-            重试
-          </Button>
+          <span className="vela-table-actions">
+            <Button
+              type="text"
+              size="small"
+              disabled={!canManage}
+              loading={retryingId === row.id}
+              onClick={() => void retryDelivery(row)}
+            >
+              重试
+            </Button>
+          </span>
         ) : (
           "—"
         ),

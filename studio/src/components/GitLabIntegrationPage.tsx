@@ -21,6 +21,7 @@ import type {
   SourceProvider,
 } from "../types/vela";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, StatusDot, TableCard } from "./TablePrimitives";
 import { getPipelineStatusMeta } from "../lib/statusLabels";
 import "./gitlab-integration-page.css";
 import { GitLabProviderSettingsPanel } from "./GitLabProviderSettingsPanel";
@@ -44,7 +45,7 @@ const eventState: Record<string, [string, string]> = {
 
 function stateTag(value?: string) {
   const [label, color] = (value ? eventState[value] : undefined) || [value || "未知", "default"];
-  return <Tag color={color}>{label}</Tag>;
+  return <StatusDot label={label} color={color} />;
 }
 
 function shortSHA(value?: string): string {
@@ -269,10 +270,11 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
       title: "项目 / 分支",
       key: "source",
       render: (_, item) => (
-        <Space direction="vertical" size={0}>
-          <Text strong>{item.projectPath || item.projectId}</Text>
-          <Text type="secondary">{item.ref || "—"}</Text>
-        </Space>
+        <PrimaryCell
+          title={String(item.projectPath || item.projectId)}
+          subtitle={item.ref || "—"}
+          monoSubtitle
+        />
       ),
     },
     {
@@ -280,17 +282,20 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
       key: "pipeline",
       responsive: ["sm"],
       render: (_, item) => (
-        <Space direction="vertical" size={0}>
-          {item.pipelineUrl ? (
-            <a href={item.pipelineUrl} target="_blank" rel="noreferrer">#{item.pipelineId}</a>
-          ) : (
-            <Text>#{item.pipelineId || "—"}</Text>
-          )}
-          <Text type="secondary">{shortSHA(item.commitSha)}</Text>
-        </Space>
+        <PrimaryCell
+          title={
+            item.pipelineUrl ? (
+              <a href={item.pipelineUrl} target="_blank" rel="noreferrer">#{item.pipelineId}</a>
+            ) : (
+              <MonoText>#{item.pipelineId || "—"}</MonoText>
+            )
+          }
+          subtitle={shortSHA(item.commitSha)}
+          monoSubtitle
+        />
       ),
     },
-    { title: "Vela 状态", dataIndex: "state", render: stateTag },
+    { title: "Vela 状态", dataIndex: "state", width: 120, render: stateTag },
     {
       title: "关联构建",
       dataIndex: "buildId",
@@ -298,16 +303,24 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
         buildId ? (
           <Button
             type="link"
+            size="small"
             className="vela-gitlab-build-link"
             onClick={() => onOpenBuild?.(buildById.get(buildId), buildId)}
           >
-            {buildId}
+            <MonoText>{buildId}</MonoText>
           </Button>
         ) : (
           <Text type="secondary">尚未创建</Text>
         ),
     },
-    { title: "接收时间", dataIndex: "receivedAt", responsive: ["lg"], render: when },
+    {
+      title: "接收时间",
+      dataIndex: "receivedAt",
+      align: "right",
+      width: 152,
+      responsive: ["lg"],
+      render: (value?: string) => <span className="vela-num-cell">{when(value)}</span>,
+    },
   ];
 
   return (

@@ -16,6 +16,7 @@ import {
   type TableColumnsType,
 } from "antd";
 import { InlineNotice } from "./InlineNotice";
+import { PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
 import {
   DeleteOutlined,
   EditOutlined,
@@ -221,57 +222,60 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
       title: "账号",
       key: "username",
       render: (_value, row) => (
-        <Space direction="vertical" size={0}>
-          <Space size={6}>
-            <Text strong>{row.displayName || row.username}</Text>
-            {currentUsername && row.username === currentUsername && <Tag color="blue">当前登录</Tag>}
-          </Space>
-          <Text type="secondary">{row.username}</Text>
-        </Space>
+        <PrimaryCell
+          title={row.displayName || row.username}
+          badge={currentUsername && row.username === currentUsername ? <SubtleChip tone="info">当前登录</SubtleChip> : undefined}
+          subtitle={row.username}
+          monoSubtitle
+        />
       ),
     },
     {
       title: "角色",
       dataIndex: "role",
-      width: 120,
+      width: 140,
       render: (role: string) => {
         const meta = roleLabelMap[role] || { label: role, color: "default" };
-        return <Tag color={meta.color}>{meta.label}</Tag>;
+        return <SubtleChip tone={role === "admin" ? "accent" : "default"}>{meta.label}</SubtleChip>;
       },
     },
     {
       title: "状态",
       dataIndex: "enabled",
-      width: 120,
+      width: 140,
       render: (enabled: boolean, row) => (
-        <Space size={4}>
-          <Tag color={enabled ? "success" : "default"}>{enabled ? "启用" : "停用"}</Tag>
-          {row.mustChangePassword && <Tag color="warning">需改密</Tag>}
+        <Space size={8}>
+          <StatusDot label={enabled ? "启用" : "停用"} tone={enabled ? "success" : "default"} />
+          {row.mustChangePassword && <SubtleChip tone="accent">需改密</SubtleChip>}
         </Space>
       ),
     },
     {
       title: "最近登录",
       dataIndex: "lastLoginAt",
-      width: 170,
-      render: (value?: string) => formatTime(value),
+      align: "right",
+      width: 164,
+      render: (value?: string) => <span className="vela-num-cell">{formatTime(value)}</span>,
     },
     {
       title: "更新时间",
       dataIndex: "updatedAt",
-      width: 170,
-      render: (value?: string) => formatTime(value),
+      align: "right",
+      width: 164,
+      render: (value?: string) => <span className="vela-num-cell">{formatTime(value)}</span>,
     },
     {
       title: "操作",
       key: "actions",
-      width: 240,
+      align: "right",
+      width: 230,
       render: (_value, row) => (
-        <Space size="small">
-          <Button size="small" icon={<EditOutlined />} disabled={!canManage} onClick={() => openEdit(row)}>
+        <span className="vela-table-actions">
+          <Button type="text" size="small" icon={<EditOutlined />} disabled={!canManage} onClick={() => openEdit(row)}>
             编辑
           </Button>
           <Button
+            type="text"
             size="small"
             icon={<KeyOutlined />}
             disabled={!canManage}
@@ -288,6 +292,7 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
             onConfirm={() => void removeUser(row)}
           >
             <Button
+              type="text"
               size="small"
               danger
               icon={<DeleteOutlined />}
@@ -296,7 +301,7 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
               删除
             </Button>
           </Popconfirm>
-        </Space>
+        </span>
       ),
     },
   ];
@@ -304,45 +309,48 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
   return (
     <div className="storage-page user-management-page">
       {holder}
-      <div className="vela-panel-bar">
-        <Space size={10} wrap>
-          <Tag>{users.length} 个内置账号</Tag>
-          {!canManage && <Tag>只读</Tag>}
-        </Space>
-        <Space wrap>
-          <Input.Search
-            aria-label="筛选内置账号"
-            placeholder="搜索用户名或显示名"
-            allowClear
-            style={{ width: 220 }}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <Select
-            aria-label="按角色筛选"
-            allowClear
-            placeholder="全部角色"
-            style={{ width: 150 }}
-            value={roleFilter || undefined}
-            options={roleOptions}
-            onChange={(value?: string) => setRoleFilter(value || "")}
-          />
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
-            刷新
-          </Button>
-          {canManage && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              新建用户
-            </Button>
-          )}
-        </Space>
-      </div>
-
       {error && (
         <InlineNotice title="用户管理操作失败" detail={error} onClose={() => setError("")} />
       )}
 
-      <div className="vela-table-surface">
+      <TableCard
+        toolbar={
+          <>
+            <div className="vela-table-card-toolbar-meta">
+              <Text strong>内置账号</Text>
+              <SubtleChip>{users.length} 个内置账号</SubtleChip>
+              {!canManage && <SubtleChip>只读</SubtleChip>}
+            </div>
+            <Space wrap>
+              <Input.Search
+                aria-label="筛选内置账号"
+                placeholder="搜索用户名或显示名"
+                allowClear
+                style={{ width: 220 }}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <Select
+                aria-label="按角色筛选"
+                allowClear
+                placeholder="全部角色"
+                style={{ width: 150 }}
+                value={roleFilter || undefined}
+                options={roleOptions}
+                onChange={(value?: string) => setRoleFilter(value || "")}
+              />
+              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+                刷新
+              </Button>
+              {canManage && (
+                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                  新建用户
+                </Button>
+              )}
+            </Space>
+          </>
+        }
+      >
         <Table<LocalUser>
           rowKey="id"
           size="small"
@@ -353,7 +361,7 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
           scroll={{ x: 860 }}
           locale={{ emptyText: "暂无内置账号" }}
         />
-      </div>
+      </TableCard>
 
       <Drawer
         title={editing ? `编辑用户 · ${editing.username}` : "新建内置用户"}

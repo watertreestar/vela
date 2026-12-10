@@ -178,6 +178,7 @@ import { InlineNotice, StudioNotificationProvider } from "./components/InlineNot
 import { InboxBell } from "./components/InboxBell";
 import { resolveInboxTarget } from "./lib/inboxTarget";
 import { LoginPage } from "./components/LoginPage";
+import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./components/TablePrimitives";
 import {
   ROLE_OPTIONS,
   formatProfileLabel,
@@ -813,11 +814,7 @@ function parseObject(text: string, label: string): JSONObject {
 function buildStatus(build: BuildRecord | null | undefined) {
   const status = build?.status || "";
   const [label, color] = statusMeta[status] || [status || "未知", "default"];
-  return (
-    <Tooltip title={statusDescriptions[status] || "服务端返回的当前构建状态。"}>
-      <Tag color={color}>{label}</Tag>
-    </Tooltip>
-  );
+  return <StatusDot label={label} color={color} tip={statusDescriptions[status] || "服务端返回的当前构建状态。"} />;
 }
 
 function BuildLifecycle({ build }: { build: BuildRecord }) {
@@ -857,18 +854,16 @@ function releaseGateStatus(build: BuildRecord | null | undefined) {
   const summary = build?.releaseCheckSummary || {};
   if (summary.releaseReady || build?.releaseReady) {
     return (
-      <Tooltip title="候选具备所检查通道的 QA 资格；正式发布还需发布单文案、封包与通道审批。">
-        <Tag color="success">可发布</Tag>
-      </Tooltip>
+      <StatusDot
+        label="可发布"
+        tone="success"
+        tip="候选具备所检查通道的 QA 资格；正式发布还需发布单文案、封包与通道审批。"
+      />
     );
   }
-  if (build?.status !== "succeeded") return <Text type="secondary">尚未完成候选构建</Text>;
+  if (build?.status !== "succeeded") return <StatusDot label="待完成构建" tone="default" />;
   const reason = summary.firstBlockedReason || summary.firstBlockedTitle || "打开详情查看服务端返回的阻塞项。";
-  return (
-    <Tooltip title={reason}>
-      <Tag color="warning">{summary.blockingCount || 1} 项阻塞</Tag>
-    </Tooltip>
-  );
+  return <StatusDot label={`${summary.blockingCount || 1} 项阻塞`} tone="warning" tip={reason} />;
 }
 
 function buildActionItems(
@@ -2513,20 +2508,44 @@ function Overview({
   const columns: ColumnsType<BuildRecord> = [
     {
       title: "构建 / 产品",
+      width: "30%",
+      render: (_value, build) => {
+        const productName = products.find((item) => item.id === build.productId)?.name || build.productId;
+        return (
+          <PrimaryCell
+            title={
+              <Button type="link" size="small" onClick={() => void inspect(build)} aria-label={`查看构建 ${build.id}`}>
+                {build.id}
+              </Button>
+            }
+            subtitle={`${productName} · ${build.version || "—"}`}
+          />
+        );
+      },
+    },
+    { title: "状态", width: 120, render: (_value, build) => buildStatus(build) },
+    {
+      title: "目标 / 环境",
+      width: 150,
       render: (_value, build) => (
-        <div className="vela-build-identity">
-          <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => void inspect(build)} aria-label={`查看构建 ${build.id}`}>
-            {build.id}
-          </Button>
-          <Text type="secondary">{products.find((item) => item.id === build.productId)?.name || build.productId}</Text>
-        </div>
+        <Space size={4}>
+          <SubtleChip>{formatTargetLabel(build.target)}</SubtleChip>
+          <SubtleChip tone={build.profile === "prod" ? "accent" : "default"}>{formatProfileLabel(build.profile)}</SubtleChip>
+        </Space>
       ),
     },
-    { title: "状态", render: (_value, build) => buildStatus(build) },
-    { title: "版本", dataIndex: "version", render: (value: string) => value || "—" },
-    { title: "目标 / 环境", render: (_value, build) => `${formatTargetLabel(build.target)} / ${formatProfileLabel(build.profile)}` },
-    { title: "发布门禁", render: (_value, build) => releaseGateStatus(build) },
-    { title: "更新时间", dataIndex: "updatedAt", render: (value?: string) => <time dateTime={value || undefined}>{when(value)}</time> },
+    { title: "发布门禁", width: 130, render: (_value, build) => releaseGateStatus(build) },
+    {
+      title: "更新时间",
+      dataIndex: "updatedAt",
+      align: "right",
+      width: 150,
+      render: (value?: string) => (
+        <time className="vela-num-cell" dateTime={value || undefined}>
+          {when(value)}
+        </time>
+      ),
+    },
   ];
   return (
     <div className="vela-overview">
@@ -2539,22 +2558,27 @@ function Overview({
         ))}
       </section>
       <section className="vela-recent" aria-labelledby="recent-title">
-        <div className="vela-panel-bar">
-          <Title level={2} id="recent-title">
-            最近构建
-          </Title>
-          <div>
-            <Text type="secondary">最近更新的 {recent.length} 条</Text>
-            <Button type="link" onClick={() => queue("all")}>
-              全部构建
-            </Button>
-          </div>
-        </div>
-        <div className="vela-table-surface">
+        <TableCard
+          toolbar={
+            <>
+              <div className="vela-table-card-toolbar-meta">
+                <Title level={2} id="recent-title" style={{ margin: 0, fontSize: "var(--vela-text-section)", lineHeight: "22px" }}>
+                  最近构建
+                </Title>
+                <Text type="secondary">最近更新的 {recent.length} 条</Text>
+              </div>
+              <div className="vela-table-card-toolbar-actions">
+                <Button type="link" size="small" onClick={() => queue("all")}>
+                  全部构建
+                </Button>
+              </div>
+            </>
+          }
+        >
           <Table<BuildRecord>
             size="small"
             rowKey="id"
-            scroll={{ x: 850 }}
+            scroll={{ x: 760 }}
             dataSource={recent}
             columns={columns}
             pagination={false}
@@ -2566,7 +2590,7 @@ function Overview({
               ),
             }}
           />
-        </div>
+        </TableCard>
       </section>
       <nav className="vela-resource-links" aria-label="平台资源">
         <span>平台资源</span>
@@ -3343,37 +3367,57 @@ function BuildTable({
 
   const columns: ColumnsType<BuildRecord> = [
     {
-      title: "构建",
+      title: "构建 / 产品",
       dataIndex: "id",
-      width: "22%",
       render: (v: string, r) => (
-        <Button className="vela-build-id" type="link" size="small" style={{ paddingInline: 0 }} title={v} onClick={() => void inspect(r)}>
-          {v}
-        </Button>
+        <PrimaryCell
+          title={
+            <Button className="vela-build-id" type="link" size="small" title={v} onClick={() => void inspect(r)}>
+              {v}
+            </Button>
+          }
+          subtitle={[r.productId, r.version || "—", r.customer, r.runnerId].filter(Boolean).join(" · ")}
+        />
       ),
     },
     {
-      title: "产品 / 版本",
-      responsive: ["sm"],
+      title: "目标 / 环境",
+      width: 136,
+      responsive: ["md"],
       render: (_value, r) => (
-        <Space direction="vertical" size={0}>
-          <Text strong>{r.productId}</Text>
-          <Text type="secondary">{r.version}</Text>
+        <Space size={4}>
+          <SubtleChip>{formatTargetLabel(r.target)}</SubtleChip>
+          <SubtleChip tone={r.profile === "prod" ? "accent" : "default"}>{formatProfileLabel(r.profile)}</SubtleChip>
         </Space>
       ),
     },
-    { title: "目标 / 环境", responsive: ["md"], render: (_value, r) => `${formatTargetLabel(r.target)} / ${formatProfileLabel(r.profile)}` },
-    { title: "状态", render: (_value, r) => buildStatus(r) },
+    { title: "状态", width: 104, render: (_value, r) => buildStatus(r) },
     {
       title: <FieldLabel tip="列表展示服务端计算的门禁摘要；打开详情查看具体检查项。">发布门禁</FieldLabel>,
+      width: 118,
       responsive: ["md"],
       render: (_value, r) => releaseGateStatus(r),
     },
-    { title: "Runner", dataIndex: "runnerId", ellipsis: true, responsive: ["xl"], render: (v?: string) => v || "—" },
-    { title: "更新时间", dataIndex: "updatedAt", responsive: ["lg"], render: (v?: string) => when(v) },
+    {
+      title: "Runner",
+      dataIndex: "runnerId",
+      width: 124,
+      ellipsis: true,
+      responsive: ["xxl"],
+      render: (v?: string) => <MonoText>{v || "—"}</MonoText>,
+    },
+    {
+      title: "更新时间",
+      dataIndex: "updatedAt",
+      align: "right",
+      width: 146,
+      responsive: ["lg"],
+      render: (v?: string) => <span className="vela-num-cell">{when(v)}</span>,
+    },
     {
       title: "操作",
-      width: 160,
+      align: "right",
+      width: 140,
       render: (_value, r) => {
         const items: MenuProps["items"] = buildActionItems(
           r,
@@ -3387,21 +3431,23 @@ function BuildTable({
           onClick: item.onClick,
         }));
         return (
-          <Space size={4} wrap>
-            <Button size="small" onClick={() => void inspect(r)}>
+          <span className="vela-table-actions">
+            <Button type="text" size="small" onClick={() => void inspect(r)}>
               详情
             </Button>
             {items.length > 0 && (
               <Dropdown menu={{ items }}>
-                <Button size="small">操作</Button>
+                <Button type="text" size="small">
+                  操作
+                </Button>
               </Dropdown>
             )}
             {(r.downloadUrl || r.artifactUri) && (
-              <Button size="small" onClick={() => void download(r)}>
+              <Button type="text" size="small" onClick={() => void download(r)}>
                 下载
               </Button>
             )}
-          </Space>
+          </span>
         );
       },
     },
@@ -3410,30 +3456,33 @@ function BuildTable({
   const activeLabel = filterOptions.find(([key]) => key === buildFilter)?.[1] || "全部";
   return (
     <div ref={tableRoot} className="vela-build-table">
-      {setBuildFilter && (
-        <div className="vela-data-toolbar">
-          <div>
-            <Text strong>构建队列</Text>
-            <Text type="secondary">
-              当前显示 {builds.length} 个构建，筛选：{activeLabel}
-            </Text>
-          </div>
-          <Space wrap className="vela-build-filters" role="group" aria-label="构建状态筛选">
-            {filterOptions.map(([key, label]) => (
-              <Button
-                key={key}
-                aria-pressed={buildFilter === key}
-                type={buildFilter === key ? "primary" : "text"}
-                size="small"
-                onClick={() => setBuildFilter(key)}
-              >
-                {label} <span>{count(key)}</span>
-              </Button>
-            ))}
-          </Space>
-        </div>
-      )}
-      <div className="vela-table-surface">
+      <TableCard
+        toolbar={
+          setBuildFilter ? (
+            <>
+              <div className="vela-table-card-toolbar-meta">
+                <Text strong>构建队列</Text>
+                <Text type="secondary">
+                  当前显示 {builds.length} 个构建 · 筛选：{activeLabel}
+                </Text>
+              </div>
+              <Space wrap className="vela-build-filters" role="group" aria-label="构建状态筛选">
+                {filterOptions.map(([key, label]) => (
+                  <Button
+                    key={key}
+                    aria-pressed={buildFilter === key}
+                    type={buildFilter === key ? "primary" : "text"}
+                    size="small"
+                    onClick={() => setBuildFilter(key)}
+                  >
+                    {label} <span>{count(key)}</span>
+                  </Button>
+                ))}
+              </Space>
+            </>
+          ) : undefined
+        }
+      >
         <Table<BuildRecord>
           size="small"
           rowKey="id"
@@ -3447,7 +3496,7 @@ function BuildTable({
           }}
           pagination={compact ? false : { pageSize, showSizeChanger: false, showTotal: (total) => `共 ${total} 个构建` }}
         />
-      </div>
+      </TableCard>
     </div>
   );
 }
@@ -3477,24 +3526,20 @@ function RunnerTable({
     {
       title: "Runner",
       render: (_value, runner) => (
-        <Space direction="vertical" size={0}>
-          <Text strong>{idOf(runner)}</Text>
-          <Text type="secondary">{runner.target || runner.name || runner.hostname || "未声明目标"}</Text>
-        </Space>
+        <PrimaryCell
+          title={idOf(runner)}
+          subtitle={runner.target || runner.name || runner.hostname || "未声明目标"}
+          monoSubtitle
+        />
       ),
     },
     {
       title: <FieldLabel tip="状态由后端根据 Build、日志和心跳派生；浏览器不会直接调用内部 Runner 协议。">状态</FieldLabel>,
       dataIndex: "status",
+      width: 120,
       render: (value = "unknown") => {
         const [status, label, tip] = runnerMeta[value] || runnerMeta.unknown;
-        return (
-          <Tooltip title={tip}>
-            <span>
-              <Badge status={status} text={label} />
-            </span>
-          </Tooltip>
-        );
+        return <StatusDot label={label} color={status} tip={tip} />;
       },
     },
     {
@@ -3506,7 +3551,7 @@ function RunnerTable({
         const build = builds.find((item) => item.id === buildId);
         return buildId ? (
           <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => build && void inspect(build)}>
-            {buildId}
+            <MonoText>{buildId}</MonoText>
           </Button>
         ) : (
           <Text type="secondary">无运行任务</Text>
@@ -3516,7 +3561,7 @@ function RunnerTable({
     {
       title: "运行统计",
       render: (_value, runner) => (
-        <Space size={12}>
+        <Space size={12} className="vela-num-cell">
           <Tooltip title="当前运行构建">
             <span>运行 {runner.runningBuilds ?? (runner.status === "busy" ? 1 : 0)}</span>
           </Tooltip>
@@ -3532,9 +3577,10 @@ function RunnerTable({
     {
       title: <FieldLabel tip="心跳只反映 Runner 上报时间；平台依赖健康需要结合调度与构建结果判断。">最后心跳</FieldLabel>,
       dataIndex: "lastHeartbeatAt",
+      align: "right",
       render: (value: string | undefined, runner) => (
         <Tooltip title={runner.recentMessages?.at?.(-1)?.message || "没有最近消息摘要"}>
-          <span>{when(value)}</span>
+          <span className="vela-num-cell">{when(value)}</span>
         </Tooltip>
       ),
     },
@@ -3592,36 +3638,29 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
   };
   const renderRetention = (record: UploadRecord) => {
     if (record.retentionStatus === "expired") {
-      return (
-        <Tooltip title="下载接口会返回 410 ARTIFACT_EXPIRED。">
-          <Tag color="error">已过期</Tag>
-        </Tooltip>
-      );
+      return <StatusDot label="已过期" tone="error" tip="下载接口会返回 410 ARTIFACT_EXPIRED。" />;
     }
     if (record.retentionStatus === "permanent") {
-      return (
-        <Tooltip title="该记录没有到期时间；实际持久性仍取决于存储后端配置。">
-          <Tag color="blue">永久</Tag>
-        </Tooltip>
-      );
+      return <StatusDot label="永久" tone="info" tip="该记录没有到期时间；实际持久性仍取决于存储后端配置。" />;
     }
     const expires = record.expiresAt || record.retentionUntil;
     return (
-      <Tooltip title={expires ? `预计到期：${when(expires)}` : "服务端会根据 retentionDays 计算保留状态。"}>
-        <span>{record.retentionDays ? `${record.retentionDays} 天` : expires ? when(expires) : "活动"}</span>
-      </Tooltip>
+      <StatusDot
+        label={record.retentionDays ? `${record.retentionDays} 天` : expires ? when(expires) : "活动"}
+        tone="success"
+        tip={expires ? `预计到期：${when(expires)}` : "服务端会根据 retentionDays 计算保留状态。"}
+      />
     );
   };
   const columns: ColumnsType<UploadRecord> = [
     {
       title: "制品",
       render: (_value, record) => (
-        <Space direction="vertical" size={0}>
-          <Text strong>{record.fileName || record.name || record.id}</Text>
-          <Text type="secondary">
-            {record.contentType || record.id} / {formatBytes(record.size)}
-          </Text>
-        </Space>
+        <PrimaryCell
+          title={record.fileName || record.name || record.id}
+          subtitle={`${record.contentType || record.id} · ${formatBytes(record.size)}`}
+          monoSubtitle
+        />
       ),
     },
     {
@@ -3629,50 +3668,72 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
       dataIndex: "sha256",
       render: (value?: string) => (
         <Tooltip title={value || "没有摘要"}>
-          <code className="vela-digest">{value || "—"}</code>
+          <MonoText className="vela-digest">{value || "—"}</MonoText>
         </Tooltip>
       ),
     },
-    { title: "保留状态", render: (_value, record) => renderRetention(record) },
+    { title: "保留状态", width: 120, render: (_value, record) => renderRetention(record) },
     {
       title: <FieldLabel tip="public 可匿名下载；platform 需要 viewer+；restricted 需要 operator+。">下载策略</FieldLabel>,
       dataIndex: "downloadPolicy",
+      width: 110,
       render: (value?: string) => {
         const [label, tip] = (value && policyMeta[value]) || [value || "—", "服务端返回的下载策略。"];
         return (
           <Tooltip title={tip}>
-            <span>{label}</span>
+            <span>
+              <SubtleChip>{label}</SubtleChip>
+            </span>
           </Tooltip>
         );
       },
     },
-    { title: "创建时间", dataIndex: "createdAt", render: (value?: string) => when(value) },
+    {
+      title: "创建时间",
+      dataIndex: "createdAt",
+      align: "right",
+      width: 150,
+      render: (value?: string) => <span className="vela-num-cell">{when(value)}</span>,
+    },
     {
       title: "操作",
+      align: "right",
+      width: 96,
       render: (_value, record) => (
-        <Tooltip title={record.retentionStatus === "expired" ? "制品已过期，无法下载。" : "下载权限与保留期会由服务端再次校验。"}>
-          <Button
-            size="small"
-            disabled={record.retentionStatus === "expired" || !can(auth, record.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")}
-            onClick={() =>
-              void downloadFile(record.downloadUrl || `${API_URL}/api/uploads/${record.id}/download`, record.fileName || record.name || record.id)
-            }
-          >
-            下载
-          </Button>
-        </Tooltip>
+        <span className="vela-table-actions">
+          <Tooltip title={record.retentionStatus === "expired" ? "制品已过期，无法下载。" : "下载权限与保留期会由服务端再次校验。"}>
+            <Button
+              type="text"
+              size="small"
+              disabled={record.retentionStatus === "expired" || !can(auth, record.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")}
+              onClick={() =>
+                void downloadFile(record.downloadUrl || `${API_URL}/api/uploads/${record.id}/download`, record.fileName || record.name || record.id)
+              }
+            >
+              下载
+            </Button>
+          </Tooltip>
+        </span>
       ),
     },
   ];
   return (
     <div className="vela-resource-page">
-      <div className="vela-panel-bar">
-        <Text type="secondary">共 {uploads.length} 个上传记录；保留状态由服务端读取时计算</Text>
-        <Button type="primary" icon={<UploadOutlined />} disabled={!can(auth, "upload.write")} onClick={() => setUploadOpen(true)}>
-          上传制品
-        </Button>
-      </div>
-      <div className="vela-table-surface">
+      <TableCard
+        toolbar={
+          <>
+            <div className="vela-table-card-toolbar-meta">
+              <Text strong>上传记录</Text>
+              <Text type="secondary">共 {uploads.length} 个上传记录 · 保留状态由服务端读取时计算</Text>
+            </div>
+            <div className="vela-table-card-toolbar-actions">
+              <Button type="primary" icon={<UploadOutlined />} disabled={!can(auth, "upload.write")} onClick={() => setUploadOpen(true)}>
+                上传制品
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Table<UploadRecord>
           size="small"
           rowKey="id"
@@ -3681,7 +3742,7 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
           columns={columns}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }}
         />
-      </div>
+      </TableCard>
       <Drawer
         title="上传制品"
         open={uploadOpen}
@@ -3961,7 +4022,7 @@ function ProductsWorkbench({
   );
 
   const revisionsContent = (
-    <div className="vela-table-surface">
+    <TableCard>
       <Table<ManifestRevision>
         size="small"
         rowKey={(rev) => rev.id || rev.revisionId || String(rev.revision || "")}
@@ -3969,31 +4030,48 @@ function ProductsWorkbench({
         pagination={{ pageSize: 10, hideOnSinglePage: true }}
         locale={{ emptyText: "还没有历史修订" }}
         columns={[
-          { title: "修订版本", render: (_, rev) => <Text strong>{rev.id || rev.revision || "—"}</Text> },
-          { title: "创建时间", dataIndex: "createdAt", render: (value?: string) => when(value) },
-          { title: "操作者", dataIndex: "actorId", render: (value?: string) => value || "—" },
+          {
+            title: "修订版本",
+            render: (_, rev) => (
+              <PrimaryCell
+                title={String(rev.id || rev.revision || "—")}
+                subtitle={rev.actorId ? `操作者：${rev.actorId}` : "操作者未记录"}
+                monoSubtitle
+              />
+            ),
+          },
+          {
+            title: "创建时间",
+            dataIndex: "createdAt",
+            align: "right",
+            width: 170,
+            render: (value?: string) => <span className="vela-num-cell">{when(value)}</span>,
+          },
           {
             title: "操作",
             key: "actions",
-            width: 130,
+            align: "right",
+            width: 136,
             render: (_, rev) => (
-              <Popconfirm
-                title="确认恢复此历史版本？"
-                description="恢复会创建新的当前修订，不会改写既有构建快照。"
-                onConfirm={() => {
-                  if (!product) return;
-                  void restoreProductManifestRevision(product.id, rev.id || rev.revisionId || "").then(() => selectProduct(product));
-                }}
-              >
-                <Button size="small" disabled={!canWrite}>
-                  恢复为新版本
-                </Button>
-              </Popconfirm>
+              <span className="vela-table-actions">
+                <Popconfirm
+                  title="确认恢复此历史版本？"
+                  description="恢复会创建新的当前修订，不会改写既有构建快照。"
+                  onConfirm={() => {
+                    if (!product) return;
+                    void restoreProductManifestRevision(product.id, rev.id || rev.revisionId || "").then(() => selectProduct(product));
+                  }}
+                >
+                  <Button type="text" size="small" disabled={!canWrite}>
+                    恢复为新版本
+                  </Button>
+                </Popconfirm>
+              </span>
             ),
           },
         ]}
       />
-    </div>
+    </TableCard>
   );
 
   return (
@@ -4268,23 +4346,26 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
 
   return (
     <div className="vela-overlays-workbench">
-      <div className="vela-panel-bar">
-        <Radio.Group
-          optionType="button"
-          size="small"
-          value={kindFilter}
-          onChange={(event) => setKindFilter(event.target.value as "all" | OverlayKind)}
-          options={[
-            { value: "all", label: `全部 (${(overlay.overlays.profiles?.length || 0) + (overlay.overlays.customers?.length || 0)})` },
-            { value: "profiles", label: `环境配置 (${overlay.overlays.profiles?.length || 0})` },
-            { value: "customers", label: `客户覆盖 (${overlay.overlays.customers?.length || 0})` },
-          ]}
-        />
-        <Button type="primary" icon={<PlusOutlined />} onClick={openNew}>
-          新建覆盖
-        </Button>
-      </div>
-      <div className="vela-table-surface">
+      <TableCard
+        toolbar={
+          <>
+            <Radio.Group
+              optionType="button"
+              size="small"
+              value={kindFilter}
+              onChange={(event) => setKindFilter(event.target.value as "all" | OverlayKind)}
+              options={[
+                { value: "all", label: `全部 (${(overlay.overlays.profiles?.length || 0) + (overlay.overlays.customers?.length || 0)})` },
+                { value: "profiles", label: `环境配置 (${overlay.overlays.profiles?.length || 0})` },
+                { value: "customers", label: `客户覆盖 (${overlay.overlays.customers?.length || 0})` },
+              ]}
+            />
+            <Button type="primary" icon={<PlusOutlined />} onClick={openNew}>
+              新建覆盖
+            </Button>
+          </>
+        }
+      >
         <Table<OverlayRecord & { kind: OverlayKind }>
           size="small"
           rowKey={(item) => `${item.kind}:${item.name}`}
@@ -4296,33 +4377,35 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
               title: "覆盖名称",
               dataIndex: "name",
               render: (name: string, item) => (
-                <Text strong>{item.kind === "profiles" ? formatProfileLabel(name, true) : name}</Text>
+                <PrimaryCell
+                  title={item.kind === "profiles" ? formatProfileLabel(name, true) : name}
+                  subtitle={item.file || "—"}
+                  monoSubtitle
+                />
               ),
             },
             {
               title: "分类",
               dataIndex: "kind",
               width: 140,
-              render: (kind: OverlayKind) => <Tag>{kind === "customers" ? "客户覆盖" : "环境配置"}</Tag>,
-            },
-            {
-              title: "文件路径",
-              dataIndex: "file",
-              render: (file?: string) => <Text type="secondary">{file || "—"}</Text>,
+              render: (kind: OverlayKind) => <SubtleChip tone={kind === "customers" ? "info" : "default"}>{kind === "customers" ? "客户覆盖" : "环境配置"}</SubtleChip>,
             },
             {
               title: "操作",
               key: "actions",
+              align: "right",
               width: 96,
               render: (_, item) => (
-                <Button size="small" onClick={() => openEdit(item.kind, item.name)}>
-                  编辑
-                </Button>
+                <span className="vela-table-actions">
+                  <Button type="text" size="small" onClick={() => openEdit(item.kind, item.name)}>
+                    编辑
+                  </Button>
+                </span>
               ),
             },
           ]}
         />
-      </div>
+      </TableCard>
       <Drawer
         title={overlay.overlayName ? `编辑覆盖 · ${overlay.overlayName}` : "新建覆盖"}
         open={drawerOpen}
@@ -4448,52 +4531,61 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
   const extraFilterCount = [auditFilter.resourceId, auditFilter.buildId, auditFilter.uploadId].filter((v) => v.trim()).length;
   const actors = new Set(events.map((event) => event.actorId || event.actor).filter(Boolean)).size;
   const columns: ColumnsType<AuditEvent> = [
-    { title: "时间", render: (_value, record) => when(record.time || record.createdAt) },
     {
       title: "操作",
       dataIndex: "action",
       render: (value: string | undefined, record) => (
-        <Space direction="vertical" size={0}>
-          <code>{value || "—"}</code>
-          <Text type="secondary">{record.summary || "没有摘要"}</Text>
-        </Space>
+        <PrimaryCell
+          title={<MonoText>{value || "—"}</MonoText>}
+          subtitle={record.summary || "没有摘要"}
+        />
       ),
     },
     {
       title: "资源",
       render: (_value, record) => (
-        <Space direction="vertical" size={0}>
-          <Text>{record.resourceType || "—"}</Text>
-          <Text type="secondary">{record.resourceId || "—"}</Text>
-        </Space>
+        <PrimaryCell
+          title={record.resourceType || "—"}
+          subtitle={record.resourceId || "—"}
+          monoSubtitle
+        />
       ),
     },
     {
       title: "操作者",
       render: (_value, record) => (
-        <Space direction="vertical" size={0}>
-          <Text>{record.actorId || record.actor || "—"}</Text>
-          <Text type="secondary">{record.actorRole || "角色未记录"}</Text>
-        </Space>
+        <PrimaryCell
+          title={record.actorId || record.actor || "—"}
+          subtitle={record.actorRole || "角色未记录"}
+        />
       ),
     },
     {
       title: "结果",
       dataIndex: "status",
+      width: 112,
       render: (value?: string) => (
-        <Tag color={value === "success" || value === "succeeded" ? "success" : value === "failed" || value === "denied" ? "error" : "default"}>
-          {value || "未声明"}
-        </Tag>
+        <StatusDot
+          label={value || "未声明"}
+          tone={value === "success" || value === "succeeded" ? "success" : value === "failed" || value === "denied" ? "error" : "default"}
+        />
       ),
     },
     {
       title: <FieldLabel tip="用于跨服务定位同一次请求；单条审计事件不一定包含证据摘要。">追踪标识</FieldLabel>,
       render: (_value, record) => (
-        <Space direction="vertical" size={0}>
-          <code className="vela-digest">{record.requestId || "—"}</code>
-          <Text type="secondary">{record.correlationId || "无链路追踪号"}</Text>
-        </Space>
+        <PrimaryCell
+          title={<MonoText className="vela-digest">{record.requestId || "—"}</MonoText>}
+          subtitle={record.correlationId || "无链路追踪号"}
+          monoSubtitle
+        />
       ),
+    },
+    {
+      title: "时间",
+      align: "right",
+      width: 152,
+      render: (_value, record) => <span className="vela-num-cell">{when(record.time || record.createdAt)}</span>,
     },
   ];
   return (
@@ -4846,8 +4938,9 @@ function BuildDrawer({
     {
       title: "状态",
       render: (_value, node) => (
-        <Tag
-          color={
+        <StatusDot
+          label={node.status}
+          tone={
             node.status === "succeeded"
               ? "success"
               : node.status === "failed"
@@ -4858,22 +4951,18 @@ function BuildDrawer({
                     ? "default"
                     : "processing"
           }
-        >
-          {node.status}
-        </Tag>
+        />
       ),
     },
-    { title: "开始", dataIndex: "startedAt", render: (value?: string) => when(value) },
-    { title: "完成", dataIndex: "completedAt", render: (value?: string) => when(value) },
+    { title: "开始", dataIndex: "startedAt", render: (value?: string) => <span className="vela-num-cell">{when(value)}</span> },
+    { title: "完成", dataIndex: "completedAt", render: (value?: string) => <span className="vela-num-cell">{when(value)}</span> },
     { title: "说明", dataIndex: "error", render: (value?: string) => value || "—" },
     {
       title: "外部状态",
       render: (_value, node) =>
         node.metadata?.pipelineStatus ? (
-          <Space direction="vertical" size={0}>
-            <Tag color={getPipelineStatusMeta(node.metadata.pipelineStatus).color}>
-              {getPipelineStatusMeta(node.metadata.pipelineStatus).label}
-            </Tag>
+          <Space direction="vertical" size={2}>
+            <StatusDot meta={getPipelineStatusMeta(node.metadata.pipelineStatus)} />
             {node.metadata.pipelineURL ? (
               <a href={node.metadata.pipelineURL} target="_blank" rel="noreferrer">
                 流水线 #{node.metadata.pipelineId || "—"}
@@ -4891,10 +4980,11 @@ function BuildDrawer({
       render: (_value, node) => {
         const delivery = (data.deliveries || []).find((item) => item.automationNodeId === node.nodeId);
         return delivery ? (
-          <Space direction="vertical" size={0}>
-            <Tag color={delivery.status === "sent" ? "success" : delivery.status === "failed" ? "error" : "processing"}>
-              {delivery.status === "sent" ? "已送达" : delivery.status === "failed" ? "投递失败" : delivery.status === "pending" ? "待投递" : delivery.status}
-            </Tag>
+          <Space direction="vertical" size={2}>
+            <StatusDot
+              label={delivery.status === "sent" ? "已送达" : delivery.status === "failed" ? "投递失败" : delivery.status === "pending" ? "待投递" : delivery.status}
+              tone={delivery.status === "sent" ? "success" : delivery.status === "failed" ? "error" : "processing"}
+            />
             <Text type="secondary">
               第 {delivery.attempt || 0} 次
               {delivery.httpStatus ? ` · HTTP ${delivery.httpStatus}` : ""}
@@ -4907,16 +4997,20 @@ function BuildDrawer({
     },
     {
       title: "操作",
+      align: "right",
       render: (_value, node) =>
         build && ["notify", "webhook", "dingtalk_notify", "gitlab_pipeline_trigger"].includes(node.kind) && ["pending", "ready"].includes(node.status) ? (
-          <Button
-            size="small"
-            disabled={!can(auth, "build.approve")}
-            loading={busy === `automation-${build.id}-${node.nodeId}`}
-            onClick={() => void onExecuteAutomationNode(build, node)}
-          >
-            {node.kind === "gitlab_pipeline_trigger" ? "触发流水线" : "执行通知"}
-          </Button>
+          <span className="vela-table-actions">
+            <Button
+              type="text"
+              size="small"
+              disabled={!can(auth, "build.approve")}
+              loading={busy === `automation-${build.id}-${node.nodeId}`}
+              onClick={() => void onExecuteAutomationNode(build, node)}
+            >
+              {node.kind === "gitlab_pipeline_trigger" ? "触发流水线" : "执行通知"}
+            </Button>
+          </span>
         ) : (
           "—"
         ),
@@ -4924,10 +5018,12 @@ function BuildDrawer({
   ];
 
   const lockedComponentColumns: ColumnsType<ResolvedComponent> = [
-    { title: "组件", dataIndex: "id" },
-    { title: "版本", dataIndex: "version" },
-    { title: "制品地址", dataIndex: "uri", render: (v?: string) => <code>{v || "—"}</code> },
-    { title: "SHA-256", dataIndex: "sha256", render: (v?: string) => <code>{v || "—"}</code> },
+    {
+      title: "组件 / 版本",
+      render: (_value, item) => <PrimaryCell title={item.id} subtitle={item.version || "—"} monoSubtitle />,
+    },
+    { title: "制品地址", dataIndex: "uri", render: (v?: string) => <MonoText>{v || "—"}</MonoText> },
+    { title: "SHA-256", dataIndex: "sha256", render: (v?: string) => <MonoText className="vela-digest">{v || "—"}</MonoText> },
   ];
 
   const tabs = build
@@ -4937,14 +5033,16 @@ function BuildDrawer({
           key: "automation",
           label: "流程运行",
           children: (
-            <Table<AutomationNodeRun>
-              size="small"
-              rowKey="nodeId"
-              pagination={false}
-              dataSource={data.automationRuns?.nodes || []}
-              locale={{ emptyText: "此 Build 创建时没有固定工作流" }}
-              columns={automationColumns}
-            />
+            <TableCard>
+              <Table<AutomationNodeRun>
+                size="small"
+                rowKey="nodeId"
+                pagination={false}
+                dataSource={data.automationRuns?.nodes || []}
+                locale={{ emptyText: "此 Build 创建时没有固定工作流" }}
+                columns={automationColumns}
+              />
+            </TableCard>
           ),
         },
         { key: "logs", label: "日志", children: <LogPanel build={build} data={data} logsOnly /> },
@@ -4974,13 +5072,15 @@ function BuildDrawer({
           key: "components",
           label: "组件锁定",
           children: (
-            <Table<ResolvedComponent>
-              size="small"
-              rowKey={(item) => item.id}
-              dataSource={data.lock?.components || []}
-              pagination={false}
-              columns={lockedComponentColumns}
-            />
+            <TableCard>
+              <Table<ResolvedComponent>
+                size="small"
+                rowKey={(item) => item.id}
+                dataSource={data.lock?.components || []}
+                pagination={false}
+                columns={lockedComponentColumns}
+              />
+            </TableCard>
           ),
         },
         {

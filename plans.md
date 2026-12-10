@@ -24,6 +24,15 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
+## Studio 全站表格视觉统一（方案 B 卡片容器 + 方案 A 状态圆点与双行主列，2026-12-10）
+
+基于用户选定的「方案 B（Shadcn 卡片容器）+ 方案 A（Linear 状态圆点与双行主列）」融合方案，在严格保持 Ant Design 5 单组件库与 `--vela-*` 语义令牌体系下完成全站 11 个页面/编辑组件共 24 张表格视觉统一：
+
+- 新增通用表格原语 `studio/src/components/TablePrimitives.tsx` 与 `studio/src/components/table-primitives.css`（`TableCard`、`StatusDot`、`PrimaryCell`、`MonoText`、`SubtleChip`），并在 `studio/src/theme/tokens.{ts,css}` 同步新增 `--vela-shadow-card`（75 个令牌 1:1 对齐）。
+- 统一 `studio/src/styles.css` 中 `.vela-table-surface` 卡片边框、表头去竖线分隔、细发丝横线、悬浮反馈与内嵌分页栏样式；消除 `1280px` 展开侧栏下 `Runner` 表头截断与中文字段生硬折行。
+- 覆盖范围：`App.tsx`（总览最近构建、构建队列、Runner、手动上传、产品配置修订、覆盖配置、审计日志、构建详情流程运行/锁定组件）、`ProductReleasePage`（发布单、通道指针、平台绑定封包）、`ComponentDeliveryPage`（组件目录、原始存储、构建请求）、`GitLabProjectHubPage`（纳管项目、流水线、任务日志）、`GitLabIntegrationPage`、`OCIRegistryPage`、`SecretReferencePage`、`UserManagementPage`、`NotificationRoutingPage`、`AdvancedWorkloadEditor`、`ManifestComponentSources`。
+- 验证基线：`python scripts/verify_cli.py check --suite e2e --json` 累计 19/19 通过（含 `ui_quality_gate.py` 10/10、`directionalBorders=16/22`、Studio Vitest 29 文件 229/229、Playwright Chromium + Mobile Chrome 全量通过与截图复核），并构建部署至 `ubuntu-a`（`http://192.168.1.1:18080`）。
+
 ## Nomad/Dagger 架构文档、Windows 可选签名、Manifest 编辑优化与 Vela 信任检查链（2026-12-10）
 
 需求以 [精简版](docs/requirements/optional-signing-manifest-ux-and-ci-trust.human.md) 与 [详细版](docs/requirements/optional-signing-manifest-ux-and-ci-trust.ai-spec.md) 为准。本轮在 `feature/inbox-integration-test` 上交付四项能力：

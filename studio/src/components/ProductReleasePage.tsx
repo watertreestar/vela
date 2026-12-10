@@ -56,6 +56,7 @@ import {
   getReleaseStatusMeta,
 } from "../lib/statusLabels";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
 import "./release-workspace.css";
 
 const emptyProduct: ProductNotes = {
@@ -96,7 +97,7 @@ function resolveChannelAccessMode(
 }
 
 function StatusTag({ meta }: { meta: { label: string; color: string } }) {
-  return <Tag color={meta.color}>{meta.label}</Tag>;
+  return <StatusDot meta={meta} />;
 }
 
 export function ProductReleasePage({
@@ -486,7 +487,7 @@ export function ProductReleasePage({
                 key: "releases",
                 label: `发布单 (${releases.length})`,
                 children: (
-                  <div className="vela-table-surface">
+                  <TableCard>
                     <Table<ProductRelease>
                       size="small"
                       rowKey="id"
@@ -499,18 +500,25 @@ export function ProductReleasePage({
                         {
                           title: "版本 / 通道",
                           key: "version",
+                          width: "26%",
                           render: (_, item) => (
-                            <Button
-                              type="link"
-                              size="small"
-                              disabled={busy}
-                              onClick={() => {
-                                setError(null);
-                                loadRelease(item);
-                              }}
-                            >
-                              {item.version} / {formatChannelLabel(item.targetChannel)}
-                            </Button>
+                            <PrimaryCell
+                              title={
+                                <Button
+                                  type="link"
+                                  size="small"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setError(null);
+                                    loadRelease(item);
+                                  }}
+                                >
+                                  {item.version} / {formatChannelLabel(item.targetChannel)}
+                                </Button>
+                              }
+                              subtitle={`${item.id} · ${(item.targetPlatforms || []).map((target) => formatTargetLabel(target)).join(" / ") || "—"}`}
+                              monoSubtitle
+                            />
                           ),
                         },
                         {
@@ -534,95 +542,125 @@ export function ProductReleasePage({
                           render: (value: string) => <StatusTag meta={getReleaseStatusMeta(value)} />,
                         },
                         { title: "创建人", dataIndex: "createdBy" },
-                        { title: "修订", dataIndex: "revision", width: 72 },
+                        {
+                          title: "修订",
+                          dataIndex: "revision",
+                          align: "right",
+                          width: 72,
+                          render: (value: number) => <span className="vela-num-cell">r{value}</span>,
+                        },
                       ]}
                     />
-                  </div>
+                  </TableCard>
                 ),
               },
               {
                 key: "channels",
                 label: `通道与回滚 (${channels.length})`,
                 children: (
-                  <Space direction="vertical" size={12} style={{ width: "100%" }}>
-                    <div className="vela-panel-bar">
-                      <Typography.Text type="secondary">
-                        {policies.length ? `已配置 ${policies.length} 条访问策略` : "默认仅平台用户可下载"}
-                      </Typography.Text>
-                      <Button icon={<SettingOutlined />} onClick={() => setPolicyDrawerOpen(true)}>
-                        通道访问策略
-                      </Button>
-                    </div>
-                    <div className="vela-table-surface">
-                      <Table<ChannelPointer>
-                        rowKey={(item) => `${item.target}-${item.channel}`}
-                        size="small"
-                        scroll={{ x: 1000 }}
-                        dataSource={channels}
-                        pagination={false}
-                        locale={{ emptyText: "此产品尚无已发布通道指针" }}
-                        columns={[
-                          { title: "平台", dataIndex: "target", width: 100, render: (value: string) => formatTargetLabel(value) },
-                          { title: "通道", dataIndex: "channel", width: 90, render: (value: string) => formatChannelLabel(value) },
-                          {
-                            title: "访问模式",
-                            key: "accessMode",
-                            width: 110,
-                            render: (_, pointer) => (
-                              <StatusTag meta={getChannelAccessModeMeta(resolveChannelAccessMode(policies, pointer))} />
-                            ),
-                          },
-                          { title: "当前版本", dataIndex: "currentVersion", width: 110 },
-                          { title: "当前封包", dataIndex: "currentBuildId" },
-                          {
-                            title: "SHA-256",
-                            dataIndex: "sha256",
-                            render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
-                          },
-                          {
-                            title: "分发与回滚",
-                            key: "distribution",
-                            render: (_, pointer) => {
-                              const accessMode = resolveChannelAccessMode(policies, pointer);
-                              return (
-                                <Space wrap size="small">
-                                  {accessMode === "token" ? (
-                                    <>
-                                      <Button
-                                        size="small"
-                                        onClick={() => void copyEndpoint(channelDownloadUrl(pointer), "通道下载地址")}
-                                      >
-                                        复制下载地址
-                                      </Button>
-                                      <Typography.Text type="secondary">需携带 X-Release-Token</Typography.Text>
-                                    </>
-                                  ) : (
+                  <TableCard
+                    toolbar={
+                      <>
+                        <div className="vela-table-card-toolbar-meta">
+                          <Typography.Text strong>通道指针</Typography.Text>
+                          <Typography.Text type="secondary">
+                            {policies.length ? `已配置 ${policies.length} 条访问策略` : "默认仅平台用户可下载"}
+                          </Typography.Text>
+                        </div>
+                        <div className="vela-table-card-toolbar-actions">
+                          <Button icon={<SettingOutlined />} onClick={() => setPolicyDrawerOpen(true)}>
+                            通道访问策略
+                          </Button>
+                        </div>
+                      </>
+                    }
+                  >
+                    <Table<ChannelPointer>
+                      rowKey={(item) => `${item.target}-${item.channel}`}
+                      size="small"
+                      scroll={{ x: 1000 }}
+                      dataSource={channels}
+                      pagination={false}
+                      locale={{ emptyText: "此产品尚无已发布通道指针" }}
+                      columns={[
+                        {
+                          title: "平台 / 通道",
+                          key: "targetChannel",
+                          width: 170,
+                          render: (_, pointer) => (
+                            <PrimaryCell
+                              title={formatTargetLabel(pointer.target)}
+                              badge={<SubtleChip tone={pointer.channel === "stable" ? "accent" : "info"}>{formatChannelLabel(pointer.channel)}</SubtleChip>}
+                              subtitle={pointer.currentVersion || "—"}
+                              monoSubtitle
+                            />
+                          ),
+                        },
+                        {
+                          title: "访问模式",
+                          key: "accessMode",
+                          width: 120,
+                          render: (_, pointer) => (
+                            <StatusTag meta={getChannelAccessModeMeta(resolveChannelAccessMode(policies, pointer))} />
+                          ),
+                        },
+                        {
+                          title: "当前封包 / SHA-256",
+                          key: "currentBuildId",
+                          render: (_, pointer) => (
+                            <PrimaryCell
+                              title={<MonoText>{pointer.currentBuildId || "—"}</MonoText>}
+                              subtitle={pointer.sha256 || "—"}
+                              monoSubtitle
+                            />
+                          ),
+                        },
+                        {
+                          title: "分发与回滚",
+                          key: "distribution",
+                          align: "right",
+                          render: (_, pointer) => {
+                            const accessMode = resolveChannelAccessMode(policies, pointer);
+                            return (
+                              <span className="vela-table-actions">
+                                {accessMode === "token" ? (
+                                  <>
                                     <Button
+                                      type="text"
                                       size="small"
-                                      type="primary"
-                                      disabled={busy}
-                                      onClick={() => void downloadChannel(pointer)}
+                                      onClick={() => void copyEndpoint(channelDownloadUrl(pointer), "通道下载地址")}
                                     >
-                                      下载当前成品
+                                      复制下载地址
                                     </Button>
-                                  )}
+                                    <Typography.Text type="secondary">需携带 X-Release-Token</Typography.Text>
+                                  </>
+                                ) : (
                                   <Button
                                     size="small"
-                                    onClick={() => void copyEndpoint(channelLatestUrl(pointer), "最新版本元数据地址")}
+                                    type="primary"
+                                    disabled={busy}
+                                    onClick={() => void downloadChannel(pointer)}
                                   >
-                                    复制最新版本地址
+                                    下载当前成品
                                   </Button>
-                                  <Button size="small" onClick={() => setHistoryPointer(pointer)}>
-                                    历史与回滚
-                                  </Button>
-                                </Space>
-                              );
-                            },
+                                )}
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  onClick={() => void copyEndpoint(channelLatestUrl(pointer), "最新版本元数据地址")}
+                                >
+                                  复制最新版本地址
+                                </Button>
+                                <Button type="text" size="small" onClick={() => setHistoryPointer(pointer)}>
+                                  历史与回滚
+                                </Button>
+                              </span>
+                            );
                           },
-                        ]}
-                      />
-                    </div>
-                  </Space>
+                        },
+                      ]}
+                    />
+                  </TableCard>
                 ),
               },
             ]}
@@ -935,13 +973,13 @@ export function ProductReleasePage({
                                 <StatusTag meta={getReleaseRepackageMeta(row.bound?.repackageStatus)} />
                                 {row.target === "windows" && (
                                   row.bound?.windowsSigningStatus === "signed" || row.bound?.windowsSigningApplied ? (
-                                    <Tag color="success">已签名</Tag>
+                                    <StatusDot label="已签名" tone="success" />
                                   ) : row.bound?.windowsSigningStatus === "pending" ? (
-                                    <Tag color="processing">待签名</Tag>
+                                    <StatusDot label="待签名" tone="processing" />
                                   ) : row.bound?.windowsSigningStatus === "skipped" || selected.windowsSigning === false ? (
-                                    <Tag>未签名（已跳过）</Tag>
+                                    <StatusDot label="未签名（已跳过）" tone="default" />
                                   ) : (
-                                    <Tag color="warning">未签名</Tag>
+                                    <StatusDot label="未签名" tone="warning" />
                                   )
                                 )}
                                 <span>{row.bound?.repackagedBuildId}</span>

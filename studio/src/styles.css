@@ -219,13 +219,12 @@ select { font: inherit; }
 .vela-shell .ant-steps .ant-steps-item-finish .ant-steps-icon { color: var(--vela-brand-primary); }
 
 .vela-shell .vela-table .ant-table-wrapper,
-.vela-shell .vela-table.ant-table-wrapper { overflow: hidden; border: 1px solid var(--vela-border-default); border-radius: var(--vela-radius-md); background: var(--vela-bg-surface); }
-.vela-shell .vela-table .ant-table { font-size: var(--vela-text-meta); }
-.vela-shell .vela-table .ant-table-thead > tr > th { background: var(--vela-bg-subtle); color: var(--vela-text-muted); font-size: var(--vela-text-meta); font-weight: 600; white-space: nowrap; }
-.vela-shell .vela-table .ant-table-thead > tr > th,
-.vela-shell .vela-table .ant-table-tbody > tr > td { border-bottom-color: var(--vela-border-default); padding: 9px 12px; }
+.vela-shell .vela-table.ant-table-wrapper { overflow: hidden; border: 1px solid var(--vela-border-default); border-radius: var(--vela-radius-lg); background: var(--vela-bg-surface); box-shadow: var(--vela-shadow-card); }
+.vela-shell .vela-table .ant-table { font-size: var(--vela-text-body); }
+.vela-shell .vela-table .ant-table-thead > tr > th { background: var(--vela-bg-subtle); color: var(--vela-text-muted); font-size: var(--vela-text-meta); font-weight: 500; white-space: nowrap; border-bottom-color: var(--vela-border-default); padding: 9px 14px; }
+.vela-shell .vela-table .ant-table-thead > tr > th::before { display: none; }
+.vela-shell .vela-table .ant-table-tbody > tr > td { border-bottom-color: var(--vela-border-subtle); padding: 10px 14px; }
 .vela-shell .vela-table .ant-table-tbody > tr:hover > td { background: var(--vela-bg-hover) !important; }
-.vela-shell .vela-table .ant-table-cell { overflow-wrap: anywhere; }
 .vela-shell .ant-pagination .ant-pagination-item-active { border-color: var(--vela-primary); }
 .vela-shell .ant-pagination .ant-pagination-item-active a { color: var(--vela-primary); }
 
@@ -379,28 +378,27 @@ select { font: inherit; }
 .vela-release-check { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 7px 0; border-bottom: 1px solid var(--vela-line); font-size: var(--vela-text-meta); }
 .vela-release-check:last-child { border-bottom: 0; }
 .vela-release-check .ant-tag { margin-inline-end: 0; }
-.vela-table-surface .ant-table { font-size: var(--vela-text-body); }
-.vela-table-surface .ant-table-tbody > tr > td { border-bottom-color: var(--vela-line); padding: 12px; }
+.vela-table-surface { overflow: hidden; border: 1px solid var(--vela-border-default); border-radius: var(--vela-radius-lg); background: var(--vela-bg-surface); box-shadow: var(--vela-shadow-card); }
+.vela-table-surface .ant-table-wrapper { overflow: hidden; }
+.vela-table-surface .ant-table { background: var(--vela-bg-surface); font-size: var(--vela-text-body); }
+.vela-table-surface .ant-table-thead > tr > th { background: var(--vela-bg-subtle); color: var(--vela-text-muted); font-size: var(--vela-text-meta); font-weight: 500; white-space: nowrap; padding: 9px 14px; border-bottom-color: var(--vela-border-default); }
+.vela-table-surface .ant-table-thead > tr > th::before { display: none; }
+.vela-table-surface .ant-table-tbody > tr > td { border-bottom-color: var(--vela-border-subtle); padding: 10px 14px; vertical-align: middle; transition: background-color 120ms ease-out; }
+.vela-table-surface .ant-table-tbody > tr:hover > td { background: var(--vela-bg-hover) !important; }
 .vela-table-surface .ant-table-cell .ant-tag { margin-inline-end: 0; white-space: nowrap; }
 .vela-table-surface .ant-table-tbody > tr:last-child > td { border-bottom: 0; }
-.vela-shell .vela-build-table .ant-table-cell { overflow-wrap: anywhere; }
-.vela-shell .vela-build-table .ant-table-cell .ant-btn-link { height: auto; white-space: normal; text-align: left; padding-inline: 0; }
-.vela-shell .vela-build-table .ant-table-tbody > tr > td { height: 56px; padding: 8px; border-bottom-color: var(--vela-line); }
-.vela-shell .vela-build-table .ant-table-cell .vela-build-id { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.vela-build-table .ant-table-thead > tr > th { padding-inline: 8px; }
-.vela-build-table .ant-pagination { margin: 12px 8px; }
-.vela-build-table .vela-data-toolbar { gap: 12px; }
+.vela-table-surface .ant-table-pagination.ant-pagination { margin: 0 !important; padding: 10px 14px; background: var(--vela-bg-surface); box-shadow: inset 0 1px 0 var(--vela-border-subtle); font-variant-numeric: tabular-nums; }
+.vela-shell .vela-build-table .ant-table-tbody > tr > td { padding: 9px 12px; }
+.vela-shell .vela-build-table .ant-table-thead > tr > th { padding: 8px 12px; }
+.vela-shell .vela-build-table .ant-table-cell .vela-build-id { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .vela-shell .vela-build-table .ant-table-cell-fix-right { background: var(--vela-surface); }
-.vela-data-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 12px; }
-.vela-data-toolbar > div:first-child { display: grid; flex: 0 0 auto; gap: 2px; }
-.vela-build-filters { justify-content: flex-end; }
+.vela-data-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.vela-data-toolbar > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.vela-build-filters { justify-content: flex-end; gap: 4px !important; }
 .vela-build-filters .ant-btn { color: var(--vela-text-secondary); }
 .vela-build-filters .ant-btn span { margin-left: 3px; color: var(--vela-text-muted); font-variant-numeric: tabular-nums; }
-.vela-shell .vela-build-filters .ant-btn[aria-pressed="true"] { background: var(--vela-bg-selected); border-color: transparent; color: var(--vela-text-primary); box-shadow: none; }
+.vela-shell .vela-build-filters .ant-btn[aria-pressed="true"] { background: var(--vela-bg-selected); border-color: transparent; color: var(--vela-text-primary); box-shadow: none; font-weight: 600; }
 .vela-build-filters .ant-btn[aria-pressed="true"] span { color: var(--vela-ink); }
-.vela-table-surface { overflow: hidden; border: 1px solid var(--vela-line); border-radius: var(--vela-radius); background: var(--vela-surface); }
-.vela-table-surface .ant-table-wrapper { overflow: hidden; }
-.vela-table-surface .ant-table-thead > tr > th { background: var(--vela-subtle); color: var(--vela-muted); font-size: var(--vela-text-meta); font-weight: 500; white-space: nowrap; }
 .vela-resource-page { display: grid; gap: 26px; min-width: 0; }
 .vela-plain-metrics { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 28px; padding-block: 4px; }
 .vela-plain-metrics > div { display: flex; align-items: baseline; gap: 10px; }

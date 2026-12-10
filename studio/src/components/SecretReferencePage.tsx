@@ -27,6 +27,7 @@ import {
 } from "../lib/api";
 import type { SecretReference, SecretReferenceReadiness } from "../types/vela";
 import { InlineNotice } from "./InlineNotice";
+import { PrimaryCell, StatusDot, TableCard } from "./TablePrimitives";
 import "./secret-reference-page.css";
 
 const { Title, Text } = Typography;
@@ -325,7 +326,7 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
           </Button>
         </Space>
       </div>
-      <div className="vela-table-surface">
+      <TableCard>
         <Table<SecretReference>
           size="small"
           rowKey="id"
@@ -336,36 +337,63 @@ export function SecretReferencePage({ canManage = true, canVerify = true }: Secr
           locale={{ emptyText: "尚未登记密钥引用" }}
           columns={[
             {
-              title: "名称",
+              title: "名称 / 密钥引用",
               key: "name",
+              width: "30%",
               render: (_, item) => (
-                <Button type="link" size="small" style={{ paddingInline: 0 }} onClick={() => openDetail(item.id)}>
-                  {item.name}
-                </Button>
+                <PrimaryCell
+                  title={
+                    <Button type="link" size="small" onClick={() => openDetail(item.id)}>
+                      {item.name}
+                    </Button>
+                  }
+                  subtitle={item.secretRef}
+                  monoSubtitle
+                />
               ),
             },
-            { title: "密钥引用", dataIndex: "secretRef", render: (value: string) => <Text code>{value}</Text> },
-            { title: "状态", key: "status", render: (_, item) => <Tag>{item.status === "enabled" ? "已启用" : "已停用"}</Tag> },
-            { title: "健康度", key: "health", render: (_, item) => { const state = health(item); return <Tag color={state[1]}>{state[0]}</Tag>; } },
+            {
+              title: "状态",
+              key: "status",
+              width: 110,
+              render: (_, item) => <StatusDot label={item.status === "enabled" ? "已启用" : "已停用"} tone={item.status === "enabled" ? "success" : "default"} />,
+            },
+            {
+              title: "健康度",
+              key: "health",
+              width: 120,
+              render: (_, item) => {
+                const state = health(item);
+                return <StatusDot label={state[0]} color={state[1]} />;
+              },
+            },
             { title: "负责人", dataIndex: "owner", render: (v?: string) => v || "—" },
-            { title: "最近验证", dataIndex: "lastCheckAt", render: (v?: string) => when(v) },
+            {
+              title: "最近验证",
+              dataIndex: "lastCheckAt",
+              align: "right",
+              width: 152,
+              render: (v?: string) => <span className="vela-num-cell">{when(v)}</span>,
+            },
             {
               title: "操作",
               key: "actions",
+              align: "right",
+              width: 224,
               render: (_, item) => (
-                <Space wrap>
-                  <Button size="small" onClick={() => openDetail(item.id)}>详情</Button>
-                  <Button size="small" disabled={!canVerify || item.status !== "enabled"} loading={verifying === item.id} onClick={() => void verify(item)}>验证</Button>
-                  <Button size="small" disabled={!canManage} onClick={() => edit(item)}>编辑</Button>
+                <span className="vela-table-actions">
+                  <Button type="text" size="small" onClick={() => openDetail(item.id)}>详情</Button>
+                  <Button type="text" size="small" disabled={!canVerify || item.status !== "enabled"} loading={verifying === item.id} onClick={() => void verify(item)}>验证</Button>
+                  <Button type="text" size="small" disabled={!canManage} onClick={() => edit(item)}>编辑</Button>
                   <Popconfirm title="删除此引用元数据？" onConfirm={() => void remove(item)}>
-                    <Button size="small" danger disabled={!canManage}>删除</Button>
+                    <Button type="text" size="small" danger disabled={!canManage}>删除</Button>
                   </Popconfirm>
-                </Space>
+                </span>
               ),
             },
           ]}
         />
-      </div>
+      </TableCard>
       <Drawer
         title={selected ? selected.name : "密钥引用详情"}
         open={detailOpen && Boolean(selected)}

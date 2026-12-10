@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Drawer, Form, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
+import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
 import { listSecretReferences } from "../lib/api";
 import type { SecretReference } from "../types/vela";
 import { createOCIRegistry, deleteOCIRegistry, getOCIRegistry, listOCIRegistries, ociErrorText, testOCIRegistry, updateOCIRegistry } from "../lib/ociApi";
@@ -84,21 +85,26 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
   return (
     <section className="oci-workspace">
       {messageHolder}
-      <div className="oci-heading">
-        <Space align="center">
-          {!canManage && <Tag>只读</Tag>}
-        </Space>
-        <Space wrap>
-          <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} disabled={busy} onClick={() => void refresh()}>刷新仓库</Button>
-          {canManage && (
-            <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} disabled={busy} onClick={() => { setEditing(false); setDraft(blank()); }}>
-              新增仓库
-            </Button>
-          )}
-        </Space>
-      </div>
       {error && <InlineNotice title="仓库操作未完成" detail={error} onClose={() => setError("")} />}
-      <div className="vela-table-surface">
+      <TableCard
+        toolbar={
+          <>
+            <div className="vela-table-card-toolbar-meta">
+              <Typography.Text strong>OCI 镜像仓库</Typography.Text>
+              <Typography.Text type="secondary">共 {items.length} 个</Typography.Text>
+              {!canManage && <SubtleChip>只读</SubtleChip>}
+            </div>
+            <div className="vela-table-card-toolbar-actions">
+              <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} disabled={busy} onClick={() => void refresh()}>刷新仓库</Button>
+              {canManage && (
+                <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} disabled={busy} onClick={() => { setEditing(false); setDraft(blank()); }}>
+                  新增仓库
+                </Button>
+              )}
+            </div>
+          </>
+        }
+      >
         <Table<OCIRegistry>
           size="small"
           loading={loading}
@@ -107,27 +113,46 @@ export function OCIRegistryPage({ canManage }: OCIRegistryPageProps) {
           scroll={{ x: 850 }}
           locale={{ emptyText: "尚未配置 OCI 镜像仓库，请联系管理员添加。" }}
           columns={[
-            { title: "名称 / ID", render: (_, row) => <><div>{row.name}</div><Typography.Text type="secondary">{row.id}</Typography.Text></> },
-            { title: "驱动 / 地址", render: (_, row) => <><div>{row.driver}</div><div className="oci-exact">{row.endpoint}</div>{row.insecure && <Tag color="warning">跳过 TLS</Tag>}</> },
-            { title: "认证", dataIndex: "authMode" },
-            { title: "允许的仓库", render: (_, row) => row.allowedRepositories.join("、") || "不限" },
-            { title: "状态", render: (_, row) => <Tag color={row.enabled ? "success" : "default"}>{row.enabled ? "已启用" : "已停用"}</Tag> },
+            {
+              title: "名称 / ID",
+              render: (_, row) => <PrimaryCell title={row.name} subtitle={row.id} monoSubtitle />,
+            },
+            {
+              title: "驱动 / 地址",
+              render: (_, row) => (
+                <PrimaryCell
+                  title={row.driver}
+                  badge={row.insecure ? <SubtleChip tone="accent">跳过 TLS</SubtleChip> : undefined}
+                  subtitle={row.endpoint}
+                  monoSubtitle
+                />
+              ),
+            },
+            { title: "认证", dataIndex: "authMode", width: 120, render: (v: string) => <SubtleChip>{v}</SubtleChip> },
+            { title: "允许的仓库", render: (_, row) => <MonoText>{row.allowedRepositories.join("、") || "不限"}</MonoText> },
+            {
+              title: "状态",
+              width: 110,
+              render: (_, row) => <StatusDot label={row.enabled ? "已启用" : "已停用"} tone={row.enabled ? "success" : "default"} />,
+            },
             ...(canManage ? [{
               title: "操作",
               key: "actions",
+              align: "right" as const,
+              width: 196,
               render: (_: unknown, row: OCIRegistry) => (
-                <Space wrap>
-                  <Button size="small" disabled={busy} onClick={() => void action(async () => { const detail = await getOCIRegistry(row.id); setEditing(true); setDraft(detail); })}>编辑</Button>
-                  <Button size="small" disabled={busy} onClick={() => void action(async () => { const check = await testOCIRegistry(row.id); messageApi.success(`${row.name}：${check.status} (${check.checkedAt})`); })}>测试连接</Button>
+                <span className="vela-table-actions">
+                  <Button type="text" size="small" disabled={busy} onClick={() => void action(async () => { const detail = await getOCIRegistry(row.id); setEditing(true); setDraft(detail); })}>编辑</Button>
+                  <Button type="text" size="small" disabled={busy} onClick={() => void action(async () => { const check = await testOCIRegistry(row.id); messageApi.success(`${row.name}：${check.status} (${check.checkedAt})`); })}>测试连接</Button>
                   <Popconfirm title={`删除仓库 ${row.name}？`} onConfirm={() => action(async () => { await deleteOCIRegistry(row.id); if (draft?.id === row.id) setDraft(null); await refresh(); })}>
-                    <Button size="small" danger disabled={busy}>删除</Button>
+                    <Button type="text" size="small" danger disabled={busy}>删除</Button>
                   </Popconfirm>
-                </Space>
+                </span>
               ),
             }] : []),
           ]}
         />
-      </div>
+      </TableCard>
       <Drawer
         title={editing ? "编辑仓库" : "新增仓库"}
         open={Boolean(canManage && draft)}
