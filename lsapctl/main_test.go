@@ -218,3 +218,148 @@ func TestRestoreRejectsInvalidAndOverlappingPaths(t *testing.T) {
 		t.Fatal("expected error refusing filesystem root as installDir")
 	}
 }
+
+func TestSyncInstallDirPreservesExistingDataAndBackupSkipsPreservedByDefault(t *testing.T) {
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "pkg")
+	installDir := filepath.Join(root, "install")
+	backupRoot := filepath.Join(root, "backups")
+
+	// Package contains conf/app.yaml (new), data/seed.txt (package seed), logs/init.log
+	for rel, content := range map[string]string{
+		"conf/app.yaml":  "version: 2.0.0\n",
+		"data/seed.txt":  "pkg-seed-v2\n",
+		"logs/init.log":  "pkg-log-v2\n",
+		"app/server.bin": "bin-v2",
+	} {
+		full := filepath.Join(pkgDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "2.0.0",
+		InstallDir:    installDir,
+	}
+
+	// 1. First install into empty installDir creates everything including initial data/
+	syncInstallDir(pkgDir, installDir, effectivePreservePaths(manifest), Options{Yes: true})
+	gotSeed, err := os.ReadFile(filepath.Join(installDir, "data", "seed.txt"))
+	if err != nil || string(gotSeed) != "pkg-seed-v2\n" {
+		t.Fatalf("first install should initialize data/seed.txt, got %q err=%v", string(gotSeed), err)
+	}
+
+	// Simulate customer runtime data and old config in installDir
+	if err := os.WriteFile(filepath.Join(installDir, "data", "seed.txt"), []byte("customer-prod-data\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "data", "pg.dat"), []byte("live-db-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installDir, "conf", "app.yaml"), []byte("version: 1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Default backupInstall skips data/ and logs/
+	backupInstall(manifest, Options{Yes: true, BackupDir: backupRoot})
+	entries, err := os.ReadDir(backupRoot)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 default backup dir, got %v err=%v", entries, err)
+	}
+	defaultBackup := filepath.Join(backupRoot, entries[0].Name())
+	if pathExists(filepath.Join(defaultBackup, "data")) || pathExists(filepath.Join(defaultBackup, "logs")) {
+		t.Fatalf("default backup must skip preserved data/logs directories")
+	}
+	if !pathExists(filepath.Join(defaultBackup, "conf", "app.yaml")) {
+		t.Fatalf("default backup must include conf/app.yaml")
+	}
+
+	// 3. Explicit --backup-data includes data/ and logs/
+	backupRootWithData := filepath.Join(root, "backups-with-data")
+	backupInstall(manifest, Options{Yes: true, BackupDir: backupRootWithData, BackupData: true})
+	entries2, err := os.ReadDir(backupRootWithData)
+	if err != nil || len(entries2) != 1 {
+		t.Fatalf("expected 1 backup dir with data, got %v err=%v", entries2, err)
+	}
+	withDataBackup := filepath.Join(backupRootWithData, entries2[0].Name())
+	if !pathExists(filepath.Join(withDataBackup, "data", "pg.dat")) {
+		t.Fatalf("--backup-data must include data/pg.dat")
+	}
+
+	// 4. Re-install updates conf/app.yaml while preserving existing data/
+	syncInstallDir(pkgDir, installDir, effectivePreservePaths(manifest), Options{Yes: true})
+	gotConf, _ := os.ReadFile(filepath.Join(installDir, "conf", "app.yaml"))
+	if string(gotConf) != "version: 2.0.0\n" {
+		t.Fatalf("expected conf/app.yaml updated to v2, got %q", string(gotConf))
+	}
+	gotSeedAfter, _ := os.ReadFile(filepath.Join(installDir, "data", "seed.txt"))
+	if string(gotSeedAfter) != "customer-prod-data\n" {
+		t.Fatalf("existing data/seed.txt must be preserved, got %q", string(gotSeedAfter))
+	}
+	if !pathExists(filepath.Join(installDir, "data", "pg.dat")) {
+		t.Fatalf("existing data/pg.dat must remain intact")
+	}
+}
+
+func TestLoadOfflineDockerImagesRunsLoadSkipsAndBlocksTraversal(t *testing.T) {
+	origRun := runExternalCmdFn
+	t.Cleanup(func() { runExternalCmdFn = origRun })
+
+	var calls [][]string
+	runExternalCmdFn = func(opts Options, name string, args ...string) error {
+		calls = append(calls, append([]string{name}, args...))
+		return nil
+	}
+
+	baseDir := t.TempDir()
+	imgFile := filepath.Join(baseDir, "components", "engine-v1.tar")
+	if err := os.MkdirAll(filepath.Dir(imgFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imgFile, []byte("tar-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		Components: []RuntimeComponent{
+			{ID: "engine", Type: "docker-image", File: "components/engine-v1.tar"},
+			{ID: "ui", Type: "archive", File: "components/ui.tar.gz"},
+			{ID: "db", Type: "database", Extract: true, Extracted: true, ExtractedDir: "components/db"},
+		},
+	}
+
+	// Normal load runs docker load -i once
+	if err := loadOfflineDockerImages(manifest, baseDir, Options{Yes: true}, nil); err != nil {
+		t.Fatalf("unexpected docker load error: %v", err)
+	}
+	if len(calls) != 1 || calls[0][0] != "docker" || calls[0][1] != "load" || calls[0][2] != "-i" || calls[0][3] != imgFile {
+		t.Fatalf("unexpected docker load calls: %+v", calls)
+	}
+
+	// --skip-docker-load skips invocation
+	calls = nil
+	if err := loadOfflineDockerImages(manifest, baseDir, Options{Yes: true, SkipDockerLoad: true}, nil); err != nil {
+		t.Fatalf("unexpected skip error: %v", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("expected 0 calls with --skip-docker-load, got %+v", calls)
+	}
+
+	// Path traversal rejected
+	badManifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		Components: []RuntimeComponent{
+			{ID: "evil", Type: "docker-image", File: "../escape.tar"},
+		},
+	}
+	if err := loadOfflineDockerImages(badManifest, baseDir, Options{Yes: true}, nil); err == nil || !strings.Contains(err.Error(), "unsafe") {
+		t.Fatalf("expected traversal rejection, got err=%v", err)
+	}
+}

@@ -65,6 +65,7 @@ func ValidateProduct(raw json.RawMessage) (domain.Product, []string) {
 				errors = append(errors, fmt.Sprintf("targetConfig.%s.templates 必须使用安全相对路径", target))
 			}
 		}
+		validateTargetExtensions(&errors, target, config)
 	}
 	if len(product.Profiles) == 0 {
 		errors = append(errors, "profiles 必须至少包含一个配置面")
@@ -395,4 +396,102 @@ func ValidateConfigFileContent(path string, content string) error {
 		return apperr.Validation("CONFIG_FILE_PLAINTEXT_SECRET_FORBIDDEN", "plaintext private key is forbidden in config files; use secret:<name> references instead").WithField("content")
 	}
 	return nil
+}
+
+// ValidPreservePath validates a Linux installDir-relative path preserved during lsapctl install.
+func ValidPreservePath(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "\\") || strings.Contains(trimmed, "\\") {
+		return false
+	}
+	trimmed = strings.TrimSuffix(trimmed, "/")
+	if trimmed == "" || !ValidTemplatePath(trimmed) {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if isReservedSystemPath(lower) || lower == "rendered" || strings.HasPrefix(lower, "rendered/") {
+		return false
+	}
+	return true
+}
+
+func validateTargetExtensions(errors *[]string, target string, cfg domain.TargetConfig) {
+	if len(cfg.PreservePaths) > 0 {
+		seen := map[string]bool{}
+		for idx, item := range cfg.PreservePaths {
+			if !ValidPreservePath(item) {
+				*errors = append(*errors, fmt.Sprintf("targetConfig.%s.preservePaths[%d] 必须为非保留的安全相对路径", target, idx))
+				continue
+			}
+			key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(item), "/"))
+			if seen[key] {
+				*errors = append(*errors, fmt.Sprintf("targetConfig.%s.preservePaths 包含重复路径：%s", target, item))
+			}
+			seen[key] = true
+		}
+	}
+	if target == "windows" {
+		if rawEngine, ok := cfg.Config["installer"]; ok && rawEngine != nil {
+			engineStr, okStr := rawEngine.(string)
+			if !okStr {
+				*errors = append(*errors, "targetConfig.windows.config.installer 必须是字符串（inno 或 nsis）")
+			} else {
+				norm := strings.ToLower(strings.TrimSpace(engineStr))
+				if norm != "" && norm != "inno" && norm != "nsis" {
+					*errors = append(*errors, fmt.Sprintf("targetConfig.windows.config.installer 不支持：%s（仅支持 inno 或 nsis）", engineStr))
+				}
+			}
+		}
+	}
+	if cfg.InstallerMetadata != nil {
+		if target != "windows" {
+			*errors = append(*errors, fmt.Sprintf("targetConfig.%s.installerMetadata 仅适用于 windows 目标", target))
+			return
+		}
+		meta := cfg.InstallerMetadata
+		checkText := func(field, val string) {
+			if val == "" {
+				return
+			}
+			if len(val) > 256 || strings.ContainsAny(val, "\r\n\x00") {
+				*errors = append(*errors, fmt.Sprintf("targetConfig.windows.installerMetadata.%s 不能包含换行符且长度不超过 256", field))
+			}
+		}
+		checkText("appName", meta.AppName)
+		checkText("appId", meta.AppID)
+		checkText("publisher", meta.Publisher)
+		checkText("description", meta.Description)
+		checkText("copyright", meta.Copyright)
+		checkText("language", meta.Language)
+		checkURL := func(field, val string) {
+			if strings.TrimSpace(val) == "" {
+				return
+			}
+			if len(val) > 512 || strings.ContainsAny(val, "\r\n\x00\"") {
+				*errors = append(*errors, fmt.Sprintf("targetConfig.windows.installerMetadata.%s 包含非法字符", field))
+				return
+			}
+			lower := strings.ToLower(strings.TrimSpace(val))
+			if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+				*errors = append(*errors, fmt.Sprintf("targetConfig.windows.installerMetadata.%s 必须以 http:// 或 https:// 开头", field))
+			}
+		}
+		checkURL("publisherUrl", meta.PublisherURL)
+		checkURL("supportUrl", meta.SupportURL)
+		if strings.TrimSpace(meta.IconPath) != "" {
+			if !ValidTemplatePath(meta.IconPath) || !strings.HasSuffix(strings.ToLower(strings.TrimSpace(meta.IconPath)), ".ico") {
+				*errors = append(*errors, "targetConfig.windows.installerMetadata.iconPath 必须为 .ico 结尾的安全相对路径")
+			}
+		}
+		if strings.TrimSpace(meta.IconUploadID) != "" {
+			if !configFileScopeNameRegexp.MatchString(strings.TrimSpace(meta.IconUploadID)) {
+				*errors = append(*errors, "targetConfig.windows.installerMetadata.iconUploadId 格式无效")
+			}
+		}
+		if strings.TrimSpace(meta.LicenseFile) != "" {
+			if !ValidTemplatePath(meta.LicenseFile) {
+				*errors = append(*errors, "targetConfig.windows.installerMetadata.licenseFile 必须为安全相对路径")
+			}
+		}
+	}
 }

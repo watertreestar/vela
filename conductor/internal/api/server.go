@@ -1923,20 +1923,28 @@ func (s Server) downloadRunnerInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err)
 		return
 	}
-	var locked *domain.ResolvedComponent
+	var lockedURI, lockedSHA string
 	for index := range build.BuildLock.Components {
 		component := &build.BuildLock.Components[index]
 		if component.Source.UploadID == uploadID && (strings.HasPrefix(component.URI, "local-upload://"+uploadID+"/") || component.Source.Kind == "manual-upload") && strings.TrimSpace(component.SHA256) != "" {
-			locked = component
+			lockedURI = component.URI
+			lockedSHA = component.SHA256
 			break
 		}
 	}
-	if locked == nil {
+	if lockedURI == "" && build.BuildLock.WindowsInstaller != nil && build.BuildLock.WindowsInstaller.Metadata != nil &&
+		build.BuildLock.WindowsInstaller.Metadata.IconUploadID == uploadID &&
+		strings.TrimSpace(build.BuildLock.WindowsInstaller.IconURI) != "" &&
+		strings.TrimSpace(build.BuildLock.WindowsInstaller.IconSHA256) != "" {
+		lockedURI = build.BuildLock.WindowsInstaller.IconURI
+		lockedSHA = build.BuildLock.WindowsInstaller.IconSHA256
+	}
+	if lockedURI == "" {
 		writeErrorText(w, http.StatusForbidden, "upload is not locked for this build")
 		return
 	}
 	upload, err := s.store.ReadUpload(uploadID)
-	if err != nil || upload.URI != locked.URI || !strings.EqualFold(upload.SHA256, locked.SHA256) {
+	if err != nil || upload.URI != lockedURI || !strings.EqualFold(upload.SHA256, lockedSHA) {
 		writeErrorText(w, http.StatusForbidden, "locked upload integrity mismatch")
 		return
 	}

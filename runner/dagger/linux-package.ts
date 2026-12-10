@@ -64,10 +64,14 @@ export interface PipelinePlan {
     type?: string;
     version?: string;
     targetPath?: string;
+    file?: string | null;
     extract?: boolean;
+    extracted?: boolean;
+    extractedDir?: string;
     sha256?: string;
     [key: string]: unknown;
   }>;
+  preservePaths?: string[];
   configFiles?: Array<{
     path: string;
     sha256?: string;
@@ -258,6 +262,7 @@ function renderLsapctlRuntime(
       workloads: "rendered/workloads.json",
       ...(currentPlan.configFiles?.length ? { configFiles: "rendered/config-files.json" } : {}),
     },
+    ...(currentPlan.preservePaths?.length ? { preservePaths: currentPlan.preservePaths } : {}),
     ...(currentPlan.components?.length
       ? {
           components: currentPlan.components.map((item) => ({
@@ -265,7 +270,10 @@ function renderLsapctlRuntime(
             type: item.type || "",
             version: item.version || "",
             targetPath: item.targetPath || "",
+            file: typeof item.file === "string" ? item.file : "",
             extract: Boolean(item.extract),
+            extracted: Boolean(item.extracted),
+            extractedDir: typeof item.extractedDir === "string" ? item.extractedDir : "",
             sha256: item.sha256 || "",
           })),
         }

@@ -21,6 +21,29 @@
           "installDir": { "type": "string" },
           "packageName": { "type": "string" },
           "templates": { "type": "object", "description": "Safe output-relative paths mapped to product-relative UTF-8 template source files; contents are snapshotted into BuildLock.", "additionalProperties": { "type": "string", "minLength": 1 } },
+          "preservePaths": {
+            "type": "array",
+            "description": "Linux installDir-relative paths preserved during lsapctl install and skipped from default pre-install backups (defaults to data and logs).",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "installerMetadata": {
+            "type": "object",
+            "description": "Windows installer branding and version metadata applied to Inno Setup or NSIS scripts.",
+            "properties": {
+              "appName": { "type": "string" },
+              "appId": { "type": "string" },
+              "publisher": { "type": "string" },
+              "publisherUrl": { "type": "string" },
+              "supportUrl": { "type": "string" },
+              "description": { "type": "string" },
+              "copyright": { "type": "string" },
+              "iconPath": { "type": "string" },
+              "iconUploadId": { "type": "string" },
+              "licenseFile": { "type": "string" },
+              "language": { "type": "string" }
+            },
+            "additionalProperties": false
+          },
           "config": { "type": "object" }
         }
       }

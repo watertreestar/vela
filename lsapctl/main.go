@@ -21,13 +21,27 @@ import (
 )
 
 type RuntimeManifest struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	BuildID       string            `json:"buildId"`
-	ProductID     string            `json:"productId"`
-	Version       string            `json:"version"`
-	InstallDir    string            `json:"installDir"`
-	Files         RuntimeFiles      `json:"files"`
-	Workloads     []RuntimeWorkload `json:"workloads"`
+	SchemaVersion string             `json:"schemaVersion"`
+	BuildID       string             `json:"buildId"`
+	ProductID     string             `json:"productId"`
+	Version       string             `json:"version"`
+	InstallDir    string             `json:"installDir"`
+	Files         RuntimeFiles       `json:"files"`
+	PreservePaths []string           `json:"preservePaths,omitempty"`
+	Components    []RuntimeComponent `json:"components,omitempty"`
+	Workloads     []RuntimeWorkload  `json:"workloads"`
+}
+
+type RuntimeComponent struct {
+	ID           string `json:"id"`
+	Type         string `json:"type"`
+	Version      string `json:"version,omitempty"`
+	TargetPath   string `json:"targetPath,omitempty"`
+	File         string `json:"file,omitempty"`
+	Extract      bool   `json:"extract,omitempty"`
+	Extracted    bool   `json:"extracted,omitempty"`
+	ExtractedDir string `json:"extractedDir,omitempty"`
+	SHA256       string `json:"sha256,omitempty"`
 }
 
 type RuntimeFiles struct {
@@ -55,10 +69,12 @@ type Options struct {
 	NoElevate   bool
 	DryRun      bool
 	Verbose     bool
-	InstallDir  string
-	BackupDir   string
-	NoBackup    bool
-	Interactive bool
+	InstallDir     string
+	BackupDir      string
+	NoBackup       bool
+	BackupData     bool
+	SkipDockerLoad bool
+	Interactive    bool
 }
 
 type Check struct {
@@ -114,6 +130,8 @@ func newRootCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&opts.InstallDir, "install-dir", "", "override target install directory")
 	root.PersistentFlags().StringVar(&opts.BackupDir, "backup-dir", "", "directory used for install backups")
 	root.PersistentFlags().BoolVar(&opts.NoBackup, "no-backup", false, "skip backup before install")
+	root.PersistentFlags().BoolVar(&opts.BackupData, "backup-data", false, "include preserved runtime data directories in pre-install backup")
+	root.PersistentFlags().BoolVar(&opts.SkipDockerLoad, "skip-docker-load", false, "skip loading offline Docker image tarballs during install")
 	root.PersistentFlags().BoolVar(&opts.Interactive, "interactive", false, "prompt for install options")
 
 	root.AddCommand(command("doctor", "Check OS, permissions, systemd, Docker, files, and conflicts", func(manifest RuntimeManifest, baseDir string) {
@@ -273,6 +291,12 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 		if compose == "" || !pathExists(compose) {
 			add("docker.compose_file", "error", "docker compose file is missing")
 		}
+	} else if !opts.SkipDockerLoad && len(offlineDockerImageComponents(manifest)) > 0 {
+		if _, err := exec.LookPath("docker"); err != nil {
+			add("docker.cli", "error", "docker CLI is required to load offline image tarballs (or pass --skip-docker-load)")
+		} else if err := execCommand("docker", "info").Run(); err != nil {
+			add("docker.daemon", "error", "Docker daemon is not reachable for offline image load")
+		}
 	}
 
 	if _, err := exec.LookPath("getenforce"); err == nil {
@@ -338,11 +362,19 @@ func runInstall(manifest RuntimeManifest, baseDir string, opts Options) {
 		backupInstall(manifest, opts)
 	}
 	workloads := filterWorkloads(manifest, opts.Workload)
-	progress := newProgress(len(workloads) + 2)
+	offlineImages := offlineDockerImageComponents(manifest)
+	extraSteps := 2
+	if !opts.SkipDockerLoad {
+		extraSteps += len(offlineImages)
+	}
+	progress := newProgress(len(workloads) + extraSteps)
 	if manifest.InstallDir != "" {
 		progress.Step("sync package files to " + manifest.InstallDir)
-		syncInstallDir(baseDir, manifest.InstallDir, opts)
+		syncInstallDir(baseDir, manifest.InstallDir, effectivePreservePaths(manifest), opts)
 		baseDir = manifest.InstallDir
+	}
+	if err := loadOfflineDockerImages(manifest, baseDir, opts, progress); err != nil {
+		exitError(err)
 	}
 	hasSystemd := false
 	for _, workload := range workloads {
@@ -368,7 +400,122 @@ func runInstall(manifest RuntimeManifest, baseDir string, opts Options) {
 	fmt.Println(styleOK.Render("install completed"))
 }
 
-func syncInstallDir(source string, target string, opts Options) {
+var defaultPreservePaths = []string{"data", "logs"}
+
+var runExternalCmdFn = func(opts Options, name string, args ...string) error {
+	if opts.Verbose || opts.DryRun {
+		fmt.Println("+", name, strings.Join(args, " "))
+	}
+	if opts.DryRun {
+		return nil
+	}
+	spin := spinner.New(spinner.CharSets[14], 100*time.Millisecond)
+	spin.Suffix = " " + name + " " + strings.Join(args, " ")
+	if !opts.Verbose {
+		spin.Start()
+		defer spin.Stop()
+	}
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	return cmd.Run()
+}
+
+func effectivePreservePaths(manifest RuntimeManifest) []string {
+	raw := manifest.PreservePaths
+	if len(raw) == 0 {
+		raw = defaultPreservePaths
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		clean := normalizeSafeRelPath(item)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
+func normalizeSafeRelPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "\\") || strings.Contains(trimmed, "\\") {
+		return ""
+	}
+	trimmed = strings.TrimSuffix(trimmed, "/")
+	cleaned := filepath.ToSlash(filepath.Clean(trimmed))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
+		return ""
+	}
+	return cleaned
+}
+
+func isPreservedRelPath(rel string, preservePaths []string) bool {
+	norm := filepath.ToSlash(filepath.Clean(rel))
+	if norm == "." || norm == "" {
+		return false
+	}
+	for _, p := range preservePaths {
+		if norm == p || strings.HasPrefix(norm, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func offlineDockerImageComponents(manifest RuntimeManifest) []RuntimeComponent {
+	var out []RuntimeComponent
+	for _, comp := range manifest.Components {
+		if strings.EqualFold(strings.TrimSpace(comp.Type), "docker-image") && !comp.Extract && !comp.Extracted && strings.TrimSpace(comp.File) != "" {
+			out = append(out, comp)
+		}
+	}
+	return out
+}
+
+func loadOfflineDockerImages(manifest RuntimeManifest, baseDir string, opts Options, progress *progress) error {
+	images := offlineDockerImageComponents(manifest)
+	if len(images) == 0 {
+		return nil
+	}
+	if opts.SkipDockerLoad {
+		fmt.Println(styleInfo.Render("skip"), fmt.Sprintf("skipping docker load for %d offline image(s) (--skip-docker-load)", len(images)))
+		return nil
+	}
+	baseAbs, err := filepath.Abs(baseDir)
+	if err != nil {
+		return err
+	}
+	for _, comp := range images {
+		rel := normalizeSafeRelPath(comp.File)
+		if rel == "" {
+			return fmt.Errorf("unsafe offline docker image path for component %q: %q", comp.ID, comp.File)
+		}
+		full := filepath.Join(baseAbs, filepath.FromSlash(rel))
+		if !strings.HasPrefix(full, baseAbs+string(os.PathSeparator)) {
+			return fmt.Errorf("offline docker image path escapes base dir for component %q: %q", comp.ID, comp.File)
+		}
+		if !opts.DryRun && !pathExists(full) {
+			return fmt.Errorf("offline docker image file not found for component %q: %s", comp.ID, full)
+		}
+		if progress != nil {
+			progress.Step("load offline docker image " + comp.ID)
+		}
+		if err := runExternalCmdFn(opts, "docker", "load", "-i", full); err != nil {
+			return fmt.Errorf("docker load failed for component %q (%s): %w", comp.ID, rel, err)
+		}
+	}
+	return nil
+}
+
+func syncInstallDir(source string, target string, preservePaths []string, opts Options) {
 	sourceAbs, _ := filepath.Abs(source)
 	targetAbs, _ := filepath.Abs(target)
 	if sourceAbs == targetAbs {
@@ -377,13 +524,24 @@ func syncInstallDir(source string, target string, opts Options) {
 	if strings.HasPrefix(targetAbs, sourceAbs+string(os.PathSeparator)) {
 		exitError(fmt.Errorf("install directory cannot be inside package source directory: %s", targetAbs))
 	}
+	existingPreserved := make([]string, 0, len(preservePaths))
+	for _, p := range preservePaths {
+		if pathExists(filepath.Join(targetAbs, filepath.FromSlash(p))) {
+			existingPreserved = append(existingPreserved, p)
+		}
+	}
 	if opts.Verbose || opts.DryRun {
 		fmt.Printf("+ sync %s %s\n", sourceAbs, targetAbs)
+	}
+	for _, p := range existingPreserved {
+		fmt.Println(styleInfo.Render("preserve"), filepath.Join(targetAbs, filepath.FromSlash(p)))
 	}
 	if opts.DryRun {
 		return
 	}
-	if err := copyDir(sourceAbs, targetAbs); err != nil {
+	if err := copyDirFiltered(sourceAbs, targetAbs, func(rel string, info os.FileInfo) bool {
+		return isPreservedRelPath(rel, existingPreserved)
+	}); err != nil {
 		exitError(err)
 	}
 }
@@ -561,23 +719,7 @@ func runCompose(opts Options, composeFile string, args ...string) {
 }
 
 func runCmd(opts Options, name string, args ...string) {
-	if opts.Verbose || opts.DryRun {
-		fmt.Println("+", name, strings.Join(args, " "))
-	}
-	if opts.DryRun {
-		return
-	}
-	spin := spinner.New(spinner.CharSets[14], 100*time.Millisecond)
-	spin.Suffix = " " + name + " " + strings.Join(args, " ")
-	if !opts.Verbose {
-		spin.Start()
-		defer spin.Stop()
-	}
-	cmd := exec.Command(name, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-	if err := cmd.Run(); err != nil {
+	if err := runExternalCmdFn(opts, name, args...); err != nil {
 		exitError(err)
 	}
 }
@@ -656,16 +798,31 @@ func backupInstall(manifest RuntimeManifest, opts Options) {
 		root = filepath.Join(filepath.Dir(manifest.InstallDir), ".lsapctl-backups")
 	}
 	target := filepath.Join(root, filepath.Base(manifest.InstallDir)+"-"+time.Now().Format("20060102-150405"))
-	fmt.Println(styleInfo.Render("backup"), manifest.InstallDir, "->", target)
+	preserved := effectivePreservePaths(manifest)
+	if !opts.BackupData && len(preserved) > 0 {
+		fmt.Println(styleInfo.Render("backup"), manifest.InstallDir, "->", target, fmt.Sprintf("(skipping preserved: %s; use --backup-data to include)", strings.Join(preserved, ", ")))
+	} else {
+		fmt.Println(styleInfo.Render("backup"), manifest.InstallDir, "->", target)
+	}
 	if opts.DryRun {
 		return
 	}
-	if err := copyDir(manifest.InstallDir, target); err != nil {
+	skipFn := func(rel string, info os.FileInfo) bool {
+		if opts.BackupData {
+			return false
+		}
+		return isPreservedRelPath(rel, preserved)
+	}
+	if err := copyDirFiltered(manifest.InstallDir, target, skipFn); err != nil {
 		exitError(err)
 	}
 }
 
 func copyDir(source string, target string) error {
+	return copyDirFiltered(source, target, nil)
+}
+
+func copyDirFiltered(source string, target string, skipFn func(rel string, info os.FileInfo) bool) error {
 	info, err := os.Stat(source)
 	if err != nil {
 		return err
@@ -680,6 +837,12 @@ func copyDir(source string, target string) error {
 		relative, err := filepath.Rel(source, path)
 		if err != nil {
 			return err
+		}
+		if relative != "." && skipFn != nil && skipFn(relative, info) {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		destination := filepath.Join(target, relative)
 		if info.IsDir() {

@@ -26,6 +26,7 @@ import {
 } from "./repackage.ts";
 import { extractArchiveSafely, validateSafePackagePath } from "./archive-extract.ts";
 import { renderWorkloadFiles, type PipelinePlan } from "./dagger/linux-package.ts";
+import { buildWindowsInstaller, type LockedWindowsInstaller } from "./windows-installer.ts";
 
 export interface ComponentSourceIdentity {
   providerId?: string;
@@ -78,6 +79,8 @@ export interface RunnerBuildLock {
   config?: Record<string, unknown>;
   templates?: Record<string, string>;
   configFiles?: RunnerConfigFile[];
+  linuxRuntime?: { preservePaths?: string[] };
+  windowsInstaller?: LockedWindowsInstaller;
   workloads?: unknown[];
 }
 
@@ -888,6 +891,16 @@ export async function renderConfigs(build: RunnerBuild, workspace: string): Prom
 }
 
 async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{ plan: PipelinePlan; planPath: string }> {
+  let landedById = new Map<string, Record<string, unknown>>();
+  try {
+    const raw = await readFile(path.join(workspace, "context", "rendered", "components.json"), "utf8");
+    const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
+    for (const entry of parsed) {
+      if (typeof entry.id === "string") landedById.set(entry.id, entry);
+    }
+  } catch {
+    // Fallback to lock metadata when components.json has not been emitted
+  }
   const plan: PipelinePlan = {
     schemaVersion: "packaging.dagger/v1",
     kind: build.kind || "candidate",
@@ -909,14 +922,22 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
     lsapctlBuildCommand: build.kind === "release_repackage" ? "" : process.env.LSAPCTL_BUILD_CMD || "",
     lsapctlSourceDir: build.kind !== "release_repackage" && process.env.LSAPCTL_SOURCE_DIR ? "lsapctl-src" : "",
     packageCommand: process.env.DAGGER_LINUX_PACKAGE_CMD || process.env.LINUX_PACKAGER_CMD || "",
-    components: (build.buildLock?.components || build.components || []).map((item) => ({
-      id: item.id,
-      type: item.type,
-      version: typeof item.version === "string" ? item.version : undefined,
-      targetPath: item.targetPath,
-      extract: item.extract,
-      sha256: item.sha256,
-    })),
+    preservePaths: build.buildLock?.linuxRuntime?.preservePaths,
+    components: (build.buildLock?.components || build.components || []).map((item) => {
+      const landed = landedById.get(item.id);
+      const rawFile = typeof landed?.file === "string" ? landed.file.replaceAll("\\", "/") : null;
+      return {
+        id: item.id,
+        type: item.type,
+        version: typeof item.version === "string" ? item.version : undefined,
+        targetPath: item.targetPath,
+        file: rawFile,
+        extract: item.extract,
+        extracted: Boolean(landed?.extracted),
+        extractedDir: typeof landed?.extractedDir === "string" ? landed.extractedDir : undefined,
+        sha256: item.sha256,
+      };
+    }),
     configFiles: (build.buildLock?.configFiles || []).map((item) => ({
       path: item.path,
       sha256: item.sha256,
@@ -996,23 +1017,24 @@ export async function packageWindows(build: RunnerBuild, workspace: string): Pro
     if (!result.ok) throw new Error(result.output || "windows packaging failed");
     return output;
   }
-  if (process.platform !== "win32") throw new Error("real Inno Setup packaging requires a Windows runner");
-  const template = path.join(workspace, "context", "setup.iss");
-  let source = await readFile(template, "utf8");
-  if (!/^\s*\[Setup\]\s*$/im.test(source)) throw new Error("Inno template requires [Setup]");
-  const innoPath = (value: string) => value.replaceAll("/", "\\").replaceAll('"', '""');
-  source = source.replace(/^\s*(InfoBeforeFile|OutputDir|OutputBaseFilename)\s*=.*$/gim, "");
-  source = source.replace(/^\s*\[Setup\]\s*$/im, `[Setup]\nOutputDir=${innoPath(path.dirname(output))}\nOutputBaseFilename=${path.basename(output, ".exe")}`);
-  if (build.kind === "release_repackage") {
-    source = source.replace(/^\s*\[Setup\]\s*$/im, `[Setup]\nInfoBeforeFile=${innoPath(path.join(workspace, "context", "release-docs", "RELEASE_NOTES.txt"))}`);
-    source += `\n[Files]\nSource: "${innoPath(path.join(workspace, "context", "release-docs", "*"))}"; DestDir: "{app}\\docs"; Flags: ignoreversion\n`;
-  }
-  const script = path.join(workspace, "context", "setup.controlled.iss");
-  await writeFile(script, source);
-  const result = run(process.env.INNO_SETUP_COMPILER || "ISCC.exe", [script], workspace);
-  if (!result.ok) throw new Error(result.output || "Inno Setup compilation failed");
-  await verifyWindowsExecutable(output);
-  return output;
+  const built = await buildWindowsInstaller({
+    build,
+    workspace,
+    outputPath: output,
+    runCommand: run,
+    verifyExecutable: verifyWindowsExecutable,
+    downloadLockedIcon: async (uploadId, targetPath, expectedSha256) => {
+      await downloadToFile(
+        `${API_URL}/api/runner/tasks/${build.id}/inputs/${encodeURIComponent(uploadId)}/download`,
+        targetPath,
+      );
+      if (expectedSha256 && (await sha256(targetPath)).toLowerCase() !== expectedSha256.toLowerCase()) {
+        throw new Error(`windows installer icon sha256 mismatch: ${uploadId}`);
+      }
+    },
+  });
+  await log(build, `windows installer compiled with ${built.engine}`);
+  return built.outputPath;
 }
 
 export async function signWindowsArtifact(build: RunnerBuild, workspace: string, output: string): Promise<boolean> {

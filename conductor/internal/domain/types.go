@@ -30,10 +30,37 @@ type ManifestRevision struct {
 }
 
 type TargetConfig struct {
-	InstallDir  string            `json:"installDir"`
-	PackageName string            `json:"packageName"`
-	Templates   map[string]string `json:"templates"`
-	Config      map[string]any    `json:"config"`
+	InstallDir        string                    `json:"installDir"`
+	PackageName       string                    `json:"packageName"`
+	Templates         map[string]string         `json:"templates"`
+	Config            map[string]any            `json:"config"`
+	PreservePaths     []string                  `json:"preservePaths,omitempty"`
+	InstallerMetadata *WindowsInstallerMetadata `json:"installerMetadata,omitempty"`
+}
+
+type WindowsInstallerMetadata struct {
+	AppName      string `json:"appName,omitempty"`
+	AppID        string `json:"appId,omitempty"`
+	Publisher    string `json:"publisher,omitempty"`
+	PublisherURL string `json:"publisherUrl,omitempty"`
+	SupportURL   string `json:"supportUrl,omitempty"`
+	Description  string `json:"description,omitempty"`
+	Copyright    string `json:"copyright,omitempty"`
+	IconPath     string `json:"iconPath,omitempty"`
+	IconUploadID string `json:"iconUploadId,omitempty"`
+	LicenseFile  string `json:"licenseFile,omitempty"`
+	Language     string `json:"language,omitempty"`
+}
+
+type LockedLinuxRuntime struct {
+	PreservePaths []string `json:"preservePaths,omitempty"`
+}
+
+type LockedWindowsInstaller struct {
+	Engine     string                    `json:"engine"`
+	Metadata   *WindowsInstallerMetadata `json:"metadata,omitempty"`
+	IconURI    string                    `json:"iconUri,omitempty"`
+	IconSHA256 string                    `json:"iconSha256,omitempty"`
 }
 
 type Component struct {
@@ -527,9 +554,11 @@ type BuildLock struct {
 	Config         map[string]any          `json:"config"`
 	Components     []ResolvedComponent     `json:"components"`
 	Workloads      []ResolvedWorkload      `json:"workloads"`
-	Templates      map[string]string       `json:"templates,omitempty"`
-	ConfigFiles    []ResolvedConfigFile    `json:"configFiles,omitempty"`
-	GitLabPipeline *GitLabPipelineIdentity `json:"gitlabPipeline,omitempty"`
+	Templates        map[string]string       `json:"templates,omitempty"`
+	ConfigFiles      []ResolvedConfigFile    `json:"configFiles,omitempty"`
+	LinuxRuntime     *LockedLinuxRuntime     `json:"linuxRuntime,omitempty"`
+	WindowsInstaller *LockedWindowsInstaller `json:"windowsInstaller,omitempty"`
+	GitLabPipeline   *GitLabPipelineIdentity `json:"gitlabPipeline,omitempty"`
 }
 
 type BuildRequest struct {

@@ -4202,6 +4202,14 @@ function ProductsWorkbench({
           disabled={!canWrite}
           onPatchManifest={patchManifest}
           onPatchTarget={patchTarget}
+          onUploadIcon={(file) =>
+            uploadArtifact(file, {
+              metadata: {
+                productId: parsedManifest.id || "",
+                purpose: "windows-installer-icon",
+              },
+            })
+          }
         />
       </Form>
     </div>

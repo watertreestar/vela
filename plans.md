@@ -24,6 +24,19 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
+## P0 双端安装包交付闭环：Linux 离线交付加固 + Windows Inno/NSIS 双引擎与元数据（2026-12-10）
+
+需求以 [精简版](docs/requirements/p0-dual-target-packaging-delivery.human.md) 与 [详细版](docs/requirements/p0-dual-target-packaging-delivery.ai-spec.md) 为准。已完成双端实现、全仓门禁、本机真实 Inno Setup 7 编译/静默安装实测及 `ubuntu-a` 真实 Linux Nomad 打包与容器内 `lsapctl` 离线安装实测：
+
+- **Conductor 模型、校验与锁扩展**：`TargetConfig` 新增 `preservePaths`（Linux 受保护路径）与 `installerMetadata`（Windows 品牌/版本元数据及 `.ico` 图标），校验 `windows.config.installer` 枚举（`inno` / `nsis`）；`BuildLock` 新增可选 `linuxRuntime` 与 `windowsInstaller`（锁定引擎、元数据及 `iconUploadId` 的 `URI`/`SHA-256`），`downloadRunnerInput` 授权 Runner 按锁定校验下载图标。
+- **Linux 离线交付（`lsapctl` + Runner）**：`rendered/lsapctl-runtime.json` 同步输出组件实际落盘 `file` 与 `preservePaths`；`lsapctl install` 支持对 `type = "docker-image"` 单文件组件自动执行 `docker load -i`（新增 `--skip-docker-load`），重装时保留目标目录已有受保护路径（默认 `data`/`logs`）不被覆盖，安装前备份默认跳过受保护目录（新增 `--backup-data` 显式包含）。
+- **Windows 双引擎（Inno Setup / NSIS）与元数据**：新增 `runner/windows-installer.ts`，支持 `inno` 与 `nsis` 双引擎零手写脚本自动生成、自定义 `setup.iss`/`setup.nsi` 增强（含在线配置文件覆盖）、`.ico` 魔数与 SHA-256 校验，以及全量锁定 `configFiles` 与自定义 `targetPath`/解压目录自动写入安装清单；同步更新 `runner/Dockerfile`。
+- **Studio 界面闭环**：`ManifestTargetAndDefaultsEditor.tsx` 支持 Linux `preservePaths` 标签配置、Windows `inno`/`nsis` 下拉切换及元数据与 `.ico` 上传表单。
+- **验证证据与边界**：
+  - 全仓自动化门禁：`lsapctl` `go vet && go test -race ./...` 全绿；Conductor `go vet && go test -race ./internal/manifest ./internal/resolver ./internal/api` 全绿；Runner `bun run check && bun test` 35/35 全绿；累计 `verify_cli.py check --suite e2e` 清理临时产物后 `static` 9/9 + `unit` 6/6 + `e2e` 4/4（19/19）全绿。
+  - **Windows 真编译实测**：本机真实 Inno Setup 7（`ISCC.exe`）零手写 `setup.iss` 编译出 `2,034,598` 字节 PE `.exe`，PowerShell `VersionInfo` 核验公司/版权/描述/版本号一致，`/VERYSILENT /CURRENTUSER` 静默安装核验 `conf/app.yaml`、`plugins/db/pg_ctl.exe`、`components/app-core.bin` 落盘后静默卸载清理完毕。NSIS 引擎通过脚本生成、元数据/图标/受控清单注入与模拟 `makensis` 单测验证（本机未安装 `makensis.exe`，待装有 NSIS 的 Windows 节点再做真编译实测）。
+  - **`ubuntu-a` 真机部署与 Linux 离线实测**：部署新版 Conductor、`lsapctl`、Studio（`index-CRZMWTcO.js`）及 `vela-linux-runner:collab`（`sha256:d3f809295cb0...`）；真实 Nomad 构建 `c1560a776d22`（`5,250,123` 字节）拆包后在隔离 root 容器内实测 `./lsapctl install` 自动 `docker load` 导入 `vela-p0-offline-probe:2.2.0`（`sha256:58b5d112...`），二次覆盖安装验证 `data/` 未被覆盖且默认备份跳过 `data/`，临时测试镜像、配置与目录已全部清理。
+
 ## 产品自定义组件、在线配置文件覆盖与升级制品打包锁定（2026-12-10）
 
 需求以 [精简版](docs/requirements/product-components-config-files-and-packaging.human.md) 与 [详细版](docs/requirements/product-components-config-files-and-packaging.ai-spec.md) 为准。按 4 步完成交付（升级执行动作 `lsapctl upgrade` 明确留待后续 Phase）：

@@ -405,11 +405,27 @@ export interface ProductConfigFilesResponse {
   resolved?: ResolvedConfigFile[];
 }
 
+export interface WindowsInstallerMetadata {
+  appName?: string;
+  appId?: string;
+  publisher?: string;
+  publisherUrl?: string;
+  supportUrl?: string;
+  description?: string;
+  copyright?: string;
+  iconPath?: string;
+  iconUploadId?: string;
+  licenseFile?: string;
+  language?: string;
+}
+
 export interface TargetConfig {
   installDir?: string;
   packageName?: string;
   templates?: Record<string, string>;
   config?: JSONObject;
+  preservePaths?: string[];
+  installerMetadata?: WindowsInstallerMetadata;
 }
 
 export interface ProductConfig extends JSONObject {
@@ -767,6 +783,15 @@ export interface BuildLock {
   workloads?: Workload[];
   templates?: Record<string, string>;
   configFiles?: ResolvedConfigFile[];
+  linuxRuntime?: {
+    preservePaths?: string[];
+  };
+  windowsInstaller?: {
+    engine?: string;
+    metadata?: WindowsInstallerMetadata;
+    iconUri?: string;
+    iconSha256?: string;
+  };
   gitlabPipeline?: {
     providerId?: string;
     projectId?: number;

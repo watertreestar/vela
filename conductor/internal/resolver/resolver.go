@@ -138,21 +138,105 @@ func ResolveBuild(
 		return nil, nil, domain.BuildLock{}, err
 	}
 
+	var linuxRuntime *domain.LockedLinuxRuntime
+	var windowsInstaller *domain.LockedWindowsInstaller
+	if targetCfg, ok := product.TargetConfig[request.Target]; ok {
+		if request.Target == "linux" && len(targetCfg.PreservePaths) > 0 {
+			cleaned := make([]string, 0, len(targetCfg.PreservePaths))
+			for _, item := range targetCfg.PreservePaths {
+				trimmed := strings.TrimSuffix(strings.TrimSpace(item), "/")
+				if !manifest.ValidPreservePath(trimmed) {
+					return nil, nil, domain.BuildLock{}, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("invalid linux preservePath: %s", item)).WithField("targetConfig.linux.preservePaths")
+				}
+				cleaned = append(cleaned, trimmed)
+			}
+			linuxRuntime = &domain.LockedLinuxRuntime{PreservePaths: cleaned}
+		}
+		if request.Target == "windows" {
+			var err error
+			windowsInstaller, err = resolveWindowsInstallerLock(targetCfg, config, overlays)
+			if err != nil {
+				return nil, nil, domain.BuildLock{}, err
+			}
+		}
+	}
+
 	lock := domain.BuildLock{
-		BuildID:        buildID,
-		ProductID:      product.ID,
-		Target:         request.Target,
-		Profile:        request.Profile,
-		Customer:       request.Customer,
-		Version:        request.Version,
-		ReleaseChannel: request.ReleaseChannel,
-		Config:         config,
-		Components:     resolved,
-		Workloads:      workloads,
-		Templates:      templates,
-		ConfigFiles:    configFiles,
+		BuildID:          buildID,
+		ProductID:        product.ID,
+		Target:           request.Target,
+		Profile:          request.Profile,
+		Customer:         request.Customer,
+		Version:          request.Version,
+		ReleaseChannel:   request.ReleaseChannel,
+		Config:           config,
+		Components:       resolved,
+		Workloads:        workloads,
+		Templates:        templates,
+		ConfigFiles:      configFiles,
+		LinuxRuntime:     linuxRuntime,
+		WindowsInstaller: windowsInstaller,
 	}
 	return config, resolved, lock, nil
+}
+
+const maxWindowsIconBytes int64 = 4 << 20
+
+func resolveWindowsInstallerLock(targetCfg domain.TargetConfig, config map[string]any, overlays OverlayReader) (*domain.LockedWindowsInstaller, error) {
+	engine := "inno"
+	if raw, ok := config["installer"]; ok && raw != nil {
+		s, okStr := raw.(string)
+		if !okStr {
+			return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", "windows installer engine must be a string").WithField("targetConfig.windows.config.installer")
+		}
+		norm := strings.ToLower(strings.TrimSpace(s))
+		if norm != "" {
+			if norm != "inno" && norm != "nsis" {
+				return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("unsupported windows installer engine: %s", s)).WithField("targetConfig.windows.config.installer")
+			}
+			engine = norm
+		}
+	}
+	if engine == "inno" && targetCfg.InstallerMetadata == nil {
+		return nil, nil
+	}
+	locked := &domain.LockedWindowsInstaller{Engine: engine}
+	if targetCfg.InstallerMetadata != nil {
+		metaCopy := *targetCfg.InstallerMetadata
+		metaCopy.AppName = strings.TrimSpace(metaCopy.AppName)
+		metaCopy.AppID = strings.TrimSpace(metaCopy.AppID)
+		metaCopy.Publisher = strings.TrimSpace(metaCopy.Publisher)
+		metaCopy.PublisherURL = strings.TrimSpace(metaCopy.PublisherURL)
+		metaCopy.SupportURL = strings.TrimSpace(metaCopy.SupportURL)
+		metaCopy.Description = strings.TrimSpace(metaCopy.Description)
+		metaCopy.Copyright = strings.TrimSpace(metaCopy.Copyright)
+		metaCopy.IconPath = strings.TrimSpace(metaCopy.IconPath)
+		metaCopy.IconUploadID = strings.TrimSpace(metaCopy.IconUploadID)
+		metaCopy.LicenseFile = strings.TrimSpace(metaCopy.LicenseFile)
+		metaCopy.Language = strings.TrimSpace(metaCopy.Language)
+		locked.Metadata = &metaCopy
+		if metaCopy.IconUploadID != "" {
+			if overlays == nil {
+				return nil, apperr.Validation("ARTIFACT_RESOLVE_FAILED", "upload store unavailable for windows installer icon").WithField("targetConfig.windows.installerMetadata.iconUploadId")
+			}
+			upload, err := overlays.ReadUpload(metaCopy.IconUploadID)
+			if err != nil {
+				return nil, apperr.Wrap(err, apperr.KindValidation, "ARTIFACT_RESOLVE_FAILED", fmt.Sprintf("windows installer icon upload not found: %s", metaCopy.IconUploadID)).WithField("targetConfig.windows.installerMetadata.iconUploadId")
+			}
+			if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(upload.FileName)), ".ico") {
+				return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", "windows installer icon upload must be a .ico file").WithField("targetConfig.windows.installerMetadata.iconUploadId")
+			}
+			if upload.Size > maxWindowsIconBytes {
+				return nil, apperr.Validation("VALIDATION_INVALID_REQUEST", "windows installer icon exceeds 4 MiB limit").WithField("targetConfig.windows.installerMetadata.iconUploadId")
+			}
+			if strings.TrimSpace(upload.SHA256) == "" || strings.TrimSpace(upload.URI) == "" {
+				return nil, apperr.Validation("ARTIFACT_RESOLVE_FAILED", "windows installer icon upload lacks sha256 or uri").WithField("targetConfig.windows.installerMetadata.iconUploadId")
+			}
+			locked.IconURI = upload.URI
+			locked.IconSHA256 = upload.SHA256
+		}
+	}
+	return locked, nil
 }
 
 func resolveComponentVersion(component domain.Component, source domain.ComponentSource, request domain.BuildRequest, overridden bool) string {

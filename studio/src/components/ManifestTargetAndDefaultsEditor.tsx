@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Collapse, Form, Input, InputNumber, Select, Space, Switch, Tag, Typography } from "antd";
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import type { JSONObject, Product, TargetConfig } from "../types/vela";
+import { DeleteOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons";
+import type { JSONObject, Product, TargetConfig, WindowsInstallerMetadata } from "../types/vela";
 import { formatTargetLabel } from "../lib/statusLabels";
 
 const { Text } = Typography;
@@ -12,6 +12,7 @@ export interface ManifestTargetAndDefaultsEditorProps {
   disabled?: boolean;
   onPatchManifest: (updater: (current: Product) => Product) => void;
   onPatchTarget: (target: string, patch: Partial<TargetConfig>) => void;
+  onUploadIcon?: (file: File) => Promise<{ id: string; fileName?: string }>;
 }
 
 interface TemplateDraft {
@@ -25,9 +26,41 @@ export function ManifestTargetAndDefaultsEditor({
   disabled,
   onPatchManifest,
   onPatchTarget,
+  onUploadIcon,
 }: ManifestTargetAndDefaultsEditorProps) {
   const [templateDrafts, setTemplateDrafts] = useState<Record<string, TemplateDraft>>({});
   const [newModuleKey, setNewModuleKey] = useState("");
+  const [iconUploading, setIconUploading] = useState(false);
+  const [iconUploadError, setIconUploadError] = useState("");
+  const iconFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const patchWindowsMetadata = (existing: WindowsInstallerMetadata | undefined, patch: Partial<WindowsInstallerMetadata>) => {
+    const next: WindowsInstallerMetadata = { ...(existing || {}), ...patch };
+    for (const [k, v] of Object.entries(next) as Array<[keyof WindowsInstallerMetadata, string | undefined]>) {
+      if (!v || !v.trim()) delete next[k];
+    }
+    onPatchTarget("windows", {
+      installerMetadata: Object.keys(next).length > 0 ? next : undefined,
+    });
+  };
+
+  const handleIconFileSelected = async (file: File | undefined, existing: WindowsInstallerMetadata | undefined) => {
+    if (!file || !onUploadIcon) return;
+    if (!file.name.toLowerCase().endsWith(".ico")) {
+      setIconUploadError("仅支持上传 Windows .ico 图标文件");
+      return;
+    }
+    setIconUploadError("");
+    setIconUploading(true);
+    try {
+      const uploaded = await onUploadIcon(file);
+      patchWindowsMetadata(existing, { iconUploadId: uploaded.id });
+    } catch (err) {
+      setIconUploadError(err instanceof Error ? err.message : "图标上传失败");
+    } finally {
+      setIconUploading(false);
+    }
+  };
 
   const rootConfig = (parsedManifest.config || {}) as JSONObject;
   const portsConfig = ((rootConfig.ports as JSONObject | undefined) || {}) as JSONObject;
@@ -140,18 +173,191 @@ export function ManifestTargetAndDefaultsEditor({
                 />
               </Form.Item>
               <Form.Item label={modeLabel}>
-                <Input
-                  aria-label={`${target} ${modeLabel}`}
-                  value={modeValue}
-                  onChange={(event) =>
-                    onPatchTarget(target, {
-                      config: { ...(cfg.config || {}), [modeKey]: event.target.value },
-                    })
-                  }
-                />
+                {target === "windows" ? (
+                  <Select
+                    aria-label="windows 安装器类型"
+                    disabled={disabled}
+                    value={modeValue.toLowerCase() === "nsis" ? "nsis" : "inno"}
+                    options={[
+                      { value: "inno", label: "Inno Setup（默认）" },
+                      { value: "nsis", label: "NSIS（makensis）" },
+                    ]}
+                    onChange={(value) =>
+                      onPatchTarget(target, {
+                        config: { ...(cfg.config || {}), installer: value },
+                      })
+                    }
+                  />
+                ) : (
+                  <Input
+                    aria-label={`${target} ${modeLabel}`}
+                    value={modeValue}
+                    onChange={(event) =>
+                      onPatchTarget(target, {
+                        config: { ...(cfg.config || {}), [modeKey]: event.target.value },
+                      })
+                    }
+                  />
+                )}
               </Form.Item>
+              {target === "linux" && (
+                <Form.Item
+                  label="受保护目录（安装不覆盖、默认跳过备份）"
+                  extra={<Text type="secondary">留空默认保护 data 与 logs；重装时保留已有目录内容</Text>}
+                >
+                  <Select
+                    mode="tags"
+                    aria-label="linux 受保护目录"
+                    disabled={disabled}
+                    tokenSeparators={[","]}
+                    placeholder="默认：data, logs"
+                    value={cfg.preservePaths || []}
+                    onChange={(values) => {
+                      const cleaned = values.map((v) => v.trim()).filter(Boolean);
+                      onPatchTarget("linux", { preservePaths: cleaned.length > 0 ? cleaned : undefined });
+                    }}
+                  />
+                </Form.Item>
+              )}
+              {target === "windows" && (
+                <Collapse
+                  ghost
+                  size="small"
+                  items={[
+                    {
+                      key: "win-meta",
+                      label: <Text strong>安装包元数据与图标</Text>,
+                      children: (
+                        <Space direction="vertical" size={8} style={{ width: "100%" }}>
+                          <Form.Item label="应用名称" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 应用名称"
+                              disabled={disabled}
+                              placeholder={parsedManifest.name || "默认使用产品名称"}
+                              value={cfg.installerMetadata?.appName || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { appName: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="应用标识（App ID）" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 应用标识"
+                              disabled={disabled}
+                              placeholder={parsedManifest.id || "默认使用产品 ID"}
+                              value={cfg.installerMetadata?.appId || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { appId: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="发布者" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 发布者"
+                              disabled={disabled}
+                              placeholder="如：示例科技有限公司"
+                              value={cfg.installerMetadata?.publisher || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { publisher: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="官网地址" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 官网地址"
+                              disabled={disabled}
+                              placeholder="https://example.com"
+                              value={cfg.installerMetadata?.publisherUrl || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { publisherUrl: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="版权声明" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 版权声明"
+                              disabled={disabled}
+                              placeholder="Copyright (c) 2026"
+                              value={cfg.installerMetadata?.copyright || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { copyright: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="安装包描述" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 安装包描述"
+                              disabled={disabled}
+                              placeholder="文件属性中的产品描述"
+                              value={cfg.installerMetadata?.description || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { description: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="许可协议文件（包内相对路径）" style={{ marginBottom: 4 }}>
+                            <Input
+                              size="small"
+                              aria-label="windows 许可协议文件"
+                              disabled={disabled}
+                              placeholder="docs/LICENSE.txt"
+                              value={cfg.installerMetadata?.licenseFile || ""}
+                              onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { licenseFile: event.target.value })}
+                            />
+                          </Form.Item>
+                          <Form.Item label="安装包图标（.ico）" style={{ marginBottom: 4 }}>
+                            <Space direction="vertical" size={6} style={{ width: "100%" }}>
+                              <Space size={6} wrap>
+                                {onUploadIcon && !disabled && (
+                                  <>
+                                    <input
+                                      ref={iconFileInputRef}
+                                      type="file"
+                                      accept=".ico"
+                                      aria-label="上传 windows 图标文件"
+                                      style={{ display: "none" }}
+                                      onChange={(event) => {
+                                        const file = event.target.files?.[0];
+                                        void handleIconFileSelected(file, cfg.installerMetadata);
+                                        event.target.value = "";
+                                      }}
+                                    />
+                                    <Button
+                                      size="small"
+                                      icon={<UploadOutlined />}
+                                      loading={iconUploading}
+                                      onClick={() => iconFileInputRef.current?.click()}
+                                    >
+                                      上传 .ico 图标
+                                    </Button>
+                                  </>
+                                )}
+                                {cfg.installerMetadata?.iconUploadId && (
+                                  <Tag
+                                    closable={!disabled}
+                                    onClose={() => patchWindowsMetadata(cfg.installerMetadata, { iconUploadId: "" })}
+                                  >
+                                    已上传：{cfg.installerMetadata.iconUploadId}
+                                  </Tag>
+                                )}
+                              </Space>
+                              {iconUploadError && <Text type="danger">{iconUploadError}</Text>}
+                              <Input
+                                size="small"
+                                aria-label="windows 包内图标路径"
+                                disabled={disabled}
+                                placeholder="或填写包内相对路径，如 assets/app.ico"
+                                value={cfg.installerMetadata?.iconPath || ""}
+                                onChange={(event) => patchWindowsMetadata(cfg.installerMetadata, { iconPath: event.target.value })}
+                              />
+                            </Space>
+                          </Form.Item>
+                        </Space>
+                      ),
+                    },
+                  ]}
+                />
+              )}
               <div className="vela-target-templates">
-                <Text type="secondary">打包模板映射（输出文件 → 模板相对路径）</Text>
+                <Text type="secondary">
+                  {target === "windows"
+                    ? "打包模板映射（未配置 setup.iss / setup.nsi 时自动生成，亦可在「配置文件」页签在线定制）"
+                    : "打包模板映射（输出文件 → 模板相对路径）"}
+                </Text>
                 <Space direction="vertical" size={6} style={{ width: "100%", marginTop: 6 }}>
                   {templateEntries.length ? (
                     templateEntries.map(([outFile, tplPath]) => (
