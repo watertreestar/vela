@@ -23,6 +23,7 @@ import {
   upload,
   verifyOCIArchive,
   runPackaging,
+  signWindowsArtifact,
   type RunnerBuild,
 } from "./package-runner.ts";
 
@@ -513,5 +514,40 @@ describe("controlled repackage", () => {
       await writeFile(executable, "Vela Windows setup placeholder");
       await expect(verifyWindowsExecutable(executable)).rejects.toThrow("PE executable");
     } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  test("optional windows signing skips when disabled and fails closed when requested without command", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-win-sign-"));
+    const output = path.join(directory, "setup.exe");
+    const prevCmd = process.env.WINDOWS_SIGNING_CMD;
+    const prevEnabled = process.env.VELA_WINDOWS_SIGNING_ENABLED;
+    setMockFetch(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    try {
+      await writeFile(output, "MZstub");
+      process.env.WINDOWS_SIGNING_CMD = "echo should-not-run";
+      process.env.VELA_WINDOWS_SIGNING_ENABLED = "false";
+      const skipped = await signWindowsArtifact(
+        { id: "win-skip", target: "windows", windowsSigningRequested: false, windowsSigningStatus: "skipped" },
+        directory,
+        output,
+      );
+      expect(skipped).toBe(false);
+
+      delete process.env.WINDOWS_SIGNING_CMD;
+      process.env.VELA_WINDOWS_SIGNING_ENABLED = "true";
+      await expect(
+        signWindowsArtifact(
+          { id: "win-req", target: "windows", windowsSigningRequested: true, windowsSigningStatus: "pending" },
+          directory,
+          output,
+        ),
+      ).rejects.toThrow("WINDOWS_SIGNING_CMD is not configured");
+    } finally {
+      if (prevCmd === undefined) delete process.env.WINDOWS_SIGNING_CMD;
+      else process.env.WINDOWS_SIGNING_CMD = prevCmd;
+      if (prevEnabled === undefined) delete process.env.VELA_WINDOWS_SIGNING_ENABLED;
+      else process.env.VELA_WINDOWS_SIGNING_ENABLED = prevEnabled;
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
+import { Badge, Button, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import {
@@ -402,7 +402,7 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
                   <code>{item.deliveryId}</code>
                 </div>
                 {item.failureReason && (
-                  <Alert type="warning" showIcon message="处理说明" description={item.failureReason} />
+                  <div className="vela-gitlab-event-reason"><Text strong>处理说明</Text><Text>{item.failureReason}</Text></div>
                 )}
               </div>
             ),
@@ -468,12 +468,10 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
           {!project && <Text type="secondary">请选择一个项目查看托管状态。</Text>}
           {project && webhookLoading && <Text type="secondary">正在读取项目 Webhook 配置…</Text>}
           {project && !webhookLoading && webhookStatus?.unconfigured && (
-            <Alert
-              type="warning"
-              showIcon
-              message="Webhook 自动托管尚未配置"
-              description="先在「代码源接入」中填写回调地址，并选择回调校验和 Webhook 管理凭据引用。"
-            />
+            <div className="vela-integration-status" role="status">
+              <Tag>未配置</Tag>
+              <Text type="secondary">先在「代码源接入」中填写回调地址，并选择回调校验和 Webhook 管理凭据引用。</Text>
+            </div>
           )}
           {project && !webhookLoading && webhookStatus && !webhookStatus.unconfigured && (
             <div className="vela-gitlab-webhook-status">
@@ -485,11 +483,10 @@ export function GitLabIntegrationPage<TBuild extends { id: string } = BuildRecor
               </div>
               <Text code copyable>{webhookStatus.callbackUrl}</Text>
               {(webhookStatus.duplicateCount ?? 0) > 0 && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message={`检测到 ${webhookStatus.duplicateCount} 个重复 Webhook，请逐个清理`}
-                />
+                <div className="vela-integration-status" role="status">
+                  <Tag color="warning">重复配置</Tag>
+                  <Text>检测到 {webhookStatus.duplicateCount} 个重复 Webhook，请逐个清理。</Text>
+                </div>
               )}
               {(webhookStatus.items || []).map((hook) => (
                 <div className="vela-gitlab-webhook-item" key={hook.id}>

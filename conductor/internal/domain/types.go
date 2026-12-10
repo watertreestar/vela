@@ -506,10 +506,15 @@ type BuildRequest struct {
 	Customer           string                     `json:"customer"`
 	Version            string                     `json:"version"`
 	ReleaseChannel     string                     `json:"releaseChannel"`
+	WindowsSigning     *bool                      `json:"windowsSigning,omitempty"`
 	Variables          map[string]any             `json:"variables"`
 	ConfigOverrides    map[string]any             `json:"configOverrides"`
 	ComponentOverrides map[string]ComponentSource `json:"componentOverrides"`
 	ComponentVersions  map[string]string          `json:"componentVersions,omitempty"`
+}
+
+type ServerCapabilities struct {
+	WindowsSigningConfigured bool `json:"windowsSigningConfigured"`
 }
 
 type ManifestDryRunRequest struct {
@@ -618,17 +623,20 @@ type ReproducibilitySourceArtifact struct {
 }
 
 type ReproducibilityArtifact struct {
-	URI                string          `json:"uri"`
-	DownloadURL        string          `json:"downloadUrl"`
-	UploadID           string          `json:"uploadId,omitempty"`
-	SHA256             string          `json:"sha256,omitempty"`
-	Size               int64           `json:"size,omitempty"`
-	ContentType        string          `json:"contentType,omitempty"`
-	DownloadPolicy     string          `json:"downloadPolicy,omitempty"`
-	RetentionStatus    string          `json:"retentionStatus,omitempty"`
-	VerificationStatus string          `json:"verificationStatus"`
-	CreatedAt          *time.Time      `json:"createdAt,omitempty"`
-	Location           *UploadLocation `json:"location,omitempty"`
+	URI                     string          `json:"uri"`
+	DownloadURL             string          `json:"downloadUrl"`
+	UploadID                string          `json:"uploadId,omitempty"`
+	SHA256                  string          `json:"sha256,omitempty"`
+	Size                    int64           `json:"size,omitempty"`
+	ContentType             string          `json:"contentType,omitempty"`
+	DownloadPolicy          string          `json:"downloadPolicy,omitempty"`
+	RetentionStatus         string          `json:"retentionStatus,omitempty"`
+	VerificationStatus      string          `json:"verificationStatus"`
+	WindowsSigningRequested bool            `json:"windowsSigningRequested,omitempty"`
+	WindowsSigningApplied   bool            `json:"windowsSigningApplied,omitempty"`
+	WindowsSigningStatus    string          `json:"windowsSigningStatus,omitempty"`
+	CreatedAt               *time.Time      `json:"createdAt,omitempty"`
+	Location                *UploadLocation `json:"location,omitempty"`
 }
 
 type ReproducibilityRunner struct {
@@ -798,6 +806,9 @@ type AutomationWorkflowEdge struct {
 }
 
 type NotificationFilter struct {
+	// A nil Reader is reserved for internal delivery/diagnostic callers.
+	Reader       *NotificationReader
+	Before       *NotificationCursor
 	Type         string
 	Severity     string
 	ResourceType string
@@ -808,6 +819,18 @@ type NotificationFilter struct {
 	RunnerID     string
 	ReadStatus   string
 	Limit        int
+}
+
+type NotificationCursor struct {
+	CreatedAt time.Time `json:"createdAt"`
+	ID        string    `json:"id"`
+}
+
+type NotificationStorageStats struct {
+	Notifications int64
+	Details       int64
+	Tombstones    int64
+	Bytes         int64
 }
 
 type APIErrorDetail struct {
@@ -941,6 +964,9 @@ type Build struct {
 	ChecksumUploadID           string                `json:"checksumUploadId,omitempty"`
 	ArtifactVerifiedAt         *time.Time            `json:"artifactVerifiedAt,omitempty"`
 	ArtifactVerificationStatus string                `json:"artifactVerificationStatus,omitempty"`
+	WindowsSigningRequested    bool                  `json:"windowsSigningRequested,omitempty"`
+	WindowsSigningApplied      bool                  `json:"windowsSigningApplied,omitempty"`
+	WindowsSigningStatus       string                `json:"windowsSigningStatus,omitempty"`
 	Error                      string                `json:"error"`
 	Variables                  map[string]any        `json:"variables"`
 	ComponentVersions          map[string]string     `json:"componentVersions,omitempty"`
@@ -1044,6 +1070,7 @@ type RunnerCompleteRequest struct {
 	BuildLockHash     string `json:"buildLockHash"`
 	ReleaseDocsSHA256 string `json:"releaseDocsSha256"`
 	SmokeVerified     bool   `json:"smokeVerified"`
+	WindowsSigned     *bool  `json:"windowsSigned,omitempty"`
 }
 
 type RunnerHeartbeatRequest struct {

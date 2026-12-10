@@ -36,6 +36,8 @@ type JSONStore struct {
 	productReleasesFile        string
 	channelPointersFile        string
 	mu                         sync.Mutex
+
+	notificationReaderAtomicOps *jsonAtomicOps
 }
 
 func NewJSONStore(dataDir string, productsDir string) (*JSONStore, error) {
@@ -206,12 +208,41 @@ func (s *JSONStore) WriteArtifactStorageSettings(settings domain.ArtifactStorage
 	return writeJSONAtomic(s.artifactStorageFile, settings)
 }
 
+// jsonAtomicOps is passed per store in failure tests; it never replaces global
+// filesystem functions, so concurrent stores and race tests remain independent.
+type jsonAtomicFile interface {
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+	Name() string
+	Chmod(os.FileMode) error
+}
+
+type jsonAtomicOps struct {
+	createTemp func(string, string) (jsonAtomicFile, error)
+	rename     func(string, string) error
+}
+
 func writeJSONAtomic(file string, value any) error {
+	return writeJSONAtomicWithOps(file, value, nil)
+}
+
+func writeJSONAtomicWithOps(file string, value any, ops *jsonAtomicOps) error {
 	content, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(file), ".settings-*.tmp")
+	createTemp := func(dir, pattern string) (jsonAtomicFile, error) { return os.CreateTemp(dir, pattern) }
+	rename := os.Rename
+	if ops != nil {
+		if ops.createTemp != nil {
+			createTemp = ops.createTemp
+		}
+		if ops.rename != nil {
+			rename = ops.rename
+		}
+	}
+	temporary, err := createTemp(filepath.Dir(file), ".settings-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -232,7 +263,7 @@ func writeJSONAtomic(file string, value any) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporaryName, file)
+	return rename(temporaryName, file)
 }
 
 func (s *JSONStore) ListSecretReferences() ([]domain.SecretReference, error) {
@@ -848,100 +879,6 @@ func (s *JSONStore) ReadNotification(id string) (domain.Notification, error) {
 	return domain.Notification{}, apperr.NotFound("notification", id)
 }
 
-func (s *JSONStore) ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	notifications, err := s.readNotificationsLocked()
-	if err != nil {
-		return nil, err
-	}
-	filtered := make([]domain.Notification, 0, len(notifications))
-	for _, notification := range notifications {
-		if !notificationMatches(notification, filter) {
-			continue
-		}
-		filtered = append(filtered, notification)
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
-	})
-	return limitNotifications(filtered, filter.Limit), nil
-}
-
-func (s *JSONStore) MarkNotificationRead(id string) (domain.Notification, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	notifications, err := s.readNotificationsLocked()
-	if err != nil {
-		return domain.Notification{}, err
-	}
-	now := nowUTC()
-	for index := range notifications {
-		if notifications[index].ID != id {
-			continue
-		}
-		if notifications[index].ReadAt == nil {
-			notifications[index].ReadAt = &now
-		}
-		if err := s.writeNotificationsLocked(notifications); err != nil {
-			return domain.Notification{}, err
-		}
-		return notifications[index], nil
-	}
-	return domain.Notification{}, apperr.NotFound("notification", id)
-}
-
-func (s *JSONStore) MarkAllNotificationsRead() ([]domain.Notification, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	notifications, err := s.readNotificationsLocked()
-	if err != nil {
-		return nil, err
-	}
-	now := nowUTC()
-	changed := make([]domain.Notification, 0)
-	for index := range notifications {
-		if notifications[index].ReadAt != nil {
-			continue
-		}
-		notifications[index].ReadAt = &now
-		changed = append(changed, notifications[index])
-	}
-	if err := s.writeNotificationsLocked(notifications); err != nil {
-		return nil, err
-	}
-	return changed, nil
-}
-
-func (s *JSONStore) PruneReadNotificationsBefore(before time.Time) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	notifications, err := s.readNotificationsLocked()
-	if err != nil {
-		return 0, err
-	}
-	kept := make([]domain.Notification, 0, len(notifications))
-	pruned := 0
-	for _, notification := range notifications {
-		if notification.ReadAt != nil && notification.ReadAt.Before(before) {
-			pruned++
-			continue
-		}
-		kept = append(kept, notification)
-	}
-	if pruned == 0 {
-		return 0, nil
-	}
-	if err := s.writeNotificationsLocked(kept); err != nil {
-		return 0, err
-	}
-	return pruned, nil
-}
-
 func (s *JSONStore) readBuildsLocked() ([]domain.Build, error) {
 	if err := s.recoverReleaseTransactionLocked(); err != nil {
 		return nil, err
@@ -1118,11 +1055,7 @@ func (s *JSONStore) writeNotificationsLocked(notifications []domain.Notification
 	if err := s.recoverReleaseTransactionLocked(); err != nil {
 		return err
 	}
-	content, err := json.MarshalIndent(notifications, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(s.notificationsFile, content, 0o644)
+	return writeJSONAtomic(s.notificationsFile, notifications)
 }
 
 func (s *JSONStore) readSecretReferencesLocked() ([]domain.SecretReference, error) {
@@ -1192,6 +1125,10 @@ func auditEventMatches(event domain.AuditEvent, filter domain.AuditEventFilter) 
 }
 
 func notificationMatches(notification domain.Notification, filter domain.NotificationFilter) bool {
+	if filter.Before != nil && (notification.CreatedAt.After(filter.Before.CreatedAt) ||
+		(notification.CreatedAt.Equal(filter.Before.CreatedAt) && notification.ID >= filter.Before.ID)) {
+		return false
+	}
 	if filter.Type != "" && notification.Type != filter.Type {
 		return false
 	}

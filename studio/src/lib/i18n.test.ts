@@ -2,6 +2,16 @@ import { describe, expect, it } from "vitest";
 import { errorSurface, translateError, translateUserAction, type ErrorLike } from "./i18n";
 
 describe("i18n auth errors", () => {
+  it("shows the credential error instead of the generic request failure key", () => {
+    expect(translateError({
+      status: 401,
+      code: "AUTH_INVALID_CREDENTIALS",
+      messageKey: "errors.request.failed",
+      message: "invalid username or password",
+    })).toBe("用户名或密码不正确，或账号已停用");
+    expect(translateError({ code: "REQUEST_FAILED", messageKey: "errors.request.failed" })).toBe("请求失败");
+  });
+
   it("translates authentication and authorization errors", () => {
     const required: ErrorLike = {
       code: "AUTH_REQUIRED",

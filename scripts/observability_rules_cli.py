@@ -12,6 +12,8 @@ from pathlib import Path
 
 DEFAULT_RULES = Path("infra/prometheus/vela-rules.yml")
 REQUIRED_ALERTS = {
+    "VelaNotificationInventoryUnavailable",
+    "VelaNotificationStorageGrowing",
     "VelaAPIDown",
     "VelaRunnerUnavailable",
     "VelaActiveRunnerHeartbeatStale",
@@ -27,6 +29,8 @@ REQUIRED_ALERTS = {
     "VelaGitLabLegacyCredentialConfigured",
 }
 KNOWN_METRICS = {
+    "packaging_notification_inventory_available",
+    "packaging_notification_storage_bytes",
     "up",
     "packaging_builds_total",
     "packaging_release_gate_blockers_total",

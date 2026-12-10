@@ -76,6 +76,15 @@
   margin-bottom: 16px;
 }
 
+.vela-login-notice .vela-inline-notice {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 0;
+  padding: 4px 0;
+}
+
 .vela-login-form .ant-form-item {
   margin-bottom: 14px;
 }

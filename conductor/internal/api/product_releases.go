@@ -223,6 +223,7 @@ func (s Server) createProductRelease(w http.ResponseWriter, r *http.Request) {
 		Version            string   `json:"version"`
 		TargetChannel      string   `json:"targetChannel"`
 		TargetPlatforms    []string `json:"targetPlatforms"`
+		WindowsSigning     *bool    `json:"windowsSigning,omitempty"`
 		CloneFromReleaseID string   `json:"cloneFromReleaseId,omitempty"`
 	}
 	if !decodeReleaseRequest(w, r, &input) {
@@ -245,9 +246,15 @@ func (s Server) createProductRelease(w http.ResponseWriter, r *http.Request) {
 			seen[target] = true
 		}
 	}
+	if containsString(targets, "windows") && input.WindowsSigning != nil {
+		if _, _, signErr := s.resolveWindowsSigningOption("windows", input.WindowsSigning); signErr != nil {
+			releaseFailure(w, signErr)
+			return
+		}
+	}
 	now := time.Now().UTC()
 	actor := authPrincipalFromRequest(r)
-	result := domain.ProductRelease{ID: "rel_" + randomID(), ProductID: input.ProductID, Version: strings.TrimSpace(input.Version), TargetChannel: input.TargetChannel, TargetPlatforms: targets, CreatedBy: actor.ID, CreatedRole: actor.Role, ReleaseStatus: domain.ReleaseStatusOpen, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	result := domain.ProductRelease{ID: "rel_" + randomID(), ProductID: input.ProductID, Version: strings.TrimSpace(input.Version), TargetChannel: input.TargetChannel, TargetPlatforms: targets, WindowsSigning: input.WindowsSigning, CreatedBy: actor.ID, CreatedRole: actor.Role, ReleaseStatus: domain.ReleaseStatusOpen, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	err = s.store.ReleaseTransaction(func(t *store.ReleaseTransaction) error {
 		if input.CloneFromReleaseID != "" {
 			source, err := t.Release(input.CloneFromReleaseID)
@@ -256,6 +263,10 @@ func (s Server) createProductRelease(w http.ResponseWriter, r *http.Request) {
 			}
 			if source.ProductID != result.ProductID || source.Version != result.Version {
 				return apperr.Validation("VALIDATION_INVALID_REQUEST", "clone must use the same product and version")
+			}
+			if result.WindowsSigning == nil && source.WindowsSigning != nil {
+				val := *source.WindowsSigning
+				result.WindowsSigning = &val
 			}
 			if source.ProductNotes != nil {
 				copy := *source.ProductNotes
@@ -469,6 +480,7 @@ type releaseActionRequest struct {
 	BuildID          string   `json:"buildId,omitempty"`
 	Target           string   `json:"target,omitempty"`
 	Targets          []string `json:"targets,omitempty"`
+	WindowsSigning   *bool    `json:"windowsSigning,omitempty"`
 	Comment          string   `json:"comment,omitempty"`
 }
 

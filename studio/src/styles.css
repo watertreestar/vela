@@ -266,7 +266,7 @@ select { font: inherit; }
 .vela-error-detail { display: grid; gap: 8px; }
 .vela-error-detail ul, .vela-validation-list { margin: 0; padding-left: 20px; }
 .vela-error-meta { display: flex; flex-wrap: wrap; gap: 6px; }
-.vela-error-meta code, .vela-result-meta code { border: 1px solid var(--vela-status-danger-border); border-radius: 3px; background: var(--vela-surface-overlay); color: var(--vela-status-danger-text); padding: 2px 5px; }
+.vela-error-meta code, .vela-result-meta code { color: var(--vela-status-danger-text); font-family: var(--vela-font-mono); }
 .vela-notification-card .ant-card-body { max-height: min(520px, 70vh); overflow-y: auto; }
 .vela-notification-card .ant-list-item.is-unread { background: var(--vela-status-accent-bg); }
 .vela-notification-copy { display: grid; gap: 3px; }
@@ -376,6 +376,9 @@ select { font: inherit; }
 .vela-build-identity .ant-btn-link { justify-self: start; height: auto; padding: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .vela-build-identity > .ant-typography { color: var(--vela-muted); font-size: var(--vela-text-meta); }
 .vela-shell .vela-build-table .ant-table { background: transparent; }
+.vela-release-check { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 7px 0; border-bottom: 1px solid var(--vela-line); font-size: var(--vela-text-meta); }
+.vela-release-check:last-child { border-bottom: 0; }
+.vela-release-check .ant-tag { margin-inline-end: 0; }
 .vela-table-surface .ant-table { font-size: var(--vela-text-body); }
 .vela-table-surface .ant-table-tbody > tr > td { border-bottom-color: var(--vela-line); padding: 12px; }
 .vela-table-surface .ant-table-cell .ant-tag { margin-inline-end: 0; white-space: nowrap; }
@@ -570,6 +573,9 @@ select { font: inherit; }
 .vela-editor-result { margin-top: 14px; }
 .vela-editor-result pre { max-height: 220px; overflow: auto; margin-bottom: 0; }
 .vela-result-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; }
+.vela-source-guidance { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; font-size: var(--vela-text-meta); line-height: 1.45; }
+.vela-source-guidance .ant-tag { margin-inline-end: 0; border: 0; background: transparent; padding-inline: 0; }
+.vela-source-guidance code { overflow-wrap: anywhere; }
 .vela-validation-list { display: grid; gap: 4px; }
 .vela-revision-list { margin-top: 24px; padding-top: 12px; }
 .vela-revision-list .ant-list-item { padding-inline: 0; }
@@ -744,4 +750,16 @@ select { font: inherit; }
   .vela-nav .ant-menu-item,
   .vela-json-workbench,
   .vela-json-status > span { transition: none !important; }
+}
+
+.vela-inbox-filters { display: flex; margin-block: 8px; }
+.vela-inbox-filters .ant-select { min-width: 100px; max-width: 100%; }
+.vela-inbox-error { color: var(--vela-text-muted); margin-block: 8px; }
+.vela-notification-copy { overflow-wrap: anywhere; }
+.vela-notification-card .ant-list-item-meta { min-width: 0; }
+.vela-notification-card .ant-list-item-action { margin-inline-start: 8px; }
+.vela-inbox-toast { max-width: calc(100vw - 32px); }
+@media (max-width: 575px) {
+  .ant-notification-bottomRight:has(.vela-inbox-toast) { bottom: 64px !important; }
+  .vela-inbox-toast .ant-notification-notice-description { max-height: 44px; overflow-y: auto; }
 }

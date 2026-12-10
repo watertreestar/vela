@@ -23,6 +23,8 @@ const errorMessages: Record<string, string> = {
   BUILD_RELEASE_GATE_BLOCKED: "Release 门禁未通过",
   BUILD_PREVIEW_NOT_READY: "Preview 验证门禁未通过",
   BUILD_ARTIFACT_NOT_AVAILABLE: "构建制品不可下载",
+  WINDOWS_SIGNING_NOT_CONFIGURED: "服务端尚未配置 Windows 代码签名命令（WINDOWS_SIGNING_CMD），请取消勾选签名或先配置签名证书",
+  WINDOWS_SIGNING_REQUIRED_BUT_NOT_APPLIED: "本次构建要求 Windows 代码签名，但构建器未完成签名校验",
   ARTIFACT_EXPIRED: "制品已超过保留期限",
   UPLOAD_TOO_LARGE: "上传文件超过限制",
   UPLOAD_STORE_FAILED: "上传存储失败",
@@ -231,6 +233,8 @@ export interface ErrorLike {
 export function translateError(error: ErrorLike | null | undefined): string {
   if (!error) return "操作失败";
   return (
+    // A generic server message key must not hide a more specific error code.
+    (error.messageKey === "errors.request.failed" && error.code && errorMessages[error.code]) ||
     (error.messageKey && messageKeys[error.messageKey]) ||
     (error.code && errorMessages[error.code]) ||
     translateLegacyReason(error.message) ||

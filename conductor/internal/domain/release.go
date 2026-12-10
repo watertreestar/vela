@@ -106,6 +106,7 @@ type ProductRelease struct {
 	Version                  string                          `json:"version"`
 	TargetChannel            string                          `json:"targetChannel"` // beta | rc | stable
 	TargetPlatforms          []string                        `json:"targetPlatforms"`
+	WindowsSigning           *bool                           `json:"windowsSigning,omitempty"`
 	CreatedBy                string                          `json:"createdBy"`
 	CreatedRole              string                          `json:"createdRole,omitempty"`
 	DocsStatus               string                          `json:"docsStatus"`      // drafting | pending_review | approved
@@ -195,6 +196,9 @@ type ProductReleaseBoundBuild struct {
 	FinalSize                   int64                  `json:"finalSize,omitempty"`
 	DisplayFileName             string                 `json:"displayFileName,omitempty"`
 	SmokeVerifiedAt             *time.Time             `json:"smokeVerifiedAt,omitempty"`
+	WindowsSigningRequested     bool                   `json:"windowsSigningRequested,omitempty"`
+	WindowsSigningApplied       bool                   `json:"windowsSigningApplied,omitempty"`
+	WindowsSigningStatus        string                 `json:"windowsSigningStatus,omitempty"`
 	RepackageError              string                 `json:"repackageError,omitempty"`
 }
 

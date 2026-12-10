@@ -4,7 +4,7 @@
 
 当前为 **Milestone MVP：交付外环**；Milestone A（远程 Dagger Engine 实验）、Milestone B（受控研发内环）未开始。规划仅保留 Milestone / Phase 两层；验收使用 static、unit、e2e、live 检查集合，不再另立开发阶段编号。
 
-需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
+站内信多账号升级的已确认增量需求以 [精简版](docs/requirements/inbox-multi-reader.human.md) 与 [详细版](docs/requirements/inbox-multi-reader.ai-spec.md) 为准（Phase 14 后端及 Phase 15 Studio 已实现并通过专项验证；累计门禁 19/19 通过，ubuntu-a 已部署，真实构建中文通知 live 已通过）；需求以 [精简版](docs/requirements/release-and-gitlab-hub.human.md) 与 [详细版](docs/requirements/release-and-gitlab-hub.ai-spec.md) 为准；增量需求（内置本地账户、通用标准 OIDC、Studio 单一组件库递进交互与前端验收闭环）以 [增量精简版](docs/requirements/local-accounts-and-ui-system.human.md) 与 [增量详细版](docs/requirements/local-accounts-and-ui-system.ai-spec.md) 为准；阶段一与阶段二（平台自助化闭环、`lsapctl` 加固与受控 Linux 真实打包）以 [自助化与运行时加固精简版](docs/requirements/self-service-and-runtime-hardening.human.md) 与 [自助化与运行时加固详细版](docs/requirements/self-service-and-runtime-hardening.ai-spec.md) 为准。旧字节、目录记录、BuildLock 与原始验收报告保持原样；以下旧记录不代表本次修改已通过验收。
 
 | Phase | 范围 | 当前证据状态 |
 |---|---|---|
@@ -20,9 +20,32 @@
 | 10 | Astrum/S3 最终输出、固定 Provider 和历史恢复 | 已实现；真实 Astrum/RustFS 输入输出全部四组合（Astrum→Astrum、Astrum→S3、S3→Astrum、S3→S3）+ PG18 重启后历史 Provider 懒恢复（81 项断言）通过 |
 | 11 | Studio 双轨发布、QA 与通道工作台 | 已实现并完成收口：补齐通道分发下载/端点复制、旧 Preview 文案收口及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器核查通过 |
 | 12 | Studio 项目/组件/存储/OCI 工作台 | 已实现并完成收口：补齐「原始存储」只读未核验浏览页签及全站 UI 一致性修正；单测/Playwright/桌面及 390px 浏览器核查通过；真实上游接入不由空目录证明 |
-| 13 | CI 模板、发布证据、隔离环境验收 | 已达成 MVP 范围闭环（Windows 生产可信签名经用户确认暂缓）：最新 HEAD 累计 `e2e`（18/18）通过；单部署端到端隔离集成 live（真实 GitLab CE/Runner + RustFS 输入与 Object Lock 输出 + PG18 + Nomad 1.9.6 Windows `raw_exec`/ACL + Bun Runner + Inno Setup 7 + Webhook/签名钉钉双路由 + 通道策略/回滚 + 证据归档 + 重启持久化，87/87 断言）全部通过 |
+| 13 | CI 模板、发布证据、隔离环境验收 | 已达成 MVP 范围闭环（Windows 生产可信签名经用户确认暂缓）：Phase 13 历史检查点累计 `e2e`（18/18）通过；单部署端到端隔离集成 live（真实 GitLab CE/Runner + RustFS 输入与 Object Lock 输出 + PG18 + Nomad 1.9.6 Windows `raw_exec`/ACL + Bun Runner + Inno Setup 7 + Webhook/签名钉钉双路由 + 通道策略/回滚 + 证据归档 + 重启持久化，87/87 断言）全部通过 |
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
+
+## Nomad/Dagger 架构文档、Windows 可选签名、Manifest 编辑优化与 Vela 信任检查链（2026-12-10）
+
+需求以 [精简版](docs/requirements/optional-signing-manifest-ux-and-ci-trust.human.md) 与 [详细版](docs/requirements/optional-signing-manifest-ux-and-ci-trust.ai-spec.md) 为准。本轮在 `feature/inbox-integration-test` 上交付四项能力：
+
+1. **Nomad 与 Dagger 架构文档**：新增 [docs/nomad-and-dagger-architecture.md](docs/nomad-and-dagger-architecture.md) 并同步 [docs/architecture.md](docs/architecture.md)，明确 Conductor、Nomad、Bun Runner、可选 Dagger 内核与 Windows `raw_exec` 四层边界、`USE_DAGGER_FOR_LINUX=true/false` 取舍及 Milestone A 远程 Dagger Engine 演进路线。
+2. **Windows 代码签名构建/发布时可选**：`GET /api/capabilities` 暴露非敏感 `windowsSigningConfigured` 状态；`BuildRequest`、`ProductRelease` 与重封包动作支持 `windowsSigning` 可选开关（覆盖候选构建及 `beta`/`rc`/`stable` 全部通道）；显式开启但服务端未配置 `WINDOWS_SIGNING_CMD` 时返回 `400 WINDOWS_SIGNING_NOT_CONFIGURED`（Fail-Closed）；Nomad 调度在跳过签名时显式不注入 `WINDOWS_SIGNING_CMD` 并写入 `VELA_WINDOWS_SIGNING_ENABLED=false`；Runner 回传 `windowsSigned` 并在构建详情、发布目标表及可复现性报告中明确标注「已签名 / 未签名（已跳过）/ 未签名」。
+3. **产品清单（Manifest）编辑体验优化**：抽离 `studio/src/components/ManifestTargetAndDefaultsEditor.tsx` 支持目标打包模板映射与默认运行时配置（端口/客户/密码策略/模块）结构化增删改；增强 `studio/src/components/AdvancedWorkloadEditor.tsx` 支持结构化环境变量键值编辑（保留 JSON 源码切换）、组件 ID 自动联想及一键复制/删除工作负载。
+4. **Vela 自身提交与 CI 信任检查链**：新增跨平台 Python 3 本地钩子入口 `scripts/git_hooks_cli.py`（`install`/`pre-commit`/`pre-push`/`check`）与 `.githooks/pre-commit`、`.githooks/pre-push`，并新增 `.github/workflows/vela-ci.yml` 与 `.gitlab-ci.yml` 两套分层并行流水线配置（统一锚定 `scripts/verify_cli.py`）。
+
+## 站内信多账号升级（累计门禁通过，ubuntu-a 现场验收部分通过）
+
+用户确认：按通知类型映射五角色；固定角色 Token 按共享身份；旧全局已读所有账号继承、旧未读维持未读；按每读者 `readAt` 计算保留期，只清理过期个人已读详情，仍有未读用户时不得删除通知。通知类型矩阵、首次提醒基线、可见态轮询、合并/筛选/深链、清理不复活已读的契约见上述双文档。Phase 14 已实现五角色类型权限、服务端读者身份、双存储个人已读、旧全局基线继承、超期个人时间压缩与中文通知；Conductor vet/test/全包 race 及真实隔离 PG18 迁移、回滚、双账号进程重启通过。最后收紧标准 OIDC `sub` 后，受影响 API/store race 再次通过。实现与证据边界见 [后端交付记录](docs/plan/reviews/inbox-multi-reader-backend-2026-12-08.md)。Phase 15 已实现 12 秒可见态轮询、首次静默基线、切号隔离、合并提醒、筛选和五类安全深链；Studio 类型检查、全量 Vitest/Playwright、生产构建及 Kettu 桌面/手机检查通过。最终累计 19 项中 17 项通过，Runner 缺少 `tsc`；Python 145 项测试出现 1 个 error，单独复跑 145/145 通过，原错误原因未确定。详见 [Studio 交付记录](docs/plan/reviews/inbox-multi-reader-studio-2026-12-08.md)。Phase 16 的独立复审、部署及 live 未执行，未推送。
+
+| 增量 Phase（Milestone MVP 内） | 可独立验收交付 | 验收集合与边界 |
+|---|---|---|
+| 14 | Conductor 身份作用域、类型角色矩阵、JSONStore/PG per-reader 已读、旧数据迁移/清理、中文通知 | 已实现并验证：Conductor `go vet ./...`、`go test ./...`、`go test -race ./...`，PG18.7 迁移/并发/事务回滚/双账号实际进程重启均通过；未运行全仓累计验收，不覆盖无关本地改动 |
+| 15 | Studio 可见态轮询/首次基线、Ant Design 合并提醒、筛选及五类跳转 | 已实现；Studio typecheck、全量 Vitest/Playwright 与生产构建通过，站内信专项 Vitest 23/23、Playwright 10/10；Kettu 1280×900 / 390×844 合成数据交互检查完成 |
+| 16 | 累计 `python scripts/verify_cli.py check --suite e2e --json`、独立复审、受控 ubuntu-a 协作部署 | 2026-12-08 通知缺口修复后累计 static/unit/e2e 19/19 通过（包括 Runner Windows `tar` 路径修正）；Playwright 通知专项 Chromium 9/9。已将 HEAD `34b68c0` 的 Conductor 与 Studio 静态资源部署至 `/home/airocov/vela-collab`（`18080/18088`），构建时显式设置 `VITE_API_URL=http://192.168.1.1:18080`，浏览器登录、通知列表 200、单条「查看」跳构建并已读（8→7）通过。真实 PG18 上创建 viewer/qa 两个临时账户，同一构建通知隔离已读及 Conductor 进程重启后持久化通过，账户已删除。真实构建 `72f56cab7448` 首次因 Nomad 缺少 `vela-linux-runner:collab` 镜像失败；补齐协作专用镜像（使用现有 golang:1.26.5-bookworm 基础层、Bun 1.4.5 和现有 lsapctl，`USE_DAGGER_FOR_LINUX=false`）后，同一构建 attempt 3 成功，5,236,579 字节制品及 SHA-256 核验为 verified。新 `build.preview_ready` 中文通知包含「构建器已产出候选安装包」，浏览器点击「查看」跳转 `/builds?build=72f56cab7448` 并标已读，通知未读数 9→8；运行镜像摘要 `sha256:83577fb3c5a20ca9de092e339eecc940f6beb027438ed82d4ccfafb442f63552`。临时镜像构建上下文和浏览器凭据已清理。用户明确选择不备份数据库；独立复审未有可记录的结论，不宣称通过。`*:8081` 和既有 GitLab、RustFS、Astrum、PG 容器未触碰。 |
+
+## Studio 提示层级收敛（代码待推送）
+
+按常驻风险／可恢复错误／短时反馈／辅助说明四层处理设置和集成提示：安全配置测试成功改为行内说明，S3 连接成功改为辅助文字（失败和 Bucket 缺失仍常显），GitLab 代码源探测改为状态标签＋说明，Webhook 未配置与重复项改为紧凑状态，事件处理原因改为明细文本；保留 Object Lock 风险和连接错误。与原始存储、OCI、通道门禁、助手改动一同交付；InlineNotice、Agent 上下文及集成状态提示去掉装饰性边框，保留输入框与表格等功能性边界。本轮已逐处处理当前 Studio 源码中的 `<Alert>`（静态搜索为 0），不等于所有提示状态均经真实环境验收。本次本地累计 `python scripts/verify_cli.py check --suite e2e --json` static/unit/e2e 19/19 通过（Studio Vitest 27 文件 221/221）；本地 Vite 浏览器检查产品配置空态、原始存储/输出存储及助手上下文无框样式，但无后端，真实连接成功/失败、Bucket 缺失、GitLab 降级及重复 Webhook 等流程仍未验收；本轮 UI 未部署。本轮按原有四层契约审查余下提示：来源未配置为空态辅助说明；来源已失效或 JSON 解析失败须常显并可恢复；Job Artifact 发布限制、Astrum Object Lock 与高级输入凭据警告须常显；构建预检失败保留错误列表，成功收敛为紧凑状态；离线/在线镜像交付方式为辅助说明。保留失败路径及原有权限/保存门禁，不引入新的请求或依赖。
 
 ## 阶段一与阶段二交付与 live 证据（2026-12-07）
 

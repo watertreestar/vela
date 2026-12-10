@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { GitLabProviderSettingsPanel } from "./GitLabProviderSettingsPanel";
@@ -81,9 +81,19 @@ it("manages one provider credential without exposing a raw token field", async (
     ),
   );
   expect(await screen.findByText("代码源可用")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("代码源可用");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "保存并应用" }));
   await waitFor(() => expect(updateGitLabProviderSettings).toHaveBeenCalled());
+});
+
+it("keeps a degraded connection status visible without treating it as a transient success", async () => {
+  vi.mocked(testGitLabProviderSettings).mockResolvedValue({ status: "degraded", message: "旧令牌需要迁移" });
+  render(<GitLabProviderSettingsPanel canManage />);
+  fireEvent.click(await screen.findByRole("button", { name: "测试目录访问" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("可用，待迁移");
+  expect(screen.getByRole("status")).toHaveTextContent("旧令牌需要迁移");
 });
 
 it("keeps provider mutation controls read-only for non-admin users", async () => {

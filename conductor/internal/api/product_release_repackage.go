@@ -132,9 +132,25 @@ func (s Server) startReleaseRepackage(w http.ResponseWriter, r *http.Request, no
 			if hash != bound.BuildLockHash {
 				return apperr.Business("REPACKAGE_INTEGRITY_MISMATCH", "QA build lock changed after binding")
 			}
+			signingChoice := input.WindowsSigning
+			if signingChoice == nil {
+				signingChoice = release.WindowsSigning
+			}
+			winSignReq, winSignStatus, signErr := s.resolveWindowsSigningOption(bound.Target, signingChoice)
+			if signErr != nil {
+				return signErr
+			}
 			build, err := newReleaseRepackageBuild(*source, *release, time.Now().UTC())
 			if err != nil {
 				return err
+			}
+			if bound.Target == "windows" {
+				build.WindowsSigningRequested = winSignReq
+				build.WindowsSigningApplied = false
+				build.WindowsSigningStatus = winSignStatus
+				bound.WindowsSigningRequested = winSignReq
+				bound.WindowsSigningApplied = false
+				bound.WindowsSigningStatus = winSignStatus
 			}
 			created = append(created, build)
 			bound.RepackageStatus = domain.ReleaseRepackageRunning
@@ -408,6 +424,9 @@ func (s Server) CompleteProductReleaseRepackage(build domain.Build) error {
 				bound.FinalSize = final.Size
 				bound.DisplayFileName = final.FileName
 				bound.SmokeVerifiedAt = &now
+				bound.WindowsSigningRequested = build.WindowsSigningRequested
+				bound.WindowsSigningApplied = build.WindowsSigningApplied
+				bound.WindowsSigningStatus = build.WindowsSigningStatus
 				bound.RepackageError = ""
 				if err := t.Hold([]string{final.ID, checksum.ID}, release.ID, "", true); err != nil {
 					return err

@@ -2006,7 +2006,7 @@ func TestStorageUnavailableNotificationWhenUploadStoreFails(t *testing.T) {
 		t.Fatalf("expected upload failure status 500, got %d: %s", response.Code, response.Body.String())
 	}
 
-	response = doRequestWithHeaders(t, server, http.MethodGet, "/api/notifications?type=storage.unavailable&read=unread", "", bearer("viewer-token"))
+	response = doRequestWithHeaders(t, server, http.MethodGet, "/api/notifications?type=storage.unavailable&read=unread", "", bearer("operator-token"))
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected notification list status 200, got %d: %s", response.Code, response.Body.String())
 	}

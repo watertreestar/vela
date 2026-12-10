@@ -77,7 +77,7 @@ func (s Server) executeAutomationNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err)
 		return
 	}
-	notification := domain.Notification{ID: "ntf_auto_" + randomID(), CreatedAt: now, Type: "automation.node.execute", Severity: "info", Title: node.Name, Message: "Automation notification node was manually executed.", ResourceType: "build", ResourceID: build.ID, ProductID: build.ProductID, BuildID: build.ID, ActionURL: "/builds/" + build.ID, Metadata: map[string]string{"nodeId": nodeID, "workflowVersion": fmt.Sprint(build.AutomationWorkflowVersion)}}
+	notification := domain.Notification{ID: "ntf_auto_" + randomID(), CreatedAt: now, Type: "automation.node.execute", Severity: "info", Title: "自动化通知：" + node.Name, Message: "自动化通知节点已手动执行。", ResourceType: "build", ResourceID: build.ID, ProductID: build.ProductID, BuildID: build.ID, ActionURL: "/builds/" + build.ID, Metadata: map[string]string{"nodeId": nodeID, "workflowVersion": fmt.Sprint(build.AutomationWorkflowVersion)}}
 	if err := s.store.SaveNotification(notification); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -160,7 +160,7 @@ func (s Server) queueAutoAutomationNotification(build domain.Build, node domain.
 	if err != nil {
 		return
 	}
-	notification := domain.Notification{ID: "ntf_auto_" + randomID(), CreatedAt: now, Type: "automation.node.auto", Severity: "info", Title: node.Name, Message: "Automation notification node executed automatically after its dependencies completed.", ResourceType: "build", ResourceID: updated.ID, ProductID: updated.ProductID, BuildID: updated.ID, ActionURL: "/builds/" + updated.ID, Metadata: map[string]string{"nodeId": node.ID, "executionMode": "auto"}}
+	notification := domain.Notification{ID: "ntf_auto_" + randomID(), CreatedAt: now, Type: "automation.node.auto", Severity: "info", Title: "自动化通知：" + node.Name, Message: "依赖节点已完成，自动化通知节点已自动执行。", ResourceType: "build", ResourceID: updated.ID, ProductID: updated.ProductID, BuildID: updated.ID, ActionURL: "/builds/" + updated.ID, Metadata: map[string]string{"nodeId": node.ID, "executionMode": "auto"}}
 	if s.store.SaveNotification(notification) != nil {
 		return
 	}

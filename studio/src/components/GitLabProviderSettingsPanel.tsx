@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Button, Form, Input, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
+import { Badge, Button, Form, Input, Select, Space, Spin, Switch, Tag, Typography, message } from "antd";
 import { CheckCircleOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import {
   getGitLabProviderSettings,
@@ -49,12 +49,6 @@ const credentialOptions = [
   { value: "ci-job-token", label: "CI 任务令牌（仅 CI 生命周期）" },
   { value: "private-token", label: "私人访问令牌（兼容模式）" },
 ];
-
-function readinessType(status: string): "success" | "warning" | "error" {
-  if (status === "ready") return "success";
-  if (status === "degraded") return "warning";
-  return "error";
-}
 
 function toProviderTestReadiness(result: JSONObject): ProviderTestReadiness {
   return {
@@ -155,8 +149,7 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
     try {
       const result = toProviderTestReadiness(await testGitLabProviderSettings(payload()));
       setReadiness(result);
-      if (["ready", "degraded"].includes(result.status)) notice.success("GitLab 身份和项目目录访问验证通过");
-      else notice.warning(result.message || "GitLab 代码源尚未就绪");
+      if (result.status === "ready") notice.success("GitLab 身份和项目目录访问验证通过");
     } catch (cause) {
       setError(cause);
     } finally {
@@ -336,25 +329,13 @@ export function GitLabProviderSettingsPanel({ canManage = false, onApplied }: Gi
         )}
       </Form>
       {readiness && (
-        <Alert
-          type={readinessType(readiness.status)}
-          showIcon
-          message={
-            readiness.status === "ready"
-              ? "代码源可用"
-              : readiness.status === "degraded"
-                ? "代码源可用但需要迁移"
-                : "代码源尚未就绪"
-          }
-          description={
-            <Space wrap>
-              <Text>{readiness.message || "身份认证和项目目录访问成功。"}</Text>
-              {typeof readiness.latencyMillis === "number" && readiness.latencyMillis >= 0 && (
-                <Tag>{readiness.latencyMillis} ms</Tag>
-              )}
-            </Space>
-          }
-        />
+        <div className="vela-integration-status" role="status">
+          <Tag color={readiness.status === "ready" ? "success" : readiness.status === "degraded" ? "warning" : "error"}>
+            {readiness.status === "ready" ? "代码源可用" : readiness.status === "degraded" ? "可用，待迁移" : "尚未就绪"}
+          </Tag>
+          <Text type="secondary">{readiness.message || "身份认证和项目目录访问成功。"}</Text>
+          {typeof readiness.latencyMillis === "number" && readiness.latencyMillis >= 0 && <Tag>{readiness.latencyMillis} ms</Tag>}
+        </div>
       )}
     </section>
   );

@@ -66,13 +66,20 @@ class WindowsRunnerCheckCliTest(unittest.TestCase):
         self.assertTrue(any(item.name == "Windows host" and item.status == "fail" for item in results))
 
     def test_fixture_packager_and_signing_are_rejected(self):
-        with patch("platform.system", return_value="Windows"):
+        with patch("platform.system", return_value="Windows"), patch.object(windows_runner_check_cli, "api_connectivity", return_value=windows_runner_check_cli.CheckResult("Packaging API reachability", "ok", "fixture")):
             results = windows_runner_check_cli.validate_readiness(
                 args(packager_command="python3 /app/fixtures/windows_setup_packager.py", signing_command="python3 /app/fixtures/windows_signing_fixture.py"),
                 which=fake_which,
             )
         self.assertEqual(windows_runner_check_cli.result_exit_code(results), 1)
         self.assertTrue(any(item.name == "Windows packager command" and item.status == "fail" for item in results))
+
+    def test_api_timeout_returns_structured_failure(self):
+        with patch.object(windows_runner_check_cli.urllib.request, "urlopen", side_effect=TimeoutError("fixture timeout")) as request:
+            result = windows_runner_check_cli.api_connectivity("http://api.test", live=False)
+        self.assertEqual(result.status, "fail")
+        self.assertEqual(result.detail, "API request failed")
+        self.assertEqual(request.call_args.kwargs["timeout"], 15)
 
     def test_runner_env_file_is_scanned_even_when_inline_env_is_present(self):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as handle:

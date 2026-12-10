@@ -60,6 +60,8 @@ export interface RunnerBuildLock {
   profile?: string;
   customer?: string;
   version?: string;
+  windowsSigningRequested?: boolean;
+  windowsSigningStatus?: string;
   config?: Record<string, unknown>;
   templates?: Record<string, string>;
   workloads?: unknown[];
@@ -78,6 +80,8 @@ export interface RunnerBuild {
   profile?: string;
   customer?: string;
   version?: string;
+  windowsSigningRequested?: boolean;
+  windowsSigningStatus?: string;
   releaseChannel?: string;
   finalConfig?: Record<string, unknown>;
   variables?: Record<string, unknown>;
@@ -863,7 +867,7 @@ async function packageLinux(build: RunnerBuild, workspace: string): Promise<stri
   const custom = process.env.LINUX_PACKAGER_CMD;
   const result = custom
     ? runShell(custom, workspace, { OUTPUT: output })
-    : run("tar", ["-czf", output, "-C", path.join(workspace, "context"), "."], workspace);
+    : run("tar", ["-czf", path.join("output", name), "-C", "context", "."], workspace);
   if (!result.ok) {
     throw new Error(result.output || "linux packaging failed");
   }
@@ -898,15 +902,28 @@ export async function packageWindows(build: RunnerBuild, workspace: string): Pro
   return output;
 }
 
-async function signWindowsArtifact(build: RunnerBuild, workspace: string, output: string): Promise<void> {
+export async function signWindowsArtifact(build: RunnerBuild, workspace: string, output: string): Promise<boolean> {
+  const explicitlyDisabled =
+    (build.windowsSigningRequested === false && build.windowsSigningStatus === "skipped") ||
+    process.env.VELA_WINDOWS_SIGNING_ENABLED === "false";
+  const explicitlyEnabled =
+    build.windowsSigningRequested === true ||
+    process.env.VELA_WINDOWS_SIGNING_ENABLED === "true";
+  if (explicitlyDisabled) {
+    await log(build, "windows signing skipped: disabled for this build");
+    return false;
+  }
   const command = process.env.WINDOWS_SIGNING_CMD;
   if (build.kind === "release_repackage" && command &&
       (!/\bsigntool(?:\.exe)?(?:["']|\s)+sign\b/i.test(command) || /fixture/i.test(command))) {
     throw new Error("release repackage signing must execute signtool sign");
   }
   if (!command?.trim()) {
+    if (explicitlyEnabled) {
+      throw new Error("windows signing was requested but WINDOWS_SIGNING_CMD is not configured");
+    }
     await log(build, "windows signing skipped: WINDOWS_SIGNING_CMD is not set");
-    return;
+    return false;
   }
   const result = runShell(command, workspace, {
     OUTPUT: output,
@@ -924,6 +941,7 @@ async function signWindowsArtifact(build: RunnerBuild, workspace: string, output
     if (!verified.ok) throw new Error(verified.output || "signtool verify failed");
   }
   await log(build, "windows artifact signed");
+  return true;
 }
 
 export async function runPackaging(build: RunnerBuild): Promise<Record<string, unknown>> {
@@ -959,10 +977,11 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
   if (runtimeBuild.target === "linux") await renderWorkloadFiles(plan, path.join(workspace, "context"));
   const useDagger = process.env.USE_DAGGER_FOR_LINUX !== "false";
   let output: string;
+  let windowsSigned = false;
   if (runtimeBuild.target === "windows") {
     if (!repackage) await compileLsapctl(runtimeBuild, workspace);
     output = await packageWindows(runtimeBuild, workspace);
-    await signWindowsArtifact(runtimeBuild, workspace, output);
+    windowsSigned = await signWindowsArtifact(runtimeBuild, workspace, output);
   } else {
     output = useDagger
       ? await packageLinuxWithDagger(runtimeBuild, workspace, planPath)
@@ -982,7 +1001,11 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
   const checksum = await upload(checksumFile, runtimeBuild.id, "checksum");
   await log(runtimeBuild, `uploaded checksum: ${checksum.uri}`);
   await log(runtimeBuild, `uploaded artifact: ${uploaded.uri}`);
-  return { status: "succeeded", ...(repackage ? { buildLockHash, releaseDocsSha256: build.releaseDocsSha256, smokeVerified: true } : {}) };
+  return {
+    status: "succeeded",
+    ...(runtimeBuild.target === "windows" ? { windowsSigned } : {}),
+    ...(repackage ? { buildLockHash, releaseDocsSha256: build.releaseDocsSha256, smokeVerified: true } : {}),
+  };
 }
 
 async function packageLinuxWithoutDagger(build: RunnerBuild, workspace: string): Promise<string> {

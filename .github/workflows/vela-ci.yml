@@ -1,0 +1,128 @@
+name: Vela Trust Chain CI
+
+on:
+  push:
+    branches: ["main", "feature/**"]
+  pull_request:
+
+concurrency:
+  group: vela-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fast-gate:
+    name: Layer 1 - Fast Static & Contract Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            conductor/go.sum
+            lsapctl/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Studio & Runner dependencies
+        run: |
+          npm --prefix studio ci
+          (cd runner && bun install --frozen-lockfile)
+      - name: Verify local hook & CI trust-chain contract
+        run: python scripts/git_hooks_cli.py check
+      - name: Run Vela static verification gate
+        run: python scripts/verify_cli.py check --suite static --json
+
+  conductor-and-lsapctl-unit:
+    name: Layer 2 - Conductor & lsapctl Go Tests (-race)
+    needs: fast-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: |
+            conductor/go.sum
+            lsapctl/go.sum
+      - name: Conductor unit & core race tests
+        working-directory: conductor
+        run: |
+          go test ./... -count=1
+          go test -race ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1
+      - name: lsapctl race tests
+        working-directory: lsapctl
+        run: go test -race ./... -count=1
+
+  studio-unit-e2e:
+    name: Layer 2 - Studio Unit, Build & Playwright E2E
+    needs: fast-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: Install Studio dependencies & Playwright Chromium
+        working-directory: studio
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Studio Vitest, production build & Playwright E2E
+        working-directory: studio
+        run: |
+          npm test -- --run
+          npm run build
+          npm run test:e2e
+
+  runner-and-scripts:
+    name: Layer 2 - Runner Bun Tests, Python Scripts & Fixture Golden
+    needs: fast-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Runner typecheck, bundle & unit tests
+        working-directory: runner
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          bun test
+      - name: Python scripts unittest & fixture golden determinism
+        run: |
+          python -m unittest discover -s scripts -p "*_test.py"
+          python scripts/fixture_golden_cli.py check
+
+  security-hygiene:
+    name: Layer 2 - Dependency & Secret Hygiene
+    needs: fast-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: Audit Studio production dependencies
+        working-directory: studio
+        run: npm audit --omit=dev --audit-level=high

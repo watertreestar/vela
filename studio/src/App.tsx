@@ -11,7 +11,6 @@ import {
   type UIEvent,
 } from "react";
 import {
-  Alert,
   Badge,
   Breadcrumb,
   Button,
@@ -91,8 +90,10 @@ import {
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   getAuthState,
+  getAuthGeneration,
   getBuildLock,
   getHealth,
+  getServerCapabilities,
   getPublicAuthConfig,
   loginLocalUser,
   OIDC_CONFIG,
@@ -113,14 +114,11 @@ import {
   getProductOverlay,
   listAuditEvents,
   listBuilds,
-  listNotifications,
   listProductManifestRevisions,
   listProductOverlays,
   listProducts,
   listRunners,
   listUploads,
-  markAllNotificationsRead,
-  markNotificationRead,
   rejectBuild,
   restoreProductManifestRevision,
   retryBuild,
@@ -166,6 +164,7 @@ import { ScrollArea } from "./components/ScrollArea";
 import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
 import { AutomationWorkflowPage } from "./components/AutomationWorkflowPage";
 import { AdvancedWorkloadEditor } from "./components/AdvancedWorkloadEditor";
+import { ManifestTargetAndDefaultsEditor } from "./components/ManifestTargetAndDefaultsEditor";
 import { BuildExecutionGraph } from "./components/BuildExecutionGraph";
 import { ProductReleasePage } from "./components/ProductReleasePage";
 import { BuildQAQualification } from "./components/BuildQAQualification";
@@ -176,6 +175,8 @@ import { BuildChannelGate } from "./components/BuildChannelGate";
 import { ManifestComponentSources } from "./components/ManifestComponentSources";
 import { UserManagementPage } from "./components/UserManagementPage";
 import { InlineNotice, StudioNotificationProvider } from "./components/InlineNotice";
+import { InboxBell } from "./components/InboxBell";
+import { resolveInboxTarget } from "./lib/inboxTarget";
 import { LoginPage } from "./components/LoginPage";
 import {
   ROLE_OPTIONS,
@@ -253,6 +254,7 @@ interface BuildFormState {
   customer: string;
   version: string;
   releaseChannel: string;
+  windowsSigning?: boolean;
   installDir: string;
   webPort: string;
   serviceVersion: string;
@@ -1025,17 +1027,6 @@ function downloadJson(value: unknown, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function notificationStatus(severity?: string): BadgeProps["status"] {
-  const map: Record<string, BadgeProps["status"]> = {
-    critical: "error",
-    error: "error",
-    warning: "warning",
-    info: "processing",
-    success: "success",
-  };
-  return (severity && map[severity]) || "default";
-}
-
 export default function App() {
   const initialRoute = useRef<BrowserRouteState>(readBrowserRoute()).current;
   const [screens, setScreens] = useState(() => ({
@@ -1057,7 +1048,6 @@ export default function App() {
   const [builds, setBuilds] = useState<BuildRecord[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
   const [runners, setRunners] = useState<RunnerStatus[]>([]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [auditFilter, setAuditFilterState] = useState<AuditFilterState>(initialRoute.auditFilter);
   const [auth, setAuth] = useState<AuthState>(() => ({ ...getAuthState(), role: getAuthState().role || "operator" }));
@@ -1075,6 +1065,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorValue>("");
   const [health, setHealth] = useState<HealthState>({ state: "checking", checkedAt: "" });
+  const [windowsSigningConfigured, setWindowsSigningConfigured] = useState(false);
   const [form, setForm] = useState<BuildFormState>({
     productId: initialRoute.productId,
     target: "linux",
@@ -1111,6 +1102,8 @@ export default function App() {
   const [routeBuildId, setRouteBuildId] = useState(initialRoute.buildId);
   const [detailTab, setDetailTab] = useState<DetailTabKey>(initialRoute.detailTab);
   const [routeProductId, setRouteProductId] = useState(initialRoute.productId);
+  const [resourceRoute, setResourceRoute] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
+  const [inboxNavigation, setInboxNavigation] = useState(0);
   const [logBuildId, setLogBuildId] = useState(initialRoute.logBuildId);
   const [busy, setBusy] = useState("");
   const [search, setSearch] = useState(initialRoute.search);
@@ -1183,6 +1176,8 @@ export default function App() {
       filter: value === "builds" ? buildFilter : null,
       product: productScoped ? form.productId || routeProductId || null : null,
       logBuild: value === "logs" ? logBuildId || null : null,
+      release: null,
+      managedProject: null,
       action: value === "audit" ? auditFilter.action : null,
       resourceType: value === "audit" ? auditFilter.resourceType : null,
       resourceId: value === "audit" ? auditFilter.resourceId : null,
@@ -1191,6 +1186,9 @@ export default function App() {
       uploadId: value === "audit" ? auditFilter.uploadId : null,
       ...routeUpdates,
     });
+    // pushState does not emit popstate. Navigation must update React even for
+    // the same page/URL; unrelated query edits must not reset the project tab.
+    setResourceRoute(new URLSearchParams(window.location.search));
   };
 
   const changeLogBuild = (id: string, options: RouteSyncOptions = {}) => {
@@ -1208,18 +1206,18 @@ export default function App() {
     setLoading(!manual);
     setError("");
     try {
-      const [p, b, u, r, n] = await Promise.all([
+      const [p, b, u, r, caps] = await Promise.all([
         listProducts(),
         listBuilds(),
         listUploads(),
         listRunners(),
-        listNotifications({ limit: 50 }),
+        getServerCapabilities().catch(() => ({ windowsSigningConfigured: false })),
       ]);
       setProducts(p);
       setBuilds(b);
       setUploads(u);
       setRunners(r);
-      setNotifications(n);
+      setWindowsSigningConfigured(Boolean(caps?.windowsSigningConfigured));
       const selectedProduct = p.find((item) => item.id === routeProductId) || p.find((item) => item.id === form.productId) || p[0];
       if (selectedProduct && selectedProduct.id !== product?.id) {
         await selectProduct(selectedProduct, true, { syncRoute: false, confirmDirty: false });
@@ -1310,7 +1308,6 @@ export default function App() {
       setBuilds([]);
       setUploads([]);
       setRunners([]);
-      setNotifications([]);
       setAudit([]);
       if (window.location.pathname !== "/login") {
         postLoginPathRef.current = `${routePath(readBrowserRoute().page)}${window.location.search}${window.location.hash}`;
@@ -1330,9 +1327,22 @@ export default function App() {
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
   }, [notify]);
 
+  const detailAuth = useRef(auth);
+  useEffect(() => {
+    if (detailAuth.current === auth) return;
+    detailAuth.current = auth;
+    detailRequest.current += 1;
+    setDetailOpen(false);
+    setDetail(null);
+    setDetailData(emptyBuildDetail());
+    setDetailError("");
+    setDetailLoading(false);
+  }, [auth]);
+
   useEffect(() => {
     const applyRoute = () => {
       const route = readBrowserRoute();
+      setResourceRoute(new URLSearchParams(window.location.search));
       setPageState(route.page);
       setSearch(route.search);
       setBuildFilterState(route.buildFilter);
@@ -1450,7 +1460,7 @@ export default function App() {
     const port = Number(form.webPort);
     if (!form.productId) throw new Error("请选择产品");
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Web 端口必须在 1 到 65535 之间");
-    return {
+    const basePayload: JSONObject = {
       productId: form.productId,
       kind: "candidate",
       target: form.target,
@@ -1458,6 +1468,9 @@ export default function App() {
       customer: form.customer,
       version: form.version,
       releaseChannel: form.releaseChannel,
+      ...(form.target === "windows"
+        ? { windowsSigning: form.windowsSigning ?? windowsSigningConfigured }
+        : {}),
       variables: parseObject(form.variablesText, "构建变量"),
       componentOverrides: parseObject(form.componentOverridesText, "组件覆盖"),
       componentVersions: parseObject(form.componentVersionsText, "组件版本"),
@@ -1470,6 +1483,7 @@ export default function App() {
         modules: form.modules,
       },
     };
+    return basePayload;
   }
 
   async function create() {
@@ -1491,6 +1505,8 @@ export default function App() {
   async function inspect(build: BuildRecord, options: InspectOptions = {}) {
     if (!build?.id) return;
     const requestId = ++detailRequest.current;
+    const generation = getAuthGeneration();
+    const current = () => requestId === detailRequest.current && generation === getAuthGeneration();
     setRouteBuildId(build.id);
     if (options.syncRoute !== false) updateBrowserRoute(page, { build: build.id, tab: null });
     if (options.resetTab ?? options.syncRoute !== false) setDetailTab("logs");
@@ -1509,13 +1525,13 @@ export default function App() {
         getBuildReleaseCheck(build.id),
         getBuildReproducibilityReport(build.id),
       ]);
-      if (requestId === detailRequest.current) {
+      if (current()) {
         setDetailData({ automationRuns, deliveries, graph, logs, lock, release, reproducibility });
       }
     } catch (e) {
-      if (requestId === detailRequest.current) setDetailError(toErrorValue(e));
+      if (current()) setDetailError(toErrorValue(e));
     } finally {
-      if (requestId === detailRequest.current) setDetailLoading(false);
+      if (current()) setDetailLoading(false);
     }
   }
 
@@ -1693,18 +1709,14 @@ export default function App() {
     }
   }
 
-  async function readNotification(n: NotificationItem) {
-    try {
-      await markNotificationRead(n.id);
-      setNotifications((old) => old.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
-      if (n.buildId) {
-        changePage("builds", { build: n.buildId });
-        const build = builds.find((b) => b.id === n.buildId);
-        if (build) await inspect(build, { syncRoute: false, resetTab: true });
-      }
-    } catch (e) {
-      setError(toErrorValue(e));
-    }
+  async function openInboxTarget(item: NotificationItem, isCurrent: () => boolean) {
+    const target = await resolveInboxTarget(item, auth.token ? auth.role : "admin");
+    if (!isCurrent()) return;
+    changePage(target.page, target.params);
+    // A notification click is a new navigation even if its URL is unchanged.
+    setInboxNavigation((value) => value + 1);
+    if (target.fallback) notice.info("资源已不可用或无权访问，已返回可访问页面");
+    if (target.build) await inspect(target.build, { syncRoute: false, resetTab: true });
   }
 
   const shownBuilds = useMemo(
@@ -1857,7 +1869,6 @@ export default function App() {
       setBuilds([]);
       setUploads([]);
       setRunners([]);
-      setNotifications([]);
       setAudit([]);
     }
     notice.success("已退出登录");
@@ -2007,85 +2018,7 @@ export default function App() {
                 助手
               </Button>
             </Tooltip>
-            <Dropdown
-              trigger={["click"]}
-              popupRender={() => (
-                <Card
-                  className="vela-notification-card"
-                  title="通知中心"
-                  size="small"
-                  style={{ width: "min(380px, calc(100vw - 24px))" }}
-                  extra={
-                    <Button
-                      type="link"
-                      onClick={async () => {
-                        try {
-                          await markAllNotificationsRead();
-                          setNotifications((x) => x.map((n) => ({ ...n, readAt: new Date().toISOString() })));
-                        } catch (e) {
-                          setError(toErrorValue(e));
-                        }
-                      }}
-                    >
-                      全部已读
-                    </Button>
-                  }
-                >
-                  <Text type="secondary">
-                    {notifications.filter((n) => !n.readAt).length
-                      ? `${notifications.filter((n) => !n.readAt).length} 条未读`
-                      : "没有未读通知"}
-                  </Text>
-                  <List
-                    dataSource={notifications}
-                    locale={{ emptyText: "暂无平台通知" }}
-                    renderItem={(n) => (
-                      <List.Item
-                        className={!n.readAt ? "is-unread" : ""}
-                        actions={[
-                          ...(!n.readAt
-                            ? [
-                                <Button key="read" size="small" onClick={() => void readNotification(n)}>
-                                  已读
-                                </Button>,
-                              ]
-                            : []),
-                          ...(n.buildId
-                            ? [
-                                <Button
-                                  key="view"
-                                  size="small"
-                                  onClick={() => {
-                                    const b = builds.find((x) => x.id === n.buildId);
-                                    if (b) void inspect(b);
-                                  }}
-                                >
-                                  查看
-                                </Button>,
-                              ]
-                            : []),
-                        ]}
-                      >
-                        <List.Item.Meta
-                          avatar={<Badge status={notificationStatus(n.severity)} />}
-                          title={n.title || n.type || "平台通知"}
-                          description={
-                            <div className="vela-notification-copy">
-                              <span>{n.message || "没有详细说明"}</span>
-                              <time>{when(n.createdAt)}</time>
-                            </div>
-                          }
-                        />
-                      </List.Item>
-                    )}
-                  />
-                </Card>
-              )}
-            >
-              <Badge count={notifications.filter((n) => !n.readAt).length}>
-                <Button aria-label={`通知，${notifications.filter((n) => !n.readAt).length} 条未读`} icon={<BellOutlined />} />
-              </Badge>
-            </Dropdown>
+            <InboxBell auth={auth} enabled={authChecked && (!authEnabled || Boolean(auth.token)) && auth.role !== "runner"} onNavigate={openInboxTarget} />
           </Space>
         </Header>
         <Content className="vela-content">
@@ -2109,6 +2042,8 @@ export default function App() {
               <Page
                 key={auth.token || "anon"}
                 page={page}
+                resourceRoute={resourceRoute}
+                inboxNavigation={inboxNavigation}
                 products={products}
                 product={product}
                 builds={shownBuilds}
@@ -2158,6 +2093,7 @@ export default function App() {
                 askAgent={openAgent}
                 logBuildId={logBuildId}
                 setLogBuildId={changeLogBuild}
+                windowsSigningConfigured={windowsSigningConfigured}
               />
             )}
           </div>
@@ -2329,10 +2265,10 @@ export default function App() {
           ]);
         }}
         status="ready"
-        notice={
+        unavailableReason={
           import.meta.env.VITE_AGENT_API_URL
-            ? "Agent BFF 传输层尚未接入；当前不会发送模型请求或执行工具。"
-            : "Agent 服务未配置；不会发起 API 请求。"
+            ? "Agent 连接尚未接入，暂不能发送消息。"
+            : "尚未配置 Agent 服务，暂不能发送消息。"
         }
       />
     </Layout>
@@ -2384,6 +2320,8 @@ interface AuditSectionProps {
 
 interface PageProps {
   page: PageKey;
+  resourceRoute: URLSearchParams;
+  inboxNavigation: number;
   products: Product[];
   product: Product | undefined;
   builds: BuildRecord[];
@@ -2416,10 +2354,18 @@ interface PageProps {
   askAgent: (prompt?: string) => void;
   logBuildId: string;
   setLogBuildId: (id: string, options?: RouteSyncOptions) => void;
+  windowsSigningConfigured: boolean;
 }
 
 function Page(props: PageProps) {
   const { page } = props;
+  const [integrationTab, setIntegrationTab] = useState("projects");
+  const releaseId = props.resourceRoute.get("release") || "";
+  const productId = props.resourceRoute.get("product") || "";
+  const managedProjectId = props.resourceRoute.get("managedProject") || "";
+  useEffect(() => {
+    if (managedProjectId) setIntegrationTab("projects");
+  }, [props.resourceRoute, managedProjectId]);
   if (page === "overview") return <Overview {...props} />;
   if (page === "create") {
     return (
@@ -2469,7 +2415,7 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "releases") return <ProductReleasePage products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} />;
+  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} windowsSigningConfigured={props.windowsSigningConfigured} />;
   if (page === "storage" || page === "uploads" || page === "registries") {
     const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
     return (
@@ -2495,7 +2441,7 @@ function Page(props: PageProps) {
   if (page === "audit") return <Audit {...props.audit} />;
   if (page === "integrations") {
     return (
-      <Tabs items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
+      <Tabs activeKey={integrationTab} onChange={setIntegrationTab} items={[{ key: "projects", label: "项目中心", children: <GitLabProjectHubPage key={`${managedProjectId || "list"}:${props.inboxNavigation}`} initialProjectId={managedProjectId} canManage={can(props.auth, "integration.manage")} canTrigger={can(props.auth, "pipeline.trigger")} /> }, { key: "legacy", label: "历史联动", children: <GitLabIntegrationPage
         builds={props.allBuilds || props.builds}
         canTrigger={can(props.auth, "pipeline.trigger")}
         canManage={can(props.auth, "integration.manage")}
@@ -2684,7 +2630,8 @@ function CreateForm({
   create,
   auth,
   busy,
-}: Pick<PageProps, "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy">) {
+  windowsSigningConfigured,
+}: Pick<PageProps, "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy" | "windowsSigningConfigured">) {
   const [step, setStep] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [stepError, setStepError] = useState("");
@@ -2990,6 +2937,27 @@ function CreateForm({
             ))}
           </datalist>
         </Form.Item>
+        {form.target === "windows" && (
+          <Form.Item
+            className="is-wide"
+            label={<FieldLabel tip="可选开关：开启后将调用服务端 WINDOWS_SIGNING_CMD 执行代码签名；未配置签名命令时开启会被服务端拦截，跳过签名仍可正常构建。">Windows 代码签名</FieldLabel>}
+          >
+            <Space wrap align="center">
+              <Switch
+                aria-label="Windows 代码签名"
+                checked={form.windowsSigning ?? windowsSigningConfigured}
+                onChange={(checked) => patch("windowsSigning", checked)}
+              />
+              <Text type="secondary">
+                {(form.windowsSigning ?? windowsSigningConfigured)
+                  ? windowsSigningConfigured
+                    ? "本次构建将执行代码签名（服务端已配置签名命令）"
+                    : "当前服务端尚未配置签名命令（WINDOWS_SIGNING_CMD），提交时将被拦截"
+                  : "本次构建将跳过代码签名，并在制品证据中标记为未签名"}
+              </Text>
+            </Space>
+          </Form.Item>
+        )}
       </div>
     </section>
   );
@@ -3250,7 +3218,7 @@ function CreateForm({
           }}
         />
         <div className="vela-form-step">{panels[step]}</div>
-        {stepError && <Alert className="vela-inline-alert" type="warning" showIcon message={stepError} />}
+        {stepError && <InlineNotice inline tone="warning" title={stepError} />}
         <div className="vela-step-tools">
           <Space wrap>
             <Button
@@ -3286,7 +3254,7 @@ function CreateForm({
           </Space>
         </div>
         <Drawer title="高级构建输入" open={advancedOpen} onClose={() => setAdvancedOpen(false)} width="min(680px, 100vw)">
-          <Alert type="warning" showIcon message="高级输入会参与服务端合并，请勿填写凭据" style={{ marginBottom: 16 }} />
+          <InlineNotice inline tone="warning" title="高级输入会参与服务端合并，请勿填写凭据" />
           <Form.Item label={<FieldLabel tip="必须是 JSON 对象。">构建变量 JSON</FieldLabel>}>
             <JsonEditor label="构建变量 JSON" rows={9} value={form.variablesText} onChange={(value) => patch("variablesText", value)} />
           </Form.Item>
@@ -3929,34 +3897,19 @@ function ProductsWorkbench({
     />
   ) : (
     <div className="vela-product-basics">
-      {dryRun && (
-        <Alert
-          type={dryRun.valid ? "success" : "warning"}
-          showIcon
-          message={dryRun.valid ? "配置预检通过" : `配置预检未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`}
-          description={
-            dryRun.valid ? (
-              <div>
-                <Text>当前产品配置可以解析为不可变构建快照。</Text>
-                {dryRun.buildLock && (
-                  <div className="vela-result-meta">
-                    <Tag color="success">构建快照已生成</Tag>
-                    <code>{dryRun.buildLock.buildId || "预览快照"}</code>
-                  </div>
-                )}
-              </div>
-            ) : dryRunErrors.length ? (
-              <ul className="vela-validation-list">
-                {dryRunErrors.map((item, index) => (
-                  <li key={`${item}-${index}`}>{item}</li>
-                ))}
-              </ul>
-            ) : (
-              <Text>服务端未返回具体错误；请检查产品配置结构和所选目标平台。</Text>
-            )
-          }
-        />
-      )}
+      {dryRun && (dryRun.valid ? (
+        <div className="vela-source-guidance" role="status">
+          <Tag color="success">配置预检通过</Tag>
+          <Text type="secondary">当前产品配置可以解析为不可变构建快照。</Text>
+          {dryRun.buildLock && <code>{dryRun.buildLock.buildId || "预览快照"}</code>}
+        </div>
+      ) : (
+        <InlineNotice inline tone="warning" title={`配置预检未通过${dryRunErrors.length ? `（${dryRunErrors.length} 项）` : ""}`} detail={dryRunErrors.length ? (
+          <ul className="vela-validation-list">
+            {dryRunErrors.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+          </ul>
+        ) : "服务端未返回具体错误；请检查产品配置结构和所选目标平台。"} />
+      ))}
       <Form layout="vertical" disabled={!canWrite}>
         <div className="vela-form-grid">
           <Form.Item label="产品名称">
@@ -3996,62 +3949,13 @@ function ProductsWorkbench({
             onChange={(checked) => patchManifest((current) => ({ ...current, candidateApprovalRequired: checked }))}
           />
         </div>
-        <div className="vela-target-grid">
-          {targets.map((target) => {
-            const cfg = parsedManifest.targetConfig?.[target] || {};
-            const modeKey = target === "windows" ? "installer" : "runtime";
-            const modeLabel = target === "windows" ? "安装器类型" : "运行方式";
-            const modeValue = String((cfg.config || {})[modeKey] || "");
-            const templateEntries = Object.entries(cfg.templates || {});
-            return (
-              <section key={target} className="vela-target-pane" aria-label={`目标平台 ${target}`}>
-                <div className="vela-target-pane-head">
-                  <Text strong>{target === "windows" ? "Windows 安装包" : target === "linux" ? "Linux 安装包" : formatTargetLabel(target)}</Text>
-                  <Tag>{formatTargetLabel(target)}</Tag>
-                </div>
-                <Form.Item label="默认安装目录">
-                  <Input
-                    aria-label={`${target} 默认安装目录`}
-                    value={cfg.installDir || ""}
-                    onChange={(event) => patchTarget(target, { installDir: event.target.value })}
-                  />
-                </Form.Item>
-                <Form.Item label="安装包前缀">
-                  <Input
-                    aria-label={`${target} 安装包前缀`}
-                    value={cfg.packageName || ""}
-                    onChange={(event) => patchTarget(target, { packageName: event.target.value })}
-                  />
-                </Form.Item>
-                <Form.Item label={modeLabel}>
-                  <Input
-                    aria-label={`${target} ${modeLabel}`}
-                    value={modeValue}
-                    onChange={(event) =>
-                      patchTarget(target, {
-                        config: { ...(cfg.config || {}), [modeKey]: event.target.value },
-                      })
-                    }
-                  />
-                </Form.Item>
-                <div className="vela-target-templates">
-                  <Text type="secondary">打包模板</Text>
-                  <Space wrap size={4}>
-                    {templateEntries.length ? (
-                      templateEntries.map(([outFile, tplPath]) => (
-                        <Tooltip key={outFile} title={tplPath}>
-                          <Tag>{outFile}</Tag>
-                        </Tooltip>
-                      ))
-                    ) : (
-                      <Text type="secondary">无</Text>
-                    )}
-                  </Space>
-                </div>
-              </section>
-            );
-          })}
-        </div>
+        <ManifestTargetAndDefaultsEditor
+          targets={targets}
+          parsedManifest={parsedManifest}
+          disabled={!canWrite}
+          onPatchManifest={patchManifest}
+          onPatchTarget={patchTarget}
+        />
       </Form>
     </div>
   );
@@ -5213,6 +5117,19 @@ function BuildDrawer({
                 <Descriptions.Item label="更新时间">{when(build.updatedAt)}</Descriptions.Item>
                 <Descriptions.Item label="执行尝试">第 {Number(build.attempt || 0) + 1} 次</Descriptions.Item>
                 <Descriptions.Item label="Nomad 任务">{build.nomadJobId || "尚未调度"}</Descriptions.Item>
+                {build.target === "windows" && (
+                  <Descriptions.Item label="Windows 代码签名">
+                    {build.windowsSigningStatus === "signed" || build.windowsSigningApplied ? (
+                      <Tag color="success">已签名</Tag>
+                    ) : build.windowsSigningStatus === "pending" ? (
+                      <Tag color="processing">待签名</Tag>
+                    ) : build.windowsSigningStatus === "skipped" ? (
+                      <Tag>未签名（已跳过）</Tag>
+                    ) : (
+                      <Tag color="warning">未签名</Tag>
+                    )}
+                  </Descriptions.Item>
+                )}
               </Descriptions>
               <BuildLifecycle build={build} />
               <ContextNote title="详情以构建快照为准" tone="secure">

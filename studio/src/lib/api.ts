@@ -56,6 +56,8 @@ export const API_URL: string = import.meta.env.VITE_API_URL || "http://localhost
 const AUTH_STORAGE_KEY = "packaging.auth";
 const OIDC_STATE_KEY = "packaging.oidc.state";
 const OIDC_CODE_VERIFIER_KEY = "packaging.oidc.codeVerifier";
+let authGeneration = 0;
+export const getAuthGeneration = () => authGeneration;
 
 export const OIDC_CONFIG: OIDCConfig = {
   authorizationUrl: import.meta.env.VITE_OIDC_AUTHORIZATION_URL || "",
@@ -228,6 +230,7 @@ export function getAuthState(): AuthState {
 }
 
 export function setAuthState(auth: Partial<AuthState> | null | undefined): void {
+  authGeneration += 1;
   if (typeof window === "undefined") return;
   const next: AuthState = {
     token: String(auth?.token || "").trim(),
@@ -245,6 +248,7 @@ export function setAuthState(auth: Partial<AuthState> | null | undefined): void 
 }
 
 export function clearAuthState(): void {
+  authGeneration += 1;
   if (typeof window !== "undefined") {
     window.localStorage?.removeItem(AUTH_STORAGE_KEY);
   }
@@ -556,7 +560,9 @@ function notifyAuthRequiredIfNeeded(error: ApiError, path: string): void {
   }
 }
 
-export async function request<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T = unknown>(path: string, options: RequestInit = {}, inspectResponse?: (response: Response) => void): Promise<T> {
+  const startedToken = getAuthState().token;
+  const startedGeneration = getAuthGeneration();
   const customHeaders = options.headers && !Array.isArray(options.headers) && !(options.headers instanceof Headers)
     ? (options.headers as Record<string, string>)
     : {};
@@ -572,9 +578,10 @@ export async function request<T = unknown>(path: string, options: RequestInit = 
   const payload = (await response.json().catch(() => null)) as (T & RawErrorPayload) | null;
   if (!response.ok) {
     const apiError = toApiError(payload, response.status, `Request failed: ${response.status}`);
-    notifyAuthRequiredIfNeeded(apiError, path);
+    if (getAuthState().token === startedToken && getAuthGeneration() === startedGeneration && !options.signal?.aborted) notifyAuthRequiredIfNeeded(apiError, path);
     throw apiError;
   }
+  inspectResponse?.(response);
   return payload as T;
 }
 
@@ -584,6 +591,10 @@ export function listProducts(): Promise<Product[]> {
 
 export function getHealth(): Promise<{ status: string }> {
   return request<{ status: string }>("/api/health");
+}
+
+export function getServerCapabilities(): Promise<{ windowsSigningConfigured: boolean }> {
+  return request<{ windowsSigningConfigured: boolean }>("/api/capabilities");
 }
 
 export function getPublicAuthConfig(): Promise<Partial<OIDCConfig>> {
@@ -988,6 +999,10 @@ export function listBuilds(): Promise<BuildRecord[]> {
   return request<BuildRecord[]>("/api/builds");
 }
 
+export function getBuild(id: string): Promise<BuildRecord> {
+  return request<BuildRecord>(`/api/builds/${encodeURIComponent(id)}`);
+}
+
 export function getProductManifest(productId: string): Promise<Product> {
   return request<Product>(`/api/products/${productId}/manifest`);
 }
@@ -1066,6 +1081,28 @@ export interface NotificationListOptions {
   read?: string;
   type?: string;
   severity?: string;
+  cursor?: string;
+}
+
+export interface NotificationPage {
+  items: NotificationItem[];
+  unreadCount: number | null;
+  nextCursor: string;
+}
+
+export async function listNotificationPage(options: NotificationListOptions = {}, signal?: AbortSignal): Promise<NotificationPage> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  let unreadCount: number | null = null;
+  let nextCursor = "";
+  const items = await request<NotificationItem[]>(`/api/notifications?${params}`, { signal }, (response) => {
+    const count = response.headers.get("X-Vela-Unread-Count");
+    if (count !== null && /^\d+$/.test(count) && Number.isSafeInteger(Number(count))) unreadCount = Number(count);
+    nextCursor = response.headers.get("X-Vela-Next-Cursor") || "";
+  });
+  return { items: items || [], unreadCount, nextCursor };
 }
 
 export function listNotifications(options: NotificationListOptions = {}): Promise<NotificationItem[]> {
@@ -1074,12 +1111,13 @@ export function listNotifications(options: NotificationListOptions = {}): Promis
   if (options.read) params.set("read", options.read);
   if (options.type) params.set("type", options.type);
   if (options.severity) params.set("severity", options.severity);
+  if (options.cursor) params.set("cursor", options.cursor);
   const suffix = params.toString() ? `?${params.toString()}` : "";
   return request<NotificationItem[]>(`/api/notifications${suffix}`);
 }
 
 export function markNotificationRead(id: string): Promise<NotificationItem> {
-  return request<NotificationItem>(`/api/notifications/${id}/read`, { method: "POST" });
+  return request<NotificationItem>(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "POST" });
 }
 
 export function markAllNotificationsRead(): Promise<NotificationItem[]> {

@@ -1,0 +1,87 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+
+default:
+  interruptible: true
+
+stages:
+  - fast-gate
+  - verify
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  GO_IMAGE: "golang:1.26.5-bookworm"
+  NODE_IMAGE: "node:20-bookworm"
+  BUN_IMAGE: "oven/bun:1"
+
+fast-gate:static:
+  stage: fast-gate
+  image: $NODE_IMAGE
+  script:
+    - python3 scripts/git_hooks_cli.py check
+    - python3 scripts/ui_quality_gate.py
+    - npm --prefix studio ci
+    - npm --prefix studio run typecheck
+    - python3 scripts/observability_rules_cli.py check
+    - python3 scripts/alertmanager_config_cli.py check
+
+fast-gate:go-vet:
+  stage: fast-gate
+  image: $GO_IMAGE
+  script:
+    - (cd conductor && go vet ./...)
+    - (cd lsapctl && go vet ./...)
+
+verify:conductor-race:
+  stage: verify
+  needs: ["fast-gate:go-vet"]
+  image: $GO_IMAGE
+  script:
+    - (cd conductor && go test ./... -count=1)
+    - (cd conductor && go test -race ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1)
+
+verify:lsapctl-race:
+  stage: verify
+  needs: ["fast-gate:go-vet"]
+  image: $GO_IMAGE
+  script:
+    - (cd lsapctl && go test -race ./... -count=1)
+
+verify:studio-e2e:
+  stage: verify
+  needs: ["fast-gate:static"]
+  image: mcr.microsoft.com/playwright:v1.58.2-noble
+  script:
+    - npm --prefix studio ci
+    - npm --prefix studio test -- --run
+    - npm --prefix studio run build
+    - npm --prefix studio run test:e2e
+
+verify:runner:
+  stage: verify
+  needs: ["fast-gate:static"]
+  image: $BUN_IMAGE
+  script:
+    - (cd runner && bun install --frozen-lockfile && bun run check && bun test)
+
+verify:scripts-and-golden:
+  stage: verify
+  needs: ["fast-gate:static"]
+  image: $GO_IMAGE
+  script:
+    - python3 -m unittest discover -s scripts -p "*_test.py"
+    - python3 scripts/fixture_golden_cli.py check
+    - python3 scripts/verify_cli.py check --only-suite static --json || true
+
+verify:security:
+  stage: verify
+  needs: ["fast-gate:static"]
+  image: $NODE_IMAGE
+  allow_failure: true
+  script:
+    - npm --prefix studio ci
+    - npm --prefix studio audit --omit=dev --audit-level=high

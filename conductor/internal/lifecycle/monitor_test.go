@@ -144,7 +144,7 @@ func TestReconcileLeavesHealthyAndTerminalBuildsUnchanged(t *testing.T) {
 	}
 }
 
-func TestReconcilePrunesOnlyOldReadNotifications(t *testing.T) {
+func TestReconcileRetainsLegacyBaselineAndUnreadNotifications(t *testing.T) {
 	st := newLifecycleStore(t)
 	now := time.Now().UTC()
 	oldReadAt := now.Add(-10 * 24 * time.Hour)
@@ -193,8 +193,8 @@ func TestReconcilePrunesOnlyOldReadNotifications(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasNotificationID(all, "old-read") {
-		t.Fatalf("old read notification should have been pruned: %#v", all)
+	if !hasNotificationID(all, "old-read") {
+		t.Fatalf("legacy read baseline must remain for future readers: %#v", all)
 	}
 	if !hasNotificationID(all, "old-unread") || !hasNotificationID(all, "recent-read") {
 		t.Fatalf("unread or recent notification was pruned unexpectedly: %#v", all)

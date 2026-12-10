@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Form, Input, Select, Space, Spin, Tag, Typography } from "antd";
+import { Button, Descriptions, Form, Input, Select, Space, Spin, Tag, Typography } from "antd";
 import {
   listSourceProviderJobArtifactFiles,
   listSourceProviderJobs,
@@ -218,12 +218,7 @@ export function GitLabJobArtifactSourceEditor({
 
   return (
     <div className="vela-gitlab-source vela-gitlab-job-source">
-      <Alert
-        type="warning"
-        showIcon
-        message="仅用于预览测试"
-        description="任务制品可能过期，发布门禁默认阻止正式发布；请先晋升为通用制品包或受控长期制品。"
-      />
+      <InlineNotice inline tone="warning" title="仅用于预览测试" detail="任务制品可能过期，发布门禁默认阻止正式发布；请先晋升为通用制品包或受控长期制品。" />
       <div className="vela-gitlab-source-grid vela-gitlab-job-source-grid">
         <Form.Item label="代码源">
           <Select<string>

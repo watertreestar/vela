@@ -97,9 +97,9 @@
   overflow-wrap: anywhere;
 }
 
-.vela-gitlab-event-detail .ant-alert {
-  grid-column: 1 / -1;
-}
+.vela-gitlab-event-reason { grid-column: 1 / -1; display: flex !important; flex-direction: column; gap: 4px; }
+.vela-integration-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-size: var(--vela-text-meta); }
+.vela-integration-status .ant-tag { margin-inline-end: 0; border: 0; background: transparent; padding-inline: 0; }
 
 @media (max-width: 900px) {
   .vela-gitlab-trigger {
@@ -132,7 +132,7 @@
 
   .vela-gitlab-trigger-form .is-wide,
   .vela-gitlab-trigger-action,
-  .vela-gitlab-event-detail .ant-alert {
+  .vela-gitlab-event-reason {
     grid-column: 1;
   }
 

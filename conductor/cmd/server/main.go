@@ -192,8 +192,9 @@ func main() {
 			cfg.ComponentInputS3.SecretKeySecretRef,
 			cfg.ComponentInputS3.SessionTokenSecretRef,
 		},
-		GitLabProviderSecretRef: cfg.GitLabProviderSecretRef,
-		GitLabWebhookSecretRef:  cfg.GitLabWebhookSecretRef,
+		GitLabProviderSecretRef:  cfg.GitLabProviderSecretRef,
+		GitLabWebhookSecretRef:   cfg.GitLabWebhookSecretRef,
+		WindowsSigningConfigured: strings.TrimSpace(cfg.WindowsSigningCmd) != "",
 	})
 	go server.RunComponentBuildRequests(context.Background(), cfg.ReconcileInterval)
 	go func() {

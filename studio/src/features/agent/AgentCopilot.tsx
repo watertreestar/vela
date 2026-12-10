@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  Alert,
   Badge,
   Button,
   Card,
@@ -315,7 +314,7 @@ export interface AgentCopilotPanelProps {
   starterPrompts?: string[];
   status?: string;
   error?: unknown;
-  notice?: string;
+  unavailableReason?: string;
   onSend?: (text: string) => void;
   onStop?: () => void;
   onApprove?: AgentToolDecisionHandler;
@@ -331,7 +330,7 @@ export function AgentCopilotPanel({
   starterPrompts = [],
   status,
   error,
-  notice,
+  unavailableReason,
   onSend,
   onStop,
   onApprove,
@@ -339,7 +338,7 @@ export function AgentCopilotPanel({
 }: AgentCopilotPanelProps) {
   const [draft, setDraft] = useState('');
   const isBusy = status === 'submitted' || status === 'streaming';
-  const canSend = Boolean(draft.trim()) && !isBusy;
+  const canSend = Boolean(draft.trim()) && !isBusy && !unavailableReason;
   const contextLabel = useMemo(() => getContextLabel(context), [context]);
   const contextDetails = context && typeof context === 'object' && Array.isArray(context.details) ? context.details : [];
   useEffect(() => {
@@ -348,7 +347,7 @@ export function AgentCopilotPanel({
 
   const send = () => {
     const content = draft.trim();
-    if (!content || isBusy) return;
+    if (!content || isBusy || unavailableReason) return;
     onSend?.(content);
     setDraft('');
   };
@@ -377,12 +376,12 @@ export function AgentCopilotPanel({
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             autoSize={{ minRows: 2, maxRows: 5 }}
-            placeholder="描述要检查、生成或执行的构建任务"
+            placeholder={unavailableReason ? "Agent 暂不可用" : "描述要检查、生成或执行的构建任务"}
             aria-label="Agent 消息输入"
-            disabled={isBusy}
+            disabled={isBusy || Boolean(unavailableReason)}
           />
-          <div className="agent-copilot__composer-actions">
-            <Text type="secondary">Enter 发送 · Shift + Enter 换行</Text>
+          <div className={`agent-copilot__composer-actions${unavailableReason ? " agent-copilot__composer-actions--unavailable" : ""}`}>
+            <Text type="secondary">{unavailableReason || "Enter 发送 · Shift + Enter 换行"}</Text>
             {isBusy ? (
               <Tooltip title="停止生成"><Button icon={<BorderOutlined />} onClick={onStop} aria-label="停止 Agent" /></Tooltip>
             ) : (
@@ -400,9 +399,8 @@ export function AgentCopilotPanel({
           </div>
         )}
       </div>
-      {notice && <Alert className="agent-copilot__notice" type="warning" showIcon message="当前为说明模式" description={String(notice)} />}
       {Boolean(error) && <InlineNotice className="agent-copilot__error" title="Agent 请求失败" detail={String(error)} />}
-      <AgentMessageList messages={messages} status={status} onApprove={onApprove} onDeny={onDeny} starterPrompts={starterPrompts} onStarter={setDraft} />
+      <AgentMessageList messages={messages} status={status} onApprove={onApprove} onDeny={onDeny} starterPrompts={unavailableReason ? [] : starterPrompts} onStarter={setDraft} />
     </Drawer>
   );
 }

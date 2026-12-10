@@ -72,6 +72,7 @@ async function mockApi(page: Page): Promise<MockApiState> {
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (method === "GET" && path === "/api/health") return json({ status: "ok" });
+    if (method === "GET" && path === "/api/capabilities") return json({ windowsSigningConfigured: false });
     if (method === "GET" && path === "/api/products") return json([product, singleTargetProduct]);
     if (method === "GET" && path === "/api/builds") return json(state.builds.map(withRelease));
     if (method === "GET" && path === "/api/product-releases") return json([]);
@@ -393,7 +394,8 @@ test("构建助手未配置时展示安全本地状态而不请求 Agent", async
   await page.waitForLoadState("networkidle");
   const count = state.requests.length;
   await page.getByRole("button", { name: "打开构建助手" }).click();
-  await expect(page.getByText(/Agent 服务未配置；不会发起 API 请求/)).toBeVisible();
+  await expect(page.getByText("尚未配置 Agent 服务，暂不能发送消息。")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Agent 消息输入" })).toBeDisabled();
   expect(state.requests).toHaveLength(count);
 });
 

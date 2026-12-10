@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Form, Radio, Select, Space, Spin, Tag, Typography } from "antd";
+import { Button, Descriptions, Form, Radio, Select, Space, Spin, Tag, Typography } from "antd";
 import type { RadioChangeEvent } from "antd";
 import {
   listSourceProviderProjects,
@@ -295,16 +295,14 @@ export function GitLabContainerImageSourceEditor({
           />
         </Form.Item>
       </div>
-      <Alert
-        type={source.deliveryMode === "offline" ? "warning" : "info"}
-        showIcon
-        message={source.deliveryMode === "offline" ? "镜像将进入离线安装包" : "运行时按镜像摘要拉取"}
-        description={
-          source.deliveryMode === "offline"
-            ? "Runner 经服务端获取 OCI 归档并校验镜像摘要；构建时间和安装包体积会随镜像增大。"
-            : "Compose 镜像地址会锁定为 repository@sha256:…；标签后续变动不会影响本次构建快照。"
-        }
-      />
+      <div className="vela-source-guidance" role="status">
+        <Tag color={source.deliveryMode === "offline" ? "warning" : "default"}>
+          {source.deliveryMode === "offline" ? "离线归档" : "在线拉取"}
+        </Tag>
+        <Text type="secondary">{source.deliveryMode === "offline"
+          ? "镜像将进入离线安装包。Runner 经服务端获取 OCI 归档并校验镜像摘要；构建时间和安装包体积会随镜像增大。"
+          : "运行时按镜像摘要拉取。Compose 镜像地址会锁定为 repository@sha256:…；标签后续变动不会影响本次构建快照。"}</Text>
+      </div>
       {error && (
         <InlineNotice
           title="GitLab 容器镜像读取失败"

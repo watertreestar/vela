@@ -76,6 +76,9 @@ async function installMockAPI(page: Page, options: { oidcEnabled?: boolean } = {
     if (pathname === "/api/health") {
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "ok" }) });
     }
+    if (pathname === "/api/capabilities") {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ windowsSigningConfigured: false }) });
+    }
     if (pathname === "/api/auth/config") {
       return route.fulfill({
         status: 200,
