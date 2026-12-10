@@ -50,8 +50,9 @@ type Server struct {
 	gitLabWebhookSecretRef  string
 	componentRequestMu      *sync.Mutex
 	gitLabHub               *GitLabHubRuntime
-	loginLimiter            *loginRateLimiter
-	ephemeralSessionKey     string
+	loginLimiter             *loginRateLimiter
+	ephemeralSessionKey      string
+	windowsSigningConfigured bool
 }
 
 type resolveDependencies struct {
@@ -98,8 +99,9 @@ type ServerOptions struct {
 	ConfiguredSecretRefs []string
 	// These role-specific references enforce governance immediately before a
 	// GitLab provider or webhook credential is resolved or used.
-	GitLabProviderSecretRef string
-	GitLabWebhookSecretRef  string
+	GitLabProviderSecretRef  string
+	GitLabWebhookSecretRef   string
+	WindowsSigningConfigured bool
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
@@ -141,8 +143,9 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		secretResolver:          options.SecretResolver,
 		secretBackend:           options.SecretBackend,
 		configuredSecretRefs:    normalizeConfiguredSecretRefs(configuredSecretRefs),
-		gitLabProviderSecretRef: providerSecretRef,
-		gitLabWebhookSecretRef:  webhookSecretRef,
+		gitLabProviderSecretRef:  providerSecretRef,
+		gitLabWebhookSecretRef:   webhookSecretRef,
+		windowsSigningConfigured: options.WindowsSigningConfigured,
 	}
 }
 
@@ -197,6 +200,7 @@ func (s Server) Routes() http.Handler {
 	s.registerGitLabHubRoutes(mux)
 	s.registerProductReleaseRoutes(mux)
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/capabilities", s.withAuth(s.capabilities, roleViewer, roleProduct, roleQA, roleOperator, roleAdmin))
 	mux.HandleFunc("GET /api/auth/config", s.publicAuthConfig)
 	mux.HandleFunc("POST /api/auth/login", s.localLoginEndpoint)
 	mux.HandleFunc("GET /api/auth/me", s.withAuth(s.currentAuthMe, roleViewer, roleProduct, roleQA, roleOperator, roleAdmin))
@@ -307,6 +311,31 @@ func (s Server) Routes() http.Handler {
 
 func (s Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s Server) capabilities(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, domain.ServerCapabilities{
+		WindowsSigningConfigured: s.windowsSigningConfigured,
+	})
+}
+
+func (s Server) resolveWindowsSigningOption(target string, requested *bool) (bool, string, error) {
+	if target != "windows" {
+		return false, "", nil
+	}
+	if requested != nil {
+		if *requested {
+			if !s.windowsSigningConfigured {
+				return false, "", apperr.Validation("WINDOWS_SIGNING_NOT_CONFIGURED", "Windows code signing is not configured on this server").WithField("windowsSigning")
+			}
+			return true, "pending", nil
+		}
+		return false, "skipped", nil
+	}
+	if s.windowsSigningConfigured {
+		return true, "pending", nil
+	}
+	return false, "skipped", nil
 }
 
 func (s Server) metrics(w http.ResponseWriter, r *http.Request) {
@@ -872,22 +901,30 @@ func (s Server) createBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	windowsSigningRequested, windowsSigningStatus, signingErr := s.resolveWindowsSigningOption(request.Target, request.WindowsSigning)
+	if signingErr != nil {
+		writeError(w, http.StatusBadRequest, signingErr)
+		return
+	}
+
 	now := time.Now().UTC()
 	build := domain.Build{
-		ID:                randomID(),
-		Kind:              domain.BuildKindCandidate,
-		ProductID:         request.ProductID,
-		Target:            request.Target,
-		Profile:           request.Profile,
-		Customer:          request.Customer,
-		Version:           request.Version,
-		ReleaseChannel:    request.ReleaseChannel,
-		Status:            domain.BuildPendingApproval,
-		Variables:         request.Variables,
-		ComponentVersions: request.ComponentVersions,
-		CreatedAt:         now,
-		UpdatedAt:         now,
-		Logs:              []domain.BuildLog{logEntryForRequest(r, "system", "candidate build request created")},
+		ID:                      randomID(),
+		Kind:                    domain.BuildKindCandidate,
+		ProductID:               request.ProductID,
+		Target:                  request.Target,
+		Profile:                 request.Profile,
+		Customer:                request.Customer,
+		Version:                 request.Version,
+		ReleaseChannel:          request.ReleaseChannel,
+		Status:                  domain.BuildPendingApproval,
+		WindowsSigningRequested: windowsSigningRequested,
+		WindowsSigningStatus:    windowsSigningStatus,
+		Variables:               request.Variables,
+		ComponentVersions:       request.ComponentVersions,
+		CreatedAt:               now,
+		UpdatedAt:               now,
+		Logs:                    []domain.BuildLog{logEntryForRequest(r, "system", "candidate build request created")},
 	}
 	if !product.CandidateApprovalRequired {
 		build.Status = domain.BuildDispatching
@@ -1780,6 +1817,29 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 			if integrityErr == nil {
 				build.BuildLockHash = request.BuildLockHash
 				build.SmokeVerified = true
+			}
+		}
+		if status == domain.BuildSucceeded && build.Target == "windows" {
+			if request.WindowsSigned != nil {
+				if build.WindowsSigningRequested && !*request.WindowsSigned {
+					integrityErr = apperr.Business("WINDOWS_SIGNING_REQUIRED_BUT_NOT_APPLIED", "Windows code signing was requested for this build but was not applied by the runner")
+					status = domain.BuildFailed
+					request.Error = "WINDOWS_SIGNING_REQUIRED_BUT_NOT_APPLIED"
+					build.WindowsSigningApplied = false
+					build.WindowsSigningStatus = "unsigned"
+				} else if *request.WindowsSigned {
+					build.WindowsSigningApplied = true
+					build.WindowsSigningStatus = "signed"
+				} else {
+					build.WindowsSigningApplied = false
+					build.WindowsSigningStatus = "skipped"
+				}
+			} else if !build.WindowsSigningRequested {
+				build.WindowsSigningApplied = false
+				build.WindowsSigningStatus = "skipped"
+			} else {
+				build.WindowsSigningApplied = false
+				build.WindowsSigningStatus = "unsigned"
 			}
 		}
 		build.Status = status
@@ -3795,6 +3855,20 @@ func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time)
 		output.CreatedAt = &createdAt
 		break
 	}
+	if build.Target == "windows" {
+		output.WindowsSigningRequested = build.WindowsSigningRequested
+		output.WindowsSigningApplied = build.WindowsSigningApplied
+		output.WindowsSigningStatus = build.WindowsSigningStatus
+	}
+	reportMetadata := map[string]string{}
+	if build.Target == "windows" && build.WindowsSigningStatus != "" {
+		reportMetadata["windowsSigningStatus"] = build.WindowsSigningStatus
+		reportMetadata["windowsSigningRequested"] = strconv.FormatBool(build.WindowsSigningRequested)
+		reportMetadata["windowsSigningApplied"] = strconv.FormatBool(build.WindowsSigningApplied)
+	}
+	if len(reportMetadata) == 0 {
+		reportMetadata = nil
+	}
 	return domain.ReproducibilityReport{
 		GeneratedAt:     generatedAt,
 		BuildID:         build.ID,
@@ -3810,6 +3884,7 @@ func (s Server) reproducibilityReport(build domain.Build, generatedAt time.Time)
 		BuildLock:       build.BuildLock,
 		SourceArtifacts: sourceArtifacts,
 		OutputArtifact:  output,
+		Metadata:        reportMetadata,
 		ReleaseLineage:  lineage,
 		Runner: domain.ReproducibilityRunner{
 			RunnerID:   build.RunnerID,

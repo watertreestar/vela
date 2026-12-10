@@ -869,4 +869,29 @@ describe("AntD 控制台业务合约", () => {
     await user.click(screen.getByRole("button", { name: "认证与角色" }));
     expect(await screen.findByRole("tab", { name: "修改密码" })).toBeInTheDocument();
   });
+
+  it("账号密码错误时在登录框显示具体原因而非请求失败", async () => {
+    const state = setupApi();
+    const baseFetch = state.fetchMock;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input.toString(), "http://localhost:8080");
+      if (url.pathname === "/api/auth/login" && options?.method === "POST") {
+        return new Response(JSON.stringify({ error: {
+          code: "AUTH_INVALID_CREDENTIALS",
+          messageKey: "errors.request.failed",
+          message: "invalid username or password",
+        } }), { status: 401, headers: { "Content-Type": "application/json" } });
+      }
+      return baseFetch(input, options);
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await user.click(screen.getByRole("button", { name: "认证与角色" }));
+    await user.type(screen.getByLabelText("用户名"), "admin");
+    await user.type(screen.getByLabelText("密码"), "wrong-password");
+    await user.click(screen.getByRole("button", { name: /^登\s*录$/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("用户名或密码不正确，或账号已停用");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("请求失败");
+  });
 });

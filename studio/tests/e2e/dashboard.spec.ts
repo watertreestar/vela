@@ -72,6 +72,7 @@ async function mockApi(page: Page): Promise<MockApiState> {
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (method === "GET" && path === "/api/health") return json({ status: "ok" });
+    if (method === "GET" && path === "/api/capabilities") return json({ windowsSigningConfigured: false });
     if (method === "GET" && path === "/api/products") return json([product, singleTargetProduct]);
     if (method === "GET" && path === "/api/builds") return json(state.builds.map(withRelease));
     if (method === "GET" && path === "/api/product-releases") return json([]);

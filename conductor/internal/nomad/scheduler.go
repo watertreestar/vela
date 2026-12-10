@@ -183,7 +183,17 @@ func (s NomadScheduler) buildJobWithSecrets(build domain.Build, product domain.P
 	addEnv(env, "LSAPCTL_BUILD_CMD", s.cfg.LSAPCTLBuildCmd)
 	addEnv(env, "LINUX_PACKAGER_CMD", s.cfg.LinuxPackagerCmd)
 	addEnv(env, "WINDOWS_PACKAGER_CMD", s.cfg.WindowsPackagerCmd)
-	addEnv(env, "WINDOWS_SIGNING_CMD", s.cfg.WindowsSigningCmd)
+	if build.Target == "windows" {
+		wantSign := build.WindowsSigningRequested || (build.WindowsSigningStatus == "" && strings.TrimSpace(s.cfg.WindowsSigningCmd) != "")
+		if wantSign && build.WindowsSigningStatus != "skipped" {
+			addEnv(env, "WINDOWS_SIGNING_CMD", s.cfg.WindowsSigningCmd)
+			env["VELA_WINDOWS_SIGNING_ENABLED"] = "true"
+		} else {
+			env["VELA_WINDOWS_SIGNING_ENABLED"] = "false"
+		}
+	} else {
+		addEnv(env, "WINDOWS_SIGNING_CMD", s.cfg.WindowsSigningCmd)
+	}
 	addEnv(env, "SECRET_ENV_PREFIX", s.cfg.SecretEnvPrefix)
 	if s.cfg.AuthEnabled {
 		env["PACKAGING_API_TOKEN_FILE"] = s.cfg.RunnerAuthTokenFile

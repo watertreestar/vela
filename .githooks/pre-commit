@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -eu
+PY_BIN="python3"
+if ! command -v "$PY_BIN" >/dev/null 2>&1; then
+  PY_BIN="python"
+fi
+exec "$PY_BIN" "$(git rev-parse --show-toplevel)/scripts/git_hooks_cli.py" pre-commit

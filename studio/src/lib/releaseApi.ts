@@ -37,6 +37,9 @@ export interface BoundReleaseBuild {
   finalSha256?: string;
   displayFileName?: string;
   smokeVerifiedAt?: string;
+  windowsSigningRequested?: boolean;
+  windowsSigningApplied?: boolean;
+  windowsSigningStatus?: string;
   repackageError?: string;
 }
 export interface ProductRelease {
@@ -45,6 +48,7 @@ export interface ProductRelease {
   version: string;
   targetChannel: ReleaseChannel;
   targetPlatforms: string[];
+  windowsSigning?: boolean;
   createdBy: string;
   docsStatus: string;
   artifactsStatus: string;
@@ -84,7 +88,7 @@ export function listProductReleases(productId = ""): Promise<ProductRelease[]> {
   return request(`/api/product-releases${productId ? `?productId=${encodeURIComponent(productId)}` : ""}`);
 }
 export function getProductRelease(id: string): Promise<ProductRelease> { return request(releasePath(id)); }
-export function createProductRelease(input: { productId: string; version: string; targetChannel: ReleaseChannel; targetPlatforms: string[]; cloneFromReleaseId?: string }): Promise<ProductRelease> {
+export function createProductRelease(input: { productId: string; version: string; targetChannel: ReleaseChannel; targetPlatforms: string[]; windowsSigning?: boolean; cloneFromReleaseId?: string }): Promise<ProductRelease> {
   return request("/api/product-releases", { method: "POST", body: JSON.stringify(input) });
 }
 export function saveProductNotes(release: ProductRelease, notes: ProductNotes): Promise<ProductRelease> {

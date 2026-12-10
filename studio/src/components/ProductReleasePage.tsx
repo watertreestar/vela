@@ -105,12 +105,14 @@ export function ProductReleasePage({
   auth,
   initialReleaseId = "",
   initialProductId = "",
+  windowsSigningConfigured = false,
 }: {
   products: Product[];
   builds: BuildRecord[];
   auth: AuthState;
   initialReleaseId?: string;
   initialProductId?: string;
+  windowsSigningConfigured?: boolean;
 }) {
   const [notice, holder] = message.useMessage();
   const [productId, setProductId] = useState(initialProductId || products[0]?.id || "");
@@ -131,8 +133,10 @@ export function ProductReleasePage({
     version: string;
     targetChannel: ReleaseChannel;
     targetPlatforms: string[];
+    windowsSigning?: boolean;
     cloneFromReleaseId?: string;
   }>();
+  const watchedCreatePlatforms = Form.useWatch("targetPlatforms", createForm) || [];
   const [productForm] = Form.useForm<ProductForm>();
   const [engineeringForm] = Form.useForm<EngineeringForm>();
   const [reason, setReason] = useState("");
@@ -192,9 +196,10 @@ export function ProductReleasePage({
       version: createPrefill?.version || "",
       targetChannel: createPrefill?.targetChannel || "beta",
       targetPlatforms: createPrefill?.targetPlatforms || [],
+      windowsSigning: windowsSigningConfigured,
       cloneFromReleaseId: createPrefill?.cloneFromReleaseId,
     });
-  }, [createModalOpen, createPrefill, createForm]);
+  }, [createModalOpen, createPrefill, createForm, windowsSigningConfigured]);
 
   const syncedReleaseId = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -928,6 +933,17 @@ export function ProductReleasePage({
                             render: (_, row) => (
                               <Space direction="vertical" size={2}>
                                 <StatusTag meta={getReleaseRepackageMeta(row.bound?.repackageStatus)} />
+                                {row.target === "windows" && (
+                                  row.bound?.windowsSigningStatus === "signed" || row.bound?.windowsSigningApplied ? (
+                                    <Tag color="success">已签名</Tag>
+                                  ) : row.bound?.windowsSigningStatus === "pending" ? (
+                                    <Tag color="processing">待签名</Tag>
+                                  ) : row.bound?.windowsSigningStatus === "skipped" || selected.windowsSigning === false ? (
+                                    <Tag>未签名（已跳过）</Tag>
+                                  ) : (
+                                    <Tag color="warning">未签名</Tag>
+                                  )
+                                )}
                                 <span>{row.bound?.repackagedBuildId}</span>
                                 <span>{row.bound?.smokeVerifiedAt ? "冒烟通过" : "未验证"}</span>
                                 {row.bound?.repackageError && (
@@ -1064,6 +1080,20 @@ export function ProductReleasePage({
           <Form.Item name="targetPlatforms" label="目标平台" rules={[{ required: true, type: "array", min: 1 }]}>
             <Select mode="multiple" options={(product?.targets || []).map((value) => ({ value, label: formatTargetLabel(value) }))} />
           </Form.Item>
+          {watchedCreatePlatforms.includes("windows") && (
+            <Form.Item
+              name="windowsSigning"
+              label="Windows 代码签名"
+              valuePropName="checked"
+              extra={
+                windowsSigningConfigured
+                  ? "当前服务端已配置签名命令，可自由开启或跳过签名（结果会写入发布证据）"
+                  : "当前服务端未配置签名命令（WINDOWS_SIGNING_CMD），请保持关闭以跳过签名，或在服务端配置后开启"
+              }
+            >
+              <Switch aria-label="发布单 Windows 代码签名" />
+            </Form.Item>
+          )}
           <Form.Item name="cloneFromReleaseId" label="克隆文案自（可选）">
             <Select
               allowClear

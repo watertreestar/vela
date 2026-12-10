@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, Drawer, Empty, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { AutoComplete, Button, Drawer, Empty, Form, Input, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
-import { PlusOutlined } from "@ant-design/icons";
+import { CopyOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import type { DockerWorkload, JSONObject, SystemdWorkload, Workload } from "../types/vela";
 import { formatRuntimeLabel } from "../lib/statusLabels";
 import "./advanced-workload-editor.css";
@@ -29,6 +29,7 @@ interface EditableWorkload extends Workload {
 }
 
 interface ParsedManifest extends JSONObject {
+  components?: Array<{ id?: string }>;
   workloads?: EditableWorkload[];
 }
 
@@ -75,12 +76,16 @@ interface JsonObjectFieldProps {
 }
 
 function JsonObjectField({ value, onChange, placeholder }: JsonObjectFieldProps) {
+  const [jsonMode, setJsonMode] = useState(false);
   const [draft, setDraft] = useState(() => JSON.stringify(value || {}, null, 2));
   const [error, setError] = useState("");
+  const [newKey, setNewKey] = useState("");
+  const [newVal, setNewVal] = useState("");
   useEffect(() => {
     setDraft(JSON.stringify(value || {}, null, 2));
     setError("");
   }, [value]);
+  const entries = Object.entries(value || {});
   const commit = () => {
     try {
       const parsed: unknown = JSON.parse(draft || "{}");
@@ -94,21 +99,89 @@ function JsonObjectField({ value, onChange, placeholder }: JsonObjectFieldProps)
       setError("请输入有效 JSON；修正后失焦即可应用。");
     }
   };
+  const updateEntry = (key: string, nextVal: string) => {
+    onChange({ ...(value || {}), [key]: nextVal });
+  };
+  const removeEntry = (key: string) => {
+    const next = { ...(value || {}) };
+    delete next[key];
+    onChange(next);
+  };
+  const addEntry = () => {
+    const trimmed = newKey.trim();
+    if (!trimmed) return;
+    onChange({ ...(value || {}), [trimmed]: newVal });
+    setNewKey("");
+    setNewVal("");
+  };
   return (
-    <div>
-      <Input.TextArea
-        value={draft}
-        autoSize={{ minRows: 3, maxRows: 8 }}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        placeholder={placeholder}
-      />
-      {error && (
-        <Text type="danger" className="advanced-workload-error">
-          {error}
-        </Text>
+    <Space direction="vertical" size={8} style={{ width: "100%" }}>
+      <Space size={8} align="center">
+        <Switch size="small" aria-label="环境变量 JSON 源码模式" checked={jsonMode} onChange={setJsonMode} />
+        <Text type="secondary">{jsonMode ? "JSON 源码编辑" : "结构化键值编辑"}</Text>
+      </Space>
+      {jsonMode ? (
+        <div>
+          <Input.TextArea
+            aria-label="环境变量 JSON"
+            value={draft}
+            autoSize={{ minRows: 3, maxRows: 8 }}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            placeholder={placeholder}
+          />
+          {error && (
+            <Text type="danger" className="advanced-workload-error">
+              {error}
+            </Text>
+          )}
+        </div>
+      ) : (
+        <Space direction="vertical" size={6} style={{ width: "100%" }}>
+          {entries.map(([k, v]) => (
+            <Space key={k} size={6} style={{ width: "100%", display: "flex" }}>
+              <Input size="small" aria-label={`环境变量名 ${k}`} value={k} disabled style={{ width: 170 }} />
+              <Input
+                size="small"
+                aria-label={`环境变量值 ${k}`}
+                value={String(v ?? "")}
+                onChange={(event) => updateEntry(k, event.target.value)}
+                style={{ flex: 1 }}
+              />
+              <Button
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={`删除环境变量 ${k}`}
+                onClick={() => removeEntry(k)}
+              />
+            </Space>
+          ))}
+          <Space size={6} style={{ width: "100%", display: "flex" }}>
+            <Input
+              size="small"
+              aria-label="新增环境变量名"
+              placeholder="变量名，如 CUSTOMER_NAME"
+              value={newKey}
+              onChange={(event) => setNewKey(event.target.value)}
+              style={{ width: 170 }}
+            />
+            <Input
+              size="small"
+              aria-label="新增环境变量值"
+              placeholder="变量值，如 {{customer.name}}"
+              value={newVal}
+              onChange={(event) => setNewVal(event.target.value)}
+              onPressEnter={addEntry}
+              style={{ flex: 1 }}
+            />
+            <Button size="small" icon={<PlusOutlined />} aria-label="添加环境变量" disabled={!newKey.trim()} onClick={addEntry}>
+              添加
+            </Button>
+          </Space>
+        </Space>
       )}
-    </div>
+    </Space>
   );
 }
 
@@ -133,6 +206,14 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
     }
   }, [manifestText]);
   const workloads = Array.isArray(parsed?.workloads) ? parsed.workloads : [];
+  const componentOptions = useMemo(
+    () =>
+      (Array.isArray(parsed?.components) ? parsed.components : [])
+        .map((item) => item.id || "")
+        .filter(Boolean)
+        .map((id) => ({ value: id })),
+    [parsed],
+  );
   useEffect(() => {
     if (!workloads.some((item) => item.id === selectedId)) {
       setSelectedId(workloads[0]?.id || "");
@@ -166,6 +247,30 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
     setSelectedId(id);
     setDrawerOpen(true);
   };
+  const cloneWorkload = (source: EditableWorkload) => {
+    if (!parsed) return;
+    const next = structuredClone(parsed);
+    next.workloads ||= [];
+    const base = source.id || "workload";
+    let candidate = `${base}-copy`;
+    let idx = 2;
+    while (next.workloads.some((item) => item.id === candidate)) {
+      candidate = `${base}-copy-${idx++}`;
+    }
+    next.workloads.push({ ...structuredClone(source), id: candidate });
+    onChange(JSON.stringify(next, null, 2));
+    setSelectedId(candidate);
+    setDrawerOpen(true);
+  };
+  const removeWorkload = (targetId: string) => {
+    if (!parsed) return;
+    const next = structuredClone(parsed);
+    next.workloads = (next.workloads || []).filter((item) => item.id !== targetId);
+    onChange(JSON.stringify(next, null, 2));
+    if (selectedId === targetId) {
+      setDrawerOpen(false);
+    }
+  };
   if (!parsed) {
     return (
       <InlineNotice inline tone="warning" title="工作负载编辑器需要有效的产品配置 JSON" detail="请修正产品配置 JSON 后再编辑工作负载。" />
@@ -197,9 +302,27 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
                 title: "操作",
                 key: "actions",
                 render: (_, item) => (
-                  <Button size="small" onClick={() => { setSelectedId(item.id || ""); setDrawerOpen(true); }}>
-                    编辑
-                  </Button>
+                  <Space size={4}>
+                    <Button size="small" onClick={() => { setSelectedId(item.id || ""); setDrawerOpen(true); }}>
+                      编辑
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<CopyOutlined />}
+                      disabled={disabled}
+                      onClick={() => cloneWorkload(item)}
+                    >
+                      复制
+                    </Button>
+                    <Popconfirm
+                      title={`确认删除工作负载「${item.id || "未命名"}」？`}
+                      onConfirm={() => removeWorkload(item.id || "")}
+                    >
+                      <Button size="small" danger icon={<DeleteOutlined />} disabled={disabled}>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  </Space>
                 ),
               },
             ]}
@@ -219,9 +342,11 @@ export function AdvancedWorkloadEditor({ manifestText, onChange, disabled }: Adv
                 <Input value={workload.id || ""} onChange={(event) => patch(["id"], event.target.value)} />
               </Form.Item>
               <Form.Item label="关联组件">
-                <Input
+                <AutoComplete
                   value={workload.component || ""}
-                  onChange={(event) => patch(["component"], event.target.value)}
+                  options={componentOptions}
+                  placeholder="选择或输入组件 ID"
+                  onChange={(value) => patch(["component"], value)}
                 />
               </Form.Item>
               <Form.Item label="模块条件">
@@ -312,7 +437,7 @@ function DockerFields({ value, patch }: DockerFieldsProps) {
                   autoSize={{ minRows: 2, maxRows: 5 }}
                 />
               </Form.Item>
-              <Form.Item className="advanced-workload-wide" label="环境变量（JSON）">
+              <Form.Item className="advanced-workload-wide" label="环境变量">
                 <JsonObjectField
                   value={value.environment}
                   onChange={(next) => patch(["docker", "environment"], next)}

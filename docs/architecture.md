@@ -1,24 +1,26 @@
 # Vela Architecture
 
+> **延伸专题**：关于 Nomad、Bun Runner 与 Dagger 的职责边界、Linux 双路径（`USE_DAGGER_FOR_LINUX=true/false`）以及 Windows `raw_exec` 分工，详见 [Nomad 与 Dagger 架构专题](nomad-and-dagger-architecture.md)。
+
 ## Architecture
 
 ```mermaid
 flowchart LR
-  User[Product / Release User] --> UI[Radix Web Console]
-  UI --> API[Go Packaging API]
+  User[Product / Release User] --> UI[Vela Studio<br/>React + Ant Design]
+  UI --> API[Conductor API<br/>Go Control Plane]
 
-  API --> Store[(PostgreSQL<br/>builds, uploads, manifests)]
+  API --> Store[(PostgreSQL / JSONStore<br/>builds, releases, manifests, audit)]
   API --> ProductRepo[(Product Manifests<br/>products/*)]
-  API --> Nomad[Nomad Scheduler]
-  API --> S3[(S3-compatible storage<br/>artifacts + installers)]
+  API --> Nomad[Nomad Scheduler<br/>ACL + Task Variables]
+  API --> S3[(S3 / RustFS / Astrum<br/>inputs + installers + evidence)]
 
-  Nomad --> LinuxRunner[Linux Runner<br/>Docker + Bun + Dagger]
-  Nomad --> WindowsRunner[Windows Runner<br/>Bun + Inno Setup + SignTool]
+  Nomad --> LinuxRunner[Linux Runner<br/>Docker + Bun + optional Dagger]
+  Nomad --> WindowsRunner[Windows Runner<br/>raw_exec + Bun + Inno Setup + optional SignTool]
 
   LinuxRunner --> API
   WindowsRunner --> API
 
-  SourceRepos[Service Repos / CI Artifacts] --> S3
+  SourceRepos[GitLab / OCI / S3 / Astrum] --> S3
   Upload[Manual Uploads] --> API
 ```
 
@@ -34,36 +36,31 @@ sequenceDiagram
   participant Runner
   participant S3
 
-  User->>UI: select product, target, version, profile, config overrides
+  User->>UI: select product, target, version, profile, signing & config overrides
   UI->>API: POST /api/builds
-  API->>Store: save build as pending_approval
+  API->>Store: save candidate build (dispatching/queued or pending_approval)
+  API->>Nomad: write task variable + submit batch job
   API-->>UI: build record
 
-  User->>UI: approve build
-  UI->>API: POST /api/builds/{id}/approve
-  API->>Nomad: submit batch job
-  API->>Store: status=queued, nomadJobId=...
-
-  Nomad->>Runner: start Linux or Windows runner
-  Runner->>API: POST /api/runner/tasks/claim
+  Nomad->>Runner: start Linux (docker) or Windows (raw_exec) runner
+  Runner->>API: POST /api/runner/tasks/{id}/claim
   API->>Store: status=running, runnerId=...
-  API-->>Runner: build lock + final config + component URIs
+  API-->>Runner: build lock + final config + locked components
 
-  Runner->>API: POST /api/runner/heartbeat
-  Runner->>API: download locked private components through scoped proxy
-  Runner->>Runner: render config and generate Dagger plan
-  Runner->>Runner: Dagger packages Linux tar.gz / Windows raw_exec builds setup.exe
-  Runner->>API: POST /api/uploads for package + checksum
-  API->>S3: store package when ARTIFACT_STORE=s3
+  Runner->>API: POST /api/runner/tasks/{id}/heartbeat
+  Runner->>API: download locked private components through build-scoped proxy
+  Runner->>Runner: render config, templates & lsapctl-runtime.json
+  Runner->>Runner: Linux Dagger/tar (.tar.gz) or Windows Inno Setup + optional SignTool (.exe)
+  Runner->>API: POST /api/runner/tasks/{id}/artifacts/final & checksum
+  API->>S3: store package + checksum
   Runner->>API: POST /api/runner/tasks/{id}/complete
-  API->>Store: status=succeeded, artifactUri, downloadUrl
+  API->>Store: status=succeeded, artifactUri, signing status
 
-  User->>UI: validate preview installer
-  UI->>API: POST /api/builds/{id}/validate-preview
-  API->>Store: status=preview_validated
-  User->>UI: promote to release
-  UI->>API: POST /api/builds/{id}/publish
-  API->>Store: status=published, releaseChannel=release
+  User->>UI: qualify candidate for QA + create Product Release
+  UI->>API: POST /api/product-releases & trigger BuildLock Repackage
+  API->>Nomad: submit controlled release_repackage job
+  User->>UI: dual-sign docs & final approve release
+  API->>Store: atomic ChannelPointer update (beta / rc / stable)
 ```
 
 ## Build State Machine

@@ -93,6 +93,7 @@ import {
   getAuthGeneration,
   getBuildLock,
   getHealth,
+  getServerCapabilities,
   getPublicAuthConfig,
   loginLocalUser,
   OIDC_CONFIG,
@@ -163,6 +164,7 @@ import { ScrollArea } from "./components/ScrollArea";
 import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
 import { AutomationWorkflowPage } from "./components/AutomationWorkflowPage";
 import { AdvancedWorkloadEditor } from "./components/AdvancedWorkloadEditor";
+import { ManifestTargetAndDefaultsEditor } from "./components/ManifestTargetAndDefaultsEditor";
 import { BuildExecutionGraph } from "./components/BuildExecutionGraph";
 import { ProductReleasePage } from "./components/ProductReleasePage";
 import { BuildQAQualification } from "./components/BuildQAQualification";
@@ -252,6 +254,7 @@ interface BuildFormState {
   customer: string;
   version: string;
   releaseChannel: string;
+  windowsSigning?: boolean;
   installDir: string;
   webPort: string;
   serviceVersion: string;
@@ -1062,6 +1065,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ErrorValue>("");
   const [health, setHealth] = useState<HealthState>({ state: "checking", checkedAt: "" });
+  const [windowsSigningConfigured, setWindowsSigningConfigured] = useState(false);
   const [form, setForm] = useState<BuildFormState>({
     productId: initialRoute.productId,
     target: "linux",
@@ -1202,16 +1206,18 @@ export default function App() {
     setLoading(!manual);
     setError("");
     try {
-      const [p, b, u, r] = await Promise.all([
+      const [p, b, u, r, caps] = await Promise.all([
         listProducts(),
         listBuilds(),
         listUploads(),
         listRunners(),
+        getServerCapabilities().catch(() => ({ windowsSigningConfigured: false })),
       ]);
       setProducts(p);
       setBuilds(b);
       setUploads(u);
       setRunners(r);
+      setWindowsSigningConfigured(Boolean(caps?.windowsSigningConfigured));
       const selectedProduct = p.find((item) => item.id === routeProductId) || p.find((item) => item.id === form.productId) || p[0];
       if (selectedProduct && selectedProduct.id !== product?.id) {
         await selectProduct(selectedProduct, true, { syncRoute: false, confirmDirty: false });
@@ -1454,7 +1460,7 @@ export default function App() {
     const port = Number(form.webPort);
     if (!form.productId) throw new Error("请选择产品");
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Web 端口必须在 1 到 65535 之间");
-    return {
+    const basePayload: JSONObject = {
       productId: form.productId,
       kind: "candidate",
       target: form.target,
@@ -1462,6 +1468,9 @@ export default function App() {
       customer: form.customer,
       version: form.version,
       releaseChannel: form.releaseChannel,
+      ...(form.target === "windows"
+        ? { windowsSigning: form.windowsSigning ?? windowsSigningConfigured }
+        : {}),
       variables: parseObject(form.variablesText, "构建变量"),
       componentOverrides: parseObject(form.componentOverridesText, "组件覆盖"),
       componentVersions: parseObject(form.componentVersionsText, "组件版本"),
@@ -1474,6 +1483,7 @@ export default function App() {
         modules: form.modules,
       },
     };
+    return basePayload;
   }
 
   async function create() {
@@ -2083,6 +2093,7 @@ export default function App() {
                 askAgent={openAgent}
                 logBuildId={logBuildId}
                 setLogBuildId={changeLogBuild}
+                windowsSigningConfigured={windowsSigningConfigured}
               />
             )}
           </div>
@@ -2343,6 +2354,7 @@ interface PageProps {
   askAgent: (prompt?: string) => void;
   logBuildId: string;
   setLogBuildId: (id: string, options?: RouteSyncOptions) => void;
+  windowsSigningConfigured: boolean;
 }
 
 function Page(props: PageProps) {
@@ -2403,7 +2415,7 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} />;
+  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} windowsSigningConfigured={props.windowsSigningConfigured} />;
   if (page === "storage" || page === "uploads" || page === "registries") {
     const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
     return (
@@ -2618,7 +2630,8 @@ function CreateForm({
   create,
   auth,
   busy,
-}: Pick<PageProps, "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy">) {
+  windowsSigningConfigured,
+}: Pick<PageProps, "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy" | "windowsSigningConfigured">) {
   const [step, setStep] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [stepError, setStepError] = useState("");
@@ -2924,6 +2937,27 @@ function CreateForm({
             ))}
           </datalist>
         </Form.Item>
+        {form.target === "windows" && (
+          <Form.Item
+            className="is-wide"
+            label={<FieldLabel tip="可选开关：开启后将调用服务端 WINDOWS_SIGNING_CMD 执行代码签名；未配置签名命令时开启会被服务端拦截，跳过签名仍可正常构建。">Windows 代码签名</FieldLabel>}
+          >
+            <Space wrap align="center">
+              <Switch
+                aria-label="Windows 代码签名"
+                checked={form.windowsSigning ?? windowsSigningConfigured}
+                onChange={(checked) => patch("windowsSigning", checked)}
+              />
+              <Text type="secondary">
+                {(form.windowsSigning ?? windowsSigningConfigured)
+                  ? windowsSigningConfigured
+                    ? "本次构建将执行代码签名（服务端已配置签名命令）"
+                    : "当前服务端尚未配置签名命令（WINDOWS_SIGNING_CMD），提交时将被拦截"
+                  : "本次构建将跳过代码签名，并在制品证据中标记为未签名"}
+              </Text>
+            </Space>
+          </Form.Item>
+        )}
       </div>
     </section>
   );
@@ -3915,62 +3949,13 @@ function ProductsWorkbench({
             onChange={(checked) => patchManifest((current) => ({ ...current, candidateApprovalRequired: checked }))}
           />
         </div>
-        <div className="vela-target-grid">
-          {targets.map((target) => {
-            const cfg = parsedManifest.targetConfig?.[target] || {};
-            const modeKey = target === "windows" ? "installer" : "runtime";
-            const modeLabel = target === "windows" ? "安装器类型" : "运行方式";
-            const modeValue = String((cfg.config || {})[modeKey] || "");
-            const templateEntries = Object.entries(cfg.templates || {});
-            return (
-              <section key={target} className="vela-target-pane" aria-label={`目标平台 ${target}`}>
-                <div className="vela-target-pane-head">
-                  <Text strong>{target === "windows" ? "Windows 安装包" : target === "linux" ? "Linux 安装包" : formatTargetLabel(target)}</Text>
-                  <Tag>{formatTargetLabel(target)}</Tag>
-                </div>
-                <Form.Item label="默认安装目录">
-                  <Input
-                    aria-label={`${target} 默认安装目录`}
-                    value={cfg.installDir || ""}
-                    onChange={(event) => patchTarget(target, { installDir: event.target.value })}
-                  />
-                </Form.Item>
-                <Form.Item label="安装包前缀">
-                  <Input
-                    aria-label={`${target} 安装包前缀`}
-                    value={cfg.packageName || ""}
-                    onChange={(event) => patchTarget(target, { packageName: event.target.value })}
-                  />
-                </Form.Item>
-                <Form.Item label={modeLabel}>
-                  <Input
-                    aria-label={`${target} ${modeLabel}`}
-                    value={modeValue}
-                    onChange={(event) =>
-                      patchTarget(target, {
-                        config: { ...(cfg.config || {}), [modeKey]: event.target.value },
-                      })
-                    }
-                  />
-                </Form.Item>
-                <div className="vela-target-templates">
-                  <Text type="secondary">打包模板</Text>
-                  <Space wrap size={4}>
-                    {templateEntries.length ? (
-                      templateEntries.map(([outFile, tplPath]) => (
-                        <Tooltip key={outFile} title={tplPath}>
-                          <Tag>{outFile}</Tag>
-                        </Tooltip>
-                      ))
-                    ) : (
-                      <Text type="secondary">无</Text>
-                    )}
-                  </Space>
-                </div>
-              </section>
-            );
-          })}
-        </div>
+        <ManifestTargetAndDefaultsEditor
+          targets={targets}
+          parsedManifest={parsedManifest}
+          disabled={!canWrite}
+          onPatchManifest={patchManifest}
+          onPatchTarget={patchTarget}
+        />
       </Form>
     </div>
   );
@@ -5132,6 +5117,19 @@ function BuildDrawer({
                 <Descriptions.Item label="更新时间">{when(build.updatedAt)}</Descriptions.Item>
                 <Descriptions.Item label="执行尝试">第 {Number(build.attempt || 0) + 1} 次</Descriptions.Item>
                 <Descriptions.Item label="Nomad 任务">{build.nomadJobId || "尚未调度"}</Descriptions.Item>
+                {build.target === "windows" && (
+                  <Descriptions.Item label="Windows 代码签名">
+                    {build.windowsSigningStatus === "signed" || build.windowsSigningApplied ? (
+                      <Tag color="success">已签名</Tag>
+                    ) : build.windowsSigningStatus === "pending" ? (
+                      <Tag color="processing">待签名</Tag>
+                    ) : build.windowsSigningStatus === "skipped" ? (
+                      <Tag>未签名（已跳过）</Tag>
+                    ) : (
+                      <Tag color="warning">未签名</Tag>
+                    )}
+                  </Descriptions.Item>
+                )}
               </Descriptions>
               <BuildLifecycle build={build} />
               <ContextNote title="详情以构建快照为准" tone="secure">

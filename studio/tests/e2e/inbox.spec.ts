@@ -35,6 +35,7 @@ async function setup(page: Page, role = "admin") {
     if (path === "/api/auth/me") return json({ role, permissions: [] });
     if (path === "/api/auth/logout") return json({ status: "ok", revoked: true });
     if (path === "/api/health") return json({ status: "ok" });
+    if (path === "/api/capabilities") return json({ windowsSigningConfigured: false });
     if (path === "/api/products") return json([product]);
     if (path === "/api/products/p/manifest") return json(product);
     if (path === "/api/builds") return json([build]);

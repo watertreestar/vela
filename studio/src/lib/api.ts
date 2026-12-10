@@ -593,6 +593,10 @@ export function getHealth(): Promise<{ status: string }> {
   return request<{ status: string }>("/api/health");
 }
 
+export function getServerCapabilities(): Promise<{ windowsSigningConfigured: boolean }> {
+  return request<{ windowsSigningConfigured: boolean }>("/api/capabilities");
+}
+
 export function getPublicAuthConfig(): Promise<Partial<OIDCConfig>> {
   return request<Partial<OIDCConfig>>("/api/auth/config");
 }

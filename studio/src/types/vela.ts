@@ -772,6 +772,9 @@ export interface BuildRecord {
   checksumUploadId?: string;
   artifactVerifiedAt?: string;
   artifactVerificationStatus?: string;
+  windowsSigningRequested?: boolean;
+  windowsSigningApplied?: boolean;
+  windowsSigningStatus?: string;
   releaseReady?: boolean;
   error?: string;
   variables?: JSONObject;
@@ -792,6 +795,10 @@ export interface BuildRecord {
   automationWorkflowVersion?: number;
   automationWorkflowSnapshot?: AutomationWorkflow;
   automationNodeRuns?: AutomationNodeRun[];
+}
+
+export interface ServerCapabilities {
+  windowsSigningConfigured: boolean;
 }
 
 export interface UploadRecord {

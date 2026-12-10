@@ -24,6 +24,15 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
+## Nomad/Dagger 架构文档、Windows 可选签名、Manifest 编辑优化与 Vela 信任检查链（2026-12-10）
+
+需求以 [精简版](docs/requirements/optional-signing-manifest-ux-and-ci-trust.human.md) 与 [详细版](docs/requirements/optional-signing-manifest-ux-and-ci-trust.ai-spec.md) 为准。本轮在 `feature/inbox-integration-test` 上交付四项能力：
+
+1. **Nomad 与 Dagger 架构文档**：新增 [docs/nomad-and-dagger-architecture.md](docs/nomad-and-dagger-architecture.md) 并同步 [docs/architecture.md](docs/architecture.md)，明确 Conductor、Nomad、Bun Runner、可选 Dagger 内核与 Windows `raw_exec` 四层边界、`USE_DAGGER_FOR_LINUX=true/false` 取舍及 Milestone A 远程 Dagger Engine 演进路线。
+2. **Windows 代码签名构建/发布时可选**：`GET /api/capabilities` 暴露非敏感 `windowsSigningConfigured` 状态；`BuildRequest`、`ProductRelease` 与重封包动作支持 `windowsSigning` 可选开关（覆盖候选构建及 `beta`/`rc`/`stable` 全部通道）；显式开启但服务端未配置 `WINDOWS_SIGNING_CMD` 时返回 `400 WINDOWS_SIGNING_NOT_CONFIGURED`（Fail-Closed）；Nomad 调度在跳过签名时显式不注入 `WINDOWS_SIGNING_CMD` 并写入 `VELA_WINDOWS_SIGNING_ENABLED=false`；Runner 回传 `windowsSigned` 并在构建详情、发布目标表及可复现性报告中明确标注「已签名 / 未签名（已跳过）/ 未签名」。
+3. **产品清单（Manifest）编辑体验优化**：抽离 `studio/src/components/ManifestTargetAndDefaultsEditor.tsx` 支持目标打包模板映射与默认运行时配置（端口/客户/密码策略/模块）结构化增删改；增强 `studio/src/components/AdvancedWorkloadEditor.tsx` 支持结构化环境变量键值编辑（保留 JSON 源码切换）、组件 ID 自动联想及一键复制/删除工作负载。
+4. **Vela 自身提交与 CI 信任检查链**：新增跨平台 Python 3 本地钩子入口 `scripts/git_hooks_cli.py`（`install`/`pre-commit`/`pre-push`/`check`）与 `.githooks/pre-commit`、`.githooks/pre-push`，并新增 `.github/workflows/vela-ci.yml` 与 `.gitlab-ci.yml` 两套分层并行流水线配置（统一锚定 `scripts/verify_cli.py`）。
+
 ## 站内信多账号升级（累计门禁通过，ubuntu-a 现场验收部分通过）
 
 用户确认：按通知类型映射五角色；固定角色 Token 按共享身份；旧全局已读所有账号继承、旧未读维持未读；按每读者 `readAt` 计算保留期，只清理过期个人已读详情，仍有未读用户时不得删除通知。通知类型矩阵、首次提醒基线、可见态轮询、合并/筛选/深链、清理不复活已读的契约见上述双文档。Phase 14 已实现五角色类型权限、服务端读者身份、双存储个人已读、旧全局基线继承、超期个人时间压缩与中文通知；Conductor vet/test/全包 race 及真实隔离 PG18 迁移、回滚、双账号进程重启通过。最后收紧标准 OIDC `sub` 后，受影响 API/store race 再次通过。实现与证据边界见 [后端交付记录](docs/plan/reviews/inbox-multi-reader-backend-2026-12-08.md)。Phase 15 已实现 12 秒可见态轮询、首次静默基线、切号隔离、合并提醒、筛选和五类安全深链；Studio 类型检查、全量 Vitest/Playwright、生产构建及 Kettu 桌面/手机检查通过。最终累计 19 项中 17 项通过，Runner 缺少 `tsc`；Python 145 项测试出现 1 个 error，单独复跑 145/145 通过，原错误原因未确定。详见 [Studio 交付记录](docs/plan/reviews/inbox-multi-reader-studio-2026-12-08.md)。Phase 16 的独立复审、部署及 live 未执行，未推送。

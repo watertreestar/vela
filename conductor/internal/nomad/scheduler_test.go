@@ -217,6 +217,38 @@ func TestNomadJobUsesRawExecForWindowsRunner(t *testing.T) {
 	if task.Env["WINDOWS_SIGNING_CMD"] != "signtool sign /fd SHA256 C:\\packaging\\setup.exe" {
 		t.Fatalf("windows signing env missing: %#v", task.Env)
 	}
+	if task.Env["VELA_WINDOWS_SIGNING_ENABLED"] != "true" {
+		t.Fatalf("expected VELA_WINDOWS_SIGNING_ENABLED=true, got %#v", task.Env)
+	}
+}
+
+func TestNomadJobSkipsWindowsSigningWhenDisabled(t *testing.T) {
+	scheduler := NomadScheduler{cfg: config.Config{
+		APIBaseURL:           "http://packaging-api:8080",
+		MinIOBucket:          "packaging-artifacts",
+		WindowsNodeClass:     "windows-packager",
+		WindowsRunnerCommand: "bun C:\\packaging-runner\\package-runner.ts",
+		WindowsPackagerCmd:   "iscc C:\\packaging\\setup.iss",
+		WindowsSigningCmd:    "signtool sign /fd SHA256 C:\\packaging\\setup.exe",
+	}}
+
+	job := scheduler.buildJob(domain.Build{
+		ID:                      "build-2-nosign",
+		ProductID:               "lsap",
+		Target:                  "windows",
+		Profile:                 "qa",
+		Version:                 "1.0.0",
+		WindowsSigningRequested: false,
+		WindowsSigningStatus:    "skipped",
+	}, domain.Product{ID: "lsap", Name: "LSAP"})
+
+	task := job.TaskGroups[0].Tasks[0]
+	if _, exists := task.Env["WINDOWS_SIGNING_CMD"]; exists {
+		t.Fatalf("expected WINDOWS_SIGNING_CMD to be omitted when signing is skipped: %#v", task.Env)
+	}
+	if task.Env["VELA_WINDOWS_SIGNING_ENABLED"] != "false" {
+		t.Fatalf("expected VELA_WINDOWS_SIGNING_ENABLED=false, got %#v", task.Env)
+	}
 }
 
 func TestNomadJobInjectsResolvedSecretEnvironment(t *testing.T) {
