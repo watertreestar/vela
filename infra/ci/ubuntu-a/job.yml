@@ -1,0 +1,10 @@
+vela-acceptance-components:
+  stage: build
+  environment:
+    name: vela-component-acceptance
+    action: access
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_BRANCH == "vela-mvp-acceptance" && $CI_COMMIT_REF_PROTECTED == "true" && $VELA_COMPONENT_REQUEST_ID && !$SCENARIO'
+    - when: never
+  script:
+    - python scripts/acceptance.py

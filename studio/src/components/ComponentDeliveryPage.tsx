@@ -1,5 +1,5 @@
 import { FlowSteps } from "./FlowSteps";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Modal, Radio, Popover, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
@@ -164,9 +164,12 @@ export function ComponentDeliveryPage({
     }
   }
 
+  const refreshId = useRef(0);
   async function refresh() {
+    const id = ++refreshId.current;
     setLoading(true); setError("");
     const results = await Promise.allSettled([getComponentBuildPolicy(), listComponentBuildRequests(), listComponentVersions(search, offset)]);
+    if (refreshId.current !== id) return;
     if (results[0].status === "fulfilled") setPolicies(results[0].value || []);
     if (results[1].status === "fulfilled") setRequests(results[1].value || []);
     if (results[2].status === "fulfilled") { setVersions(results[2].value.items || []); setTotal(results[2].value.total); }
@@ -187,7 +190,49 @@ export function ComponentDeliveryPage({
     }
   }
   const inSettings = isRepositoryTab(activeTab);
-  useEffect(() => { if (!inSettings) void refresh(); }, [inSettings, search, offset]);
+  useEffect(() => {
+    if (!inSettings) void refresh();
+    return () => { refreshId.current++; };
+  }, [inSettings, search, offset]);
+  const tracking = (activeTab === "requests" || activeTab === "catalog") &&
+    requests.some(row => ["queued", "submitting", "running", "awaiting_outputs", "verifying"].includes(row.status));
+  const [trackingError, setTrackingError] = useState(false);
+  useEffect(() => {
+    if (!tracking || busy || loading) return;
+    let stopped = false;
+    let timer: number;
+    const poll = async () => {
+      if (document.hidden) return;
+      const id = refreshId.current;
+      try {
+        const next = await listComponentBuildRequests() || [];
+        if (stopped || id !== refreshId.current) return;
+        const known = new Set(requests.filter(row => row.status === "succeeded").map(row => row.id));
+        const completed = next.some(row => row.status === "succeeded" && !known.has(row.id));
+        if (completed) {
+          const catalog = await listComponentVersions(search, offset);
+          if (stopped || id !== refreshId.current) return;
+          setVersions(catalog.items || []);
+          setTotal(catalog.total);
+        }
+        setTrackingError(false);
+        setRequests(next);
+      } catch {
+        if (!stopped && id === refreshId.current) setTrackingError(true);
+      }
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!stopped && !document.hidden) timer = window.setTimeout(() => void poll().finally(schedule), 5000);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [tracking, requests, search, offset, busy, loading]);
   useEffect(() => {
     if (activeTab === "raw" && !rawLoaded && !rawLoading) {
       void loadRawObjects(rawPrefix);
@@ -218,6 +263,7 @@ export function ComponentDeliveryPage({
         {detail.gitlab && <p>项目 {detail.gitlab.projectId} · 流水线 #{detail.gitlab.pipelineId} · 任务 #{detail.gitlab.jobId} · {detail.gitlab.commit}</p>}
       </div>}
     </Drawer>
+    {tracking && trackingError && <InlineNotice title="暂时无法更新构建进度" detail="已保留上次结果，稍后将自动重试。" />}
     {error && <InlineNotice title="组件交付操作未完成" detail={error} onClose={() => setError("")} />}
     <Tabs
       activeKey={activeTab}
@@ -237,7 +283,7 @@ export function ComponentDeliveryPage({
                 <Typography.Text type="secondary">共 {total} 条</Typography.Text>
               </div>
               <div className="vela-table-card-toolbar-actions">
-                <Input.Search aria-label="搜索组件目录" placeholder="搜索组件、版本或平台" allowClear style={{ width: 280 }} onSearch={(value) => { setSearch(value); setOffset(0); }} />
+                <Input.Search aria-label="搜索组件目录" key={search} defaultValue={search} placeholder="搜索组件、版本或请求 ID" allowClear style={{ width: 280 }} onSearch={(value) => { setSearch(value); setOffset(0); }} />
               </div>
             </>
           }
@@ -359,6 +405,7 @@ export function ComponentDeliveryPage({
             <>
               <div className="vela-table-card-toolbar-meta">
                 <Typography.Text strong>组件构建请求</Typography.Text>
+                {tracking && <Typography.Text type="secondary">自动更新中</Typography.Text>}
                 {!canOperate && <SubtleChip>只读</SubtleChip>}
                 {!loading && policies.length === 0 && (
                   <Typography.Text type="secondary">
@@ -434,6 +481,11 @@ export function ComponentDeliveryPage({
               render: (_, row) => <Space direction="vertical" size={4}>
                 {!["succeeded", "failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "cancel"))}>取消</Button>}
                 {["failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "retry"))}>重试为新请求</Button>}
+                {row.status === "succeeded" && (
+                  <Button type="link" size="small" onClick={() => {
+                    setSearch(row.id); setOffset(0); selectTab("catalog");
+                  }}>查看已收录组件</Button>
+                )}
                 {row.status === "submission_unknown" && canManage && (
                   <Button size="small" disabled={busy} onClick={() => {
                     setError(""); setResolution(undefined); setPipelineId(null); setReason(""); setResolveRow(row);

@@ -46,3 +46,20 @@
 - 配置备份为 `~/vela-collab/nomad/nomad.hcl.bak-20261212-083318`。如需回滚，在无活动任务时恢复为同目录的 `nomad.hcl`，校验后仅重启该实例。
 - 16 时 33 分和 16 时 37 分先后提交隔离构建 `e3fbd4d6ee40`、`c486a8976821`，均在首次执行成功，Nomad 分配均为 complete。Runner 鉴权开启，S3 下载分别为 5,244,520 和 5,244,524 字节，各自 SHA-256 与对应记录一致。
 - 首次完成后第 60、120、185 和 245 秒检查，`vela-linux-runner:collab` 始终为 `sha256:ef84867332caeffa841621ab6a4d6d38c6a34c1bed4084d3b62128d2c4bf1eec`，期间未拉取或重建。复验后节点可调度、Docker 驱动健康、API 返回 200。此结论覆盖本轮观察窗口。
+
+## 补充复验 · 磁盘与 GitLab 组件入库
+
+根分区经 `df -B1 /` 测得可用空间从 2,512,113,664 增至 8,532,897,792 字节。清理了构建缓存、无标签镜像、失败的临时容器和经逐文件比对确认重复的恢复验证模块缓存。保留数据库卷、原模块缓存、备份、对象和带标签镜像。复验后 Linux Runner 镜像摘要未变。
+
+在 Studio 组件构建记录发起请求，选择项目 `root/vela-mvp-gitlab-20261206-96d28a`，手动输入受保护分支 `vela-mvp-acceptance`，选择 `linux/amd64` 和 `api`、`web` 中的一项或两项，每次使用新版本。保持记录页可见，待状态自动更新，点击“查看已收录组件”。隔离项目生成包含验收元数据和上传脚本的样例 ZIP，验证范围截至组件入库及下载。
+
+| 请求 | GitLab 流水线 / 作业 | 入库结果 |
+| --- | --- | --- |
+| cr-196b6886bcba | #40 / #37 | api，1.0.0-qa.1797066001786 |
+| cr-36ab37689d93 | #41 / #38 | api、web，1.0.0-qa.1797066190191 |
+
+两次均核对了 RustFS 的 outputs.json 和对象数量、GitLab 作业提交、Vela verified 状态及下载字节数、SHA-256、ZIP 完整性和元数据。第二次由浏览器确认自动更新及过滤后两条记录。普通流水线 #42 仅运行 vela-studio-smoke 并成功。三条成功 Webhook 均为 candidate_registered。未触发产品发布或外部通知。
+
+隔离分支提交 `beb0790d5c0b5950f1e11f7994233ba468591d90` 采用 `infra/ci/ubuntu-a/job.yml` 和 `acceptance.py`。项目 1 的两项 AWS 变量均受保护并掩码，仅用于环境 `vela-component-acceptance`。策略 `vela-input-project1` 仅允许向 `arn:aws:s3:::vela-collab-inputs/requests/cr-*/*` 执行 PutObject。容器 `vela-project1-input-put` 使用 `~/vela-collab/component-ingress/relay.py`，仅在作业网通过 `vela-ci-input:8080` 接收指定路径的条件 PUT，由 RustFS 校验签名。单文件上限 1 MiB，未发布宿主端口。
+
+如需停用，先停止提交新请求，待在途作业结束后停止上述容器并禁用专用写入身份，移除该环境的两项变量。回退隔离分支的上述提交即可恢复原作业配置。保留已入库对象和验收记录。

@@ -158,3 +158,9 @@ flowchart LR
 | Milestone B | **Phase 4** | 验收权限隔离、事件重放、熔断、人工接管和信任根审批；不允许 Agent 决定 Vela 发布放行。 |
 
 Milestone B 可复用 Linux Docker Runner，不以 Milestone A 或 Dagger 1.0 为技术前提。两个后续 Milestone 均须先完成各自需求双文档，不计入 Milestone MVP 完成度。MVP 保持 `@dagger.io/dagger@0.21.3`，不升级 Beta；精准复跑提示、命名缓存和基础镜像固定只在对应 MVP Phase 内按需实现。
+
+## ubuntu-a 隔离项目组件验收
+
+在 ubuntu-a 隔离项目的验收分支，操作者从制品管理创建组件构建请求，选择 api 或 web 和 Linux amd64 版本。流水线按请求上传样本与清单，Vela 核对 GitLab 来源及文件大小、摘要后收录。验收应可重复，无正式发布或对外通知。
+
+组件构建记录或组件库可见时，存在排队、提交、构建、等待产出或核验中的请求则自动更新；不自动重新提交。成功后可按请求 ID 查看该次入库组件并清除筛选。

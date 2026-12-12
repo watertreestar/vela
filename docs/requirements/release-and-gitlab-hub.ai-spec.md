@@ -413,3 +413,9 @@ RustFS 远端测试通过 SSH 标准输入传递 POSIX 引用的环境导出脚�
 - **Phase 4**：验证最小权限、事件重放、隔离、熔断、人工接管及信任根审批，不把 LLM 决策耦合到 Vela 发布控制面。
 
 Milestone B 可使用现有 Linux Docker Runner，不依赖 Milestone A。MVP 保持 `@dagger.io/dagger@0.21.3`，不升级 Dagger 1.0 Beta。Phase 6 可按需吸收基础镜像 digest 固定与命名 CacheVolume；验收器可增加精准复跑提示，但不得减少检查。
+
+## ubuntu-a 隔离项目组件验收
+
+限定项目 1、受保护分支 vela-mvp-acceptance 和验收作业。仅用受保护、掩码变量提供独立上传身份，RustFS 只授权 vela-collab-inputs/requests/ 下的 PutObject。内部服务不映射主机端口，仅将签名且带禁止覆盖条件的 PUT 转发到固定 RustFS 目标。保留已有普通验收流水线。实际验收核对两次不同版本、请求标记、项目、提交、流水线、任务、清单、版本下载摘要与自动入库。区分验收样本与业务构建。
+
+组件构建记录或组件库可见时，存在排队、提交、构建、等待产出或核验中的请求则自动更新；不自动重新提交。成功后可按请求 ID 查看该次入库组件并清除筛选。

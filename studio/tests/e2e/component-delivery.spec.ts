@@ -124,3 +124,31 @@ test("组件请求按项目、输出、确认推进，返回保留内容且仅�
   await expect(editor).toBeHidden();
   expect(submissions).toEqual([expect.objectContaining({project:"org/engine",ref:"main",expected:[{componentId:"engine",version:"1.2.3",platform:"linux"}]})]);
 });
+
+test("组件请求自动入库，查看本次结果并清除筛选，不重复提交", async ({page}) => {
+  let ready = false;
+  let posts = 0;
+  const searches: string[] = [];
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    if (request.method() === "POST") posts++;
+    const url = new URL(request.url());
+    if (url.pathname === "/api/component-versions") searches.push(url.searchParams.get("search") || "");
+    const body = url.pathname === "/api/component-build-requests"
+      ? [{id:"cr-abc", projectPath:"org/api", ref:"main", status:ready ? "succeeded" : "running", expected:[]}]
+      : url.pathname === "/api/component-versions" ? {items:[],total:0}
+      : url.pathname === "/api/health" ? {status:"ok"} : [];
+    await route.fulfill({json:body});
+  });
+  await page.goto("/storage?asset=requests");
+  await expect(page.getByText("自动更新中")).toBeVisible();
+  ready = true;
+  await page.getByRole("button", {name:"查看已收录组件"}).click({timeout:15000});
+  const query = page.getByLabel("搜索组件目录");
+  await expect(query).toHaveValue("cr-abc");
+  await expect.poll(() => searches.at(-1)).toBe("cr-abc");
+  await query.fill("");
+  await query.press("Enter");
+  await expect.poll(() => searches.at(-1)).toBe("");
+  expect(posts).toBe(0);
+});
