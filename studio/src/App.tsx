@@ -1,6 +1,7 @@
 import { useDiscardDialog } from "./components/useDiscardDialog";
 import { DeliveryTrend } from "./components/DeliveryTrend";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -1141,6 +1142,9 @@ export default function App() {
   const [overlays, setOverlays] = useState<Record<OverlayKind, OverlayRecord[]>>({ profiles: [], customers: [] });
   const [detail, setDetail] = useState<BuildRecord | null>(null);
   const [detailData, setDetailData] = useState<BuildDetailData>(emptyBuildDetail);
+  const updateStableCheck = useCallback((release: ReleaseCheckResult) => {
+    setDetailData(current => ({ ...current, release }));
+  }, []);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<ErrorValue>("");
@@ -2213,6 +2217,7 @@ export default function App() {
       <BuildDrawer
         build={detail}
         data={detailData}
+        onStableCheck={updateStableCheck}
         open={detailOpen}
         activeTab={detailTab}
         onTabChange={changeDetailTab}
@@ -5319,6 +5324,7 @@ interface BuildDrawerProps {
   onRetry: () => void;
   onDismissError: () => void;
   onExecuteAutomationNode: (build: BuildRecord, node: AutomationNodeRun) => Promise<void>;
+  onStableCheck: (result: ReleaseCheckResult) => void;
   onQASaved: (build: BuildRecord) => Promise<void>;
 }
 
@@ -5339,6 +5345,7 @@ function BuildDrawer({
   onDismissError,
   onExecuteAutomationNode,
   onQASaved,
+  onStableCheck,
 }: BuildDrawerProps) {
   const release: Partial<ReleaseCheckResult> = data.release || {};
   const releaseReady = Boolean(release.releaseReady ?? build?.releaseCheckSummary?.releaseReady ?? build?.releaseReady);
@@ -5347,18 +5354,10 @@ function BuildDrawer({
   const context = buildActionContext(build, release, releaseReady, loading);
   const actions = buildActionItems(build, runAction, Boolean(busy));
   const primaryKeys: Record<string, true> = { approve: true, retry: true };
-  const releaseItems = (release.checks || []).map((item) => ({
-    key: item.id,
-    children: (
-      <div className="vela-gate-row">
-        <Tag color={item.status === "blocked" ? "error" : "success"}>{item.status === "blocked" ? "阻塞" : "通过"}</Tag>
-        <div>
-          <Text strong>{item.id === "release.qa-eligible" ? "Stable 通道 QA 验收" : item.title}</Text>
-          <Text type="secondary">{item.status === "blocked" ? gateReason(item, build?.qaQualification) : "检查通过"}</Text>
-        </div>
-      </div>
-    ),
-  }));
+  const [editingQA, setEditingQA] = useState(false);
+  useEffect(() => { setEditingQA(false); }, [build?.id, open]);
+  const mayQualify = canReleaseAction(auth, "qualify") && build?.status === "succeeded" && build.kind !== "release_repackage";
+  const qaShortcut = mayQualify && release.checks?.find(item => item.status === "blocked")?.id === "release.qa-eligible";
 
   const automationColumns: ColumnsType<AutomationNodeRun> = [
     {
@@ -5526,23 +5525,21 @@ function BuildDrawer({
         { key: "logs", label: "日志", children: <LogPanel build={build} data={data} logsOnly /> },
         {
           key: "release",
-          label: releaseReady ? "发布门禁（通过）" : "发布门禁",
+          label: "发布门禁",
           children: (
-            <div>
-              <div ref={gatePanel} tabIndex={-1}>
-                <BuildQAQualification build={build} auth={auth} onSaved={onQASaved} />
+            <div ref={gatePanel} tabIndex={-1}>
+              <div hidden={editingQA && mayQualify}>
+                <BuildChannelGate key={build.id} build={build} initial={data.release} onStableCheck={onStableCheck}
+                  onEdit={mayQualify ? () => setEditingQA(true) : undefined} />
               </div>
-              <Title level={4}>Stable 发布门禁</Title>
-              {releaseItems.length ? (
-                <div className="vela-gate-list">
-                  {releaseItems.map((item) => (
-                    <div key={item.key}>{item.children}</div>
-                  ))}
-                </div>
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回门禁检查项" />
+              {editingQA && mayQualify && (
+                <BuildQAQualification key={build.id} build={build} auth={auth}
+                  onCancel={() => setEditingQA(false)}
+                  onSaved={async updated => {
+                    await onQASaved(updated);
+                    setEditingQA(false);
+                  }} />
               )}
-              <BuildChannelGate buildId={build.id} qa={build.qaQualification} />
             </div>
           ),
         },
@@ -5668,6 +5665,7 @@ function BuildDrawer({
                   {build.productId} / {build.version || "—"}
                 </Text>
               </div>
+              {!(activeTab === "release" && build.status === "succeeded") && (
               <section className={`vela-drawer-command is-${context.tone}`} aria-label="构建下一步">
                 <div className="vela-drawer-command-copy">
                   <Text className="vela-drawer-command-label">{context.label}</Text>
@@ -5678,13 +5676,14 @@ function BuildDrawer({
                   <div className="vela-drawer-actions" aria-label="构建操作">
                     {showGate && (
                       <Button size="small" type="primary" onClick={() => {
+                        setEditingQA(qaShortcut);
                         onTabChange("release");
                         requestAnimationFrame(() => {
                           gatePanel.current?.focus({ preventScroll: true });
                           gatePanel.current?.scrollIntoView({ block: "nearest" });
                         });
                       }}>
-                        {canReleaseAction(auth, "qualify") && release.checks?.find(item => item.status === "blocked")?.id === "release.qa-eligible" ? "前往 QA 验收" : "查看发布门禁"}
+                        {qaShortcut ? "前往 QA 验收" : "查看发布门禁"}
                       </Button>
                     )}
                     {actions.map((item) => {
@@ -5710,6 +5709,7 @@ function BuildDrawer({
                   </div>
                 )}
               </section>
+              )}
               <Descriptions column={2} size="small">
                 <Descriptions.Item label="构建 ID">{build.id}</Descriptions.Item>
                 <Descriptions.Item label="目标 / 环境">

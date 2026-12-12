@@ -475,6 +475,8 @@ describe("AntD 控制台业务合约", () => {
     await user.click(screen.getByRole("button", { name: "build-success" }));
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
+    expect(within(drawer).queryByRole("button", { name: "保存 QA 资格" })).not.toBeInTheDocument();
+    await user.click(await within(drawer).findByRole("button", { name: "填写验收" }));
     expect(await within(drawer).findByRole("heading", { name: "QA 资格" })).toBeInTheDocument();
     await user.click(within(drawer).getByRole("combobox", { name: "允许通道" }));
     await user.click(await screen.findByText("Stable", { selector: ".ant-select-item-option-content" }));
@@ -563,8 +565,8 @@ describe("AntD 控制台业务合约", () => {
     await user.click(screen.getByRole("button", { name: "build-gated" }));
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
-    expect(within(drawer).getByRole("button", { name: "保存 QA 资格" })).toBeDisabled();
-    expect(within(drawer).getByText("只有测试验收人员或管理员可以验收，交付运维人员不能代替 QA。服务端仍执行最终授权。")).toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: /填写验收|修改验收|保存 QA 资格/ })).not.toBeInTheDocument();
+    expect(within(drawer).getByText("仅测试验收人员和管理员可修改验收结论。")).toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "发布 Release" })).not.toBeInTheDocument();
     expect(state.calls.some((entry) => /\/(qa-qualification|validate-preview|publish)$/.test(entry.path))).toBe(false);

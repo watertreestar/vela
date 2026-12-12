@@ -246,8 +246,7 @@ test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer"
   const next = drawer.getByRole("region", { name: "构建下一步" });
   await expect(next).toContainText("QA 已拒绝或撤销验收，当前无法用于 Stable 发布。");
   await next.getByRole("button", { name: "前往 QA 验收" }).click();
-  await expect(drawer.locator(".vela-gate-list")).not.toContainText("QA qualification must include");
-  await expect(drawer.locator(".vela-gate-list")).toContainText("当前无法用于 Stable 发布");
+  await expect(drawer.locator(".vela-gate-list")).toBeHidden();
   await expect(drawer.getByRole("heading", { name: "QA 资格" })).toBeVisible();
   await drawer.locator(".ant-select").filter({ has: page.getByLabel("验收结论") }).click();
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "具备发布资格" }).click();
@@ -848,4 +847,44 @@ test("手动上传不带产品，构建按上传 ID 明确引用已有文件", a
     componentOverrides: { guard: { kind: "manual-upload", uploadId: "upload-1", uri: "artifact://uploads/upload-1" } },
   });
   expect(state.requests.filter(r => r.path === "/api/uploads" && r.method === "POST")).toHaveLength(1);
+});
+
+test("发布门禁复查和切换通道只展示一份结果，验收可取消", async ({ page }) => {
+  await mockApi(page);
+  await page.route("**/api/builds/build-gated/release-check**", async route => {
+    const channel = new URL(route.request().url()).searchParams.get("channel") || "stable";
+    const checks = Array.from({ length: 16 }, (_, index) => ({
+      id: "pass-" + index, title: channel + " 检查 " + index, status: "pass",
+    }));
+    await route.fulfill({ json: { releaseReady: false, checks: [...checks, {
+      id: "release.qa-eligible", title: "QA", status: "blocked", reason: "QA qualification must include the requested release channel",
+    }] } });
+  });
+  await page.goto("/builds?build=build-gated&tab=release");
+  const drawer = page.getByRole("dialog", { name: "构建详情" });
+  const gate = drawer.getByRole("region", { name: "发布门禁检查" });
+  const rows = gate.getByRole("listitem");
+  await expect(rows).toHaveCount(1);
+  await expect(gate).not.toContainText("QA qualification must include");
+  await expect(gate).toContainText("当前无法用于 Stable 发布");
+  await expect(drawer.getByLabel("允许通道")).toHaveCount(0);
+  await gate.getByRole("button", { name: /查看已通过项/ }).click();
+  await expect(rows).toHaveCount(17);
+  for (const channel of ["Beta", "RC", "Stable"]) {
+    await gate.getByText(channel, { exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("当前无法用于 " + channel + " 发布");
+    await gate.getByRole("button", { name: /复\s*查/ }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(gate.getByRole("button", { name: /查看已通过项/ })).toBeVisible();
+    expect(await gate.evaluate(e => e.getBoundingClientRect().height)).toBeLessThan(350);
+  }
+  await gate.getByRole("button", { name: "修改验收" }).click();
+  await expect(gate).toBeHidden();
+  await drawer.getByLabel("测试摘要 / 拒绝原因").fill("临时草稿");
+  await drawer.locator(".gate-editor").getByRole("button", { name: /取\s*消/ }).click();
+  await expect(gate).toBeVisible();
+  await gate.getByRole("button", { name: "验收详情" }).click();
+  await expect(gate).toContainText("等待固定版本并重新验收");
+  await expect(gate).not.toContainText("临时草稿");
 });

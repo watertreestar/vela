@@ -372,9 +372,6 @@ select { font: inherit; }
 .vela-build-identity .ant-btn-link { justify-self: start; height: auto; padding: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .vela-build-identity > .ant-typography { color: var(--vela-muted); font-size: var(--vela-text-meta); }
 .vela-shell .vela-build-table .ant-table { background: transparent; }
-.vela-release-check { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 7px 0; border-bottom: 1px solid var(--vela-line); font-size: var(--vela-text-meta); }
-.vela-release-check:last-child { border-bottom: 0; }
-.vela-release-check .ant-tag { margin-inline-end: 0; }
 .vela-table-surface { overflow: hidden; border: 0; border-radius: var(--vela-radius-lg); background: var(--vela-bg-surface); box-shadow: var(--vela-shadow-card); }
 .vela-table-surface .ant-table-wrapper { overflow: hidden; }
 .vela-table-surface .ant-table { background: var(--vela-bg-surface); font-size: var(--vela-text-body); }
@@ -638,9 +635,6 @@ select { font: inherit; }
 .vela-locked-workloads { display: grid; gap: 8px; }
 .vela-locked-workloads > div { display: grid; grid-template-columns: 82px minmax(0,1fr); align-items: center; gap: 12px; min-height: 52px; padding: 10px 12px; border-radius: var(--vela-radius); background: var(--vela-subtle); }
 .vela-locked-workloads > div > div { display: grid; gap: 3px; }
-.vela-gate-list { display: grid; gap: 8px; }
-.vela-gate-row { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; align-items: start; padding: 12px 14px; border-radius: var(--vela-radius); background: var(--vela-subtle); }
-.vela-gate-row > div { display: grid; gap: 3px; }
 .vela-evidence-action { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; }
 @keyframes vela-json-status-enter { from { opacity: .45; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes vela-copy-confirm { 0% { transform: scale(.96); } 55% { transform: scale(1.04); } 100% { transform: scale(1); } }
@@ -945,4 +939,28 @@ select { font: inherit; }
   .vela-build-table .vela-table-actions .ant-btn-text { padding-inline: 5px; }
   /* The linked build ID opens the same drawer. Keep both actions when space permits. */
   .vela-build-table .build-detail-action:not(:last-child) { display: none; }
+}
+
+/* Build detail · release checks */
+.build-gate, .gate-editor { display: grid; gap: 10px; min-width: 0; }
+.build-gate-bar, .build-gate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.build-gate-actions { margin-inline-start: auto; }
+.build-gate-bar:first-child { padding-bottom: 10px; box-shadow: inset 0 -1px var(--vela-border-subtle); }
+.vela-gate-list, .gate-qa-details { max-height: min(320px, 36dvh); overflow: auto; overflow-wrap: anywhere; }
+.gate-qa-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: baseline; }
+.vela-gate-row { padding: 7px 10px; box-shadow: inset 0 -1px var(--vela-border-subtle); }
+.vela-gate-row[data-blocked=true] { background: var(--vela-bg-subtle); color: var(--vela-text-primary); }
+.build-gate .ant-segmented { background: var(--vela-bg-subtle); }
+.build-gate .ant-segmented-item-selected { color: var(--vela-brand-primary); background: var(--vela-brand-soft); font-weight: 600; box-shadow: none; }
+.gate-qa-details { background: var(--vela-bg-subtle); padding: 10px; border-radius: var(--vela-radius-md); margin: 0; }
+.gate-qa-details dt { color: var(--vela-text-muted); }
+.gate-qa-details dd { margin: 0; white-space: pre-wrap; }
+.gate-editor h4.ant-typography { margin: 0; font-size: var(--vela-text-page); }
+.gate-editor .ant-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.gate-editor .ant-form .ant-form-item { margin: 0; min-width: 0; }
+.gate-editor .ant-form .ant-form-item-label { padding-bottom: 3px; }
+.gate-editor .gate-wide { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  .gate-editor .ant-form { grid-template-columns: minmax(0, 1fr); }
+  .build-gate-bar, .build-gate-actions { gap: 6px; }
 }
