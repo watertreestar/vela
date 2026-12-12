@@ -28,7 +28,7 @@
 
 ## 未通过与未覆盖
 
-- P0 · 离线 Runner 镜像在任务完成数分钟后再次消失，后续调度回退到拉取不可用镜像。Nomad 日志显示磁盘超过分配回收阈值，不能据此断言镜像删除的唯一原因。磁盘使用 95%，约剩 2.4 GB。未清理现存数据。
+- P1 · Runner 镜像跨回收周期复验已通过，详见下文。磁盘仍使用 95%，余 2,393 MiB。该实例保留任务镜像后需关注磁盘增长。
 - P1 · 通知路由禁用且为空，critical 和 error 均无接收目标。未对外发送消息。
 - 无 Windows 节点、签名未配置、OIDC 未开启。GitLab Generic 包、Astrum、真实 OCI 镜像、带负载离线安装、外部通知、正式发布和通道回滚未获得本轮真实验收。未修改现存发布单、生产配置或推送外部通知。
 
@@ -37,4 +37,12 @@
 - `python scripts/verify_cli.py check --suite e2e --json` 累计 19 个门禁，最终一轮 18 个直接通过。Studio 单测报错定位到 QA 角色用例，摘要不足以确定原因。两个角色各自复跑通过，再按原命令 `npm test -- --run` 重跑 Studio 全套，33 个文件 239 项全部通过。未调整超时。不能把分次复跑写成一次全绿。
 - Runner 的类型检查与 Bun 打包通过。Windows 开发机与 ubuntu-a Linux 容器分别执行 35 项 Bun 测试，均通过。Linux 容器测试设置了夹具预期的 localhost API 地址。Windows 系统 tar 不保留该 Linux 可执行位，测试验证拒绝错误归档；真实成功路径在 Linux 容器与 Nomad 上复核。
 - `python scripts/verify_cli.py check --suite live --only-suite` 分组检查。SSH 转发到 ubuntu-a 的 19000、4646 和 18088。S3 对象锁、Nomad、制品保留通过，Nomad 采用 SSH 隧道内 HTTP，不代表生产 TLS 通过。通知路由覆盖失败。其余门禁按上述手工抽测与未覆盖范围处理。
-- 16 时 02 分从向导提交，16 时 05 分再次观察到镜像消失，已用隔离环境离线构建上下文恢复 collab 标记。未获准重启 Nomad，未更改其回收配置。下轮须在构建完成后等待超过回收周期，再提交新任务，确认不依赖人工补镜像。
+- 16 时 02 分从向导提交，16 时 05 分再次观察到镜像消失，已用隔离环境离线构建上下文恢复 collab 标记。
+
+## 补充复验 · Linux Runner 镜像保留
+
+经授权仅变更 ubuntu-a 上的 vela-collab 单节点 Nomad。重启前确认 7 个历史作业均已结束且无活动分配，核对备份字节一致，运行 nomad config validate 通过。只在 Docker 驱动 gc 块内设置 image = false，影响该实例所有任务的镜像保留。未调整容器、分配回收或 Docker 守护进程设置。
+
+- 配置备份为 `~/vela-collab/nomad/nomad.hcl.bak-20261212-083318`。如需回滚，在无活动任务时恢复为同目录的 `nomad.hcl`，校验后仅重启该实例。
+- 16 时 33 分和 16 时 37 分先后提交隔离构建 `e3fbd4d6ee40`、`c486a8976821`，均在首次执行成功，Nomad 分配均为 complete。Runner 鉴权开启，S3 下载分别为 5,244,520 和 5,244,524 字节，各自 SHA-256 与对应记录一致。
+- 首次完成后第 60、120、185 和 245 秒检查，`vela-linux-runner:collab` 始终为 `sha256:ef84867332caeffa841621ab6a4d6d38c6a34c1bed4084d3b62128d2c4bf1eec`，期间未拉取或重建。复验后节点可调度、Docker 驱动健康、API 返回 200。此结论覆盖本轮观察窗口。
