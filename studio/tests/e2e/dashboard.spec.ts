@@ -313,7 +313,7 @@ test("桌面侧栏默认是 64px 窄轨道并使用浅灰面域与留白分组",
     const cs = getComputedStyle(element);
     return { bg: cs.backgroundColor, borderRight: cs.borderRightWidth };
   });
-  expect(siderStyle.bg).toBe("rgb(246, 247, 248)");
+  expect(siderStyle.bg).toBe("rgb(245, 247, 247)");
   expect(siderStyle.borderRight).toBe("0px");
   await page.getByRole("button", { name: "展开导航" }).click();
   await expect(sider).not.toHaveClass(/ant-layout-sider-collapsed/);
@@ -350,14 +350,29 @@ test("创建向导提交 configOverrides 而非法端口不发请求", async ({ 
 });
 
 test("组件可切换固定链接和上传来源且不显示 BuildLock 侧栏", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name === "mobile-chrome", "desktop source composition coverage");
+  const mobile = testInfo.project.name === "mobile-chrome";
   await mockApi(page);
   await page.goto("/");
   await nav(page, "创建构建", testInfo.project.name);
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: /更\s*换/ }).first().click();
   const sourceSelect = page.locator(".ant-select").filter({ has: page.getByLabel("guard 来源") });
-  expect((await requireBoundingBox(sourceSelect)).width).toBeLessThanOrEqual(169);
+  const source = await requireBoundingBox(sourceSelect);
+  const version = await requireBoundingBox(page.getByLabel("guard 组件版本"));
+  expect(source.height).toBe(32);
+  expect(version.height).toBe(source.height);
+  expect(version.width).toBeCloseTo(source.width, 0);
+  if (mobile) expect(version.x).toBe(source.x);
+  else expect(version.y).toBe(source.y);
+  for (const name of ["仓库路径", "GitLab Package", "GitLab Job Artifact", "GitLab Image", "OCI 镜像", "产品默认"]) {
+    await sourceSelect.click();
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: name }).click();
+    const editor = page.locator(".vela-component-source");
+    await expect(editor).toBeVisible();
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const first = editor.locator(":is(.vela-source-grid,.vela-gitlab-source-grid,.oci-form-grid) .ant-form-item").first();
+    if (name !== "产品默认") expect((await requireBoundingBox(first)).width).toBeCloseTo(version.width, 0);
+  }
   await expect(page.locator(".vela-component-heading .ant-radio-group")).toHaveCount(0);
   expect(await page.locator(".vela-component-editor").evaluate((element) => getComputedStyle(element).borderTopWidth)).toBe("0px");
   await sourceSelect.click();

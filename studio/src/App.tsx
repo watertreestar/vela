@@ -2974,14 +2974,25 @@ function CreateForm({
     }
     return (
       <>
-        <Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按产品配置默认值和产品版本回退。">组件版本</FieldLabel>}>
-          <Input
-            aria-label={`${component.id} 组件版本`}
-            placeholder={component.version || form.version || "例如 1.8.0"}
-            value={componentVersions[component.id] || ""}
-            onChange={(event) => updateComponentVersion(component.id, event.target.value)}
-          />
-        </Form.Item>
+        <div className="component-source-header">
+          <Form.Item label="来源" htmlFor={`source-${component.id}`}>
+            <Select
+              id={`source-${component.id}`}
+              aria-label={`${component.id} 来源`}
+              value={mode}
+              onChange={(value) => changeSourceMode(component, value)}
+              options={sourceModes}
+            />
+          </Form.Item>
+          <Form.Item label={<FieldLabel tip="组件版本独立于产品版本；留空时按产品配置默认值和产品版本回退。">组件版本</FieldLabel>}>
+            <Input
+              aria-label={`${component.id} 组件版本`}
+              placeholder={component.version || form.version || "例如 1.8.0"}
+              value={componentVersions[component.id] || ""}
+              onChange={(event) => updateComponentVersion(component.id, event.target.value)}
+            />
+          </Form.Item>
+        </div>
         {editor}
       </>
     );
@@ -2994,7 +3005,7 @@ function CreateForm({
           <Title level={2}>选择交付目标</Title>
           <Text type="secondary">产品定义决定目标平台、目标环境、组件目录与打包模板。</Text>
         </div>
-        <Tag color="blue">候选构建</Tag>
+        <Tag className="candidate-label">候选构建</Tag>
       </div>
       <Form.Item htmlFor="vela-product-select" label={<FieldLabel tip="切换产品会重新加载产品配置默认值，并清理不兼容的组件覆盖。">产品</FieldLabel>}>
         <Select
@@ -3109,17 +3120,6 @@ function CreateForm({
                   </Button>
                 </div>
                 {open && <div className="component-edit-fields">
-                  <div className="vela-component-mode">
-                    <Text type="secondary">来源</Text>
-                    <Select
-                      className="vela-component-mode-select"
-                      size="small"
-                      aria-label={`${component.id} 来源`}
-                      value={mode}
-                      onChange={(value) => changeSourceMode(component, value)}
-                      options={sourceModes}
-                    />
-                  </div>
                   <div className="vela-component-source">{sourceEditor(component)}</div>
                 </div>}
               </article>

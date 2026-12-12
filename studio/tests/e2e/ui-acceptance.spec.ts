@@ -208,19 +208,19 @@ async function assertLayoutAndTokens(page: Page, routeName: string, projectName:
   expect(metrics.overflowX, `${projectName} ${routeName} horizontal overflow`).toBeLessThanOrEqual(1);
   expect(metrics.tokens, `${projectName} ${routeName} semantic CSS tokens exposed on :root`).toEqual({
     bgCanvas: "#ffffff",
-    bgSubtle: "#f6f7f8",
-    textPrimary: "#24282d",
-    borderDefault: "#e1e3e6",
-    brandPrimary: "#245fa6",
+    bgSubtle: "#f5f7f7",
+    textPrimary: "#202627",
+    borderDefault: "#d9dfe0",
+    brandPrimary: "#106965",
     radiusMd: "5px",
   });
   expect(metrics.bodyBg, `${projectName} ${routeName} body bg matches --vela-bg-canvas`).toBe("rgb(255, 255, 255)");
-  expect(metrics.bodyColor, `${projectName} ${routeName} body color matches --vela-text-primary`).toBe("rgb(36, 40, 45)");
+  expect(metrics.bodyColor, `${projectName} ${routeName} body color matches --vela-text-primary`).toBe("rgb(32, 38, 39)");
   if (metrics.primaryBtnBg !== null) {
-    expect(metrics.primaryBtnBg, `${projectName} ${routeName} primary button matches --vela-brand-primary`).toBe("rgb(36, 95, 166)");
+    expect(metrics.primaryBtnBg, `${projectName} ${routeName} primary button matches --vela-brand-primary`).toBe("rgb(16, 105, 101)");
   }
   if (metrics.tableThBg !== null) {
-    expect(metrics.tableThBg, `${projectName} ${routeName} table header matches --vela-bg-subtle`).toBe("rgb(246, 247, 248)");
+    expect(metrics.tableThBg, `${projectName} ${routeName} table header matches --vela-bg-subtle`).toBe("rgb(245, 247, 247)");
   }
   expect(metrics.bodySize, `${projectName} ${routeName} body font size`).toBeGreaterThanOrEqual(12);
   expect(metrics.bodySize, `${projectName} ${routeName} body font size`).toBeLessThanOrEqual(14);

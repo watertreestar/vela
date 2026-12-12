@@ -777,10 +777,10 @@ export function ProductReleasePage({
           </div>
           {errorBanner}
           <nav className="release-progress" aria-label="发布步骤">
-            {steps.map((label, index) => <button type="button" key={label} aria-current={index === stage ? "step" : undefined}
+            {steps.map((label, index) => <Button type="text" key={label} aria-current={index === stage ? "step" : undefined}
               disabled={busy || editing} onClick={() => setStage(index)}>
               <span aria-hidden="true">{complete[index] ? "✓" : index + 1}</span>{label}
-            </button>)}
+            </Button>)}
           </nav>
           {stage === 0 && <Descriptions size="small" column={{xs:1, sm:2}}>
             <Descriptions.Item label="产品">{products.find(p => p.id === selected.productId)?.name || selected.productId}</Descriptions.Item>
