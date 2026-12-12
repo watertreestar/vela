@@ -14,7 +14,7 @@ from typing import Any
 
 
 DEFAULT_API_URL = "http://127.0.0.1:8080"
-VALID_RETENTION_STATUSES = {"active", "expired", "permanent"}
+VALID_RETENTION_STATUSES = {"active", "expired", "permanent", "held"}
 VALID_DOWNLOAD_POLICIES = {"public", "platform", "restricted"}
 
 

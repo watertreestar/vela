@@ -167,3 +167,7 @@ type LockedWindowsInstaller struct {
 | Step 4 | Studio 目标平台与元数据编辑 UI | `cd studio && npm run typecheck && npm test -- --run` |
 | Step 5 | 全仓累计门禁 + 本机真实 Inno Setup 7 真编译与静默安装 | `python scripts/verify_cli.py check --suite e2e --json` + 真实 `ISCC.exe` 编出 `.exe` 并 `/VERYSILENT` 安装核对 |
 | Step 6 | `ubuntu-a` 部署 + 重建 `vela-linux-runner:collab` + Linux 真构建与容器内 `lsapctl` 实测 | 真实 Nomad 构建 + `lsapctl install` 实测 `docker load` 与 `data/` 保护及跳过备份 |
+
+## 隔离验收修正
+
+Linux 正式封包使用 Runner 预置的 lsapctl（默认 /opt/vela/bin/lsapctl，可通过 Runner 环境 LSAPCTL_BINARY_PATH 指定），不得重新编译或丢失。封包后检查根目录安装程序为唯一可执行普通文件、内容与封包前预置文件摘要一致。缺失或篡改时禁止回报验证成功。

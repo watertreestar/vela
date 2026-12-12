@@ -36,3 +36,7 @@ Vela 已具备产品组件自助定义、手动上传制品、安全解压及四
    - NSIS 引擎通过脚本生成、元数据/图标/文件清单/发布文档注入及模拟 `makensis` 编译器测试验证；
    - 自定义在线 `setup.iss` / `setup.nsi` 覆盖与 `release_repackage` 锁定复现行为测试通过。
 3. **Studio 与全仓门禁**：Studio 可配置 Linux 受保护路径、切换 Inno/NSIS、编辑元数据与上传 `.ico`；累计 `python scripts/verify_cli.py check --suite e2e --json` 全部通过。
+
+## 隔离验收修正
+
+Linux 正式封包使用 Runner 预置的 lsapctl（默认 /opt/vela/bin/lsapctl，可通过 Runner 环境 LSAPCTL_BINARY_PATH 指定），不得重新编译或丢失。封包后检查根目录安装程序为唯一可执行普通文件、内容与封包前预置文件摘要一致。缺失或篡改时禁止回报验证成功。

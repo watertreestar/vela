@@ -416,7 +416,18 @@ export function ComponentDeliveryPage({
                 );
               },
             },
-            { title: "错误", render: (_, row) => row.errorCode || row.message || row.cancellationError ? <><div><MonoText>{row.errorCode}</MonoText></div><div>{row.message}</div>{row.cancellationError && <div>取消错误：{row.cancellationError}</div>}</> : null },
+            {
+              title: "错误",
+              render: (_, row) => row.errorCode || row.message || row.cancellationError ? (
+                <>
+                  {row.status === "submission_unknown" ? (
+                    <div>{canManage ? "先在 GitLab 核对该分支的流水线，再绑定或确认失败。请勿重复提交。" : "请联系管理员核对 GitLab 流水线，请勿重复提交。"}</div>
+                  ) : (row.errorCode || row.message) && <div>{translateError({ code: row.errorCode, message: row.message })}</div>}
+                  {row.errorCode && <MonoText>{row.errorCode}</MonoText>}
+                  {row.cancellationError && <div>取消错误：{row.cancellationError}</div>}
+                </>
+              ) : null,
+            },
             {
               title: "操作", width: 138,
               align: "right",

@@ -33,6 +33,7 @@ class ArtifactRetentionCliTest(unittest.TestCase):
             },
         ]
 
+        uploads.append({**uploads[0], "id": "upload-held", "retentionStatus": "held"})
         with patch.object(artifact_retention_cli, "request_json", return_value=uploads):
             results = artifact_retention_cli.run_checks(parse_args("--api-url", "http://api.test"))
 

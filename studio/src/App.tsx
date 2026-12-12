@@ -26,6 +26,7 @@ import {
   Dropdown,
   Empty,
   Form,
+  Grid,
   Input,
   InputNumber,
   Layout,
@@ -86,6 +87,8 @@ import {
   approveBuild,
   buildDownloadUrl,
   followBuildLogs,
+  getBuild,
+  LogAccessError,
   cancelBuild,
   changeOwnPassword,
   completeOIDCRedirect,
@@ -1024,6 +1027,19 @@ function buildActionContext(
   }
 }
 
+async function loadBuildDetail(id: string): Promise<BuildDetailData> {
+  const [automationRuns, deliveries, graph, logs, lock, release, reproducibility] = await Promise.all([
+    getBuildAutomationRuns(id),
+    listNotificationDeliveries({ buildId: id, limit: 50 }),
+    getBuildExecutionGraph(id),
+    getBuildLogs(id),
+    getBuildLock(id),
+    getBuildReleaseCheck(id),
+    getBuildReproducibilityReport(id),
+  ]);
+  return { automationRuns, deliveries, graph, logs, lock, release, reproducibility };
+}
+
 function emptyBuildDetail(): BuildDetailData {
   return {
     automationRuns: null,
@@ -1634,18 +1650,8 @@ export default function App() {
     setDetailLoading(true);
     setDetailOpen(true);
     try {
-      const [automationRuns, deliveries, graph, logs, lock, release, reproducibility] = await Promise.all([
-        getBuildAutomationRuns(build.id),
-        listNotificationDeliveries({ buildId: build.id, limit: 50 }),
-        getBuildExecutionGraph(build.id),
-        getBuildLogs(build.id),
-        getBuildLock(build.id),
-        getBuildReleaseCheck(build.id),
-        getBuildReproducibilityReport(build.id),
-      ]);
-      if (current()) {
-        setDetailData({ automationRuns, deliveries, graph, logs, lock, release, reproducibility });
-      }
+      const data = await loadBuildDetail(build.id);
+      if (current()) setDetailData(data);
     } catch (e) {
       if (current()) setDetailError(toErrorValue(e));
     } finally {
@@ -2024,6 +2030,44 @@ export default function App() {
         : "正在检查服务端健康状态。";
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
   const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(navMenuKey(page)))?.[0];
+
+  const watched = detailOpen
+    ? (detailTab === "logs" ? detail : null)
+    : page === "logs" ? builds.find(item => item.id === logBuildId) || builds[0] : null;
+  const watchedId = watched && isStreamingBuild(watched) ? watched.id : "";
+  useEffect(() => {
+    if (!watchedId) return;
+    let disposed = false;
+    let timer: number;
+    // The SSE feed carries log events only. Check status independently, including while paused.
+    const check = async () => {
+      try {
+        const latest = await getBuild(watchedId);
+        if (disposed || latest.id !== watchedId) return;
+        if (latest.status !== watched?.status) {
+          setBuilds(items => items.map(item => item.id === watchedId ? latest : item));
+          setDetail(current => current?.id === watchedId ? latest : current);
+          if (detailOpen && !isStreamingBuild(latest)) {
+            const request = ++detailRequest.current;
+            setDetailData(current => ({ ...current, release: null, logs: latest.logs ?? current.logs }));
+            void loadBuildDetail(watchedId).then(data => {
+              if (request === detailRequest.current) setDetailData(data);
+            }).catch(error => {
+              if (request === detailRequest.current) setDetailError(toErrorValue(error));
+            });
+          }
+        }
+      } catch {
+        // A transient status failure must not close a working stream.
+      }
+      if (!disposed) timer = window.setTimeout(check, 5000);
+    };
+    timer = window.setTimeout(check, 5000);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [watchedId, watched?.status, detailOpen]);
 
   const workspace = useRef<HTMLDivElement>(null);
   const showWorkspace = Boolean(auth.token) || (authChecked && !authEnabled);
@@ -3066,7 +3110,7 @@ function CreateForm({
           >
             <InboxOutlined />
             <p>拖入文件或点击上传</p>
-            <Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text>
+            <Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后自动选为当前组件的构建输入"}</Text>
           </Upload.Dragger>
         </>
       );
@@ -3574,6 +3618,11 @@ function CreateForm({
     [advancedReady, "高级 JSON 语法有效"],
   ];
 
+  const selectedUpload = (source?: ComponentSource) => {
+    if (!source?.uploadId) return "";
+    const file = uploads.find(item => item.id === source.uploadId);
+    return [file?.fileName || file?.name, source.uploadId].filter(Boolean).join(" · ");
+  };
   const confirmPanel = (
     <section className="vela-create-panel">
       <div className="vela-panel-heading">
@@ -3612,7 +3661,10 @@ function CreateForm({
       <div className="delivery-diff">
         <strong>本次调整</strong>
         {components.filter(c => overrides[c.id] || componentVersions[c.id]).map(c =>
-          <div key={c.id}>{c.id} · {componentSourceLabel(overrides[c.id] || c.source)} · {componentVersions[c.id] || c.version || form.version}</div>)}
+          <div key={c.id}>
+            {c.id} · {componentSourceLabel(overrides[c.id] || c.source)} · {componentVersions[c.id] || c.version || form.version}
+            {overrides[c.id]?.uploadId && <div><Text type="secondary">{selectedUpload(overrides[c.id])}</Text></div>}
+          </div>)}
         {Object.keys(form.configFileOverrides || {}).map(path => <div key={path}>配置文件 · {path}</div>)}
         {!overrideCount && !Object.keys(componentVersions).length && !Object.keys(form.configFileOverrides || {}).length &&
           <span> 组件和配置文件沿用默认值</span>}
@@ -4050,6 +4102,7 @@ function RunnerTable({
 }
 
 function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload" | "auth">) {
+  const compact = Grid.useBreakpoint().xs;
   const [policy, setPolicy] = useState("platform");
   const [retention, setRetention] = useState<number | string>(30);
   const [purpose, setPurpose] = useState("manual-upload");
@@ -4085,6 +4138,9 @@ function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload"
   const renderRetention = (record: UploadRecord) => {
     if (record.retentionStatus === "expired") {
       return <StatusDot label="已过期" tone="error" tip="下载接口会返回 410 ARTIFACT_EXPIRED。" />;
+    }
+    if (record.retentionStatus === "held") {
+      return <StatusDot label="保留保护中" tone="info" tip="该制品仍被引用，当前不会按到期时间清理。" />;
     }
     if (record.retentionStatus === "permanent") {
       return <StatusDot label="永久" tone="info" tip="该记录没有到期时间；实际持久性仍取决于存储后端配置。" />;
@@ -4183,9 +4239,20 @@ function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload"
         <Table<UploadRecord>
           size="small"
           rowKey="id"
-          scroll={{ x: 920 }}
+          scroll={compact ? undefined : { x: 920 }}
+          tableLayout={compact ? "fixed" : undefined}
           dataSource={uploads}
-          columns={columns}
+          columns={compact ? [columns[0], columns[columns.length - 1]] : columns}
+          expandable={compact ? {
+            expandedRowRender: row => (
+              <Descriptions size="small" column={1}>
+                <Descriptions.Item label="保留状态">{renderRetention(row)}</Descriptions.Item>
+                <Descriptions.Item label="下载策略">{policyMeta[row.downloadPolicy || ""]?.[0] || "—"}</Descriptions.Item>
+                <Descriptions.Item label="创建时间">{when(row.createdAt)}</Descriptions.Item>
+                <Descriptions.Item label="SHA256"><MonoText>{row.sha256 || "—"}</MonoText></Descriptions.Item>
+              </Descriptions>
+            ),
+          } : undefined}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有上传制品" /> }}
         />
       </TableCard>
@@ -5198,6 +5265,10 @@ interface LogPanelData {
   reproducibility: JSONObject | null;
 }
 
+function isStreamingBuild(build: BuildRecord) {
+  return build.status === "queued" || build.status === "running";
+}
+
 function LogsWorkspace({
   builds,
   selectedBuildId,
@@ -5214,12 +5285,12 @@ function LogsWorkspace({
   const [updatedAt, setUpdatedAt] = useState("");
   const [loadError, setLoadError] = useState<ErrorValue>("");
   const build = builds.find((item) => item.id === selectedId) || builds[0];
-  const live = Boolean(build && ["queued", "running"].includes(build.status));
   const chooseBuild = (id: string, options: RouteSyncOptions = {}) => {
     setSelectedId(id);
     onSelectBuild?.(id, options);
   };
   const contextRequest = useRef(0);
+  const previousBuild = useRef(build);
   const [contextId, setContextId] = useState("");
   const loadContext = async (buildId: string, background = false) => {
     if (!buildId) return;
@@ -5256,13 +5327,14 @@ function LogsWorkspace({
   }, [build?.id]);
   useEffect(() => {
     if (!build?.id) return;
+    const previous = previousBuild.current;
+    previousBuild.current = build;
+    if (previous?.id === build.id && previous.status !== build.status) {
+      if (isStreamingBuild(previous) && !isStreamingBuild(build)) void loadContext(build.id, true);
+      return;
+    }
     void loadContext(build.id);
-  }, [build?.id]);
-  useEffect(() => {
-    if (!build?.id || !live) return undefined;
-    const timer = window.setInterval(() => void loadContext(build.id, true), 5000);
-    return () => window.clearInterval(timer);
-  }, [build?.id, live]);
+  }, [build?.id, build?.status]);
   if (!builds.length || !build) return <Empty description="还没有构建，发起构建后可在这里查看日志与锁定配置" />;
   return (
     <div className="vela-logs-workspace">
@@ -5284,7 +5356,6 @@ function LogsWorkspace({
               {build.productId} / {formatTargetLabel(build.target)} / {formatProfileLabel(build.profile)} / {build.version || "—"}
             </Text>
             <div className="vela-log-freshness" aria-live="polite">
-              {live && <Tag color="processing">运行中每 5 秒刷新</Tag>}
               <Text type="secondary">{updatedAt ? `上下文更新于 ${when(updatedAt)}` : "正在读取构建上下文"}</Text>
             </div>
           </div>
@@ -5322,42 +5393,68 @@ function LogPanel({ build, data, logsOnly = false, visible = true }: {
   const output = useRef<HTMLPreElement>(null);
   const atEnd = useRef(true);
   const [logsTab, setLogsTab] = useState(true);
-  const [following, setFollowing] = useState(false);
-  const [connected, setConnected] = useState(false);
+  const active = isStreamingBuild(build);
+  const [paused, setPaused] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState("连接中");
   const [streamError, setStreamError] = useState("");
   const [received, setReceived] = useState<Map<number, BuildLogEntry>>(new Map());
+  const following = visible && logsTab && active && !paused;
+  const wasActive = useRef(active);
   useEffect(() => {
-    if (!visible || !logsTab) {
-      setFollowing(false);
-      return;
+    if (wasActive.current && !active) {
+      // The last status response contains the final persisted log, even if SSE was paused.
+      if (build.logs?.length) setReceived(new Map(build.logs.map((entry, index) => [entry.sequence || index + 1, entry])));
+      setStreamError("");
+      setPaused(false);
     }
+    wasActive.current = active;
+  }, [active, build.logs]);
+  useEffect(() => {
     if (!following) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setConnected(false);
+    let timer: number;
+    let retries = 0;
     setStreamError("");
-    const disconnected = (message: string) => {
-      if (signal.aborted) return;
-      setFollowing(false);
-      setStreamError(message);
-    };
-    void followBuildLogs(build.id, signal, () => {
-      if (!signal.aborted) setConnected(true);
-    }, entries => {
-      if (signal.aborted) return;
-      setReceived(previous => {
-        const next = new Map(previous);
-        for (const entry of entries) {
-          if (entry.sequence !== undefined) next.set(entry.sequence, entry);
+    const connect = async () => {
+      setState(retries ? "正在重连" : "连接中");
+      const started = Date.now();
+      try {
+        await followBuildLogs(build.id, signal, () => {
+          if (!signal.aborted) setState("实时接收中");
+        }, entries => {
+          if (signal.aborted) return;
+          setReceived(previous => {
+            const next = new Map(previous);
+            for (const entry of entries) {
+              if (entry.sequence !== undefined) next.set(entry.sequence, entry);
+            }
+            return next;
+          });
+        });
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof LogAccessError) {
+          setStreamError(error.message);
+          return;
         }
-        return next;
-      });
-    }).then(
-      () => disconnected("实时连接已断开"),
-      error => disconnected(error instanceof Error && error.name === "Error" ? error.message : "实时连接已中断，请重试"),
-    );
-    return () => controller.abort();
-  }, [build.id, following, visible, logsTab]);
+      }
+      if (signal.aborted) return;
+      if (Date.now() - started > 30000) retries = 0;
+      if (retries >= 3) {
+        setStreamError("实时连接已断开，已保留收到的日志");
+        return;
+      }
+      setState("正在重连");
+      timer = window.setTimeout(connect, 1000 * 2 ** retries++);
+    };
+    timer = window.setTimeout(connect, 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [build.id, following, attempt]);
 
   useLayoutEffect(() => {
     const node = output.current;
@@ -5388,12 +5485,16 @@ function LogPanel({ build, data, logsOnly = false, visible = true }: {
             <Button title="复制当前筛选后的日志" onClick={() => void navigator.clipboard?.writeText(lines.join("\n"))}>
               复制日志
             </Button>
-            <Button onClick={() => setFollowing(!following)}>
-              {following ? "停止实时日志" : streamError ? "重新连接" : "打开实时日志流"}
-            </Button>
-            {following && <span role="status"><Badge status={connected ? "processing" : "default"} text={connected ? "实时接收中" : "连接中"} /></span>}
+            {active && (streamError ? (
+              <Button size="small" onClick={() => setAttempt(value => value + 1)}>重新连接</Button>
+            ) : (
+              <Space size={8}>
+                <span role="status"><Badge status={paused ? "default" : "processing"} text={paused ? "已暂停" : state} /></span>
+                <Button size="small" type="text" onClick={() => setPaused(!paused)}>{paused ? "恢复" : "暂停"}</Button>
+              </Space>
+            ))}
           </div>
-          {streamError && <div role="alert"><Text type="danger">{streamError}</Text></div>}
+          {active && streamError && <div role="alert"><Text type="danger">{streamError}</Text></div>}
           {lines.length ? (
             <pre
               ref={output}
@@ -5853,7 +5954,7 @@ function BuildDrawer({
                 </Descriptions.Item>
                 <Descriptions.Item label="Runner">{build.runnerId || "尚未分配"}</Descriptions.Item>
                 <Descriptions.Item label="更新时间">{when(build.updatedAt)}</Descriptions.Item>
-                <Descriptions.Item label="执行尝试">第 {Number(build.attempt || 0) + 1} 次</Descriptions.Item>
+                <Descriptions.Item label="执行尝试">第 {build.attempt || 1} 次</Descriptions.Item>
                 <Descriptions.Item label="Nomad 任务">{build.nomadJobId || "尚未调度"}</Descriptions.Item>
                 {build.target === "windows" && (
                   <Descriptions.Item label="Windows 代码签名">

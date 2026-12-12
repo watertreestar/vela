@@ -172,7 +172,7 @@ export async function writeReleaseDocuments(context: string, files: Record<strin
   await chmod(directory, 0o555);
 }
 
-export async function verifyLinuxReleaseArchive(file: string, expectedFiles: Record<string, string>): Promise<void> {
+export async function verifyLinuxReleaseArchive(file: string, expectedFiles: Record<string, string>, installerDigest: string): Promise<void> {
   const tarPath = `${file}.smoke.tar`;
   try {
     await pipeline(createReadStream(file), createGunzip(), createWriteStream(tarPath, { flags: "wx" }));
@@ -204,6 +204,18 @@ export async function verifyLinuxReleaseArchive(file: string, expectedFiles: Rec
         const entrySize = Number.parseInt(rawSize || "0", 8);
         const bodyOffset = offset + 512;
         if (!Number.isSafeInteger(entrySize) || bodyOffset + entrySize > size) throw new Error("truncated release archive entry");
+        if (name === "lsapctl") {
+          const mode = Number.parseInt(text(100, 8), 8);
+          if (seen.has(name) || ![0, 48].includes(header[156]) || !(mode & 0o100) || !entrySize) {
+            throw new Error("duplicate or non-executable lsapctl in release archive");
+          }
+          const hash = createHash("sha256");
+          for await (const chunk of createReadStream(tarPath, { start: bodyOffset, end: bodyOffset + entrySize - 1 })) {
+            hash.update(chunk);
+          }
+          if (hash.digest("hex") !== installerDigest) throw new Error("release lsapctl digest mismatch");
+          seen.add(name);
+        }
         if (required.has(name) || name === "docker-compose.yml") {
           if (seen.has(name) || ![0, 48].includes(header[156])) throw new Error("duplicate or nonregular release archive document");
           seen.add(name);
@@ -216,6 +228,7 @@ export async function verifyLinuxReleaseArchive(file: string, expectedFiles: Rec
         offset = bodyOffset + Math.ceil(entrySize / 512) * 512;
       }
       if (!composeFound || [...required.keys()].some((name) => !seen.has(name))) throw new Error("release archive is missing compose or release documents");
+      if (!seen.has("lsapctl")) throw new Error("release archive is missing lsapctl");
     } finally { await archive.close(); }
   } finally { await rm(tarPath, { force: true }); }
 }

@@ -1049,3 +1049,13 @@ select { font: inherit; }
     animation: vela-fade 150ms ease-out;
   }
 }
+
+@media (max-width: 575px) {
+  .vela-content-inner .ant-table-empty .ant-table-content > table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+  }
+  .vela-content-inner .ant-table-empty :is(colgroup, .ant-table-thead) { display: none; }
+  .vela-content-inner .ant-table-expanded-row .ant-descriptions-item-content { overflow-wrap: anywhere; }
+}

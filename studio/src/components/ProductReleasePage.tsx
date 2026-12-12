@@ -6,6 +6,7 @@ import {
   Descriptions,
   Drawer,
   Form,
+  Grid,
   Input,
   List,
   Modal,
@@ -120,6 +121,7 @@ export function ProductReleasePage({
   onInspect?: (id: string, channel?: ReleaseChannel) => void;
   onDownload?: (build: BuildRecord) => void;
 }) {
+  const compact = Grid.useBreakpoint().xs;
   const [notice, holder] = message.useMessage();
   const [productId, setProductId] = useState(initialProductId || products[0]?.id || "");
   const [releases, setReleases] = useState<ProductRelease[]>([]);
@@ -530,14 +532,15 @@ export function ProductReleasePage({
                       rowKey="id"
                       loading={busy}
                       dataSource={releases}
-                      scroll={{ x: 920 }}
+                      scroll={compact ? undefined : { x: 920 }}
+                      tableLayout={compact ? "fixed" : undefined}
                       pagination={{ pageSize: 10 }}
                       locale={{ emptyText: "此产品尚无发布单" }}
                       columns={[
                         {
                           title: "版本 / 通道",
                           key: "version",
-                          width: "26%",
+                          width: compact ? "70%" : "26%",
                           render: (_, item) => (
                             <PrimaryCell
                               title={
@@ -560,16 +563,19 @@ export function ProductReleasePage({
                         },
                         {
                           title: "文档",
+                          hidden: compact,
                           dataIndex: "docsStatus",
                           render: (value: string) => <StatusTag meta={getReleaseDocsMeta(value)} />,
                         },
                         {
                           title: "绑定",
+                          hidden: compact,
                           dataIndex: "artifactsStatus",
                           render: (value: string) => <StatusTag meta={getReleaseArtifactsMeta(value)} />,
                         },
                         {
                           title: "封包",
+                          hidden: compact,
                           dataIndex: "repackageStatus",
                           render: (value: string) => <StatusTag meta={getReleaseRepackageMeta(value)} />,
                         },
@@ -578,9 +584,10 @@ export function ProductReleasePage({
                           dataIndex: "releaseStatus",
                           render: (value: string) => <StatusTag meta={getReleaseStatusMeta(value)} />,
                         },
-                        { title: "创建人", dataIndex: "createdBy" },
+                        { title: "创建人", dataIndex: "createdBy", hidden: compact },
                         {
                           title: "修订",
+                          hidden: compact,
                           dataIndex: "revision",
                           align: "right",
                           width: 72,

@@ -36,11 +36,11 @@ function setMockFetch(handler: (url: string | URL | Request, options?: RequestIn
   globalThis.fetch = handler as unknown as typeof fetch;
 }
 
-function tarEntry(name: string, payload: string | Uint8Array): Buffer {
+function tarEntry(name: string, payload: string | Uint8Array, executable = false): Buffer {
   const body = Buffer.from(payload);
   const header = Buffer.alloc(512);
   header.write(name, 0, 100, "utf8");
-  header.write("0000644\0", 100, 8, "ascii");
+  header.write(executable ? "0000755\0" : "0000644\0", 100, 8, "ascii");
   header.write("0000000\0", 108, 8, "ascii");
   header.write("0000000\0", 116, 8, "ascii");
   header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, 12, "ascii");
@@ -399,16 +399,23 @@ describe("controlled repackage", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "runner-release-smoke-"));
     const file = path.join(directory, "release.tar.gz");
     const files = releaseDocumentFiles(docs, "qa-build", "a".repeat(64), releaseDocsSHA256(docs));
+    const digest = createHash("sha256").update("installer").digest("hex");
     const entries = Object.entries(files).map(([name, content]) => tarEntry(`./release-docs/${name}`, content));
     try {
       await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
-      await verifyLinuxReleaseArchive(file, files);
+      await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow("missing lsapctl");
+      for (const [content, executable, reason] of [["installer", false, "non-executable"], ["changed", true, "digest mismatch"]] as const) {
+        await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./lsapctl", content, executable), Buffer.alloc(1024)])));
+        await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow(reason);
+      }
+      await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./lsapctl", "installer", true), tarEntry("./docker-compose.yml", "services: {}"), Buffer.alloc(1024)])));
+      await verifyLinuxReleaseArchive(file, files, digest);
       await writeFile(file, gzipSync(Buffer.concat([...entries.slice(1), tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
-      await expect(verifyLinuxReleaseArchive(file, files)).rejects.toThrow("missing compose or release documents");
+      await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow("missing compose or release documents");
       await writeFile(file, gzipSync(Buffer.concat([...entries.filter((_entry, index) => index !== 4), tarEntry("./release-docs/release-info.json", "{}"), tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
-      await expect(verifyLinuxReleaseArchive(file, files)).rejects.toThrow("document mismatch");
+      await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow("document mismatch");
       await writeFile(file, "not an archive");
-      await expect(verifyLinuxReleaseArchive(file, files)).rejects.toThrow();
+      await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow();
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 
@@ -457,6 +464,8 @@ describe("controlled repackage", () => {
     process.env.USE_DAGGER_FOR_LINUX = "false";
     delete process.env.LINUX_PACKAGER_CMD;
     delete process.env.DAGGER_LINUX_PACKAGE_CMD;
+    const previousBinary = process.env.LSAPCTL_BINARY_PATH;
+    process.env.LSAPCTL_BINARY_PATH = path.resolve("package-runner.test.ts");
     const id = `runner-release-${Date.now()}`;
     const lock = { productId: "p", target: "linux", version: "2.0", config: {}, components: [], workloads: [], templates: {} };
     const uploads: string[] = [];
@@ -473,6 +482,12 @@ describe("controlled repackage", () => {
       return Response.json({});
     });
     try {
+      if (process.platform === "win32") {
+        // Windows bsdtar drops the POSIX execute bit. The Linux archive must fail closed.
+        await expect(runPackaging(scopedBuild)).rejects.toThrow("non-executable lsapctl");
+        expect(uploads).toHaveLength(0);
+        return;
+      }
       const result = await runPackaging(scopedBuild);
       expect(result).toEqual({ status: "succeeded", buildLockHash: scopedBuild.buildLockHash,
         releaseDocsSha256: scopedBuild.releaseDocsSha256, smokeVerified: true });
@@ -480,6 +495,8 @@ describe("controlled repackage", () => {
       expect(uploads.every((url) => url.includes(`/api/runner/tasks/${id}/artifacts/`))).toBe(true);
     } finally {
       const directory = path.join(os.tmpdir(), `packaging-${id}`);
+      if (previousBinary === undefined) delete process.env.LSAPCTL_BINARY_PATH;
+      else process.env.LSAPCTL_BINARY_PATH = previousBinary;
       // Restore write permission on immutable input docs before removing the test workspace.
       await chmod(path.join(directory, "context", "release-docs"), 0o755);
       for (const name of ["RELEASE_NOTES.md", "RELEASE_NOTES.txt", "MIGRATION_GUIDE.md", "BREAKING_CHANGES.md", "release-info.json"]) {

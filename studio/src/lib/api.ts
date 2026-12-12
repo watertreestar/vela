@@ -1262,6 +1262,8 @@ export function buildDownloadUrl(id: string): string {
   return `${API_URL}/api/builds/${id}/download`;
 }
 
+export class LogAccessError extends Error {}
+
 export async function followBuildLogs(
   id: string,
   signal: AbortSignal,
@@ -1273,8 +1275,8 @@ export async function followBuildLogs(
     signal,
     headers: { ...authHeaders(url), Accept: "text/event-stream" },
   });
-  if (response.status === 401) throw new Error("登录已过期，请重新登录");
-  if (response.status === 403) throw new Error("当前账号没有查看日志的权限");
+  if (response.status === 401) throw new LogAccessError("登录已过期，请重新登录");
+  if (response.status === 403) throw new LogAccessError("当前账号没有查看日志的权限");
   if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
     throw new Error("无法打开实时日志，请稍后重试");
   }

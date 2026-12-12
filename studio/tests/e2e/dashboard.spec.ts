@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 interface MockBuild {
+  attempt?: number;
   id: string;
   productId: string;
   target: string;
@@ -960,25 +961,56 @@ test("公共导航过渡覆盖工作区并遵循减少动态效果设置", async
 });
 
 test("实时日志留在当前页，带认证重连并按序号去重", async ({page}, testInfo) => {
-  await mockApi(page);
+  const state = await mockApi(page);
+  state.builds[0].status = "running";
   await page.goto("/overview");
-  await nav(page, "日志与锁定", testInfo.project.name);
-  await expect(page.getByText("logs for build-pending")).toBeVisible();
   await page.evaluate(() => localStorage.setItem("packaging.auth", JSON.stringify({token:"stream-test"})));
   let attempts = 0;
+  let denied = true;
+  let done = false;
+  await page.route("**/api/builds/build-pending", route => route.fulfill({json:{
+    ...state.builds[0], status:done ? "succeeded" : "running",
+    logs:[{sequence:1,message:"logs for build-pending"},{sequence:2,message:"新增日志"},{sequence:3,message:"收尾日志"}],
+  }}));
   await page.route("**/logs/stream?follow=true", async route => {
     expect(route.request().headers().authorization).toBe("Bearer stream-test");
     expect(route.request().url()).not.toContain("stream-test");
-    if (++attempts === 1) return route.fulfill({status:401, body:"{}"});
+    if (denied) return route.fulfill({status:401, body:"{}"});
+    attempts++;
     const frame = 'event: log\ndata: {"sequence":2,"message":"新增日志"}\n\n';
     await route.fulfill({contentType:"text/event-stream", body:frame + frame});
   });
-  await page.getByText("打开实时日志流", {exact:true}).click();
+  await nav(page, "日志与锁定", testInfo.project.name);
   await expect(page.getByText("登录已过期，请重新登录")).toBeVisible();
   await expect(page.getByText("logs for build-pending")).toBeVisible();
+  denied = false;
   await page.getByRole("button", {name:"重新连接"}).click();
-  await expect(page.getByText("实时连接已断开")).toBeVisible();
+  await expect(page.getByText("正在重连")).toBeVisible();
+  await expect.poll(() => attempts).toBeGreaterThanOrEqual(2);
+  await page.getByText("暂停", {exact:true}).click();
+  await expect(page.getByText("已暂停")).toBeVisible();
+  await page.getByText("恢复", {exact:true}).click();
+  await expect.poll(() => attempts).toBeGreaterThanOrEqual(3);
   await expect(page.locator(".vela-log-output > div")).toHaveCount(2);
   await expect(page.getByText("新增日志", {exact:false})).toHaveCount(1);
   expect(page.context().pages()).toHaveLength(1);
+  done = true;
+  await expect(page.getByText("收尾日志", {exact:false})).toBeVisible({timeout:11000});
+  await expect(page.getByText("暂停", {exact:true})).toHaveCount(0);
+  await expect(page.getByText("正在重连")).toHaveCount(0);
+});
+
+test("历史构建使用快照，重试次数与服务端一致", async ({page}, testInfo) => {
+  const state = await mockApi(page);
+  state.builds[0].status = "succeeded";
+  state.builds[0].attempt = 2;
+  await page.goto("/builds?build=build-pending&tab=logs");
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByText("logs for build-pending")).toBeVisible();
+  await expect(drawer.getByText("第 2 次", {exact:true})).toBeVisible();
+  await expect(drawer.getByText("暂停", {exact:true})).toHaveCount(0);
+  await page.goto("/overview");
+  await nav(page, "日志与锁定", testInfo.project.name);
+  await expect(page.getByText("logs for build-pending")).toBeVisible();
+  expect(state.requests.some(request => request.path.endsWith("/logs/stream"))).toBe(false);
 });

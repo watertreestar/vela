@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { constants, createReadStream, createWriteStream } from "node:fs";
 import {
   cp,
+  chmod,
   copyFile,
   mkdir,
   open,
@@ -951,6 +952,7 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
       "components/",
       "rendered/",
       ...(build.kind === "release_repackage" ? ["release-docs/", "docker-compose.yml"] : []),
+      ...(build.kind === "release_repackage" && build.target === "linux" ? ["lsapctl"] : []),
     ],
     workloads: build.workloads as PipelinePlan["workloads"] || build.buildLock?.workloads as PipelinePlan["workloads"] || [],
     config: build.finalConfig || {},
@@ -1106,6 +1108,15 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
   await downloadComponents(runtimeBuild, workspace);
   await reportCacheSnapshot(runtimeBuild, workspace, "components");
   await renderConfigs(runtimeBuild, workspace);
+  let installerDigest = "";
+  if (repackage && runtimeBuild.target === "linux") {
+    // Formal packaging must not execute a source build or a user-provided template.
+    const source = process.env.LSAPCTL_BINARY_PATH || "/opt/vela/bin/lsapctl";
+    const installer = path.join(workspace, "context", "lsapctl");
+    await copyFile(source, installer, constants.COPYFILE_EXCL);
+    await chmod(installer, 0o755);
+    installerDigest = await sha256(installer);
+  }
   if (docsFiles) await writeReleaseDocuments(path.join(workspace, "context"), docsFiles);
 
   const { plan, planPath } = await writeDaggerPlan(runtimeBuild, workspace);
@@ -1123,7 +1134,7 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
       : await packageLinuxWithoutDagger(runtimeBuild, workspace);
   }
   if (docsFiles) {
-    if (runtimeBuild.target === "linux") await verifyLinuxReleaseArchive(output, docsFiles);
+    if (runtimeBuild.target === "linux") await verifyLinuxReleaseArchive(output, docsFiles, installerDigest);
     else await verifyWindowsExecutable(output);
   }
   const digest = await sha256(output);
