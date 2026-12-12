@@ -231,7 +231,15 @@ export function ComponentDeliveryPage({
             </>
           }
         >
-          <Table<ComponentVersion> size="small" loading={loading} dataSource={versions} rowKey={(row) => row.id || `${row.output.componentId}:${row.output.version}:${row.output.platform}`} scroll={{ x: 720 }} locale={{ emptyText: search ? "没有匹配的组件，请调整搜索条件。" : "尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。" }} pagination={{ current: offset / 50 + 1, pageSize: 50, total, showSizeChanger: false, onChange: (page) => setOffset((page - 1) * 50) }} columns={[
+          <Table<ComponentVersion> size="small" loading={loading} dataSource={versions} rowKey={(row) => row.id || `${row.output.componentId}:${row.output.version}:${row.output.platform}`} scroll={{ x: 720 }} locale={{ emptyText: search ? "没有匹配的组件，请调整搜索条件。" : (
+            <div className="component-empty">
+              <span>尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。</span>
+              <Space wrap>
+                {uploadsTab && <Button onClick={() => selectTab("uploads")}>手动上传</Button>}
+                <Button type="link" onClick={() => selectTab("requests")}>查看组件构建记录</Button>
+              </Space>
+            </div>
+          ) }} pagination={{ current: offset / 50 + 1, pageSize: 50, total, showSizeChanger: false, onChange: (page) => setOffset((page - 1) * 50) }} columns={[
             {
               title: "组件 / 版本",
               width: "24%",
@@ -263,7 +271,7 @@ export function ComponentDeliveryPage({
               width: 170,
               render: (_, row) => (
                 <span className="vela-table-actions">
-                  <Button size="small" type="link" onClick={() => setDetail(row)}>详情</Button>
+                  <Button size="small" type="text" onClick={() => setDetail(row)}>详情</Button>
                   <Button type="text" size="small" disabled={!row.id || row.verification?.status !== "verified" || busy} onClick={() => void mutate(() => downloadComponentVersion(row.id || "", row.output.objectKey.split("/").at(-1) || "component"))}>
                     授权下载
                   </Button>

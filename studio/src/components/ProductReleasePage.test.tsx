@@ -44,9 +44,9 @@ function installHTTP(item: ProductRelease, mutate?: MutationHandler) {
   return http;
 }
 
-async function openRelease(item = release, auth: AuthState = { token: "admin-token", role: "admin" }) {
+async function openRelease(item = release, auth: AuthState = { token: "admin-token", role: "admin" }, onDirtyChange?: (dirty: boolean) => void) {
   const user = userEvent.setup();
-  render(<ProductReleasePage products={[product]} builds={[]} auth={auth} />);
+  render(<ProductReleasePage products={[product]} builds={[]} auth={auth} onDirtyChange={onDirtyChange} />);
   await user.click(await screen.findByRole("button", { name: `${item.version} / ${formatChannelLabel(item.targetChannel)}` }));
   await waitFor(() => expect(screen.getByLabelText("发布标题")).toHaveValue(item.productNotes?.releaseTitle));
   return user;
@@ -77,7 +77,8 @@ describe("independent release documentation revisions", () => {
       else throw new Error(`Unexpected mutation: ${path}`);
       return new Response(JSON.stringify(current), { status: 200 });
     });
-    const user = await openRelease();
+    const dirty = vi.fn();
+    const user = await openRelease(release, undefined, dirty);
     await user.click(screen.getByRole("button", { name: "发布说明" }));
     for (const name of ["编辑产品说明", "编辑研发说明"]) await user.click(screen.getByRole("button", { name }));
     for (const [label, value] of [["发布标题", "Product draft title"], ["发布说明（Markdown）", "Product draft markdown"], ["迁移指南", "Engineering draft migration"]]) {
@@ -86,6 +87,7 @@ describe("independent release documentation revisions", () => {
     await user.click(screen.getByRole("button", { name: firstButton }));
     await waitFor(() => expect(payloads).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole("button", { name: firstButton.replace("保存", "编辑") })).toBeEnabled());
+    expect(dirty).toHaveBeenLastCalledWith(true);
     expect(payloads[0]?.body[firstRevision]).toBe(firstExpected);
     expect(payloads[0]?.body).not.toHaveProperty(secondRevision);
     expect(payloads[0]?.body).not.toHaveProperty("expectedRevision");
@@ -96,6 +98,7 @@ describe("independent release documentation revisions", () => {
     await user.click(screen.getByRole("button", { name: secondButton }));
     await waitFor(() => expect(payloads).toHaveLength(2));
     await waitFor(() => expect(screen.getByRole("button", { name: secondButton.replace("保存", "编辑") })).toBeEnabled());
+    expect(dirty).toHaveBeenLastCalledWith(false);
     const productRequest = payloads.find((request) => request.path.endsWith("/product-notes"));
     const engineeringRequest = payloads.find((request) => request.path.endsWith("/engineering-notes"));
     expect(productRequest).toEqual({ path: "/api/product-releases/release-a/product-notes", method: "PUT", body: { expectedProductNotesRevision: 3, ...release.productNotes, releaseTitle: "Product draft title", releaseNotesMarkdown: "Product draft markdown" } });

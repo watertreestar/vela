@@ -157,7 +157,7 @@ function setupApi(): MockApiState {
         return response({
           schemaVersion: "vela.execution-graph/v1",
           buildId: id,
-          nodes: [{ id: "request", title: "创建构建", status: "succeeded", summary: "BuildLock 已生成。" }],
+          nodes: [{ id: "request", title: "发起构建", status: "succeeded", summary: "BuildLock 已生成。" }],
           edges: [],
         });
       }
@@ -253,7 +253,7 @@ function setupApi(): MockApiState {
 async function open(user: UserEventInstance, name: string): Promise<void> {
   const routes: Record<string, { menu: string; tab?: string; button?: string }> = {
     构建记录: { menu: "安装包构建" },
-    创建构建: { menu: "安装包构建", button: "创建构建" },
+    发起构建: { menu: "安装包构建", button: "发起构建" },
     日志与锁定: { menu: "安装包构建", tab: "日志与锁定" },
     组件与存储: { menu: "制品管理" },
     制品上传: { menu: "制品管理", tab: "手动上传" },
@@ -397,13 +397,13 @@ describe("AntD 控制台业务合约", () => {
     expect(within(drawer).getByRole("tab", { name: "发布门禁" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it.each([false, true])("创建构建提交完整 configOverrides payload，candidateApprovalRequired=%s", async (candidateApprovalRequired) => {
+  it.each([false, true])("发起构建提交完整 configOverrides payload，candidateApprovalRequired=%s", async (candidateApprovalRequired) => {
     const state = setupApi();
     state.product.candidateApprovalRequired = candidateApprovalRequired;
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
-    await open(user, "创建构建");
+    await open(user, "发起构建");
     await user.type(screen.getByPlaceholderText("可选，例如 city-bank"), "city-bank");
     await continueBuild(user);
     await user.click(screen.getByRole("button", { name: /调整安装参数/ }));
@@ -423,12 +423,12 @@ describe("AntD 控制台业务合约", () => {
     expect(state.builds.find((build) => build.id === "build-created")).toMatchObject({ kind: "candidate", status: candidateApprovalRequired ? "pending_approval" : "queued", qaQualification: { status: "unverified" } });
   }, 15000);
 
-  it("拒绝非法端口且不创建构建", async () => {
+  it("拒绝非法端口且不发起构建", async () => {
     const state = setupApi();
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
-    await open(user, "创建构建");
+    await open(user, "发起构建");
     await continueBuild(user);
     await user.click(screen.getByRole("button", { name: /调整安装参数/ }));
     const port = screen.getByRole("spinbutton");
@@ -443,7 +443,7 @@ describe("AntD 控制台业务合约", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
-    await open(user, "创建构建");
+    await open(user, "发起构建");
     expect(screen.queryByLabelText("BuildLock 实时蓝图")).not.toBeInTheDocument();
     const windowsLabel = screen.getByText("Windows 安装包").closest("label");
     expect(windowsLabel).not.toBeNull();
@@ -575,11 +575,11 @@ describe("AntD 控制台业务合约", () => {
     window.history.replaceState({}, "", "/create");
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "创建构建" });
+    await screen.findByRole("heading", { name: "发起构建" });
     await continueBuild(user, 2);
     expect(screen.getByRole("button", { name: "发起候选构建" })).toBeDisabled();
     await open(user, "构建记录");
-    expect(screen.getByRole("button", { name: /创建构建/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /发起构建/ })).toBeDisabled();
     const row = screen.getByRole("row", { name: /build-pending/ });
     await user.click(within(row).getByRole("button", { name: /操\s*作/ }));
     expect(await screen.findByRole("menuitem", { name: "审批通过" })).toHaveAttribute("aria-disabled", "true");
@@ -839,7 +839,7 @@ describe("AntD 控制台业务合约", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
-    await open(user, "创建构建");
+    await open(user, "发起构建");
     expect(screen.queryByText("Agent 配置诊断")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("BuildLock 实时蓝图")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "选择交付目标" })).toBeInTheDocument();

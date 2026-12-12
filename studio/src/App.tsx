@@ -1,3 +1,4 @@
+import { useDiscardDialog } from "./components/useDiscardDialog";
 import { DeliveryTrend } from "./components/DeliveryTrend";
 import {
   useEffect,
@@ -361,7 +362,7 @@ const { Title, Text } = Typography;
 
 const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
   ["overview", "总览", <DashboardOutlined />],
-  ["create", "创建构建", <PlusOutlined />],
+  ["create", "发起构建", <PlusOutlined />],
   ["builds", "安装包构建", <HistoryOutlined />],
   ["releases", "产品发布", <SafetyCertificateOutlined />],
   ["registries", "镜像仓库", <DatabaseOutlined />],
@@ -1094,7 +1095,16 @@ export default function App() {
   const [overlayKind, setOverlayKind] = useState<OverlayKind>("profiles");
   const [overlayName, setOverlayName] = useState("");
   const [overlayText, setOverlayText] = useState("{}");
-  const [savedOverlay, setSavedOverlay] = useState("{}");
+  const [savedOverlay, setSavedOverlay] = useState<{ kind: OverlayKind; name: string; text: string }>({
+    kind: "profiles", name: "", text: "{}",
+  });
+  const overlayDirty = overlayText !== savedOverlay.text || overlayName !== savedOverlay.name || overlayKind !== savedOverlay.kind;
+  const resetOverlay = (draft = savedOverlay) => {
+    setOverlayKind(draft.kind);
+    setOverlayName(draft.name);
+    setOverlayText(draft.text);
+    setSavedOverlay(draft);
+  };
   const [overlays, setOverlays] = useState<Record<OverlayKind, OverlayRecord[]>>({ profiles: [], customers: [] });
   const [detail, setDetail] = useState<BuildRecord | null>(null);
   const [detailData, setDetailData] = useState<BuildDetailData>(emptyBuildDetail);
@@ -1115,6 +1125,29 @@ export default function App() {
   const [agentDraftSeed, setAgentDraftSeed] = useState<AgentDraftSeed | null>(null);
   const product = products.find((p) => p.id === form.productId);
   const permitted = (permission: string) => can(auth, permission);
+
+  const { confirmDiscard, discardHolder } = useDiscardDialog();
+  const [notesDirty, setNotesDirty] = useState(false);
+  const dirtySubject = page === "releases" && notesDirty ? "发布说明"
+    : page === "products" && manifest !== savedManifest ? "产品配置"
+    : page === "overlays" && overlayDirty ? "覆盖配置" : "";
+  const discardDraft = () => {
+    if (page === "products") setManifest(savedManifest);
+    if (page === "overlays") resetOverlay();
+    if (page === "releases") setNotesDirty(false);
+  };
+  const routeGuard = useRef({ dirtySubject, confirmDiscard, discardDraft });
+  routeGuard.current = { dirtySubject, confirmDiscard, discardDraft };
+  const routeIndex = useRef<number>(window.history.state?.velaIndex ?? 0);
+  useEffect(() => {
+    if (!dirtySubject) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirtySubject]);
 
   const updateBrowserRoute = (
     nextPage: PageKey = page,
@@ -1137,7 +1170,8 @@ export default function App() {
     const nextUrl = `${url.pathname}${url.search}${url.hash}`;
     const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (nextUrl === currentUrl) return;
-    window.history[replace ? "replaceState" : "pushState"]({}, "", nextUrl);
+    if (!replace) routeIndex.current += 1;
+    window.history[replace ? "replaceState" : "pushState"]({ velaIndex: routeIndex.current }, "", nextUrl);
   };
 
   const changeBuildFilter = (next: string, options: RouteSyncOptions = {}) => {
@@ -1168,11 +1202,12 @@ export default function App() {
     );
   };
 
-  const changePage = (next: string, routeUpdates: Record<string, string | number | null | undefined> = {}) => {
+  const changePage = async (next: string, routeUpdates: Record<string, string | number | null | undefined> = {}) => {
     const value = toPageKey(next);
-    if (page === "products" && value !== page && manifest !== savedManifest) {
-      if (!window.confirm("放弃未保存的产品修改？")) return;
-      setManifest(savedManifest);
+    if (dirtySubject) {
+      if (!(await confirmDiscard(dirtySubject))) return false;
+      discardDraft();
+      if (page === "releases" && value === page) setInboxNavigation(n => n + 1);
     }
     setPageState(value);
     setMobileNav(false);
@@ -1200,6 +1235,7 @@ export default function App() {
     // pushState does not emit popstate. Navigation must update React even for
     // the same page/URL; unrelated query edits must not reset the project tab.
     setResourceRoute(new URLSearchParams(window.location.search));
+    return true;
   };
 
   const changeLogBuild = (id: string, options: RouteSyncOptions = {}) => {
@@ -1290,13 +1326,13 @@ export default function App() {
       if (requiresLogin && !getAuthState().token) {
         if (window.location.pathname !== "/login") {
           postLoginPathRef.current = `${routePath(readBrowserRoute().page)}${window.location.search}${window.location.hash}`;
-          window.history.replaceState({}, "", "/login");
+          window.history.replaceState({ velaIndex: routeIndex.current }, "", "/login");
         }
         setLoading(false);
         return;
       }
       if (window.location.pathname === "/login") {
-        window.history.replaceState({}, "", postLoginPathRef.current || "/overview");
+        window.history.replaceState({ velaIndex: routeIndex.current }, "", postLoginPathRef.current || "/overview");
       }
       await refresh();
     };
@@ -1326,7 +1362,7 @@ export default function App() {
       setAudit([]);
       if (window.location.pathname !== "/login") {
         postLoginPathRef.current = `${routePath(readBrowserRoute().page)}${window.location.search}${window.location.hash}`;
-        window.history.replaceState({}, "", "/login");
+        window.history.replaceState({ velaIndex: routeIndex.current }, "", "/login");
       }
       if (detail?.expired) {
         notify.warning({
@@ -1355,7 +1391,27 @@ export default function App() {
   }, [auth]);
 
   useEffect(() => {
-    const applyRoute = () => {
+    let restoring = false;
+    const applyRoute = async () => {
+      if (restoring) {
+        restoring = false;
+        return;
+      }
+      const nextIndex = window.history.state?.velaIndex ?? 0;
+      const guard = routeGuard.current;
+      if (guard.dirtySubject) {
+        if (!(await guard.confirmDiscard(guard.dirtySubject))) {
+          const delta = routeIndex.current - nextIndex;
+          if (delta) {
+            restoring = true;
+            window.history.go(delta);
+          }
+          return;
+        }
+        guard.discardDraft();
+        setInboxNavigation(n => n + 1);
+      }
+      routeIndex.current = nextIndex;
       const route = readBrowserRoute();
       setResourceRoute(new URLSearchParams(window.location.search));
       setPageState(route.page);
@@ -1374,7 +1430,7 @@ export default function App() {
     };
     const canonicalPath = routePath(initialRoute.page);
     if (window.location.pathname !== "/login" && window.location.pathname !== canonicalPath) {
-      window.history.replaceState({}, "", `${canonicalPath}${window.location.search}${window.location.hash}`);
+      window.history.replaceState({ velaIndex: routeIndex.current }, "", `${canonicalPath}${window.location.search}${window.location.hash}`);
     }
     window.addEventListener("popstate", applyRoute);
     return () => window.removeEventListener("popstate", applyRoute);
@@ -1409,7 +1465,7 @@ export default function App() {
 
   async function selectProduct(next: Product | undefined, load = true, options: SelectProductOptions = {}) {
     if (!next) return;
-    if (load && options.confirmDirty !== false && manifest !== savedManifest && !window.confirm("产品配置有未保存修改，确认丢弃草稿？")) {
+    if (load && options.confirmDirty !== false && manifest !== savedManifest && !(await confirmDiscard("产品配置"))) {
       return;
     }
     const preset = options.preset;
@@ -1451,10 +1507,7 @@ export default function App() {
       if (!overlayName && profiles[0]) {
         const firstOverlay = await getProductOverlay(next.id, "profiles", profiles[0].name);
         const overlayValue = asJson(firstOverlay.data);
-        setOverlayKind("profiles");
-        setOverlayName(profiles[0].name);
-        setOverlayText(overlayValue);
-        setSavedOverlay(overlayValue);
+        resetOverlay({ kind: "profiles", name: profiles[0].name, text: overlayValue });
       }
     } catch (e) {
       setError(toErrorValue(e));
@@ -1657,42 +1710,42 @@ export default function App() {
   }
 
   async function loadOverlay(kind: OverlayKind, name: string) {
-    if (!name) return;
-    if (overlayText !== savedOverlay && !window.confirm("覆盖配置有未保存修改，确认丢弃草稿？")) return;
+    if (!name) return false;
+    if (overlayDirty && !(await confirmDiscard("覆盖配置"))) return false;
     try {
       const value = await getProductOverlay(form.productId, kind, name);
       const text = asJson(value.data);
-      setOverlayKind(kind);
-      setOverlayName(name);
-      setOverlayText(text);
-      setSavedOverlay(text);
+      resetOverlay({ kind, name, text });
+      return true;
     } catch (e) {
       setError(toErrorValue(e));
+      return false;
     }
   }
 
   async function saveOverlay() {
-    if (!permitted("overlay.write")) return;
+    if (!permitted("overlay.write")) return false;
     if (!/^[A-Za-z0-9._-]+$/.test(overlayName)) {
       setError("覆盖名称只能包含字母、数字、点、下划线或连字符");
-      return;
+      return false;
     }
     const same = (overlays[overlayKind]?.filter((x) => x.name === overlayName).length || 0) > 1;
     if (same) {
       setError("覆盖名称重复");
-      return;
+      return false;
     }
     try {
       const data = parseObject(overlayText, "覆盖配置");
       await updateProductOverlay(form.productId, overlayKind, overlayName, data);
       const text = asJson(data);
-      setOverlayText(text);
-      setSavedOverlay(text);
+      resetOverlay({ kind: overlayKind, name: overlayName, text });
       const records = await listProductOverlays(form.productId, overlayKind);
       setOverlays((old) => ({ ...old, [overlayKind]: records }));
       notice.success("覆盖配置已保存");
+      return true;
     } catch (e) {
       setError(toErrorValue(e));
+      return false;
     }
   }
 
@@ -1735,7 +1788,7 @@ export default function App() {
   async function openInboxTarget(item: NotificationItem, isCurrent: () => boolean) {
     const target = await resolveInboxTarget(item, auth.token ? auth.role : "admin");
     if (!isCurrent()) return;
-    changePage(target.page, target.params);
+    if (!(await changePage(target.page, target.params)) || !isCurrent()) return;
     // A notification click is a new navigation even if its URL is unchanged.
     setInboxNavigation((value) => value + 1);
     if (target.fallback) notice.info("资源已不可用或无权访问，已返回可访问页面");
@@ -1814,7 +1867,7 @@ export default function App() {
       setAuthModalError("");
       setAuthOpen(false);
       if (window.location.pathname === "/login") {
-        window.history.replaceState({}, "", postLoginPathRef.current || routePath(page));
+        window.history.replaceState({ velaIndex: routeIndex.current }, "", postLoginPathRef.current || routePath(page));
       }
       notice.success(`已登录：${result.user.displayName || result.user.username}`);
       void refresh();
@@ -1868,13 +1921,17 @@ export default function App() {
     setAuthModalError("");
     setAuthOpen(false);
     if (window.location.pathname === "/login") {
-      window.history.replaceState({}, "", postLoginPathRef.current || routePath(page));
+      window.history.replaceState({ velaIndex: routeIndex.current }, "", postLoginPathRef.current || routePath(page));
     }
     notice.success("访问令牌已保存");
     void refresh();
   };
 
   const clearAuth = async () => {
+    if (dirtySubject) {
+      if (!(await confirmDiscard(dirtySubject))) return;
+      discardDraft();
+    }
     try {
       await logoutAuth(auth.token);
     } catch {
@@ -1887,7 +1944,7 @@ export default function App() {
     setAuthOpen(false);
     if (authEnabled) {
       postLoginPathRef.current = `${routePath(page)}${window.location.search}${window.location.hash}`;
-      window.history.replaceState({}, "", "/login");
+      window.history.replaceState({ velaIndex: routeIndex.current }, "", "/login");
       setProducts([]);
       setBuilds([]);
       setUploads([]);
@@ -2012,11 +2069,6 @@ export default function App() {
             />
           </Space>
           <Space className="vela-header-tools">
-            {["overview", "builds", "logs"].includes(page) && (
-              <GuardedButton auth={auth} permission="build.create" type="primary" icon={<PlusOutlined />} onClick={() => changePage("create")}>
-                创建构建
-              </GuardedButton>
-            )}
             <Tooltip title="界面角色用于提前禁用操作，服务端仍会再次鉴权。">
               <Button
                 aria-label="认证与角色"
@@ -2066,6 +2118,7 @@ export default function App() {
                 key={auth.token || "anon"}
                 page={page}
                 resourceRoute={resourceRoute}
+                onNotesDirty={setNotesDirty}
                 inboxNavigation={inboxNavigation}
                 products={products}
                 product={product}
@@ -2104,7 +2157,8 @@ export default function App() {
                   setOverlayName,
                   overlayText,
                   setOverlayText,
-                  savedOverlay,
+                  overlayDirty,
+                  resetOverlay,
                   overlays,
                   loadOverlay,
                   saveOverlay,
@@ -2301,6 +2355,7 @@ export default function App() {
     <StudioNotificationProvider api={notify}>
       {holder}
       {notifyHolder}
+      {discardHolder}
       {shellView}
     </StudioNotificationProvider>
   );
@@ -2328,10 +2383,11 @@ interface OverlaySectionProps {
   setOverlayName: Dispatch<SetStateAction<string>>;
   overlayText: string;
   setOverlayText: Dispatch<SetStateAction<string>>;
-  savedOverlay: string;
+  overlayDirty: boolean;
+  resetOverlay: (draft?: { kind: OverlayKind; name: string; text: string }) => void;
   overlays: Record<OverlayKind, OverlayRecord[]>;
-  loadOverlay: (kind: OverlayKind, name: string) => Promise<void>;
-  saveOverlay: () => Promise<void>;
+  loadOverlay: (kind: OverlayKind, name: string) => Promise<boolean>;
+  saveOverlay: () => Promise<boolean>;
 }
 
 interface AuditSectionProps {
@@ -2344,6 +2400,7 @@ interface AuditSectionProps {
 interface PageProps {
   page: PageKey;
   resourceRoute: URLSearchParams;
+  onNotesDirty: (dirty: boolean) => void;
   inboxNavigation: number;
   products: Product[];
   product: Product | undefined;
@@ -2373,7 +2430,7 @@ interface PageProps {
   audit: AuditSectionProps;
   auth: AuthState;
   download: (build: BuildRecord) => Promise<void>;
-  changePage: (next: string, routeUpdates?: Record<string, string | number | null | undefined>) => void;
+  changePage: (next: string, routeUpdates?: Record<string, string | number | null | undefined>) => Promise<boolean>;
   askAgent: (prompt?: string) => void;
   logBuildId: string;
   setLogBuildId: (id: string, options?: RouteSyncOptions) => void;
@@ -2408,7 +2465,7 @@ function Page(props: PageProps) {
                 </Button>
               ),
             },
-            { title: "新建构建" },
+            { title: "发起构建" },
           ]}
         />
         {props.resourceRoute.get("fromRelease") && <Button type="link" onClick={() => props.changePage("releases", {product:productId, release:props.resourceRoute.get("fromRelease")})}>返回发布单</Button>}
@@ -2420,6 +2477,7 @@ function Page(props: PageProps) {
     return (
       <Tabs
         destroyOnHidden
+        tabBarExtraContent={<StartBuild auth={props.auth} changePage={props.changePage} />}
         activeKey={page === "logs" ? "logs" : "builds"}
         onChange={(key) => props.changePage(key)}
         items={[
@@ -2440,6 +2498,7 @@ function Page(props: PageProps) {
     );
   }
   if (page === "releases") return <ProductReleasePage
+    onDirtyChange={props.onNotesDirty}
     onBuild={can(props.auth,"build.create") ? (release, target) => {
       const product = props.products.find(p => p.id === release.productId);
       if (!product) return;
@@ -2477,10 +2536,10 @@ function Page(props: PageProps) {
               {title:"平台", render:(_,b) => formatTargetLabel(b.target)},
               {title:"类型", render:(_,b) => b.kind === "release_repackage" ? "正式封包" : "候选包"},
               {title:"构建时间",render:(_,b)=>when(b.createdAt)},
-              {title:"操作",align:"right",render:(_,b)=><Space>
-                <Button type="link" onClick={() => void props.inspect(b,{syncRoute:false,resetTab:true})}>查看构建</Button>
-                <Button type="link" disabled={!can(props.auth,b.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")} onClick={() => void props.download(b)}>下载</Button>
-              </Space>},
+              {title:"操作",align:"right",render:(_,b)=><span className="vela-table-actions">
+                <Button type="text" size="small" onClick={() => void props.inspect(b,{syncRoute:false,resetTab:true})}>详情</Button>
+                <Button type="text" size="small" disabled={!can(props.auth,b.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")} onClick={() => void props.download(b)}>下载</Button>
+              </span>},
             ]} />
         </TableCard>}
         registriesTab={<OCIRegistryPage canManage={can(props.auth, "storage.manage")} />}
@@ -2532,7 +2591,13 @@ function Page(props: PageProps) {
   );
 }
 
+function StartBuild({ auth, changePage }: Pick<PageProps, "auth" | "changePage">) {
+  return <GuardedButton auth={auth} permission="build.create" type="primary" icon={<PlusOutlined aria-hidden="true" />}
+    onClick={() => changePage("create")}>发起构建</GuardedButton>;
+}
+
 function Overview({
+  auth,
   products,
   builds,
   runners,
@@ -2541,7 +2606,7 @@ function Overview({
   setBuildFilter,
   allBuilds,
   changePage,
-}: Pick<PageProps, "products" | "builds" | "runners" | "uploads" | "inspect" | "setBuildFilter" | "allBuilds" | "changePage">) {
+}: Pick<PageProps, "auth" | "products" | "builds" | "runners" | "uploads" | "inspect" | "setBuildFilter" | "allBuilds" | "changePage">) {
   const records = allBuilds || builds;
   const pending = records.filter((b) => b.status === "pending_approval");
   const failed = records.filter((b) => ["failed", "canceled"].includes(b.status));
@@ -2632,6 +2697,7 @@ function Overview({
                 <Button type="link" size="small" onClick={() => queue("all")}>
                   全部构建
                 </Button>
+                <StartBuild auth={auth} changePage={changePage} />
               </div>
             </>
           }
@@ -2645,9 +2711,7 @@ function Overview({
             pagination={false}
             locale={{
               emptyText: (
-                <Empty description="还没有构建记录，选择产品后发起第一次候选构建。" image={Empty.PRESENTED_IMAGE_SIMPLE}>
-                  <Button onClick={() => changePage("create")}>创建构建</Button>
-                </Empty>
+                <Empty description="还没有构建记录，选择产品后发起第一次候选构建。" image={Empty.PRESENTED_IMAGE_SIMPLE} />
               ),
             }}
           />
@@ -3690,7 +3754,9 @@ function BuildTable({
               </Dropdown>
             )}
             {(r.downloadUrl || r.artifactUri) && (
-              <Button type="text" size="small" onClick={() => void download(r)}>
+              <Button type="text" size="small"
+                  disabled={!can(auth, r.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")}
+                  onClick={() => void download(r)}>
                 下载
               </Button>
             )}
@@ -4171,8 +4237,9 @@ function ProductsWorkbench({
   };
 
   const dirty = manifest !== savedManifest;
-  const cancelEdit = () => {
-    if (dirty && !window.confirm("放弃未保存的产品修改？")) return;
+  const { confirmDiscard, discardHolder } = useDiscardDialog();
+  const cancelEdit = async () => {
+    if (dirty && !(await confirmDiscard("产品配置"))) return;
     setManifest(savedManifest);
     setEditing(false);
     setSourceOpen(false);
@@ -4349,8 +4416,9 @@ function ProductsWorkbench({
 
   return (
     <div className="vela-product-workbench">
+      {discardHolder}
       <div className="product-actions">
-        <Select showSearch optionFilterProp="label" aria-label="选择产品配置" style={{ minWidth: 180 }} value={product?.id}
+        <Select showSearch optionFilterProp="label" aria-label="选择产品配置" value={product?.id}
           options={products.map(item => ({ value: item.id, label: (item.name || item.id) + " (" + item.id + ")" }))}
           onChange={id => void selectProduct(products.find(item => item.id === id))} />
         {dirty && <Tag color="warning">未保存</Tag>}
@@ -4374,10 +4442,10 @@ function ProductsWorkbench({
       <Tabs
         destroyOnHidden
         activeKey={section}
-        onChange={(key) => {
+        onChange={async (key) => {
+          if (key === "overlays" && !(await changePage("overlays"))) return;
+          if (initialSection === "overlays" && key !== "overlays" && !(await changePage("products"))) return;
           setSection(key);
-          if (key === "overlays") changePage("overlays");
-          else if (initialSection === "overlays") changePage("products");
         }}
         items={[
           { key: "basics", label: "基础与目标平台", children: editing ? basicsContent : product ? (
@@ -4565,7 +4633,14 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
   const [kindFilter, setKindFilter] = useState<"all" | OverlayKind>("all");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const canWrite = can(auth, "overlay.write");
-  const dirty = overlay.overlayText !== overlay.savedOverlay;
+  const dirty = overlay.overlayDirty;
+  const [saving, setSaving] = useState(false);
+  const { confirmDiscard, discardHolder } = useDiscardDialog();
+  const closeEditor = async () => {
+    if (saving || (dirty && !(await confirmDiscard("覆盖配置")))) return;
+    overlay.resetOverlay();
+    setDrawerOpen(false);
+  };
   const syntax = useMemo(() => inspectJson(overlay.overlayText), [overlay.overlayText]);
 
   const parsedOverlay = useMemo<JSONObject | null>(() => {
@@ -4607,15 +4682,12 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
   };
 
   const openNew = () => {
-    overlay.setOverlayKind(kindFilter === "customers" ? "customers" : "profiles");
-    overlay.setOverlayName("");
-    overlay.setOverlayText("{}");
+    overlay.resetOverlay({ kind: kindFilter === "customers" ? "customers" : "profiles", name: "", text: "{}" });
     setDrawerOpen(true);
   };
 
-  const openEdit = (kind: OverlayKind, name: string) => {
-    void overlay.loadOverlay(kind, name);
-    setDrawerOpen(true);
+  const openEdit = async (kind: OverlayKind, name: string) => {
+    if (await overlay.loadOverlay(kind, name)) setDrawerOpen(true);
   };
 
   const customerCfg = (parsedOverlay?.customer as Record<string, unknown> | undefined) || {};
@@ -4685,10 +4757,11 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
           ]}
         />
       </TableCard>
+      {discardHolder}
       <Drawer
         title={overlay.overlayName ? `编辑覆盖 · ${overlay.overlayName}` : "新建覆盖"}
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        onClose={closeEditor}
         width={560}
         destroyOnHidden
         footer={
@@ -4698,16 +4771,24 @@ function Overlays({ overlay, auth }: Pick<PageProps, "product" | "overlay" | "au
               permission="overlay.write"
               type="primary"
               disabled={!syntax.valid || !overlay.overlayName.trim()}
-              onClick={() => void overlay.saveOverlay().then(() => setDrawerOpen(false))}
+              loading={saving}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  if (await overlay.saveOverlay()) setDrawerOpen(false);
+                } finally {
+                  setSaving(false);
+                }
+              }}
             >
               保存覆盖
             </GuardedButton>
-            <Button onClick={() => setDrawerOpen(false)}>取消</Button>
+            <Button disabled={saving} onClick={closeEditor}>取消</Button>
             {dirty && <Tag color="warning">未保存</Tag>}
           </Space>
         }
       >
-        <Form layout="vertical" disabled={!canWrite}>
+        <Form layout="vertical" disabled={!canWrite || saving}>
           <div className="vela-form-grid">
             <Form.Item label="覆盖分类" required>
               <Select
@@ -4935,7 +5016,7 @@ function Audit({ audit: events, auditFilter, setAuditFilter, loadAudit }: AuditS
         </div>
       )}
       <section className="vela-audit-summary">
-        <div className="vela-audit-metrics">
+        <div className="vela-plain-metrics">
           <div>
             <Text type="secondary">当前事件</Text>
             <strong>{events.length}</strong>
@@ -5029,7 +5110,7 @@ function LogsWorkspace({
     const timer = window.setInterval(() => void loadContext(build.id, true), 5000);
     return () => window.clearInterval(timer);
   }, [build?.id, live]);
-  if (!builds.length || !build) return <Empty description="还没有构建，创建构建后可在这里查看日志与锁定配置" />;
+  if (!builds.length || !build) return <Empty description="还没有构建，发起构建后可在这里查看日志与锁定配置" />;
   return (
     <div className="vela-logs-workspace">
       <main className="vela-log-main">

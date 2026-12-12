@@ -5,9 +5,9 @@
   /* Surface */
   --vela-bg-canvas: #ffffff;
   --vela-bg-surface: #ffffff;
-  --vela-bg-subtle: #f5f7f7;
-  --vela-bg-hover: #eff3f3;
-  --vela-bg-selected: #e6f2f0;
+  --vela-bg-subtle: #f7f8fa;
+  --vela-bg-hover: #f2f5fa;
+  --vela-bg-selected: #e7efff;
   --vela-bg-code: #20252b;
   --vela-bg-code-header: #17212b;
   --vela-bg-code-light: #fbfcfd;
@@ -16,29 +16,29 @@
   --vela-code-hover-bg: rgb(255 255 255 / 8%);
 
   /* Text / Foreground */
-  --vela-text-primary: #202627;
-  --vela-text-secondary: #495656;
-  --vela-text-muted: #606c6c;
+  --vela-text-primary: #20232b;
+  --vela-text-secondary: #485163;
+  --vela-text-muted: #606878;
   --vela-text-subtle: #7b8794;
   --vela-text-inverse: #ffffff;
   --vela-text-code: #e6edf3;
   --vela-text-code-muted: #aebdca;
 
   /* Border */
-  --vela-border-default: #d9dfe0;
-  --vela-border-subtle: #e7ebeb;
+  --vela-border-default: #dadee6;
+  --vela-border-subtle: #eaedf3;
   --vela-border-strong: #c7cbd0;
   --vela-border-code: #263442;
   --vela-border-code-light: #dfe4ea;
 
   /* Brand & Interactive */
-  --vela-brand-primary: #106965;
-  --vela-brand-hover: #0a514e;
-  --vela-brand-soft: #e9f5f3;
-  --vela-brand-border: #79b4ae;
-  --vela-focus-ring: rgb(16 105 101 / 72%);
-  --vela-focus-glow: rgb(16 105 101 / 14%);
-  --vela-selection-bg: rgb(16 105 101 / 20%);
+  --vela-brand-primary: #2458d5;
+  --vela-brand-hover: #1944af;
+  --vela-brand-soft: #edf3ff;
+  --vela-brand-border: #93aff2;
+  --vela-focus-ring: rgb(36 88 213 / 72%);
+  --vela-focus-glow: rgb(36 88 213 / 14%);
+  --vela-selection-bg: rgb(36 88 213 / 20%);
   --vela-neutral-glow: rgb(77 91 107 / 10%);
 
   /* Status Semantic */

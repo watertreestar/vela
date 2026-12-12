@@ -193,7 +193,7 @@ async function mockApi(page: Page): Promise<MockApiState> {
 async function nav(page: Page, name: string, projectName: string): Promise<void> {
   const routes: Record<string, { menu: string; tab?: string; button?: string }> = {
     构建记录: { menu: "安装包构建" },
-    创建构建: { menu: "安装包构建", button: "创建构建" },
+    发起构建: { menu: "安装包构建", button: "发起构建" },
     日志与锁定: { menu: "安装包构建", tab: "日志与锁定" },
     组件与存储: { menu: "制品管理" },
     制品上传: { menu: "制品管理", tab: "手动上传" },
@@ -313,7 +313,7 @@ test("桌面侧栏默认是 64px 窄轨道并使用浅灰面域与留白分组",
     const cs = getComputedStyle(element);
     return { bg: cs.backgroundColor, borderRight: cs.borderRightWidth };
   });
-  expect(siderStyle.bg).toBe("rgb(245, 247, 247)");
+  expect(siderStyle.bg).toBe("rgb(247, 248, 250)");
   expect(siderStyle.borderRight).toBe("0px");
   await page.getByRole("button", { name: "展开导航" }).click();
   await expect(sider).not.toHaveClass(/ant-layout-sider-collapsed/);
@@ -337,7 +337,7 @@ test("构建详情内审批后保持打开并切换到执行上下文", async ({
 test("创建向导提交 configOverrides 而非法端口不发请求", async ({ page }, testInfo) => {
   const state = await mockApi(page);
   await page.goto("/");
-  await nav(page, "创建构建", testInfo.project.name);
+  await nav(page, "发起构建", testInfo.project.name);
   await page.getByPlaceholder("可选，例如 city-bank").fill("city-bank");
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: /调整安装参数/ }).click();
@@ -353,7 +353,7 @@ test("组件可切换固定链接和上传来源且不显示 BuildLock 侧栏", 
   const mobile = testInfo.project.name === "mobile-chrome";
   await mockApi(page);
   await page.goto("/");
-  await nav(page, "创建构建", testInfo.project.name);
+  await nav(page, "发起构建", testInfo.project.name);
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: /更\s*换/ }).first().click();
   const sourceSelect = page.locator(".ant-select").filter({ has: page.getByLabel("guard 来源") });
@@ -424,10 +424,10 @@ test("总览不展示主动生成的 Agent 建议区", async ({ page }) => {
   await expect(page.getByRole("button", { name: "打开构建助手" })).toBeVisible();
 });
 
-test("创建构建页不展示蓝图诊断侧栏", async ({ page }, testInfo) => {
+test("发起构建页不展示蓝图诊断侧栏", async ({ page }, testInfo) => {
   await mockApi(page);
   await page.goto("/");
-  await nav(page, "创建构建", testInfo.project.name);
+  await nav(page, "发起构建", testInfo.project.name);
   await expect(page.getByText("Agent 配置诊断")).toHaveCount(0);
   await expect(page.getByLabel("BuildLock 实时蓝图")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "选择交付目标" })).toBeVisible();
@@ -437,7 +437,7 @@ test("减少动画模式下产品下拉可点击且目标选择宽度稳定", as
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mockApi(page);
   await page.goto("/");
-  await nav(page, "创建构建", testInfo.project.name);
+  await nav(page, "发起构建", testInfo.project.name);
   const select = page.locator("#vela-product-select");
   const selectControl = select.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-select ')][1]");
   const targets = page.locator(".vela-target-choice");
@@ -463,7 +463,7 @@ test("菜单切换时内容区位置和宽度保持稳定", async ({ page }, tes
   await page.goto("/");
   const content = page.locator(".vela-content-inner");
   const initial = await requireBoundingBox(content);
-  for (const name of ["创建构建", "构建记录", "总览"]) {
+  for (const name of ["发起构建", "构建记录", "总览"]) {
     await nav(page, name, testInfo.project.name);
     const current = await requireBoundingBox(content);
     expect(Math.abs(current.x - initial.x)).toBeLessThanOrEqual(1);
@@ -475,7 +475,7 @@ test("创建向导使用平面内容区和受控表单宽度", async ({ page }, 
   test.skip(testInfo.project.name === "mobile-chrome", "desktop form density coverage");
   await mockApi(page);
   await page.goto("/");
-  await nav(page, "创建构建", testInfo.project.name);
+  await nav(page, "发起构建", testInfo.project.name);
   const panel = page.locator(".vela-create-panel");
   const panelStyle = await panel.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -540,7 +540,7 @@ test("高级构建 JSON 语法错误会阻止发起构建", async ({ page }, tes
   test.skip(testInfo.project.name === "mobile-chrome", "desktop advanced editor coverage");
   await mockApi(page);
   await page.goto("/");
-  await nav(page, "创建构建", testInfo.project.name);
+  await nav(page, "发起构建", testInfo.project.name);
   await page.getByRole("button", { name: "查看高级 JSON" }).click();
   const variables = page.getByLabel("构建变量 JSON");
   await variables.fill('{"region":}');
@@ -592,8 +592,8 @@ test("窗口缩小后导航切换为移动抽屉且无页面横向溢出", async
   await page.locator("button[aria-label*='导航']").first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("dialog").getByRole("menuitem", { name: "导航：安装包构建" }).click();
-  await page.getByRole("button", { name: "创建构建" }).first().click();
-  await expect(page.getByRole("heading", { name: "创建构建", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "发起构建" }).first().click();
+  await expect(page.getByRole("heading", { name: "发起构建", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.getByRole("button", { name: "下一步" })).toBeEnabled();
@@ -629,7 +629,7 @@ test("空总览提供创建入口且资源链接保持可用", async ({ page }, 
   await page.goto("/");
   const recent = page.getByRole("region", { name: "最近构建" });
   await expect(recent.getByText("还没有构建记录，选择产品后发起第一次候选构建。")).toBeVisible();
-  await recent.getByRole("button", { name: "创建构建" }).click();
+  await recent.getByRole("button", { name: "发起构建" }).click();
   await expect(page.getByRole("heading", { name: "选择交付目标" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("create.png"), fullPage: true });
   await nav(page, "总览", testInfo.project.name);
@@ -647,12 +647,12 @@ test("工作区视觉检查保留可操作布局", async ({ page }, testInfo) =>
     ["制品上传", "手动上传", "uploads"],
     ["审计", "审计日志", "audit"],
     ["日志与锁定", "日志与锁定", "logs"],
-    ["创建构建", "创建构建", "create"],
+    ["发起构建", "发起构建", "create"],
   ] as const) {
     await nav(page, name, testInfo.project.name);
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     if (name === "日志与锁定") await expect(page.getByText("logs for build-pending")).toBeVisible();
-    if (name === "创建构建") {
+    if (name === "发起构建") {
       await page.getByRole("button", { name: "下一步" }).click();
       await page.getByRole("button", { name: /调整工作负载/ }).click();
       await expect(page.getByRole("switch", { name: "停用 location-guard" })).toBeVisible();
@@ -668,7 +668,7 @@ test("移动端所有工作区保持在视口内", async ({ page }, testInfo) =>
   await page.goto("/");
   for (const [name, heading] of [
     ["总览", "总览"],
-    ["创建构建", "创建构建"],
+    ["发起构建", "发起构建"],
     ["构建记录", "安装包构建"],
     ["Runner", "执行与自动化"],
     ["制品上传", "手动上传"],
@@ -734,8 +734,8 @@ test("产品默认只读，取消编辑恢复已保存内容且不写入", async
   await edit.click();
   await expect(page.getByLabel("产品名称")).toHaveValue(product.name);
   await page.getByLabel("产品名称").fill("临时名称");
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", {name:"取消编辑"}).click();
+  await page.getByRole("button", {name:"放弃修改"}).click();
   await expect(edit).toBeVisible();
   await edit.click();
   await expect(page.getByLabel("产品名称")).toHaveValue(product.name);
@@ -753,4 +753,24 @@ test("趋势按创建日切换时间范围，队列保留全部记录", async ({
   await trend.getByText("30 天").click();
   await expect(trend.locator(".delivery-totals b").first()).toHaveText("3");
   await expect(page.getByRole("region",{name:"发布流水线概览"}).getByRole("button")).toHaveCount(5);
+});
+
+
+test("覆盖配置校验失败保留输入，关闭抽屉可继续编辑或明确放弃", async ({ page }) => {
+  const state = await mockApi(page);
+  await page.goto("/overlays");
+  await page.getByRole("button", {name:"新建覆盖"}).click();
+  const name = page.getByLabel("覆盖名称", {exact:true});
+  await name.fill("invalid name");
+  await page.getByRole("button", {name:"保存覆盖"}).click();
+  await expect(page.getByText("覆盖名称只能包含字母、数字、点、下划线或连字符")).toBeVisible();
+  await expect(name).toHaveValue("invalid name");
+  const cancel = page.getByRole("button", {name:/^取\s*消$/});
+  await cancel.click();
+  await page.getByRole("button", {name:"继续编辑"}).click();
+  await expect(name).toHaveValue("invalid name");
+  await cancel.click();
+  await page.getByRole("button", {name:"放弃修改"}).click();
+  await expect(name).toHaveCount(0);
+  expect(state.requests.filter(r => r.method === "PUT")).toEqual([]);
 });

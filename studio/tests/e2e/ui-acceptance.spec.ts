@@ -208,19 +208,19 @@ async function assertLayoutAndTokens(page: Page, routeName: string, projectName:
   expect(metrics.overflowX, `${projectName} ${routeName} horizontal overflow`).toBeLessThanOrEqual(1);
   expect(metrics.tokens, `${projectName} ${routeName} semantic CSS tokens exposed on :root`).toEqual({
     bgCanvas: "#ffffff",
-    bgSubtle: "#f5f7f7",
-    textPrimary: "#202627",
-    borderDefault: "#d9dfe0",
-    brandPrimary: "#106965",
+    bgSubtle: "#f7f8fa",
+    textPrimary: "#20232b",
+    borderDefault: "#dadee6",
+    brandPrimary: "#2458d5",
     radiusMd: "5px",
   });
   expect(metrics.bodyBg, `${projectName} ${routeName} body bg matches --vela-bg-canvas`).toBe("rgb(255, 255, 255)");
-  expect(metrics.bodyColor, `${projectName} ${routeName} body color matches --vela-text-primary`).toBe("rgb(32, 38, 39)");
+  expect(metrics.bodyColor, `${projectName} ${routeName} body color matches --vela-text-primary`).toBe("rgb(32, 35, 43)");
   if (metrics.primaryBtnBg !== null) {
-    expect(metrics.primaryBtnBg, `${projectName} ${routeName} primary button matches --vela-brand-primary`).toBe("rgb(16, 105, 101)");
+    expect(metrics.primaryBtnBg, `${projectName} ${routeName} primary button matches --vela-brand-primary`).toBe("rgb(36, 88, 213)");
   }
   if (metrics.tableThBg !== null) {
-    expect(metrics.tableThBg, `${projectName} ${routeName} table header matches --vela-bg-subtle`).toBe("rgb(245, 247, 247)");
+    expect(metrics.tableThBg, `${projectName} ${routeName} table header matches --vela-bg-subtle`).toBe("rgb(247, 248, 250)");
   }
   expect(metrics.bodySize, `${projectName} ${routeName} body font size`).toBeGreaterThanOrEqual(12);
   expect(metrics.bodySize, `${projectName} ${routeName} body font size`).toBeLessThanOrEqual(14);
@@ -306,6 +306,10 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
     await page.goto(route);
     await expect(page.locator("h1").first()).toBeVisible();
     await assertLayoutAndTokens(page, route, testInfo.project.name);
+    if (route === "/products") {
+      await expect(page.locator(".product-actions > .ant-select")).toBeInViewport({ratio:1});
+      await expect(page.getByRole("button", {name:"发起构建"})).toBeInViewport({ratio:1});
+    }
     if (testInfo.project.name === "chromium" || route === "/releases" || route === "/users") {
       const slug = route.replace(/\//g, "") || "root";
       await page.screenshot({
@@ -403,6 +407,8 @@ test("双平台发布单的五步导航和缺包构建回程", async ({ page }) 
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/releases/);
 
+  await expect(page.getByRole("button", {name:"新建发布单"})).toBeInViewport({ratio:1});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole("button", {name: "2.4.0 / Beta"}).click();
   for (const name of ["发布计划", "发布说明", "正式封包与验证", "审批与发布", "选择发布包"]) {
     const step = page.getByRole("button", {name, exact: true});
@@ -415,4 +421,36 @@ test("双平台发布单的五步导航和缺包构建回程", async ({ page }) 
   await expect(page.locator('input[value="2.4.0"]')).toBeVisible();
   await page.getByRole("button", {name:"返回发布单"}).click();
   await expect(page.locator(".release-platform")).toHaveCount(2);
+});
+
+test("发布草稿在侧栏、后退与面包屑导航中可继续编辑", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "desktop sidebar");
+  await installMockAPI(page, { oidcEnabled: true });
+  await page.goto("/releases");
+  await page.getByLabel("用户名").fill("admin");
+  await page.getByLabel("密码").fill("AdminPass123!");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/releases/);
+
+  const menu = (name: string) => page.getByRole("menuitem", {name: "导航：" + name, exact:true});
+  await menu("总览").click();
+  await menu("产品发布").click();
+  await page.getByRole("button", {name:"2.4.0 / Beta"}).click();
+  await page.getByRole("button", {name:"发布说明", exact:true}).click();
+  await page.getByRole("button", {name:"编辑产品说明"}).click();
+  const title = page.getByLabel("发布标题");
+  await title.fill("留在本页的草稿");
+  await menu("总览").click();
+  await page.getByRole("button", {name:"继续编辑"}).click();
+  await expect(title).toHaveValue("留在本页的草稿");
+  await page.goBack();
+  await page.getByRole("button", {name:"继续编辑"}).click();
+  await expect(page).toHaveURL(/\/releases/);
+  await expect(title).toHaveValue("留在本页的草稿");
+  await page.getByRole("button", {name:"产品发布单"}).click();
+  await page.getByRole("button", {name:"继续编辑"}).click();
+  await expect(title).toHaveValue("留在本页的草稿");
+  await menu("总览").click();
+  await page.getByRole("button", {name:"放弃修改"}).click();
+  await expect(page).toHaveURL(/\/overview/);
 });

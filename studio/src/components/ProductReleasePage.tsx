@@ -1,3 +1,4 @@
+import { useDiscardDialog } from "./useDiscardDialog";
 import { useEffect, useRef, useState } from "react";
 import {
   Breadcrumb,
@@ -106,7 +107,7 @@ export function ProductReleasePage({
   auth,
   initialReleaseId = "",
   initialProductId = "",
-  windowsSigningConfigured = false, onBuild, onInspect, onDownload,
+  windowsSigningConfigured = false, onBuild, onInspect, onDownload, onDirtyChange,
 }: {
   products: Product[];
   builds: BuildRecord[];
@@ -114,6 +115,7 @@ export function ProductReleasePage({
   initialReleaseId?: string;
   initialProductId?: string;
   windowsSigningConfigured?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   onBuild?: (release: ProductRelease, target: string) => void;
   onInspect?: (id: string) => void;
   onDownload?: (build: BuildRecord) => void;
@@ -125,6 +127,13 @@ export function ProductReleasePage({
   const [stage, setStage] = useState(0);
   const [drafts, setDrafts] = useState({ product: false, engineering: false });
   const editing = drafts.product || drafts.engineering;
+  const { confirmDiscard, discardHolder } = useDiscardDialog();
+  const [changed, setChanged] = useState({ product: false, engineering: false });
+  const dirty = changed.product || changed.engineering;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorLike | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -218,6 +227,7 @@ export function ProductReleasePage({
     if (syncedReleaseId.current === selected.id) return;
     syncedReleaseId.current = selected.id;
     setDrafts({ product: false, engineering: false });
+    setChanged({ product: false, engineering: false });
     resetProductNotes(selected);
     resetEngineeringNotes(selected);
   }, [selected, productForm, engineeringForm]);
@@ -287,7 +297,10 @@ export function ProductReleasePage({
       ) {
         return;
       }
-      if (savedBlock) setDrafts(current => ({ ...current, [savedBlock]: false }));
+      if (savedBlock) {
+        setDrafts(current => ({ ...current, [savedBlock]: false }));
+        setChanged(current => ({ ...current, [savedBlock]: false }));
+      }
       setReleases((items) => [updated, ...items.filter((item) => item.id !== updated.id)]);
       if (reload || !selected || selected.id !== updated.id) {
         loadRelease(updated);
@@ -452,11 +465,12 @@ export function ProductReleasePage({
   const published = selected?.releaseStatus === "published";
   const steps = ["发布计划", "选择发布包", "发布说明", "正式封包与验证", "审批与发布"];
   const complete = [true, selected?.artifactsStatus === "ready" && !drift, selected?.docsStatus === "approved", releaseReady, published];
-  const cancelNotes = (block: keyof typeof drafts) => {
-    if (!selected || !window.confirm("放弃本份说明的未保存修改？")) return;
+  const cancelNotes = async (block: keyof typeof drafts) => {
+    if (!selected || (changed[block] && !(await confirmDiscard(block === "product" ? "产品说明" : "研发说明")))) return;
     if (block === "product") resetProductNotes(selected);
     else resetEngineeringNotes(selected);
     if (!(drafts.product && drafts.engineering)) setReason("");
+    setChanged(current => ({ ...current, [block]: false }));
     setDrafts({ ...drafts, [block]: false });
   };
   const errorBanner = error ? (
@@ -477,19 +491,18 @@ export function ProductReleasePage({
   return (
     <div className="vela-release-workspace">
       {holder}
+      {discardHolder}
       {!selected ? (
         <>
           {errorBanner}
-          <Tabs
-            tabBarExtraContent={
-              <Space wrap size="small">
+          <div className="product-actions">
                 <Select
                   aria-label="发布产品"
                   value={productId || undefined}
-                  style={{ minWidth: 160 }}
                   options={products.map((item) => ({ value: item.id, label: item.name || item.id }))}
                   onChange={setProductId}
                 />
+              <Space wrap size="small">
                 <Button icon={<ReloadOutlined />} onClick={() => void refresh()} loading={busy}>
                   刷新
                 </Button>
@@ -502,7 +515,8 @@ export function ProductReleasePage({
                   新建发布单
                 </Button>
               </Space>
-            }
+          </div>
+          <Tabs
             items={[
               {
                 key: "releases",
@@ -698,8 +712,11 @@ export function ProductReleasePage({
                     size="small"
                     icon={<ArrowLeftOutlined />}
                     style={{ padding: 0 }}
-                    onClick={() => {
-                      if (editing && !window.confirm("放弃所有未保存的说明？")) return;
+                    disabled={busy}
+                    onClick={async () => {
+                      if (dirty && !(await confirmDiscard("发布说明"))) return;
+                      setChanged({ product: false, engineering: false });
+                      setDrafts({ product: false, engineering: false });
                       setSelected(null);
                       setError(null);
                     }}
@@ -728,7 +745,7 @@ export function ProductReleasePage({
               >
                 重新载入
               </Button>
-              <details className="release-more">
+              {!editing && <details className="release-more">
                 <summary>更多操作</summary>
                 <div>
               <Button
@@ -772,7 +789,7 @@ export function ProductReleasePage({
             </Popconfirm>
                 )}
                 </div>
-              </details>
+              </details>}
             </Space>
           </div>
           {errorBanner}
@@ -845,7 +862,13 @@ export function ProductReleasePage({
                         <Input.TextArea
                           maxLength={500}
                           value={reason}
-                          onChange={(event) => setReason(event.target.value)}
+                          onChange={(event) => {
+                            setReason(event.target.value);
+                            setChanged(current => ({
+                              product: current.product || drafts.product,
+                              engineering: current.engineering || drafts.engineering,
+                            }));
+                          }}
                           rows={2}
                         />
                       </Form.Item>
@@ -872,6 +895,7 @@ export function ProductReleasePage({
                           layout="vertical"
                           disabled={!editable || !permitted("productNotes") || busy}
                           onValuesChange={(changed: Partial<ProductForm>) => {
+                            setChanged(current => ({ ...current, product: true }));
                             if (!("confirmed" in changed)) productForm.setFieldValue("confirmed", false);
                           }}
                         >
@@ -925,6 +949,7 @@ export function ProductReleasePage({
                           layout="vertical"
                           disabled={!editable || !permitted("engineeringNotes") || busy}
                           onValuesChange={(changed: Partial<EngineeringForm>) => {
+                            setChanged(current => ({ ...current, engineering: true }));
                             if (!("confirmed" in changed)) engineeringForm.setFieldValue("confirmed", false);
                           }}
                         >
