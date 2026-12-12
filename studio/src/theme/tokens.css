@@ -3,10 +3,11 @@
   color-scheme: light;
 
   /* Surface */
+  --vela-bg-workspace: #f4f7fd;
   --vela-bg-canvas: #ffffff;
   --vela-bg-surface: #ffffff;
-  --vela-bg-subtle: #f7f8fa;
-  --vela-bg-hover: #f2f5fa;
+  --vela-bg-subtle: #f8faff;
+  --vela-bg-hover: #f0f5ff;
   --vela-bg-selected: #e7efff;
   --vela-bg-code: #20252b;
   --vela-bg-code-header: #17212b;
@@ -16,18 +17,18 @@
   --vela-code-hover-bg: rgb(255 255 255 / 8%);
 
   /* Text / Foreground */
-  --vela-text-primary: #20232b;
-  --vela-text-secondary: #485163;
-  --vela-text-muted: #606878;
+  --vela-text-primary: #19243a;
+  --vela-text-secondary: #40506b;
+  --vela-text-muted: #59677f;
   --vela-text-subtle: #7b8794;
   --vela-text-inverse: #ffffff;
   --vela-text-code: #e6edf3;
   --vela-text-code-muted: #aebdca;
 
   /* Border */
-  --vela-border-default: #dadee6;
-  --vela-border-subtle: #eaedf3;
-  --vela-border-strong: #c7cbd0;
+  --vela-border-default: #dae2f0;
+  --vela-border-subtle: #edf1f8;
+  --vela-border-strong: #c3cfe1;
   --vela-border-code: #263442;
   --vela-border-code-light: #dfe4ea;
 
@@ -95,9 +96,9 @@
   /* Radius & Elevation & Scrollbar */
   --vela-radius-sm: 4px;
   --vela-radius-md: 5px;
-  --vela-radius-lg: 7px;
-  --vela-shadow-card: 0 1px 2px rgb(15 23 42 / 4%);
-  --vela-shadow-popover: 0 10px 28px rgb(31 41 51 / 14%);
+  --vela-radius-lg: 10px;
+  --vela-shadow-card: 0 1px 3px rgb(28 52 95 / 4%), 0 6px 22px rgb(28 52 95 / 4%);
+  --vela-shadow-popover: 0 2px 6px rgb(28 52 95 / 5%), 0 12px 36px rgb(28 52 95 / 10%);
   --vela-scrollbar-thumb: #b9bec5;
   --vela-scrollbar-thumb-hover: #929aa4;
 
@@ -120,7 +121,7 @@
   --vela-line: var(--vela-border-default);
   --vela-border: var(--vela-border-default);
   --vela-line-strong: var(--vela-border-strong);
-  --vela-workspace: var(--vela-bg-canvas);
+  --vela-workspace: var(--vela-bg-workspace);
   --vela-surface: var(--vela-bg-surface);
   --vela-subtle: var(--vela-bg-subtle);
   --vela-code-bg: var(--vela-bg-code);

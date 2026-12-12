@@ -1,5 +1,3 @@
-/* Keep the global shell flat and group only the overview surfaces. */
-.vela-shell .vela-content:has(.vela-overview) { background: var(--vela-bg-subtle); }
 .vela-content-inner:has(.vela-overview) { max-width: none; }
 .delivery-board {
   display: grid;

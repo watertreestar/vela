@@ -3737,7 +3737,7 @@ function BuildTable({
     {
       title: "操作",
       align: "right",
-      width: 140,
+      width: "var(--build-actions-width, 140px)",
       render: (_value, r) => {
         const items: MenuProps["items"] = buildActionItems(
           r,
@@ -3752,7 +3752,7 @@ function BuildTable({
         }));
         return (
           <span className="vela-table-actions">
-            <Button type="text" size="small" onClick={() => void inspect(r)}>
+            <Button className="build-detail-action" type="text" size="small" onClick={() => void inspect(r)}>
               详情
             </Button>
             {items.length > 0 && (
@@ -3841,9 +3841,15 @@ function RunnerTable({
     unknown: ["default", "未知", "服务端尚不能确认 Runner 当前状态。"],
   };
   const idOf = (runner: RunnerStatus) => runner.runnerId || runner.id || "unknown-runner";
-  const available = runners.filter((runner) => ["online", "idle"].includes(runner.status)).length;
-  const busyCount = runners.filter((runner) => runner.status === "busy" || Number(runner.runningBuilds) > 0).length;
-  const attentionCount = runners.filter((runner) => ["stale", "offline", "unknown"].includes(runner.status)).length;
+  const [filter, setFilter] = useState("all");
+  const metrics = [
+    { key: "all", label: "已发现", matches: () => true },
+    { key: "available", label: "可用", matches: (r: RunnerStatus) => ["online", "idle"].includes(r.status) },
+    { key: "busy", label: "忙碌", matches: (r: RunnerStatus) => r.status === "busy" || Number(r.runningBuilds) > 0 },
+    { key: "attention", label: "需关注", matches: (r: RunnerStatus) => ["stale", "offline", "unknown"].includes(r.status) },
+  ];
+  const selected = metrics.find(item => item.key === filter);
+  const visible = selected ? runners.filter(selected.matches) : runners;
   const columns: ColumnsType<RunnerStatus> = [
     {
       title: "Runner",
@@ -3910,31 +3916,28 @@ function RunnerTable({
   return (
     <div className="vela-resource-page">
       <ContextNote title="Runner 是只读运行态">此页面展示服务端派生状态；浏览器不会领取任务、发送心跳或直接控制 Nomad。</ContextNote>
-      <section className="vela-plain-metrics" aria-label="Runner 概览">
-        <div>
-          <Text type="secondary">已发现</Text>
-          <strong>{runners.length}</strong>
-        </div>
-        <div>
-          <Text type="secondary">可用</Text>
-          <strong>{available}</strong>
-        </div>
-        <div>
-          <Text type="secondary">忙碌</Text>
-          <strong>{busyCount}</strong>
-        </div>
-        <div>
-          <Text type="secondary">需关注</Text>
-          <strong>{attentionCount}</strong>
-        </div>
+      <section className="runner-summary" aria-label="Runner 概览">
+        {metrics.map(({ key, label, matches }) => {
+          const count = runners.filter(matches).length;
+          return (
+            <Button type="text" key={key} aria-pressed={filter === key} aria-controls="runner-records"
+              data-alert={key === "attention" && count > 0} onClick={() => setFilter(key)}>
+              <span>{label}</span>
+              <strong>{count}</strong>
+              <span className="runner-share" aria-hidden="true">
+                <span style={{ width: (runners.length ? count / runners.length * 100 : 0) + "%" }} />
+              </span>
+            </Button>
+          );
+        })}
       </section>
-      <div className="vela-table-surface">
+      <div className="vela-table-surface" id="runner-records">
         <Table<RunnerStatus>
           size="small"
           rowKey={idOf}
-          dataSource={runners}
+          dataSource={visible}
           columns={columns}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有 Runner 状态；Runner 开始上报后会在这里出现" /> }}
+          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={runners.length ? "此状态下暂无节点" : "还没有 Runner 状态；Runner 开始上报后会在这里出现"} /> }}
           pagination={false}
         />
       </div>

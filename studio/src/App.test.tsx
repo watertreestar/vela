@@ -800,6 +800,13 @@ describe("AntD 控制台业务合约", () => {
     await open(user, "Runner");
     expect(await screen.findByText("runner-linux-1")).toBeInTheDocument();
     expect(screen.getAllByText("忙碌")).toHaveLength(2);
+    const summary = screen.getByRole("region", { name: "Runner 概览" });
+    await user.click(within(summary).getByRole("button", { name: /需关注/ }));
+    expect(screen.getByText("此状态下暂无节点")).toBeVisible();
+    expect(screen.queryByText("runner-linux-1")).not.toBeInTheDocument();
+    await user.click(within(summary).getByRole("button", { name: /忙碌/ }));
+    expect(screen.getByText("runner-linux-1")).toBeVisible();
+    await user.click(within(summary).getByRole("button", { name: /已发现/ }));
     expect(screen.getByRole("button", { name: "build-pending" })).toBeInTheDocument();
   });
 

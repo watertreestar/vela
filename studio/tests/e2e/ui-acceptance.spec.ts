@@ -208,19 +208,19 @@ async function assertLayoutAndTokens(page: Page, routeName: string, projectName:
   expect(metrics.overflowX, `${projectName} ${routeName} horizontal overflow`).toBeLessThanOrEqual(1);
   expect(metrics.tokens, `${projectName} ${routeName} semantic CSS tokens exposed on :root`).toEqual({
     bgCanvas: "#ffffff",
-    bgSubtle: "#f7f8fa",
-    textPrimary: "#20232b",
-    borderDefault: "#dadee6",
+    bgSubtle: "#f8faff",
+    textPrimary: "#19243a",
+    borderDefault: "#dae2f0",
     brandPrimary: "#2458d5",
     radiusMd: "5px",
   });
   expect(metrics.bodyBg, `${projectName} ${routeName} body bg matches --vela-bg-canvas`).toBe("rgb(255, 255, 255)");
-  expect(metrics.bodyColor, `${projectName} ${routeName} body color matches --vela-text-primary`).toBe("rgb(32, 35, 43)");
+  expect(metrics.bodyColor, `${projectName} ${routeName} body color matches --vela-text-primary`).toBe("rgb(25, 36, 58)");
   if (metrics.primaryBtnBg !== null) {
     expect(metrics.primaryBtnBg, `${projectName} ${routeName} primary button matches --vela-brand-primary`).toBe("rgb(36, 88, 213)");
   }
   if (metrics.tableThBg !== null) {
-    expect(metrics.tableThBg, `${projectName} ${routeName} table header matches --vela-bg-subtle`).toBe("rgb(247, 248, 250)");
+    expect(metrics.tableThBg, `${projectName} ${routeName} table header matches --vela-bg-subtle`).toBe("rgb(248, 250, 255)");
   }
   expect(metrics.bodySize, `${projectName} ${routeName} body font size`).toBeGreaterThanOrEqual(12);
   expect(metrics.bodySize, `${projectName} ${routeName} body font size`).toBeLessThanOrEqual(14);
@@ -306,6 +306,12 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
     await page.goto(route);
     await expect(page.locator("h1").first()).toBeVisible();
     await assertLayoutAndTokens(page, route, testInfo.project.name);
+    await expect(page.locator("main.vela-content")).toHaveCSS("background-color", "rgb(244, 247, 253)");
+    if (["/builds", "/releases", "/storage", "/integrations", "/runners", "/audit"].includes(route)) {
+      const surface = page.locator(".vela-table-surface:visible").first();
+      await expect(surface).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      await expect(surface).not.toHaveCSS("box-shadow", "none");
+    }
     if (route === "/products") {
       await expect(page.locator(".product-actions > .ant-select")).toBeInViewport({ratio:1});
       await expect(page.getByRole("button", {name:"发起构建"})).toBeInViewport({ratio:1});

@@ -1,4 +1,4 @@
-.gitlab-project-hub { min-width: 0; max-width: 100%; overflow: hidden; display: flex; flex-direction: column; gap: 14px; }
+.gitlab-project-hub { min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 14px; }
 .gitlab-project-hub .ant-table-wrapper { min-width: 0; max-width: 100%; }
 .gitlab-project-hub h4.ant-typography, .gitlab-project-hub h5.ant-typography { margin: 0; font-size: var(--vela-text-body); font-weight: 600; line-height: 20px; }
 .gitlab-hub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

@@ -315,7 +315,7 @@ test("桌面侧栏默认是 64px 窄轨道并使用浅灰面域与留白分组",
     const cs = getComputedStyle(element);
     return { bg: cs.backgroundColor, borderRight: cs.borderRightWidth };
   });
-  expect(siderStyle.bg).toBe("rgb(247, 248, 250)");
+  expect(siderStyle.bg).toBe("rgb(248, 250, 255)");
   expect(siderStyle.borderRight).toBe("0px");
   await page.getByRole("button", { name: "展开导航" }).click();
   await expect(sider).not.toHaveClass(/ant-layout-sider-collapsed/);
