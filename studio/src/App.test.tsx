@@ -170,7 +170,7 @@ function setupApi(): MockApiState {
             ? []
             : [
                 {
-                  id: "fixed-version",
+                  id: build.qaQualification?.status === "release_eligible" ? "release.fixed-version" : "release.qa-eligible",
                   stage: "release",
                   status: "blocked",
                   title: "版本必须固定",
@@ -475,15 +475,16 @@ describe("AntD 控制台业务合约", () => {
     await user.click(screen.getByRole("button", { name: "build-success" }));
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
-    expect(within(drawer).queryByRole("button", { name: "保存 QA 资格" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "确认提交" })).not.toBeInTheDocument();
     await user.click(await within(drawer).findByRole("button", { name: "填写验收" }));
-    expect(await within(drawer).findByRole("heading", { name: "QA 资格" })).toBeInTheDocument();
-    await user.click(within(drawer).getByRole("combobox", { name: "允许通道" }));
-    await user.click(await screen.findByText("Stable", { selector: ".ant-select-item-option-content" }));
-    await user.type(within(drawer).getByLabelText("测试摘要 / 拒绝原因"), "Windows 安装与回归通过");
+    await user.click(within(within(drawer).getByRole("region", { name: "QA 验收" })).getByText("通过"));
+    expect(within(drawer).getByRole("checkbox", { name: "Stable" })).toBeChecked();
+    await user.click(within(drawer).getByText("补充测试报告和已知问题"));
+    await user.type(within(drawer).getByLabelText("测试摘要"), "Windows 安装与回归通过");
     await user.type(within(drawer).getByLabelText("测试报告 URL"), "https://qa.example.test/report");
     await user.type(within(drawer).getByLabelText("已知问题"), "无");
-    await user.click(within(drawer).getByRole("button", { name: "保存 QA 资格" }));
+    await user.click(within(drawer).getByRole("button", { name: "下一步" }));
+    await user.click(await within(drawer).findByRole("button", { name: "确认提交" }));
     await waitFor(() => expect(state.calls.some((call) => call.path === "/api/builds/build-success/qa-qualification" && call.method === "PUT")).toBe(true));
     const call = state.calls.find((entry) => entry.path === "/api/builds/build-success/qa-qualification" && entry.method === "PUT");
     expect(JSON.parse(String(call?.body))).toEqual({ status: "release_eligible", eligibleChannels: ["stable"], summary: "Windows 安装与回归通过", testReportUrl: "https://qa.example.test/report", knownIssues: "无" });
@@ -565,7 +566,7 @@ describe("AntD 控制台业务合约", () => {
     await user.click(screen.getByRole("button", { name: "build-gated" }));
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
     await user.click(within(drawer).getByRole("tab", { name: "发布门禁" }));
-    expect(within(drawer).queryByRole("button", { name: /填写验收|修改验收|保存 QA 资格/ })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: /填写验收|修改验收|确认提交/ })).not.toBeInTheDocument();
     expect(within(drawer).getByText("仅测试验收人员和管理员可修改验收结论。")).toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "发布 Release" })).not.toBeInTheDocument();

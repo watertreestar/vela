@@ -179,6 +179,7 @@ import { OCIRegistryPage } from "./components/OCIRegistryPage";
 import { OCIImageSourceEditor } from "./components/OCIImageSourceEditor";
 import { gateReason } from "./lib/buildGate";
 import { canReleaseAction } from "./lib/releasePermissions";
+import type { ReleaseChannel } from "./lib/releaseApi";
 import { BuildChannelGate } from "./components/BuildChannelGate";
 import { ManifestComponentSources } from "./components/ManifestComponentSources";
 import { UserManagementPage } from "./components/UserManagementPage";
@@ -2218,6 +2219,13 @@ export default function App() {
         build={detail}
         data={detailData}
         onStableCheck={updateStableCheck}
+        onRelease={() => {
+          if (!detail) return;
+          if (page === "releases") closeDetail();
+          else void changePage("releases", { product: detail.productId, q: null }).then(changed => {
+            if (changed) closeDetail({ syncRoute: false });
+          });
+        }}
         open={detailOpen}
         activeTab={detailTab}
         onTabChange={changeDetailTab}
@@ -2232,6 +2240,7 @@ export default function App() {
         onDismissError={() => setDetailError("")}
         onExecuteAutomationNode={executeAutomation}
         onQASaved={async (updated) => {
+          notice.success(updated.qaQualification?.status === "rejected" ? "已记录未通过原因" : "验收已保存，正在复查门禁");
           setBuilds((items) => items.map((item) => item.id === updated.id ? updated : item));
           if (detailOpen && detail?.id === updated.id) await inspect(updated, { syncRoute: false, resetTab: false });
         }}
@@ -5324,6 +5333,7 @@ interface BuildDrawerProps {
   onRetry: () => void;
   onDismissError: () => void;
   onExecuteAutomationNode: (build: BuildRecord, node: AutomationNodeRun) => Promise<void>;
+  onRelease: () => void;
   onStableCheck: (result: ReleaseCheckResult) => void;
   onQASaved: (build: BuildRecord) => Promise<void>;
 }
@@ -5346,6 +5356,7 @@ function BuildDrawer({
   onExecuteAutomationNode,
   onQASaved,
   onStableCheck,
+  onRelease,
 }: BuildDrawerProps) {
   const release: Partial<ReleaseCheckResult> = data.release || {};
   const releaseReady = Boolean(release.releaseReady ?? build?.releaseCheckSummary?.releaseReady ?? build?.releaseReady);
@@ -5355,7 +5366,12 @@ function BuildDrawer({
   const actions = buildActionItems(build, runAction, Boolean(busy));
   const primaryKeys: Record<string, true> = { approve: true, retry: true };
   const [editingQA, setEditingQA] = useState(false);
-  useEffect(() => { setEditingQA(false); }, [build?.id, open]);
+  const [gateChannel, setGateChannel] = useState<ReleaseChannel>("stable");
+  const [rejectOnly, setRejectOnly] = useState(false);
+  useEffect(() => {
+    setEditingQA(false);
+    setGateChannel("stable");
+  }, [build?.id, open]);
   const mayQualify = canReleaseAction(auth, "qualify") && build?.status === "succeeded" && build.kind !== "release_repackage";
   const qaShortcut = mayQualify && release.checks?.find(item => item.status === "blocked")?.id === "release.qa-eligible";
 
@@ -5530,10 +5546,12 @@ function BuildDrawer({
             <div ref={gatePanel} tabIndex={-1}>
               <div hidden={editingQA && mayQualify}>
                 <BuildChannelGate key={build.id} build={build} initial={data.release} onStableCheck={onStableCheck}
-                  onEdit={mayQualify ? () => setEditingQA(true) : undefined} />
+                  channel={gateChannel} onChannel={setGateChannel}
+                  onRelease={canReleaseAction(auth, "bind") ? onRelease : undefined}
+                  onEdit={mayQualify ? only => { setRejectOnly(only); setEditingQA(true); } : undefined} />
               </div>
               {editingQA && mayQualify && (
-                <BuildQAQualification key={build.id} build={build} auth={auth}
+                <BuildQAQualification key={build.id} build={build} auth={auth} channel={gateChannel} rejectOnly={rejectOnly}
                   onCancel={() => setEditingQA(false)}
                   onSaved={async updated => {
                     await onQASaved(updated);
@@ -5676,7 +5694,6 @@ function BuildDrawer({
                   <div className="vela-drawer-actions" aria-label="构建操作">
                     {showGate && (
                       <Button size="small" type="primary" onClick={() => {
-                        setEditingQA(qaShortcut);
                         onTabChange("release");
                         requestAnimationFrame(() => {
                           gatePanel.current?.focus({ preventScroll: true });

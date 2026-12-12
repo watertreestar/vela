@@ -964,3 +964,14 @@ select { font: inherit; }
   .gate-editor .ant-form { grid-template-columns: minmax(0, 1fr); }
   .build-gate-bar, .build-gate-actions { gap: 6px; }
 }
+
+.gate-steps { display: flex; align-items: center; gap: 18px; padding: 0; margin: 0 0 4px; list-style: none; font-size: var(--vela-text-meta); }
+.gate-steps li { display: flex; align-items: center; gap: 5px; color: var(--vela-text-secondary); }
+.gate-steps li span { text-align: center; width: 18px; line-height: 18px; border-radius: 50%; background: var(--vela-bg-subtle); }
+.gate-steps [aria-current] { color: var(--vela-brand-primary); font-weight: 600; }
+.gate-steps [aria-current] span { background: var(--vela-brand-soft); }
+.gate-next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 6px; }
+.gate-next .ant-typography { font-size: var(--vela-text-meta); }
+.build-gate .vela-gate-list:empty, .gate-editor > div[hidden] { display: none; }
+.gate-editor > strong, .gate-next { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .gate-steps { gap: 9px; } }
