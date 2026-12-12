@@ -340,7 +340,6 @@ select { font: inherit; }
 .vela-shell .ant-layout-sider-collapsed .vela-brand .anticon { display: grid; }
 .vela-shell .vela-sider.ant-layout-sider { overflow: visible; }
 .vela-shell .ant-btn { transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out; }
-.vela-nav .ant-menu-item { transition: background-color 140ms ease-out, color 140ms ease-out; }
 .vela-nav .ant-menu-item-selected { box-shadow: none; }
 .vela-nav-drawer .vela-nav { border-inline-end: 0; }
 .vela-nav-drawer .ant-menu-item-selected { background: var(--vela-bg-selected); color: var(--vela-brand-primary); }
@@ -1011,3 +1010,42 @@ select { font: inherit; }
 .flow-panel[hidden] { display: none; }
 .vela-upload-drawer { grid-template-columns: minmax(0, 1fr); }
 .vela-release-detail .delivery-footer { flex-wrap: wrap; }
+
+/* Keep the shell stationary while its navigation, title and workspace settle. */
+:root { --vela-ease-out: cubic-bezier(.22,.7,.25,1); }
+
+@keyframes vela-rise {
+  from { opacity: .45; translate: 0 7px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes vela-rail {
+  from { opacity: .45; translate: -10px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes vela-fade {
+  from { opacity: .5; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vela-shell .vela-sider.ant-layout-sider {
+    animation: vela-rail 240ms var(--vela-ease-out);
+    transition: flex-basis 200ms var(--vela-ease-out), width 200ms var(--vela-ease-out),
+      min-width 200ms var(--vela-ease-out), max-width 200ms var(--vela-ease-out);
+  }
+  .vela-nav .ant-menu-item {
+    transition: background-color 180ms ease-out, color 150ms ease-out;
+  }
+  .vela-nav .ant-menu-item-selected .anticon { animation: vela-current-step 200ms var(--vela-ease-out); }
+  .vela-header-title { animation: vela-rise 210ms var(--vela-ease-out); }
+  .vela-header { animation: vela-fade 180ms ease-out; }
+  .ant-drawer-content, .ant-modal-content, .ant-message-notice {
+    animation: vela-rise 200ms var(--vela-ease-out);
+  }
+  .vela-nav-drawer .ant-drawer-content { animation-name: vela-rail; }
+  .ant-tabs-tabpane-active, .ant-popover-inner, .ant-dropdown-menu, .ant-select-dropdown {
+    animation: vela-fade 150ms ease-out;
+  }
+}

@@ -289,6 +289,17 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  const login = page.locator(".vela-login-shell");
+  const width = await login.evaluate(async node => {
+    const background = getComputedStyle(node, "::before").backgroundImage;
+    const image = new Image();
+    image.src = background.slice(5, -2);
+    await image.decode();
+    return image.naturalWidth;
+  });
+  expect(width).toBeGreaterThan(1200);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".vela-login-stage")).toHaveCSS("animation-name", "none");
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, `${testInfo.project.name}-login.png`),
     fullPage: false,

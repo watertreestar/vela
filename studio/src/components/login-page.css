@@ -4,6 +4,9 @@
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
   background: var(--vela-bg-subtle);
   color: var(--vela-text-primary);
 }
@@ -27,7 +30,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--vela-radius-md);
-  background: var(--vela-text-primary);
+  background: var(--vela-brand-primary);
   color: var(--vela-text-inverse);
   display: grid;
   place-items: center;
@@ -115,4 +118,27 @@
   margin: 0;
   font-size: var(--vela-text-meta);
   color: var(--vela-text-subtle);
+}
+
+.vela-login-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("../assets/vela-login.png") center / cover no-repeat;
+}
+
+@media (max-aspect-ratio: 4/3) {
+  .vela-login-shell::before { background-size: 100% 100%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vela-login-shell::before { animation: vela-sail 4s ease-out; }
+  .vela-login-stage { animation: vela-rise 360ms var(--vela-ease-out); }
+}
+
+@keyframes vela-sail {
+  from { transform: scale(1.045); }
+  to { transform: scale(1); }
 }

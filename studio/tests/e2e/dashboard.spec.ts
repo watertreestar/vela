@@ -934,3 +934,27 @@ test("向导动效遵循系统偏好，组件字段只淡入", async ({page}) =>
   await expect(page.locator(".vela-form-step")).toHaveCSS("animation-name", "none");
   await expect(page.locator(".component-edit-fields").first()).toHaveCSS("animation-name", "none");
 });
+
+test("公共导航过渡覆盖工作区并遵循减少动态效果设置", async ({page}, testInfo) => {
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await mockApi(page);
+  await page.goto("/overview");
+  const workspace = page.locator(".vela-content-inner");
+  await expect(workspace).toBeVisible();
+  await workspace.evaluate(node => {
+    const animate = node.animate.bind(node);
+    node.animate = (frames, options) => {
+      const animation = animate(frames, options);
+      if (animation.id === "vela-workspace") node.setAttribute("data-animated", "yes");
+      return animation;
+    };
+  });
+  await nav(page, "构建记录", testInfo.project.name);
+  await expect(workspace).toHaveAttribute("data-animated", "yes");
+  await expect(page.locator(".vela-header-title")).toHaveCSS("animation-name", "vela-rise");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await workspace.evaluate(node => node.removeAttribute("data-animated"));
+  await nav(page, "组件与存储", testInfo.project.name);
+  await expect(page.locator(".vela-header-title")).toHaveCSS("animation-name", "none");
+  await expect(workspace).not.toHaveAttribute("data-animated", "yes");
+});

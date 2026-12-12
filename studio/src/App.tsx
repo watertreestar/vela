@@ -6,6 +6,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useLayoutEffect,
   useState,
   type CSSProperties,
   type Dispatch,
@@ -2024,6 +2025,27 @@ export default function App() {
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
   const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(navMenuKey(page)))?.[0];
 
+  const workspace = useRef<HTMLDivElement>(null);
+  const showWorkspace = Boolean(auth.token) || (authChecked && !authEnabled);
+  useLayoutEffect(() => {
+    const container = workspace.current;
+    if (!container?.animate || !showWorkspace) return;
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (preference.matches) return;
+    // Animate the persistent workspace without remounting forms or moving their hit targets.
+    const entrance = container.animate([{ opacity: 0.55 }, { opacity: 1 }], {
+      id: "vela-workspace",
+      duration: 240,
+      easing: "cubic-bezier(.22,.7,.25,1)",
+    });
+    const cancel = () => entrance.cancel();
+    preference.addEventListener("change", cancel);
+    return () => {
+      preference.removeEventListener("change", cancel);
+      cancel();
+    };
+  }, [page, showWorkspace]);
+
   const shellView = !authChecked && !auth.token ? (
     <div className="vela-login-shell" role="status" aria-label="正在检查登录状态">
       <Spin />
@@ -2089,7 +2111,7 @@ export default function App() {
                 localStorage.setItem("packaging.sidebarCollapsed", String(next));
               }}
             />
-            <Title level={1} className="vela-header-title">
+            <Title key={page} level={1} className="vela-header-title">
               {currentPageLabel}
             </Title>
             <Input
@@ -2141,7 +2163,7 @@ export default function App() {
           </Space>
         </Header>
         <Content className="vela-content">
-          <div className="vela-content-inner">
+          <div ref={workspace} className="vela-content-inner">
             <ErrorBanner
               error={error}
               onClose={() => setError("")}
