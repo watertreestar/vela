@@ -1,0 +1,148 @@
+/* Keep the global shell flat and group only the overview surfaces. */
+.vela-shell .vela-content:has(.vela-overview) { background: var(--vela-bg-subtle); }
+.vela-content-inner:has(.vela-overview) { max-width: none; }
+.delivery-board {
+  display: grid;
+  grid-template-columns: minmax(0, 2.1fr) minmax(304px, 1fr);
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.delivery-board > section, .vela-recent {
+  min-width: 0;
+  background: var(--vela-bg-surface);
+  border-radius: var(--vela-radius-lg);
+  box-shadow: var(--vela-shadow-card);
+}
+.delivery-board > section { padding: 16px 18px; }
+.delivery-board header, .trend-caption, .delivery-trend footer, .trend-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.delivery-board header { min-height: 32px; }
+.delivery-board header strong { margin-right: auto; font-size: var(--vela-text-section); }
+.delivery-board header .ant-select { width: 164px; }
+.delivery-board small, .delivery-trend footer, .trend-legend {
+  font-size: var(--vela-text-meta);
+  color: var(--vela-text-muted);
+}
+.delivery-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  margin: 14px 0;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--vela-radius-lg);
+  background: var(--vela-bg-subtle);
+}
+.delivery-totals .ant-btn {
+  height: auto;
+  display: grid;
+  text-align: left;
+  justify-content: stretch;
+  gap: 2px;
+  padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.delivery-totals .ant-btn[aria-pressed=true] {
+  background: var(--vela-bg-surface);
+  border-color: var(--vela-brand-border);
+  box-shadow: var(--vela-shadow-card);
+}
+.delivery-totals .metric-label { display: flex; justify-content: space-between; align-items: center; color: var(--vela-text-secondary); }
+.delivery-totals .metric-label .anticon { color: var(--vela-text-subtle); }
+.delivery-totals b { font-size: var(--vela-text-page); font-weight: 600; line-height: 1.35; }
+.delivery-totals .ant-btn[aria-pressed=true] :is(.metric-label,.anticon,b) { color: var(--vela-brand-primary); }
+.delivery-totals .ant-btn.has-failures b { color: var(--vela-status-danger-text); }
+.trend-caption { font-weight: 500; margin-bottom: 16px; }
+.trend-caption small { margin-left: auto; font-weight: 400; }
+.trend-legend { font-weight: 400; }
+.trend-legend > span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--vela-brand-primary);
+}
+.trend-legend > span:nth-child(2)::before, .trend-day .failure { background: var(--vela-status-danger); }
+.trend-legend > span:last-child::before, .trend-day .other { background: var(--vela-border-strong); }
+.trend-chart, .delivery-empty {
+  display: flex;
+  height: 138px;
+  gap: 10px;
+  color: var(--vela-text-muted);
+  font-size: var(--vela-text-meta);
+  margin: 0 0 30px;
+}
+.delivery-empty { align-items: center; justify-content: center; }
+.trend-scale { display: flex; flex-direction: column; justify-content: space-between; align-items: end; line-height: 0; }
+.delivery-bars { position: relative; display: flex; flex: 1; min-width: 0; }
+.trend-rule { position: absolute; width: 100%; height: 1px; background: var(--vela-border-subtle); }
+.trend-day {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+.trend-day small { position: absolute; top: calc(100% + 5px); white-space: nowrap; }
+.delivery-bars[data-range="30"] .trend-day:first-of-type small { left: 0; }
+.delivery-bars[data-range="30"] .trend-day:last-of-type small { right: 0; }
+.trend-day:is(:hover,:focus-visible) { background: var(--vela-brand-soft); }
+.trend-day:focus-visible { outline: 2px solid var(--vela-brand-border); }
+.trend-day i { width: 64%; max-width: 42px; background: var(--vela-brand-primary); }
+.zero-point { width: 5px; height: 5px; border-radius: 50%; background: var(--vela-text-muted); }
+.delivery-trend footer { gap: 6px; }
+.delivery-trend footer b { color: var(--vela-text-primary); margin-right: 14px; }
+.vela-queue-summary { display: grid; grid-template-rows: auto repeat(5,1fr); gap: 4px; }
+.vela-queue-summary .vela-metric-btn {
+  display: grid;
+  grid-template-columns: 90px 1fr auto 12px;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  padding: 4px 6px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.vela-metric-btn .queue-track { height: 4px; background: var(--vela-bg-hover); border-radius: var(--vela-radius-sm); }
+.queue-track > span { display: block; height: 100%; background: var(--vela-brand-border); border-radius: inherit; }
+.vela-metric-btn strong { font-size: var(--vela-text-section); text-align: right; min-width: 2ch; }
+.vela-metric-btn .anticon { color: var(--vela-text-muted); font-size: var(--vela-text-meta); }
+.vela-metric-btn[data-alert=true] strong { color: var(--vela-status-warning-text); }
+.vela-metric-btn[data-alert=true] .queue-track > span { background: var(--vela-status-warning); }
+.vela-queue-summary .vela-metric-btn:is(:hover,:focus-visible) { background: var(--vela-brand-soft); color: var(--vela-brand-primary); }
+.vela-overview .vela-recent .vela-table-card-toolbar { padding: 12px 16px; }
+.vela-recent { overflow: hidden; }
+@media (min-width: 2100px) {
+  .vela-overview {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: start;
+  }
+  .vela-overview .vela-recent { grid-area: 1 / 2 / 3 / 3; }
+  .vela-overview .vela-resource-links { grid-area: 2 / 1; }
+  .trend-chart, .delivery-empty { height: 210px; }
+  .trend-day i { max-width: 76px; }
+}
+@media (max-width: 1040px) {
+  .delivery-board { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .vela-queue-summary { grid-template-rows: auto repeat(5,40px); }
+}
+@media (max-width: 640px) {
+  .delivery-board > section { padding: 12px; }
+  .delivery-trend header { flex-wrap: wrap; gap: 8px; }
+  .delivery-trend header strong { flex-basis: 100%; }
+  .delivery-trend header .ant-select { flex: 1; min-width: 0; }
+  .delivery-totals { grid-template-columns: repeat(2,minmax(0,1fr)); margin: 10px 0; }
+  .delivery-totals .ant-btn { padding: 6px 9px; }
+  .trend-chart, .delivery-empty { height: 104px; }
+  .trend-caption { gap: 6px; flex-wrap: wrap; }
+  .trend-legend { gap: 7px; }
+  .trend-day:nth-of-type(2n) small { visibility: hidden; }
+  .trend-day:last-of-type small { visibility: visible; }
+  .vela-overview .vela-recent .vela-table-card-toolbar { padding: 10px; }
+}

@@ -13,6 +13,8 @@ interface MockBuild {
   artifactUri?: string;
   finalConfig: Record<string, unknown>;
   buildLock: Record<string, unknown>;
+  createdAt?: string;
+  publishedAt?: string;
   updatedAt: string;
 }
 
@@ -773,4 +775,34 @@ test("覆盖配置校验失败保留输入，关闭抽屉可继续编辑或明�
   await page.getByRole("button", {name:"放弃修改"}).click();
   await expect(name).toHaveCount(0);
   expect(state.requests.filter(r => r.method === "PUT")).toEqual([]);
+});
+
+test("总览按指标切换，保持队列独立并清除历史搜索", async ({ page }, testInfo) => {
+  const state = await mockApi(page);
+  await page.clock.setFixedTime(new Date(2026, 5, 15, 12));
+  const base = state.builds[0]!;
+  state.builds = Array.from({length: 28}, (_, i) => ({
+    ...base, id: "sample-" + i, status: i % 6 === 0 ? "failed" : i % 8 === 0 ? "running" : "succeeded",
+    target: i % 2 ? "windows" : "linux",
+    createdAt: new Date(2026, 5, 15 - Math.floor(Math.sqrt(i * 1.7)), 9).toISOString(),
+    updatedAt: new Date(2026, 5, 15, 11, 59 - i).toISOString(),
+    publishedAt: i % 5 === 1 && i % 6 && i % 8 ? new Date(2026, 5, 15, 10).toISOString() : undefined,
+  }));
+  await page.goto("/overview?q=no-such-build");
+  const trend = page.getByRole("region", {name:"构建趋势"});
+  await expect(trend.locator(".delivery-totals b")).toHaveText(["28","81%","5","4"]);
+  for (const width of testInfo.project.name === "chromium" ? [3440,1440] : [375]) {
+    await page.setViewportSize({width, height: 900});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath("board-" + width + ".png"), fullPage:true});
+  }
+  await trend.getByRole("button", {name:/成功率/}).click();
+  await expect(trend.getByRole("group",{name:"每日成功率"})).toBeVisible();
+  await trend.getByRole("button", {name:/失败/}).click();
+  await trend.getByText("30 天").click();
+  await expect(trend.getByRole("group",{name:"每日失败"}).getByRole("img")).toHaveCount(30);
+  await page.screenshot({path:testInfo.outputPath("failures.png"), fullPage:true});
+  await page.getByRole("button", {name:"需要处理：5，查看队列"}).click();
+  await expect(page).toHaveURL(/filter=attention/);
+  await expect(page.locator(".vela-build-table tbody tr[data-row-key]")).toHaveCount(5);
 });

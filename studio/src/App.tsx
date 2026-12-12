@@ -51,6 +51,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import {
   ArrowLeftOutlined,
+  RightOutlined,
   AuditOutlined,
   BellOutlined,
   BuildOutlined,
@@ -1209,6 +1210,7 @@ export default function App() {
       discardDraft();
       if (page === "releases" && value === page) setInboxNavigation(n => n + 1);
     }
+    if (routeUpdates.q === null) setSearch("");
     setPageState(value);
     setMobileNav(false);
     const productScoped = ["create", "products", "overlays"].includes(value);
@@ -2625,12 +2627,12 @@ function Overview({
   const recent = [...records].sort((a, b) => (Date.parse(b.updatedAt || "") || 0) - (Date.parse(a.updatedAt || "") || 0)).slice(0, 8);
   const queue = (filter: BuildFilterKey) => {
     setBuildFilter(filter, { sync: false });
-    changePage("builds", { filter });
+    void changePage("builds", { filter, q: null });
   };
   const columns: ColumnsType<BuildRecord> = [
     {
       title: "构建 / 产品",
-      width: "30%",
+      ellipsis: true,
       render: (_value, build) => {
         const productName = products.find((item) => item.id === build.productId)?.name || build.productId;
         return (
@@ -2645,10 +2647,11 @@ function Overview({
         );
       },
     },
-    { title: "状态", width: 120, render: (_value, build) => buildStatus(build) },
+    { title: "状态", width: "max(104px, 15%)", render: (_value, build) => buildStatus(build) },
     {
       title: "目标 / 环境",
-      width: 150,
+      responsive: ["md"],
+      width: "max(150px, 18%)",
       render: (_value, build) => (
         <Space size={4}>
           <SubtleChip>{formatTargetLabel(build.target)}</SubtleChip>
@@ -2656,12 +2659,13 @@ function Overview({
         </Space>
       ),
     },
-    { title: "发布门禁", width: 130, render: (_value, build) => releaseGateStatus(build) },
+    { title: "发布门禁", responsive: ["sm"], width: "max(126px, 16%)", render: (_value, build) => releaseGateStatus(build) },
     {
       title: "更新时间",
       dataIndex: "updatedAt",
+      responsive: ["lg"],
       align: "right",
-      width: 150,
+      width: "max(150px, 18%)",
       render: (value?: string) => (
         <time className="vela-num-cell" dateTime={value || undefined}>
           {when(value)}
@@ -2671,18 +2675,23 @@ function Overview({
   ];
   return (
     <div className="vela-overview">
-      <div className="delivery-board">
-        <DeliveryTrend records={records} products={products} />
+      <DeliveryTrend records={records} products={products}>
         <section className="vela-queue-summary" aria-label="发布流水线概览">
           <header><strong>当前队列</strong><small>全部产品 · 状态可重叠</small></header>
-        {metrics.map(([title, value, filter]) => (
-          <Button type="text" className="vela-metric-btn" key={filter} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}>
-            <span>{title}</span>
-            <strong>{value}</strong>
-          </Button>
-        ))}
-      </section>
-      </div>
+          {metrics.map(([title, value, filter]) => (
+            <Button type="text" className="vela-metric-btn" key={filter}
+              data-alert={value > 0 && (filter === "attention" || filter === "blocked")}
+              aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}>
+              <span className="queue-name">{title}</span>
+              <span className="queue-track" aria-hidden="true">
+                <span style={{ width: (records.length ? value / records.length * 100 : 0) + "%" }} />
+              </span>
+              <strong>{value}</strong>
+              <RightOutlined aria-hidden="true" />
+            </Button>
+          ))}
+        </section>
+      </DeliveryTrend>
       <section className="vela-recent" aria-labelledby="recent-title">
         <TableCard
           toolbar={
@@ -2705,7 +2714,7 @@ function Overview({
           <Table<BuildRecord>
             size="small"
             rowKey="id"
-            scroll={{ x: 760 }}
+            tableLayout="fixed"
             dataSource={recent}
             columns={columns}
             pagination={false}
