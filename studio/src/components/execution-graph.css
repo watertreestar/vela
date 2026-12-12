@@ -1,200 +1,146 @@
 .vela-execution-graph {
-  border: 1px solid var(--vela-border-default);
-  background: var(--vela-bg-surface);
+  font-size: var(--vela-text-meta);
+  color: var(--vela-text-muted);
 }
 
-.vela-execution-graph-heading {
+.vela-execution-graph > header {
   display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  align-items: flex-start;
-  padding: 18px 20px 16px;
-  border-bottom: 1px solid var(--vela-border-subtle);
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 14px;
 }
 
-.vela-execution-graph-kicker {
-  display: block;
-  margin-bottom: 3px;
-  color: var(--vela-text-muted);
-  font-size: var(--vela-text-meta);
-}
-
-.vela-execution-graph-heading h3 {
-  margin: 0 0 5px;
-  color: var(--vela-text-primary);
+.vela-execution-graph h3 {
+  margin: 0;
   font-size: var(--vela-text-section);
-  line-height: 1.3;
-}
-
-.vela-execution-graph-progress {
-  flex: 0 0 auto;
-  padding-top: 4px;
-  color: var(--vela-text-muted);
-  font-size: var(--vela-text-meta);
-  white-space: nowrap;
-}
-
-.vela-execution-graph-progress strong {
   color: var(--vela-text-primary);
-  font-size: var(--vela-text-page);
-  line-height: 1;
 }
 
-.vela-execution-graph-scroll {
-  overflow-x: auto;
-  padding: 22px 20px 18px;
+.vela-execution-graph [role="status"] {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
-.vela-execution-graph-rail {
+.vela-execution-graph ol {
   display: grid;
-  grid-template-columns: repeat(11, minmax(166px, 1fr));
-  min-width: 1960px;
+  gap: 22px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.vela-execution-graph-node {
+.vela-execution-graph li {
   position: relative;
-  min-width: 0;
-  padding-right: 20px;
+  --step-tone: var(--vela-text-muted);
+  --step-bg: var(--vela-bg-subtle);
 }
 
-.vela-execution-graph-node:not(:last-child) .vela-execution-graph-connector {
-  position: absolute;
-  z-index: 0;
-  top: 18px;
-  right: 0;
-  left: 31px;
-  height: 1px;
-  background: var(--vela-border-default);
+.vela-execution-graph .is-running {
+  --step-tone: var(--vela-brand-hover);
+  --step-bg: var(--vela-bg-selected);
 }
 
-.vela-execution-graph-node:not(:last-child) .vela-execution-graph-connector::after {
-  position: absolute;
-  top: -3px;
-  right: 0;
-  width: 6px;
-  height: 6px;
-  border-top: 1px solid var(--vela-border-strong);
-  border-right: 1px solid var(--vela-border-strong);
-  content: "";
-  transform: rotate(45deg);
+.vela-execution-graph .is-succeeded {
+  --step-tone: var(--vela-brand-primary);
+  --step-bg: var(--vela-brand-soft);
 }
 
-.vela-execution-graph-card {
-  position: relative;
-  z-index: 1;
-  min-height: 207px;
-  border: 1px solid var(--vela-border-default);
-  border-radius: var(--vela-radius-md);
-  background: var(--vela-bg-surface);
-  padding: 12px;
-  outline: none;
+.vela-execution-graph .is-failed {
+  --step-tone: var(--vela-status-danger-text);
+  --step-bg: var(--vela-status-danger-bg);
 }
 
-.vela-execution-graph-card:focus-visible {
-  box-shadow: 0 0 0 2px var(--vela-brand-soft);
+.vela-execution-graph .is-blocked {
+  --step-tone: var(--vela-status-warning-text);
+  --step-bg: var(--vela-status-warning-bg);
 }
 
-.vela-execution-graph-card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.vela-execution-graph-marker {
-  display: inline-grid;
-  width: 20px;
-  height: 20px;
-  place-items: center;
-  border: 1px solid var(--vela-border-strong);
-  border-radius: 50%;
-  background: var(--vela-bg-surface);
-  color: var(--vela-text-secondary);
-  font-size: var(--vela-text-meta);
-  font-weight: 700;
-}
-
-.vela-execution-graph-card h4 {
-  margin: 13px 0 6px;
-  color: var(--vela-text-primary);
-  font-size: var(--vela-text-body);
-  line-height: 1.35;
-}
-
-.vela-execution-graph-card p {
-  display: -webkit-box;
-  min-height: 51px;
-  margin: 0;
-  overflow: hidden;
-  color: var(--vela-text-muted);
-  font-size: var(--vela-text-meta);
-  line-height: 1.42;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.vela-execution-graph-card dl {
+.vela-graph-step {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 3px;
-  margin: 13px 0 0;
-  color: var(--vela-text-subtle);
-  font-size: var(--vela-text-meta);
+  width: 100%;
+  height: 100%;
+  grid-template-columns: auto 1fr;
+  align-content: center;
+  gap: 3px 8px;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--vela-radius-md);
+  background: var(--step-bg);
+  font: inherit;
+  line-height: 18px;
+  text-align: left;
+  color: var(--vela-text-muted);
+  cursor: pointer;
+  transition: background-color 180ms ease;
 }
 
-.vela-execution-graph-card dl div {
+.vela-graph-step:hover { background: var(--vela-bg-hover); }
+.vela-graph-step:focus-visible { outline: 2px solid var(--vela-focus-ring); }
+
+.vela-graph-step strong {
+  font-size: var(--vela-text-body);
+  font-weight: 600;
+  color: var(--vela-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.vela-graph-index { font-variant-numeric: tabular-nums; }
+.is-pending .vela-graph-step strong { color: var(--vela-text-secondary); }
+
+.vela-graph-state {
+  grid-column: 2;
   display: flex;
-  justify-content: space-between;
-  gap: 6px;
+  align-items: center;
+  gap: 5px;
+  color: var(--step-tone);
 }
 
-.vela-execution-graph-card dt,
-.vela-execution-graph-card dd {
-  margin: 0;
+.vela-graph-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--vela-brand-border);
+  border-top-color: currentColor;
+  animation: vela-graph-spin 850ms linear infinite;
 }
 
-.vela-execution-graph-card dd {
-  overflow: hidden;
-  color: var(--vela-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@keyframes vela-graph-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .vela-graph-spinner { animation: none; }
+  .vela-graph-step { transition: none; }
 }
 
-.vela-execution-graph-status {
-  margin-inline-end: 0;
-  font-size: var(--vela-text-meta);
+.vela-execution-graph .vela-graph-arrow {
+  position: absolute;
+  inset: 50% -11px auto auto;
+  transform: translate(50%, -50%);
+  color: var(--vela-text-subtle);
+  pointer-events: none;
 }
 
-.vela-execution-graph-error {
-  margin-top: 10px;
-  overflow: hidden;
-  border-radius: var(--vela-radius-sm);
-  background: var(--vela-status-danger-bg);
-  padding: 4px 8px;
+.vela-execution-graph .is-succeeded .vela-graph-arrow { color: var(--vela-brand-primary); }
+.vela-execution-graph .to-left {
+  inset: 50% auto auto -11px;
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+
+.vela-execution-graph .to-down {
+  inset: auto auto -11px 50%;
+  transform: translate(-50%, 50%) rotate(90deg);
+}
+
+.vela-graph-error {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
   color: var(--vela-status-danger-text);
+}
+
+.vela-graph-details {
+  max-width: min(300px, 75vw);
+  overflow-wrap: anywhere;
   font-size: var(--vela-text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--vela-text-secondary);
 }
 
-.vela-execution-graph-node.is-succeeded .vela-execution-graph-card { border-color: var(--vela-status-success-border); }
-.vela-execution-graph-node.is-running .vela-execution-graph-card { border-color: var(--vela-brand-border); }
-.vela-execution-graph-node.is-failed .vela-execution-graph-card { border-color: var(--vela-status-danger-border); }
-.vela-execution-graph-node.is-blocked .vela-execution-graph-card { border-color: var(--vela-status-warning-border); }
-.vela-execution-graph-node.is-canceled .vela-execution-graph-card,
-.vela-execution-graph-node.is-skipped .vela-execution-graph-card { border-color: var(--vela-border-default); background: var(--vela-bg-subtle); }
-
-.vela-execution-graph-status.is-succeeded { color: var(--vela-status-success-text); background: var(--vela-status-success-bg); }
-.vela-execution-graph-status.is-running { color: var(--vela-brand-hover); background: var(--vela-brand-soft); }
-.vela-execution-graph-status.is-failed { color: var(--vela-status-danger-text); background: var(--vela-status-danger-bg); }
-.vela-execution-graph-status.is-blocked { color: var(--vela-status-warning-text); background: var(--vela-status-warning-bg); }
-.vela-execution-graph-status.is-canceled,
-.vela-execution-graph-status.is-skipped { color: var(--vela-text-muted); background: var(--vela-status-neutral-bg); }
-
-@media (max-width: 640px) {
-  .vela-execution-graph-heading { flex-direction: column; gap: 8px; padding: 16px; }
-  .vela-execution-graph-scroll { padding: 16px; }
-}
+.vela-graph-details p { margin: 0 0 6px; }

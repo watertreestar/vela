@@ -2031,10 +2031,11 @@ export default function App() {
   const currentPageLabel = pages.find((item) => item[0] === page)?.[1];
   const currentPageGroup = pageGroups.find(([, keys]) => keys.includes(navMenuKey(page)))?.[0];
 
+  const watchingGraph = detailOpen && detailTab === "graph";
   const watched = detailOpen
-    ? (detailTab === "logs" ? detail : null)
+    ? (detailTab === "logs" || watchingGraph ? detail : null)
     : page === "logs" ? builds.find(item => item.id === logBuildId) || builds[0] : null;
-  const watchedId = watched && isStreamingBuild(watched) ? watched.id : "";
+  const watchedId = watched && (isStreamingBuild(watched) || (watchingGraph && watched.status === "pending_approval")) ? watched.id : "";
   useEffect(() => {
     if (!watchedId) return;
     let disposed = false;
@@ -2042,8 +2043,14 @@ export default function App() {
     // The SSE feed carries log events only. Check status independently, including while paused.
     const check = async () => {
       try {
+        const generation = detailRequest.current;
         const latest = await getBuild(watchedId);
-        if (disposed || latest.id !== watchedId) return;
+        if (disposed || latest.id !== watchedId || (detailOpen && generation !== detailRequest.current)) return;
+        if (watchingGraph && (isStreamingBuild(latest) || latest.status === "pending_approval")) {
+          const graph = await getBuildExecutionGraph(watchedId);
+          if (disposed || generation !== detailRequest.current) return;
+          setDetailData(current => ({ ...current, graph }));
+        }
         if (latest.status !== watched?.status) {
           setBuilds(items => items.map(item => item.id === watchedId ? latest : item));
           setDetail(current => current?.id === watchedId ? latest : current);
@@ -2067,7 +2074,7 @@ export default function App() {
       disposed = true;
       window.clearTimeout(timer);
     };
-  }, [watchedId, watched?.status, detailOpen]);
+  }, [watchedId, watched?.status, detailOpen, watchingGraph]);
 
   const workspace = useRef<HTMLDivElement>(null);
   const showWorkspace = Boolean(auth.token) || (authChecked && !authEnabled);

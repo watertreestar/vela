@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { BuildExecutionGraph } from "./BuildExecutionGraph";
 
@@ -32,8 +32,21 @@ describe("BuildExecutionGraph", () => {
 
     expect(screen.getByRole("heading", { name: "构建运行图" })).toBeInTheDocument();
     expect(screen.getByText("创建构建")).toBeInTheDocument();
-    expect(screen.getByText("Runner 执行")).toBeInTheDocument();
+    expect(screen.getByRole("button", {name: /Runner 执行/})).toBeInTheDocument();
     expect(screen.getByText("失败")).toBeInTheDocument();
     expect(screen.getByText("dagger exited with status 1")).toBeInTheDocument();
+  });
+
+  it("marks only active stages busy and exposes details on demand", async () => {
+    const nodes = ["succeeded", "running", "pending", "skipped", "blocked", "canceled"].map(status =>
+      ({ id: status, title: status, status, summary: "说明 " + status }));
+    const { rerender } = render(<BuildExecutionGraph graph={{ nodes }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("已完成 1 / 6");
+    expect(screen.getAllByRole("button", { busy: true })).toHaveLength(1);
+    expect(screen.queryByText("说明 running")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /进行中/ }));
+    await waitFor(() => expect(screen.getByText("说明 running")).toBeVisible());
+    rerender(<BuildExecutionGraph graph={{ nodes: nodes.slice(2) }} />);
+    expect(screen.queryByRole("button", { busy: true })).toBeNull();
   });
 });

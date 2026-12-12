@@ -1,8 +1,14 @@
-import { Empty, Tag, Tooltip, Typography } from "antd";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Empty, Popover, Tooltip } from "antd";
+import { CheckCircleFilled, ClockCircleOutlined, CloseCircleFilled, InfoCircleOutlined,
+  MinusCircleOutlined, PauseCircleFilled, RightOutlined, StopOutlined } from "@ant-design/icons";
 import type { BuildRecord, ExecutionGraph, ExecutionGraphNode } from "../types/vela";
 import "./execution-graph.css";
 
-const { Text } = Typography;
+const icons: Record<string, typeof CheckCircleFilled> = {
+  pending: ClockCircleOutlined, succeeded: CheckCircleFilled, failed: CloseCircleFilled,
+  blocked: PauseCircleFilled, skipped: MinusCircleOutlined, canceled: StopOutlined,
+};
 
 interface StatusMetaEntry {
   label: string;
@@ -44,67 +50,69 @@ export interface BuildExecutionGraphProps {
 }
 
 export function BuildExecutionGraph({ graph, build }: BuildExecutionGraphProps) {
+  const rail = useRef<HTMLOListElement>(null);
+  const [columns, setColumns] = useState(1);
+  const count = graph?.nodes?.length ?? 0;
+  useLayoutEffect(() => {
+    const list = rail.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      // Allow 146px for a node and 22px for the next arrow. Balance the last row.
+      const capacity = Math.max(1, Math.floor((entry.contentRect.width + 22) / 168));
+      setColumns(Math.ceil(count / Math.ceil(count / capacity)));
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [count]);
+
   if (!graph?.nodes?.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回运行图；可稍后刷新构建详情。" />;
+    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回运行图，可稍后刷新构建详情。" />;
   }
-  const completed = graph.nodes.filter((node) => node.status === "succeeded").length;
+  const completed = graph.nodes.filter(node => node.status === "succeeded").length;
   return (
     <section className="vela-execution-graph" aria-label={`构建 ${build?.id || graph.buildId || ""} 的运行图`}>
-      <header className="vela-execution-graph-heading">
-        <div>
-          <Text className="vela-execution-graph-kicker">派生的运行视图</Text>
-          <h3>构建运行图</h3>
-          <Text type="secondary">
-            节点由服务端的构建状态、时间戳和已记录的 Runner 输出推导；BuildLock 与 Release Gate 仍是最终依据。
-          </Text>
-        </div>
-        <div
-          className="vela-execution-graph-progress"
-          aria-label={`已完成 ${completed} 个节点，共 ${graph.nodes.length} 个节点`}
-        >
-          <strong>{completed}</strong>
-          <span> / {graph.nodes.length} 完成</span>
-        </div>
+      <header>
+        <h3>构建运行图</h3>
+        <Tooltip title="节点依据构建记录和 Runner 输出推导，最终结果以 BuildLock 和发布门禁为准。">
+          <InfoCircleOutlined tabIndex={0} aria-label="运行图数据来源" />
+        </Tooltip>
+        <span role="status">已完成 {completed} / {count}</span>
       </header>
-      <div className="vela-execution-graph-scroll">
-        <ol className="vela-execution-graph-rail">
-          {graph.nodes.map((node, index) => {
-            const meta = nodeMeta(node.status);
-            return (
-              <li className={`vela-execution-graph-node is-${meta.tone}`} key={node.id}>
-                <span className="vela-execution-graph-connector" aria-hidden="true" />
-                <article className="vela-execution-graph-card" tabIndex={0}>
-                  <div className="vela-execution-graph-card-top">
-                    <span className="vela-execution-graph-marker" aria-hidden="true">
-                      {index + 1}
-                    </span>
-                    <Tag bordered={false} className={`vela-execution-graph-status is-${meta.tone}`}>
-                      {meta.label}
-                    </Tag>
-                  </div>
-                  <h4>{node.title}</h4>
-                  <p>{node.summary || "等待服务端返回阶段说明。"}</p>
-                  <dl>
-                    <div>
-                      <dt>开始</dt>
-                      <dd>{timestamp(node.startedAt)}</dd>
-                    </div>
-                    <div>
-                      <dt>完成</dt>
-                      <dd>{timestamp(node.completedAt)}</dd>
-                    </div>
-                  </dl>
-                  {node.error && (
-                    <Tooltip title={node.error}>
-                      <div className="vela-execution-graph-error">{node.error}</div>
-                    </Tooltip>
-                  )}
-                </article>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+      <ol ref={rail} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        {graph.nodes.map((node, index) => {
+          const { label, tone } = nodeMeta(node.status);
+          const Icon = icons[tone] ?? ClockCircleOutlined;
+          const row = Math.floor(index / columns);
+          const offset = index % columns;
+          const reverse = row % 2 === 1;
+          const direction = offset === columns - 1 ? "down" : reverse ? "left" : "right";
+          return (
+            <li key={node.id} className={`is-${tone}`}
+              style={{ gridRow: row + 1, gridColumn: reverse ? columns - offset : offset + 1 }}>
+              <Popover trigger="click" placement="top" title={node.title} content={
+                <div className="vela-graph-details">
+                  {node.summary && <p>{node.summary}</p>}
+                  <div>开始　{timestamp(node.startedAt)}</div>
+                  <div>完成　{timestamp(node.completedAt)}</div>
+                </div>
+              }>
+                <button type="button" className="vela-graph-step" aria-busy={tone === "running"}>
+                  <span className="vela-graph-index">{String(index + 1).padStart(2, "0")}</span>
+                  <strong>{node.title}</strong>
+                  <span className="vela-graph-state">
+                    {tone === "running" ? <span className="vela-graph-spinner" aria-hidden /> : <Icon aria-hidden />}
+                    {label}
+                  </span>
+                </button>
+              </Popover>
+              {index < count - 1 && <RightOutlined aria-hidden className={`vela-graph-arrow to-${direction}`} />}
+            </li>
+          );
+        })}
+      </ol>
+      {graph.nodes.map(node => node.error && (
+        <div className="vela-graph-error" key={node.id}><strong>{node.title}</strong>　<span>{node.error}</span></div>
+      ))}
     </section>
   );
 }

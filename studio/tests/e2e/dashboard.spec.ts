@@ -1014,3 +1014,29 @@ test("历史构建使用快照，重试次数与服务端一致", async ({page},
   await expect(page.getByText("logs for build-pending")).toBeVisible();
   expect(state.requests.some(request => request.path.endsWith("/logs/stream"))).toBe(false);
 });
+
+test("运行图自动折返并跟随构建状态", async ({ page }, testInfo) => {
+  const state = await mockApi(page);
+  const build = state.builds[0];
+  build.status = "running";
+  const titles = ["创建构建", "审批", "调度 Runner", "Runner 执行", "生成安装包", "上传最终制品",
+    "上传校验和", "服务端读回校验", "QA 验收", "通道准入门禁", "发布单治理"];
+  await page.route("**/api/builds/build-pending", route => route.fulfill({ json: build }));
+  await page.route("**/builds/build-pending/execution-graph", route => route.fulfill({ json: {
+    buildId: build.id, edges: [], nodes: titles.map((title, index) => ({
+      id: String(index), title, summary: "说明 " + title,
+      status: index < 3 || build.status === "succeeded" ? "succeeded" : index === 3 ? "running" : "pending",
+    })),
+  }}));
+  await page.goto("/builds?build=build-pending&tab=graph");
+  const graph = page.locator(".vela-execution-graph");
+  await expect(graph.locator(".vela-graph-spinner")).toHaveCount(1);
+  await expect(graph.locator(".to-down").first()).toBeVisible();
+  if (testInfo.project.name === "chromium") await expect(graph.locator(".to-left").first()).toBeVisible();
+  expect(await graph.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await graph.getByRole("button", {name:/Runner 执行/}).click();
+  await expect(page.getByText("说明 Runner 执行")).toBeVisible();
+  build.status = "succeeded";
+  await expect(graph.getByRole("status")).toHaveText("已完成 11 / 11", {timeout: 12000});
+  await expect(graph.locator(".vela-graph-spinner")).toHaveCount(0);
+});
