@@ -50,8 +50,9 @@ function withRelease(build: MockBuild) {
     releaseCheckSummary: {
       releaseReady: ready,
       blockingCount: ready ? 0 : 1,
+      firstBlockedId: ready ? "" : "release.qa-eligible",
       firstBlockedTitle: ready ? "" : "QA 资格未通过",
-      firstBlockedReason: ready ? "" : "候选构建需要 QA 验收后才能绑定产品发布单。",
+      firstBlockedReason: ready ? "" : "QA qualification must include the requested release channel",
     },
   };
 }
@@ -156,11 +157,11 @@ async function mockApi(page: Page): Promise<MockApiState> {
             ? []
             : [
                 {
-                  id: "fixed-version",
+                  id: "release.qa-eligible",
                   stage: "release",
                   status: "blocked",
                   title: "QA 资格未通过",
-                  reason: "候选构建需要 QA 验收后才能绑定产品发布单。",
+                  reason: "QA qualification must include the requested release channel",
                 },
               ],
         });
@@ -239,7 +240,11 @@ test("总览和 AntD 菜单可进入构建记录并过滤、打开详情 Drawer"
   await expect(page.getByText("构建详情")).toBeVisible();
   await expect(page.getByText("构建 ID")).toBeVisible();
   const drawer = page.getByRole("dialog", { name: "构建详情" });
-  await drawer.getByRole("tab", { name: "发布门禁" }).click();
+  const next = drawer.getByRole("region", { name: "构建下一步" });
+  await expect(next).toContainText("QA 已拒绝或撤销验收，当前无法用于 Stable 发布。");
+  await next.getByRole("button", { name: "前往 QA 验收" }).click();
+  await expect(drawer.locator(".vela-gate-list")).not.toContainText("QA qualification must include");
+  await expect(drawer.locator(".vela-gate-list")).toContainText("当前无法用于 Stable 发布");
   await expect(drawer.getByRole("heading", { name: "QA 资格" })).toBeVisible();
   await drawer.locator(".ant-select").filter({ has: page.getByLabel("验收结论") }).click();
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "具备发布资格" }).click();

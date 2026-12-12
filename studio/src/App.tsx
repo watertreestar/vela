@@ -75,7 +75,6 @@ import {
   SettingOutlined,
   UploadOutlined,
   UserOutlined,
-  WarningOutlined,
 } from "@ant-design/icons";
 import {
   API_URL,
@@ -176,6 +175,8 @@ import { BuildQAQualification } from "./components/BuildQAQualification";
 import { GitLabProjectHubPage } from "./components/GitLabProjectHubPage";
 import { OCIRegistryPage } from "./components/OCIRegistryPage";
 import { OCIImageSourceEditor } from "./components/OCIImageSourceEditor";
+import { gateReason } from "./lib/buildGate";
+import { canReleaseAction } from "./lib/releasePermissions";
 import { BuildChannelGate } from "./components/BuildChannelGate";
 import { ManifestComponentSources } from "./components/ManifestComponentSources";
 import { UserManagementPage } from "./components/UserManagementPage";
@@ -355,7 +356,6 @@ interface BuildActionContextInfo {
   label: string;
   title: string;
   description: string;
-  blocker?: string;
 }
 
 const { Header, Sider, Content } = Layout;
@@ -858,6 +858,13 @@ function BuildLifecycle({ build }: { build: BuildRecord }) {
   );
 }
 
+function summaryReason(build?: BuildRecord | null) {
+  const summary = build?.releaseCheckSummary;
+  return gateReason({
+    id: summary?.firstBlockedId, reason: summary?.firstBlockedReason, title: summary?.firstBlockedTitle,
+  }, build?.qaQualification);
+}
+
 function releaseGateStatus(build: BuildRecord | null | undefined) {
   const summary = build?.releaseCheckSummary || {};
   if (summary.releaseReady || build?.releaseReady) {
@@ -870,7 +877,7 @@ function releaseGateStatus(build: BuildRecord | null | undefined) {
     );
   }
   if (build?.status !== "succeeded") return <StatusDot label="待完成构建" tone="default" />;
-  const reason = summary.firstBlockedReason || summary.firstBlockedTitle || "打开详情查看服务端返回的阻塞项。";
+  const reason = summaryReason(build) || "打开详情查看服务端返回的阻塞项。";
   return <StatusDot label={`${summary.blockingCount || 1} 项阻塞`} tone="warning" tip={reason} />;
 }
 
@@ -948,14 +955,33 @@ function buildActionContext(
         title: "Runner 正在执行构建",
         description: "日志与状态由 Runner 持续回传。只有确认无需继续时才取消构建。",
       };
-    case "succeeded":
+    case "succeeded": {
+      if (build.kind === "release_repackage") {
+        return { tone: "ready", label: "封包完成", title: "查看产品发布单", description: "请核对平台封包和冒烟测试结果。" };
+      }
+      if (loading) {
+        return { tone: "active", label: "构建成功", title: "正在检查 Stable 发布门禁", description: "" };
+      }
+      if (releaseReady) {
+        return { tone: "ready", label: "门禁通过", title: "可绑定到 Stable 发布单", description: "在产品发布单中选择目标平台，绑定此构建。" };
+      }
+      const qa = build.qaQualification;
+      const reason = blocked ? gateReason(blocked, qa) : summaryReason(build);
+      const qaBlocked = (blocked?.id ?? build.releaseCheckSummary?.firstBlockedId) === "release.qa-eligible";
+      if (qaBlocked) {
+        const rejected = qa?.status === "rejected";
+        return {
+          tone: rejected ? "blocked" : "attention",
+          label: "构建成功",
+          title: reason || "Stable 通道待验收",
+          description: rejected ? "请先查看验收意见，处理问题后再申请复验。" : "请由测试验收人员或管理员核对测试结果，选择允许发布的通道。",
+        };
+      }
       return {
-        tone: build.qaQualification?.status === "release_eligible" ? "ready" : "attention",
-        label: build.qaQualification?.status === "release_eligible" ? "QA 已验收" : "下一步：QA 验收",
-        title: build.kind === "release_repackage" ? "发布单封包完成" : "候选构建已完成",
-        description: build.kind === "release_repackage" ? "请在产品发布工作区检查封包完整性与冒烟结果。" : "在发布门禁页填写 QA 资格；已验收的固定版本可在产品发布单按目标平台绑定。",
-        blocker: !releaseReady ? loading ? "正在读取服务端门禁结果…" : blocked?.reason || blocked?.title || build.releaseCheckSummary?.firstBlockedReason || build.releaseCheckSummary?.firstBlockedTitle : undefined,
+        tone: "attention", label: "构建成功", title: reason ? "Stable 发布门禁未通过" : "待确认 Stable 发布门禁",
+        description: reason || "请查看发布门禁的检查结果。",
       };
+    }
     case "failed":
       return {
         tone: "blocked",
@@ -5280,7 +5306,9 @@ function BuildDrawer({
   onQASaved,
 }: BuildDrawerProps) {
   const release: Partial<ReleaseCheckResult> = data.release || {};
-  const releaseReady = Boolean(release.releaseReady || build?.releaseCheckSummary?.releaseReady || build?.releaseReady);
+  const releaseReady = Boolean(release.releaseReady ?? build?.releaseCheckSummary?.releaseReady ?? build?.releaseReady);
+  const gatePanel = useRef<HTMLDivElement>(null);
+  const showGate = build?.status === "succeeded" && build.kind !== "release_repackage" && activeTab !== "release" && !loading && !releaseReady;
   const context = buildActionContext(build, release, releaseReady, loading);
   const actions = buildActionItems(build, runAction, Boolean(busy));
   const primaryKeys: Record<string, true> = { approve: true, retry: true };
@@ -5290,8 +5318,8 @@ function BuildDrawer({
       <div className="vela-gate-row">
         <Tag color={item.status === "blocked" ? "error" : "success"}>{item.status === "blocked" ? "阻塞" : "通过"}</Tag>
         <div>
-          <Text strong>{item.title}</Text>
-          <Text type="secondary">{item.reason || "检查通过"}</Text>
+          <Text strong>{item.id === "release.qa-eligible" ? "Stable 通道 QA 验收" : item.title}</Text>
+          <Text type="secondary">{item.status === "blocked" ? gateReason(item, build?.qaQualification) : "检查通过"}</Text>
         </div>
       </div>
     ),
@@ -5466,9 +5494,10 @@ function BuildDrawer({
           label: releaseReady ? "发布门禁（通过）" : "发布门禁",
           children: (
             <div>
-              <ContextNote title="门禁由服务端裁决">
-                所有发布门禁均由服务端统一裁决；前端仅展示检查结果，不自行推导发布权限。
-              </ContextNote>
+              <div ref={gatePanel} tabIndex={-1}>
+                <BuildQAQualification build={build} auth={auth} onSaved={onQASaved} />
+              </div>
+              <Title level={4}>Stable 发布门禁</Title>
               {releaseItems.length ? (
                 <div className="vela-gate-list">
                   {releaseItems.map((item) => (
@@ -5478,8 +5507,7 @@ function BuildDrawer({
               ) : (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="服务端尚未返回门禁检查项" />
               )}
-              <BuildQAQualification build={build} auth={auth} onSaved={onQASaved} />
-              <BuildChannelGate buildId={build.id} />
+              <BuildChannelGate buildId={build.id} qa={build.qaQualification} />
             </div>
           ),
         },
@@ -5610,18 +5638,20 @@ function BuildDrawer({
                   <Text className="vela-drawer-command-label">{context.label}</Text>
                   <Title level={3}>{context.title}</Title>
                   <Text type="secondary">{context.description}</Text>
-                  {context.blocker && (
-                    <div className="vela-drawer-blocker">
-                      <WarningOutlined />
-                      <span>
-                        <strong>阻塞原因</strong>
-                        {context.blocker}
-                      </span>
-                    </div>
-                  )}
                 </div>
-                {actions.length > 0 && (
+                {(showGate || actions.length > 0) && (
                   <div className="vela-drawer-actions" aria-label="构建操作">
+                    {showGate && (
+                      <Button size="small" type="primary" onClick={() => {
+                        onTabChange("release");
+                        requestAnimationFrame(() => {
+                          gatePanel.current?.focus({ preventScroll: true });
+                          gatePanel.current?.scrollIntoView({ block: "nearest" });
+                        });
+                      }}>
+                        {canReleaseAction(auth, "qualify") && release.checks?.find(item => item.status === "blocked")?.id === "release.qa-eligible" ? "前往 QA 验收" : "查看发布门禁"}
+                      </Button>
+                    )}
                     {actions.map((item) => {
                       const allowed = can(auth, item.permission);
                       const title = !allowed ? "当前角色没有执行此操作的权限" : undefined;

@@ -609,7 +609,7 @@ select { font: inherit; }
 .vela-drawer-summary .ant-descriptions-item { padding-bottom: 8px; }
 .vela-drawer-command { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 12px; margin: 0 0 12px; border-block: 1px solid var(--vela-line); background: var(--vela-subtle); padding: 10px 12px; }
 .vela-drawer-command-copy { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: baseline; min-width: 0; gap: 3px 8px; }
-.vela-drawer-command-copy > .ant-typography-secondary, .vela-drawer-command-copy > .vela-drawer-blocker { grid-column: 1 / -1; font-size: var(--vela-text-meta); line-height: 1.45; }
+.vela-drawer-command-copy > .ant-typography-secondary { grid-column: 1 / -1; font-size: var(--vela-text-meta); line-height: 1.45; }
 .vela-drawer-command-label { color: var(--vela-text-secondary); font-size: var(--vela-text-meta); font-weight: 600; }
 .vela-drawer-command.is-attention .vela-drawer-command-label { color: var(--vela-status-warning-text); }
 .vela-drawer-command.is-active .vela-drawer-command-label { color: var(--vela-brand-hover); }
@@ -617,8 +617,6 @@ select { font: inherit; }
 .vela-drawer-command.is-blocked .vela-drawer-command-label { color: var(--vela-status-danger-text); }
 .vela-drawer-command h3.ant-typography { margin: 0; color: var(--vela-text-primary); font-size: var(--vela-text-body); line-height: 1.4; }
 .vela-drawer-actions { display: flex; max-width: 260px; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.vela-drawer-blocker { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 8px; margin-top: 8px; color: var(--vela-status-danger-text); font-size: var(--vela-text-meta); line-height: 1.5; }
-.vela-drawer-blocker span { display: grid; gap: 1px; }
 .vela-drawer-load-state { display: grid; min-height: 220px; place-content: center; justify-items: center; gap: 12px; padding: 28px 0; }
 .vela-drawer-load-state .vela-error-banner { width: min(620px, 100%); }
 .vela-build-drawer .vela-detail-tabs { margin-top: 16px; padding: 0; }
