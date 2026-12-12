@@ -8,3 +8,30 @@
 .component-expected { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px; align-items: center; }
 .component-digest { overflow-wrap: anywhere; font-family: var(--vela-font-mono); font-size: var(--vela-text-meta); }
 @media (max-width: 700px) { .component-delivery .ant-tabs-nav-wrap { overflow: visible !important; } .component-delivery .ant-tabs-nav-list { flex-wrap: wrap; row-gap: 4px; column-gap: 12px; transform: none !important; } .component-delivery .ant-tabs-nav-operations, .component-delivery .ant-tabs-ink-bar { display: none !important; } .component-delivery .ant-tabs-tab + .ant-tabs-tab { margin-left: 0 !important; } .component-delivery .ant-tabs-tab { font-size: var(--vela-text-meta); padding-block: 6px; } .component-expected { grid-template-columns: minmax(0, 1fr); } .component-expected .ant-form-item { margin-bottom: 0; } .component-expected { margin-bottom: 16px; } }
+
+.component-requests { container-type: inline-size; }
+.component-requests .ant-table-cell { overflow-wrap: anywhere; }
+.component-requests :is(.vela-primary-cell-title, .vela-primary-cell-sub, .vela-num-cell) { white-space: normal; }
+.component-requests :is(.ant-space-vertical, .ant-space-item, .ant-input-number) { min-width: 0; max-width: 100%; }
+@container (max-width: 760px) {
+  .component-requests :is(colgroup, .ant-table-thead) { display: none; }
+  .component-requests :is(table, .ant-table-tbody) { display: block; width: 100%; }
+  .component-requests .ant-table-placeholder { display: grid; }
+  .component-requests .ant-table-tbody > .ant-table-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 14px;
+    box-shadow: inset 0 -1px var(--vela-border-subtle);
+  }
+  .component-requests .ant-table-tbody > .ant-table-row > td.ant-table-cell {
+    padding: 4px 0;
+    border: 0;
+  }
+  .component-requests .ant-table-row > td:empty { display: none; }
+  .component-requests .ant-table-row > td:nth-child(2)::before {
+    content: "预期输出";
+    font-size: var(--vela-text-meta);
+    color: var(--vela-text-muted);
+  }
+  .component-requests .ant-table-row > td:last-child > .ant-space { flex-direction: row; flex-wrap: wrap; }
+}

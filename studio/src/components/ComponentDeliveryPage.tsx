@@ -380,9 +380,9 @@ export function ComponentDeliveryPage({
             </>
           }
         >
-          <Table<ComponentBuildRequest> size="small" dataSource={requests} rowKey="id" loading={loading} scroll={{ x: 950 }} locale={{ emptyText: "尚无组件构建请求。" }} columns={[
+          <Table<ComponentBuildRequest> size="small" dataSource={requests} rowKey="id" loading={loading} className="component-requests" tableLayout="fixed" locale={{ emptyText: "尚无组件构建请求。" }} columns={[
             {
-              title: "请求 / 项目",
+              title: "请求 / 项目", width: "23%",
               render: (_, row) => (
                 <PrimaryCell
                   title={row.id}
@@ -391,9 +391,9 @@ export function ComponentDeliveryPage({
                 />
               ),
             },
-            { title: "预期输出", render: (_, row) => (row.expected || []).map((item) => <div key={`${item.componentId}:${item.version}:${item.platform}`}><MonoText>{item.componentId} {item.version} / {item.platform}</MonoText></div>) },
+            { title: "预期输出", width: "19%", render: (_, row) => (row.expected || []).map((item) => <div key={`${item.componentId}:${item.version}:${item.platform}`}><MonoText>{item.componentId} {item.version} / {item.platform}</MonoText></div>) },
             {
-              title: "状态",
+              title: "状态", width: "25%",
               render: (_, row) => {
                 const meta = getComponentRequestStatusMeta(row.status);
                 return (
@@ -408,9 +408,9 @@ export function ComponentDeliveryPage({
                 );
               },
             },
-            { title: "错误", render: (_, row) => row.errorCode || row.message || row.cancellationError ? <><div><MonoText>{row.errorCode}</MonoText></div><div>{row.message}</div>{row.cancellationError && <div>取消错误：{row.cancellationError}</div>}</> : "—" },
+            { title: "错误", render: (_, row) => row.errorCode || row.message || row.cancellationError ? <><div><MonoText>{row.errorCode}</MonoText></div><div>{row.message}</div>{row.cancellationError && <div>取消错误：{row.cancellationError}</div>}</> : null },
             {
-              title: "操作",
+              title: "操作", width: 138,
               align: "right",
               render: (_, row) => <Space direction="vertical" size={4}>
                 {!["succeeded", "failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "cancel"))}>取消</Button>}

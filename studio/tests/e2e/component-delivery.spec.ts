@@ -52,3 +52,30 @@ test("组件交付切换标签只显示活动面板并保留安全空态", async
   await expect(page.getByText("尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。")).toBeVisible();
   for (const panel of await page.locator('[role="tabpanel"][aria-hidden="true"]').all()) await expect(panel).toBeHidden();
 });
+
+test("组件构建记录在长字段和人工处理操作下不横向滚动", async ({ page }) => {
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    const body = path === "/api/component-build-requests" ? [{
+      id: "req-" + "a".repeat(60), projectPath: "group/" + "service".repeat(16), ref: "main",
+      status: "submission_unknown", errorCode: "SUBMISSION_UNKNOWN", message: "timeout".repeat(30),
+      expected: [{ componentId: "server".repeat(12), version: "1.0", platform: "linux" }],
+      updatedAt: "2026-06-01T00:00:00.123456Z", deadline: "2026-06-02T00:00:00Z",
+    }] : path === "/api/component-versions" ? { items: [], total: 0 } : path === "/api/health" ? { status: "ok" } : [];
+    await route.fulfill({ json: body });
+  });
+  await page.goto("/storage?asset=requests");
+  const table = page.locator(".component-requests");
+  await expect(table.getByRole("button", { name: "绑定流水线" })).toBeVisible();
+  for (const width of [1280, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect.poll(() => table.evaluate(table => {
+      const box = table.getBoundingClientRect();
+      const nodes = table.querySelectorAll(".ant-table-content, td, button, input, .vela-num-cell, .vela-primary-cell-sub");
+      return [...nodes].filter(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.width && (rect.left < box.left - 1 || rect.right > box.right + 1 || node.scrollWidth > node.clientWidth + 1);
+      }).map(node => node.className);
+    }), { message: String(width) }).toEqual([]);
+  }
+});

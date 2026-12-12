@@ -1790,7 +1790,7 @@ export default function App() {
         downloadPolicy: options.downloadPolicy || "platform",
         retentionDays: Number(options.retentionDays || 30),
         metadata: {
-          productId: form.productId,
+          ...(componentId ? { productId: form.productId } : {}),
           purpose: options.purpose || (componentId ? "component-override" : "manual-upload"),
         },
       });
@@ -2818,6 +2818,7 @@ function componentSourceLabel(source?: ComponentSource): string {
 }
 
 function CreateForm({
+  uploads,
   form,
   setForm,
   products,
@@ -2828,7 +2829,7 @@ function CreateForm({
   auth,
   busy,
   windowsSigningConfigured,
-}: Pick<PageProps, "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy" | "windowsSigningConfigured">) {
+}: Pick<PageProps, "uploads" | "form" | "setForm" | "products" | "product" | "selectProduct" | "upload" | "create" | "auth" | "busy" | "windowsSigningConfigured">) {
   const [step, setStep] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [stepError, setStepError] = useState("");
@@ -2990,20 +2991,41 @@ function CreateForm({
       </div>
     );
     if (mode === "manual-upload" || (mode === "manifest" && source.kind === "manual-upload" && !source.uploadId && !source.uri)) {
+      const available = uploads.filter(record =>
+        record.id && record.uri && !record.buildId && !["final", "checksum"].includes(record.kind || "") &&
+        record.retentionStatus !== "expired" && (!record.expiresAt || Date.parse(record.expiresAt) > Date.now()) &&
+        (!record.metadata?.productId || record.metadata.productId === form.productId) &&
+        can(auth, record.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")
+      );
       editor = (
-        <Upload.Dragger
-          className="vela-component-upload"
-          accept={(source.accept || component.source?.accept || []).join(",")}
-          showUploadList={false}
-          beforeUpload={async (file) => {
-            updateOverride(component.id, { kind: "manual-upload" });
-            return upload(file, component.id);
-          }}
-        >
-          <InboxOutlined />
-          <p>拖入文件或点击上传</p>
-          <Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text>
-        </Upload.Dragger>
+        <>
+          <Form.Item label="已上传制品" htmlFor={`existing-upload-${component.id}`}>
+            <Select
+              id={`existing-upload-${component.id}`}
+              showSearch allowClear optionFilterProp="label"
+              placeholder="按文件名或上传 ID 搜索"
+              notFoundContent="暂无可用制品"
+              value={source.uploadId || undefined}
+              options={available.map(record => ({ value: record.id, label: `${record.fileName || record.name || "文件"} · ${record.id}` }))}
+              onChange={id => {
+                const record = available.find(item => item.id === id);
+                updateOverride(component.id, record
+                  ? { kind: "manual-upload", uploadId: record.id, uri: record.uri }
+                  : { kind: "manual-upload" });
+              }}
+            />
+          </Form.Item>
+          <Upload.Dragger
+            className="vela-component-upload"
+            accept={(source.accept || component.source?.accept || []).join(",")}
+            showUploadList={false}
+            beforeUpload={file => upload(file, component.id)}
+          >
+            <InboxOutlined />
+            <p>拖入文件或点击上传</p>
+            <Text type="secondary">{source.uploadId ? `已关联 ${source.uploadId}` : "上传后写入 uploadId 与受控制品 URI"}</Text>
+          </Upload.Dragger>
+        </>
       );
     }
     if (mode === "fixed-url") {
@@ -3984,7 +4006,7 @@ function RunnerTable({
   );
 }
 
-function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "upload" | "form" | "auth">) {
+function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload" | "auth">) {
   const [policy, setPolicy] = useState("platform");
   const [retention, setRetention] = useState<number | string>(30);
   const [purpose, setPurpose] = useState("manual-upload");
@@ -4139,7 +4161,7 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
           <Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}>
             <UploadOutlined />
             <p>拖入安装包或组件制品</p>
-            <Text type="secondary">当前关联产品：{form.productId || "未选择"}</Text>
+            <Text type="secondary">上传后可在发起构建时选择此文件。</Text>
             <div>
               <Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>
                 选择文件上传

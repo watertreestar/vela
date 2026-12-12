@@ -86,6 +86,9 @@ async function mockApi(page: Page): Promise<MockApiState> {
       return json(
         Array.from({ length: 16 }, (_, i) => ({
           id: `upload-${i}`,
+          uri: `artifact://uploads/upload-${i}`,
+          kind: i === 14 ? "final" : undefined,
+          metadata: i === 15 ? { productId: "other" } : undefined,
           fileName: `artifact-${i}.tar.gz`,
           retentionStatus: i === 0 ? "expired" : "active",
           downloadPolicy: "platform",
@@ -388,9 +391,11 @@ test("组件可切换固定链接和上传来源且不显示 BuildLock 侧栏", 
   await expect(page.getByLabel("BuildLock 实时蓝图")).toHaveCount(0);
   await sourceSelect.click();
   await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "上传文件" }).click();
+  const upload = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/uploads"));
   await page.locator("input[type=file]").setInputFiles({ name: "guard.tar.gz", mimeType: "application/gzip", buffer: Buffer.from("guard") });
   await expect(page.getByText("文件已上传")).toBeVisible();
   await expect(page.getByText("已关联 upload-component-1")).toBeVisible();
+  expect((await upload).postDataBuffer()?.toString()).toContain('name="metadata.productId"\r\n\r\nlsap');
 });
 
 test("高密度制品表保留过期下载禁用", async ({ page }, testInfo) => {
@@ -810,4 +815,37 @@ test("总览按指标切换，保持队列独立并清除历史搜索", async ({
   await page.getByRole("button", {name:"需要处理：5，查看队列"}).click();
   await expect(page).toHaveURL(/filter=attention/);
   await expect(page.locator(".vela-build-table tbody tr[data-row-key]")).toHaveCount(5);
+});
+
+test("手动上传不带产品，构建按上传 ID 明确引用已有文件", async ({ page }, testInfo) => {
+  const state = await mockApi(page);
+  await page.goto("/uploads");
+  await page.getByRole("button", { name: "上传制品" }).click();
+  const upload = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/uploads"));
+  await page.locator("input[type=file]").setInputFiles({ name: "shared.tar.gz", mimeType: "application/gzip", buffer: Buffer.from("shared") });
+  const body = (await upload).postDataBuffer()?.toString();
+  expect(body).toContain('name="metadata.purpose"');
+  expect(body).not.toContain("metadata.productId");
+  await expect(page.getByText("文件已上传")).toBeVisible();
+  await nav(page, "发起构建", testInfo.project.name);
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: /更\s*换/ }).first().click();
+  await page.locator(".ant-select").filter({ has: page.getByLabel("guard 来源") }).click();
+  await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({ hasText: "上传文件" }).click();
+  await page.getByLabel("已上传制品").fill("artifact-14.");
+  const options = page.locator(".ant-select-dropdown:visible .ant-select-item-option");
+  await expect(page.getByText("暂无可用制品")).toBeVisible();
+  for (const name of ["artifact-15.", "artifact-0."]) {
+    await page.getByLabel("已上传制品").fill(name);
+    await expect(options).toHaveCount(0);
+  }
+  await page.getByLabel("已上传制品").fill("artifact-1.");
+  await options.filter({ hasText: "artifact-1.tar.gz" }).click();
+  await expect(page.getByText("已关联 upload-1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: "发起候选构建" }).click();
+  await expect.poll(() => state.creates[0]).toMatchObject({
+    componentOverrides: { guard: { kind: "manual-upload", uploadId: "upload-1", uri: "artifact://uploads/upload-1" } },
+  });
+  expect(state.requests.filter(r => r.path === "/api/uploads" && r.method === "POST")).toHaveLength(1);
 });
