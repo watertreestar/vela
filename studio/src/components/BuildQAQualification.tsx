@@ -1,3 +1,4 @@
+import { GateSteps } from "./FlowSteps";
 import { useRef, useState } from "react";
 import { Button, Checkbox, Form, Input, Radio, Typography } from "antd";
 import { InlineNotice } from "./InlineNotice";
@@ -14,16 +15,6 @@ interface Props {
   rejectOnly: boolean;
   onCancel: () => void;
   onSaved: (build: BuildRecord) => void | Promise<void>;
-}
-
-export function GateSteps({ current }: { current: number }) {
-  return <ol className="gate-steps" aria-label="验收流程">
-    {["核对通道", "验收结论", "确认提交"].map((label, index) => (
-      <li key={label} aria-current={index === current ? "step" : undefined}>
-        <span>{index + 1}</span>{label}
-      </li>
-    ))}
-  </ol>;
 }
 
 export function BuildQAQualification({ build, auth, channel, rejectOnly, onSaved, onCancel }: Props) {
@@ -65,7 +56,7 @@ export function BuildQAQualification({ build, auth, channel, rejectOnly, onSaved
     <GateSteps current={review ? 2 : 1} />
     <strong>{build.productId} · {build.version} · {build.target} / {target}</strong>
     {error && <InlineNotice title={translateError(error)} code={error.code} />}
-    <div hidden={!!review}>
+    <div className="flow-panel" hidden={!!review}>
       <Form form={form} layout="vertical" size="small" disabled={busy}
         initialValues={{
           status: rejectOnly ? "rejected" : undefined,
@@ -116,7 +107,7 @@ export function BuildQAQualification({ build, auth, channel, rejectOnly, onSaved
       </Form>
     </div>
     {review && <>
-      <dl className="gate-qa-details">
+      <dl className="gate-qa-details flow-panel">
         <dt>提交结论</dt><dd>{review.status === "rejected" ? rejection : "通过"}</dd>
         {review.status === "release_eligible" && <><dt>允许通道</dt><dd>{review.eligibleChannels?.map(formatChannelLabel).join("、")}</dd></>}
         {removed.length > 0 && <><dt>将撤销</dt><dd>{removed.map(formatChannelLabel).join("、")}</dd></>}

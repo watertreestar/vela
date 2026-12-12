@@ -84,6 +84,10 @@ describe("ComponentDeliveryPage managed build policy drawer", () => {
     await user.type(projectInput, "root/demo");
     const compInput = screen.getByRole("combobox", { name: "策略 1 组件列表" });
     await user.type(compInput, "core{Enter}");
+    await user.click(screen.getByRole("button", { name: /收\s*起/ }));
+    expect(screen.queryByRole("combobox", { name: "策略 1 项目" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /编\s*辑/ }));
+    expect(screen.getByRole("combobox", { name: "策略 1 项目" })).toHaveValue("root/demo");
     await user.click(screen.getByRole("button", { name: "保存策略" }));
 
     await waitFor(() =>

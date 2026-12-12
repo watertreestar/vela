@@ -1,3 +1,4 @@
+import { FlowSteps } from "./components/FlowSteps";
 import { useDiscardDialog } from "./components/useDiscardDialog";
 import { DeliveryTrend } from "./components/DeliveryTrend";
 import {
@@ -333,6 +334,7 @@ interface SelectProductOptions {
 }
 
 interface InspectOptions {
+  channel?: ReleaseChannel;
   syncRoute?: boolean;
   resetTab?: boolean;
 }
@@ -1151,6 +1153,7 @@ export default function App() {
   const [detailError, setDetailError] = useState<ErrorValue>("");
   const detailRequest = useRef(0);
   const [routeBuildId, setRouteBuildId] = useState(initialRoute.buildId);
+  const [gateChannel, setGateChannel] = useState<ReleaseChannel>("stable");
   const [detailTab, setDetailTab] = useState<DetailTabKey>(initialRoute.detailTab);
   const [routeProductId, setRouteProductId] = useState(initialRoute.productId);
   const [resourceRoute, setResourceRoute] = useState(() => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search));
@@ -1622,7 +1625,8 @@ export default function App() {
     const current = () => requestId === detailRequest.current && generation === getAuthGeneration();
     setRouteBuildId(build.id);
     if (options.syncRoute !== false) updateBrowserRoute(page, { build: build.id, tab: null });
-    if (options.resetTab ?? options.syncRoute !== false) setDetailTab("logs");
+    if (options.resetTab !== false) setGateChannel(options.channel ?? "stable");
+    if (options.resetTab ?? options.syncRoute !== false) setDetailTab(options.channel ? "release" : "logs");
     setDetail(build);
     setDetailData(emptyBuildDetail());
     setDetailError("");
@@ -1793,7 +1797,7 @@ export default function App() {
     try {
       const result = await uploadArtifact(file, {
         downloadPolicy: options.downloadPolicy || "platform",
-        retentionDays: Number(options.retentionDays || 30),
+        retentionDays: Number(options.retentionDays ?? 30),
         metadata: {
           ...(componentId ? { productId: form.productId } : {}),
           purpose: options.purpose || (componentId ? "component-override" : "manual-upload"),
@@ -1809,6 +1813,7 @@ export default function App() {
         ...current.filter((item) => item.id !== result.id),
       ]);
       notice.success("文件已上传");
+      return true;
     } catch (e) {
       setError(toErrorValue(e));
     }
@@ -2227,6 +2232,8 @@ export default function App() {
           });
         }}
         open={detailOpen}
+        gateChannel={gateChannel}
+        setGateChannel={setGateChannel}
         activeTab={detailTab}
         onTabChange={changeDetailTab}
         onClose={closeDetail}
@@ -2553,9 +2560,9 @@ function Page(props: PageProps) {
       void props.selectProduct(product,true,{syncRoute:false,preset:{target,version:release.version,signing:release.windowsSigning}});
       props.changePage("create",{product:release.productId,target,version:release.version,fromRelease:release.id});
     } : undefined}
-    onInspect={id => {
+    onInspect={(id, channel) => {
       const build = (props.allBuilds || props.builds).find(item => item.id === id);
-      if (build) void props.inspect(build, {syncRoute:false,resetTab:true});
+      if (build) void props.inspect(build, {syncRoute:false,resetTab:true,channel});
       else props.changePage("builds",{build:id});
     }}
     onDownload={can(props.auth,"download.platform") ? props.download : undefined}
@@ -3033,7 +3040,7 @@ function CreateForm({
             className="vela-component-upload"
             accept={(source.accept || component.source?.accept || []).join(",")}
             showUploadList={false}
-            beforeUpload={file => upload(file, component.id)}
+            beforeUpload={async file => { await upload(file, component.id); return false; }}
           >
             <InboxOutlined />
             <p>拖入文件或点击上传</p>
@@ -3618,7 +3625,7 @@ function CreateForm({
     </div>
   </>;
   const panels = [targetPanel, configuration, confirmPanel];
-  const stepItems = [{ title: "构建目标" }, { title: "组件与配置" }, { title: "确认构建" }];
+  const stepItems = ["构建目标", "组件与配置", "确认构建"].map((title, index) => ({ title, disabled: index > step }));
 
   return (
     <div className="vela-create-workspace">
@@ -3636,7 +3643,7 @@ function CreateForm({
             }
           }}
         />
-        <div className="vela-form-step">{panels[step]}</div>
+        <div key={step} className="vela-form-step flow-panel">{panels[step]}</div>
         {stepError && <InlineNotice inline tone="warning" title={stepError} />}
         <div className="vela-step-tools">
           <Space wrap>
@@ -4025,12 +4032,29 @@ function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload"
   const [retention, setRetention] = useState<number | string>(30);
   const [purpose, setPurpose] = useState("manual-upload");
   const [uploadOpen, setUploadOpen] = useState(false);
-  const doUpload = async (file: File) => {
-    if (!can(auth, "upload.write")) return false;
-    const result = await upload(file, "", { downloadPolicy: policy, retentionDays: retention, purpose });
+  const [file, setFile] = useState<File>();
+  const [sending, setSending] = useState(false);
+  const [uploadFailed, setUploadFailed] = useState(false);
+  const validRetention = retention !== "" && Number.isInteger(Number(retention)) && Number(retention) >= 0 && Number(retention) <= 3650;
+  function closeUpload() {
     setUploadOpen(false);
-    return result;
-  };
+    setFile(undefined);
+    setUploadFailed(false);
+    setPolicy("platform");
+    setRetention(30);
+    setPurpose("manual-upload");
+  }
+  async function doUpload() {
+    if (!file || sending || !validRetention || !can(auth, "upload.write")) return;
+    setSending(true);
+    try {
+      const saved = await upload(file, "", { downloadPolicy: policy, retentionDays: retention, purpose });
+      if (saved) closeUpload();
+      else setUploadFailed(true);
+    } finally {
+      setSending(false);
+    }
+  }
   const policyMeta: Record<string, [string, string]> = {
     public: ["公开", "允许匿名下载；仅在明确需要公开分发时使用。"],
     platform: ["平台内", "需要 viewer 或更高角色。"],
@@ -4146,12 +4170,27 @@ function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload"
       <Drawer
         title="上传制品"
         open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
+        onClose={() => { if (!sending) closeUpload(); }}
+        closable={!sending}
         width={480}
         destroyOnHidden
       >
         <div className="vela-upload-drawer">
-          <Form layout="vertical">
+          <FlowSteps name="上传流程" current={file ? 1 : 0} labels={["选择文件", "确认上传"]} />
+          {!file ? (
+          <Upload.Dragger className="vela-upload-drop" maxCount={1} beforeUpload={selected => { setFile(selected); setUploadFailed(false); return false; }} showUploadList={false} disabled={!can(auth, "upload.write")}>
+            <UploadOutlined />
+            <p>拖入安装包或组件制品</p>
+            <Text type="secondary">上传后可在发起构建时选择此文件。</Text>
+            <div>
+              <Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>
+                选择文件
+              </Button>
+            </div>
+          </Upload.Dragger>
+          ) : <div className="flow-panel">
+            <p className="flow-summary"><strong>{file.name}</strong> · {formatBytes(file.size)}</p>
+          <Form layout="vertical" disabled={sending}>
             <div className="vela-form-grid">
               <Form.Item label={<FieldLabel tip="策略决定下载端点的最低角色要求。">下载策略</FieldLabel>}>
                 <Select
@@ -4165,23 +4204,21 @@ function Uploads({ uploads, upload, auth }: Pick<PageProps, "uploads" | "upload"
                 />
               </Form.Item>
               <Form.Item label={<FieldLabel tip="允许范围为 0–3650 天；最终值可能由服务端默认或限制。">保留天数</FieldLabel>}>
-                <Input type="number" min={0} max={3650} aria-label="保留天数" value={retention} onChange={(e) => setRetention(e.target.value)} />
+                <Input type="number" min={0} max={3650} status={validRetention ? undefined : "error"} aria-label="保留天数" value={retention} onChange={(e) => setRetention(e.target.value)} />
               </Form.Item>
               <Form.Item className="is-wide" label={<FieldLabel tip="用途会写入 metadata.purpose，便于审计与后续检索。">用途</FieldLabel>}>
                 <Input aria-label="用途" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
               </Form.Item>
             </div>
           </Form>
-          <Upload.Dragger className="vela-upload-drop" beforeUpload={doUpload} showUploadList={false} disabled={!can(auth, "upload.write")}>
-            <UploadOutlined />
-            <p>拖入安装包或组件制品</p>
-            <Text type="secondary">上传后可在发起构建时选择此文件。</Text>
-            <div>
-              <Button icon={<UploadOutlined />} disabled={!can(auth, "upload.write")}>
-                选择文件上传
-              </Button>
+            {!validRetention && <InlineNotice title="保留天数须为 0 到 3650 的整数" />}
+            {policy === "public" && <InlineNotice tone="warning" title="公开上传后，持有链接的用户可以匿名下载。" />}
+            {uploadFailed && <InlineNotice title="上传失败，已保留文件和设置，可重试。" />}
+            <div className="flow-actions">
+              <Button disabled={sending} onClick={() => setFile(undefined)}>重新选择</Button>
+              <Button type="primary" loading={sending} disabled={!validRetention || !can(auth, "upload.write")} onClick={() => void doUpload()}>确认上传</Button>
             </div>
-          </Upload.Dragger>
+          </div>}
         </div>
       </Drawer>
     </div>
@@ -5321,6 +5358,8 @@ interface BuildDrawerProps {
   build: BuildRecord | null;
   data: BuildDetailData;
   open: boolean;
+  gateChannel: ReleaseChannel;
+  setGateChannel: (channel: ReleaseChannel) => void;
   activeTab: DetailTabKey;
   onTabChange: (tab: string) => void;
   onClose: () => void;
@@ -5342,6 +5381,8 @@ function BuildDrawer({
   build,
   data,
   open,
+  gateChannel,
+  setGateChannel,
   activeTab,
   onTabChange,
   onClose,
@@ -5366,11 +5407,9 @@ function BuildDrawer({
   const actions = buildActionItems(build, runAction, Boolean(busy));
   const primaryKeys: Record<string, true> = { approve: true, retry: true };
   const [editingQA, setEditingQA] = useState(false);
-  const [gateChannel, setGateChannel] = useState<ReleaseChannel>("stable");
   const [rejectOnly, setRejectOnly] = useState(false);
   useEffect(() => {
     setEditingQA(false);
-    setGateChannel("stable");
   }, [build?.id, open]);
   const mayQualify = canReleaseAction(auth, "qualify") && build?.status === "succeeded" && build.kind !== "release_repackage";
   const qaShortcut = mayQualify && release.checks?.find(item => item.status === "blocked")?.id === "release.qa-eligible";

@@ -975,3 +975,39 @@ select { font: inherit; }
 .build-gate .vela-gate-list:empty, .gate-editor > div[hidden] { display: none; }
 .gate-editor > strong, .gate-next { overflow-wrap: anywhere; }
 @media (max-width: 600px) { .gate-steps { gap: 9px; } }
+
+.flow-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.flow-summary { margin: 12px 0; background: var(--vela-bg-subtle); border-radius: var(--vela-radius-md); padding: 10px 12px; overflow-wrap: anywhere; }
+.flow-panel { min-width: 0; }
+.gate-steps { flex-wrap: wrap; }
+@keyframes vela-flow-enter {
+  from { opacity: .35; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes vela-field-enter { from { opacity: .35; } to { opacity: 1; } }
+@keyframes vela-current-step {
+  from { transform: scale(.88); }
+  to { transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .flow-panel:not([hidden]), .gate-qa-details, .release-stage,
+  .build-gate .gate-next,
+  .vela-detail-tabs .ant-tabs-tabpane-active, .delivery-disclosure[open] > :not(summary),
+  .component-delivery .ant-tabs-tabpane-active, .component-expected {
+    animation: vela-flow-enter 175ms cubic-bezier(.2,.7,.25,1);
+  }
+  .component-edit-fields, .delivery-disclosure > .ant-btn[aria-expanded=true] + *,
+  .gate-editor .ant-form-item:not(.ant-form-item-hidden), .storage-editor > .ant-form,
+  .vela-release-notes .ant-form, .vela-gate-list:not(:empty) {
+    animation: vela-field-enter 155ms ease-out;
+  }
+  :is(.gate-steps, .release-progress) [aria-current="step"] > span:first-child {
+    animation: vela-current-step 180ms ease-out;
+  }
+}
+
+.flow-output { max-height: 32dvh; overflow-y: auto; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.gate-steps + .ant-form { margin-top: 16px; }
+.flow-panel[hidden] { display: none; }
+.vela-upload-drawer { grid-template-columns: minmax(0, 1fr); }
+.vela-release-detail .delivery-footer { flex-wrap: wrap; }

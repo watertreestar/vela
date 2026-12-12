@@ -518,7 +518,7 @@ describe("AntD 控制台业务合约", () => {
     const row = await screen.findByRole("row", { name: /build-gated/ });
     await user.click(within(row).getByRole("button", { name: "build-gated" }));
     const drawer = await screen.findByRole("dialog", { name: "构建详情" });
-    expect(await within(drawer).findByText("版本仍为 latest，不能发布 Release。")).toBeInTheDocument();
+    expect(await within(drawer).findByText("Release 需要固定版本，不能使用 latest")).toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: "发布 Release" })).not.toBeInTheDocument();
   });
 
@@ -704,6 +704,11 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.queryByLabelText("保留天数")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /下\s*载/ })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: /上传制品/ }));
+    expect(await screen.findByRole("list", { name: "上传流程" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("保留天数")).not.toBeInTheDocument();
+    const input = document.querySelector<HTMLInputElement>(".vela-upload-drop input[type=file]");
+    if (!input) throw new Error("missing upload control");
+    await user.upload(input, new File(["example"], "demo.tar.gz"));
     expect(await screen.findByLabelText("保留天数")).toBeInTheDocument();
     expect(screen.getByLabelText("用途")).toBeInTheDocument();
   });

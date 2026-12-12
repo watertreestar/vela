@@ -1,5 +1,6 @@
+import { FlowSteps } from "./FlowSteps";
 import { useEffect, useState, type ReactNode } from "react";
-import { AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Popover, Select, Space, Table, Tabs, Tag, Typography } from "antd";
+import { AutoComplete, Button, Card, Drawer, Form, Input, InputNumber, Modal, Radio, Popover, Select, Space, Table, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined, PlusOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
 import { InlineNotice } from "./InlineNotice";
 import { MonoText, PrimaryCell, StatusDot, SubtleChip, TableCard } from "./TablePrimitives";
@@ -92,13 +93,19 @@ export function ComponentDeliveryPage({
   const [variables, setVariables] = useState<Record<string, string>>({});
   const [idempotencyKey, setIdempotencyKey] = useState(() => createIdempotencyKey());
   const [requestDrawerOpen, setRequestDrawerOpen] = useState(false);
+  const [activePolicy, setActivePolicy] = useState<number>();
   const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
   const [draftPolicies, setDraftPolicies] = useState<ComponentBuildPolicy[]>([]);
   const [policyProviders, setPolicyProviders] = useState<SourceProvider[]>([]);
   const [policyProjectsByProvider, setPolicyProjectsByProvider] = useState<Record<string, GitLabProject[]>>({});
   const [policySaving, setPolicySaving] = useState(false);
   const [policyError, setPolicyError] = useState("");
-  const [resolution, setResolution] = useState<Record<string, { pipelineId?: number; reason?: string }>>({});
+  const [requestStep, setRequestStep] = useState(0);
+  const [resolveRow, setResolveRow] = useState<ComponentBuildRequest>();
+  const [resolution, setResolution] = useState<"bind-pipeline" | "fail">();
+  const [pipelineId, setPipelineId] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+  const validPipeline = pipelineId !== null && pipelineId > 0 && Number.isSafeInteger(pipelineId);
   const policy = policyIndex === undefined ? undefined : policies[policyIndex];
 
   async function loadProviderProjectsForPolicy(providerId: string) {
@@ -121,6 +128,7 @@ export function ComponentDeliveryPage({
       platforms: [...(item.platforms || [])],
       variableKeys: [...(item.variableKeys || [])],
     }));
+    setActivePolicy(undefined);
     setDraftPolicies(initialDraft);
     setPolicyDrawerOpen(true);
     try {
@@ -372,7 +380,7 @@ export function ComponentDeliveryPage({
                   type="primary"
                   icon={<PlusOutlined aria-hidden="true" />}
                   disabled={!canOperate || loading || policies.length === 0}
-                  onClick={() => setRequestDrawerOpen(true)}
+                  onClick={() => { setRequestStep(0); setError(""); setRequestDrawerOpen(true); }}
                 >
                   创建构建请求
                 </Button>
@@ -415,43 +423,76 @@ export function ComponentDeliveryPage({
               render: (_, row) => <Space direction="vertical" size={4}>
                 {!["succeeded", "failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "cancel"))}>取消</Button>}
                 {["failed", "canceled"].includes(row.status) && <Button type="text" size="small" disabled={!canOperate || busy} onClick={() => void mutate(() => componentBuildAction(row.id, "retry"))}>重试为新请求</Button>}
-                {row.status === "submission_unknown" && canManage && <>
-                  <InputNumber aria-label={`流水线 ID ${row.id}`} min={1} precision={0} value={resolution[row.id]?.pipelineId} disabled={busy} onChange={(value) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], pipelineId: value ?? undefined } }))} />
-                  <Button size="small" type="primary" disabled={busy || !resolution[row.id]?.pipelineId || !Number.isSafeInteger(resolution[row.id]?.pipelineId)} onClick={() => void mutate(() => componentBuildAction(row.id, "bind-pipeline", { pipelineId: resolution[row.id]?.pipelineId || 0 }))}>绑定流水线</Button>
-                  <Input aria-label={`失败原因 ${row.id}`} value={resolution[row.id]?.reason || ""} disabled={busy} onChange={(event) => setResolution((current) => ({ ...current, [row.id]: { ...current[row.id], reason: event.target.value } }))} placeholder="人工判定失败原因" />
-                  <Button danger size="small" disabled={busy || !resolution[row.id]?.reason?.trim()} onClick={() => void mutate(() => componentBuildAction(row.id, "fail", { reason: resolution[row.id]?.reason?.trim() || "" }))}>标记失败</Button>
-                </>}
+                {row.status === "submission_unknown" && canManage && (
+                  <Button size="small" disabled={busy} onClick={() => {
+                    setError(""); setResolution(undefined); setPipelineId(null); setReason(""); setResolveRow(row);
+                  }}>处理提交状态</Button>
+                )}
               </Space>,
             },
           ]} />
         </TableCard>
+        <Modal title="处理提交状态" open={!!resolveRow} confirmLoading={busy}
+          onCancel={() => { if (!busy) setResolveRow(undefined); }}
+          okText={resolution === "fail" ? "标记失败" : "绑定流水线"}
+          okButtonProps={{ danger: resolution === "fail", disabled: !canManage || !resolution || (resolution === "fail" ? !reason.trim() : !validPipeline) }}
+          onOk={() => {
+            if (!resolveRow || !resolution || !canManage || busy) return;
+            void mutate(async () => {
+              if (resolution === "bind-pipeline" && validPipeline) {
+                await componentBuildAction(resolveRow.id, resolution, { pipelineId });
+              } else if (resolution === "fail" && reason.trim()) {
+                await componentBuildAction(resolveRow.id, resolution, { reason: reason.trim() });
+              } else return;
+              setResolveRow(undefined);
+            });
+          }}>
+          <p className="flow-summary">{resolveRow?.projectPath} · {resolveRow?.ref} · {resolveRow?.id}</p>
+          <p>请先在 GitLab 核对本次请求是否已生成流水线，避免重复触发。</p>
+          <Radio.Group value={resolution} onChange={event => setResolution(event.target.value)} disabled={busy}
+            options={[{ label: "已生成流水线", value: "bind-pipeline" }, { label: "确认提交失败", value: "fail" }]} />
+          {resolution && <div key={resolution} className="flow-panel">
+            {resolution === "bind-pipeline"
+              ? <Form.Item label="流水线 ID"><InputNumber aria-label="流水线 ID" min={1} precision={0} value={pipelineId} onChange={setPipelineId} disabled={busy} /></Form.Item>
+              : <Form.Item label="失败原因"><Input.TextArea aria-label="失败原因" value={reason} onChange={event => setReason(event.target.value)} disabled={busy} /></Form.Item>}
+          </div>}
+          {error && <InlineNotice title="处理失败" detail={error} />}
+        </Modal>
         <Drawer
           title="创建组件构建请求"
           open={requestDrawerOpen}
-          onClose={() => setRequestDrawerOpen(false)}
+          onClose={() => { if (!busy) setRequestDrawerOpen(false); }}
           width={580}
           destroyOnHidden
         >
+          <FlowSteps name="组件构建流程" labels={["项目与分支", "预期输出", "确认请求"]} current={requestStep} />
           <Form
             layout="vertical"
             disabled={!canOperate || busy || loading}
             onFinish={() => {
-              if (!policy || !valid) return;
+              if (!policy || !valid || requestStep !== 2 || busy || loading || !canOperate) return;
               void mutate(async () => {
                 await createComponentBuildRequest({ providerId: policy.providerId, project: policy.project, ref, expected, variables }, idempotencyKey);
                 setIdempotencyKey(createIdempotencyKey());
+                setExpected([{ componentId: "", version: "", platform: "" }]);
+                setVariables({});
+                setRef("");
                 setRequestDrawerOpen(false);
               });
             }}
           >
+            <div key={requestStep} className="flow-panel">
+            {requestStep === 0 && (
             <div className="storage-form-grid">
               <Form.Item label="允许的项目" required>
                 <Select aria-label="允许的项目" value={policyIndex} options={policies.map((item, index) => ({ value: index, label: `${item.providerId} / ${item.project}` }))} onChange={(value: number) => { setPolicyIndex(value); setRef(""); setExpected([{ componentId: "", version: "", platform: "" }]); setVariables({}); setIdempotencyKey(createIdempotencyKey()); }} />
               </Form.Item>
-              <Form.Item label="分支 / 标签" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}>
+              {policy && <Form.Item label="分支 / 标签" required extra={`允许规则：${policy?.refs.join("、") || "未选择项目"}`}>
                 <AutoComplete aria-label="分支或标签" value={ref} options={choices((policy?.refs || []).filter((value) => !/[?*[]/.test(value)))} onChange={(value: string) => { setRef(value); setIdempotencyKey(createIdempotencyKey()); }} placeholder="输入规则允许的分支或标签" />
-              </Form.Item>
+              </Form.Item>}
             </div>
+            )}
+            {requestStep === 1 && <>
             {expected.map((row, index) => (
               <div className="component-expected" key={index}>
                 <Form.Item required label="组件"><Select aria-label={`组件 ${index + 1}`} value={row.componentId || undefined} options={choices(policy?.componentIds || [])} onChange={(value: string) => editExpected(index, { componentId: value })} /></Form.Item>
@@ -460,15 +501,32 @@ export function ComponentDeliveryPage({
                 <Button disabled={expected.length === 1 || !canOperate || busy} onClick={() => { setExpected((rows) => rows.filter((_, position) => position !== index)); setIdempotencyKey(createIdempotencyKey()); }}>移除</Button>
               </div>
             ))}
+              <Button disabled={!policy || !canOperate || busy} onClick={() => { setExpected((rows) => [...rows, { componentId: "", version: "", platform: "" }]); setIdempotencyKey(createIdempotencyKey()); }}>添加预期输出</Button>
+            {!!policy?.variableKeys.length && <details className="delivery-disclosure">
+              <summary>构建变量（可选）</summary>
             {(policy?.variableKeys || []).map((key) => (
               <Form.Item key={key} label={key}>
                 <Input aria-label={`构建变量 ${key}`} value={variables[key] || ""} onChange={(event) => { setVariables((current) => ({ ...current, [key]: event.target.value })); setIdempotencyKey(createIdempotencyKey()); }} />
               </Form.Item>
             ))}
-            <Space wrap>
-              <Button disabled={!policy || !canOperate || busy} onClick={() => { setExpected((rows) => [...rows, { componentId: "", version: "", platform: "" }]); setIdempotencyKey(createIdempotencyKey()); }}>添加预期输出</Button>
-              <Button type="primary" htmlType="submit" loading={busy} disabled={!canOperate || !valid || loading}>提交构建请求</Button>
-            </Space>
+            </details>}
+            {expected.length > 1 && !valid && <Typography.Paragraph type="secondary">请补全每项输出，组件、版本与平台的组合不能重复。</Typography.Paragraph>}
+            </>}
+            {requestStep === 2 && <>
+              <p className="flow-summary">{policy?.providerId} / {policy?.project} · {ref}</p>
+              <strong>将请求 GitLab 构建以下 {expected.length} 项输出</strong>
+              <ul className="flow-output">{expected.map(item => <li key={JSON.stringify(item)}>{item.componentId} · {item.version} · {item.platform}</li>)}</ul>
+              {Object.keys(variables).length > 0 && <p>变量名 · {Object.keys(variables).join("、")}</p>}
+              {error && <InlineNotice title="提交失败" detail={error} />}
+            </>}
+            </div>
+            <div className="flow-actions">
+              {requestStep > 0 && <Button onClick={() => setRequestStep(requestStep - 1)}>上一步</Button>}
+              {requestStep < 2
+                ? <Button key="next" type="primary" disabled={requestStep === 0 ? !policy || !ref.trim() : !valid}
+                    onClick={() => setRequestStep(requestStep + 1)}>下一步</Button>
+                : <Button key="submit" type="primary" htmlType="submit" loading={busy} disabled={!canOperate || !valid || loading}>提交构建请求</Button>}
+            </div>
           </Form>
         </Drawer>
         <Drawer
@@ -482,7 +540,8 @@ export function ComponentDeliveryPage({
               <Button
                 size="small"
                 icon={<PlusOutlined aria-hidden="true" />}
-                onClick={() =>
+                onClick={() => {
+                  setActivePolicy(draftPolicies.length);
                   setDraftPolicies((current) => [
                     ...current,
                     {
@@ -493,8 +552,8 @@ export function ComponentDeliveryPage({
                       platforms: ["linux"],
                       variableKeys: [],
                     },
-                  ])
-                }
+                  ]);
+                }}
               >
                 添加策略
               </Button>
@@ -526,19 +585,30 @@ export function ComponentDeliveryPage({
                   <Card
                     key={index}
                     size="small"
-                    title={`策略 #${index + 1}`}
+                    title={item.project || `策略 #${index + 1}`}
                     extra={
+                      <Space size={4}>
+                      <Button size="small" aria-expanded={activePolicy === index}
+                        onClick={() => setActivePolicy(activePolicy === index ? undefined : index)}>
+                        {activePolicy === index ? "收起" : "编辑"}
+                      </Button>
                       <Button
                         size="small"
                         danger
                         icon={<DeleteOutlined aria-hidden="true" />}
-                        onClick={() => setDraftPolicies((current) => current.filter((_, i) => i !== index))}
+                        onClick={() => {
+                          setActivePolicy(undefined);
+                          setDraftPolicies((current) => current.filter((_, i) => i !== index));
+                        }}
                       >
                         移除
                       </Button>
+                      </Space>
                     }
                   >
-                    <Form layout="vertical">
+                    {activePolicy !== index ? (
+                      <Typography.Text type="secondary">{item.providerId} · {item.refs.join("、") || "未选分支"} · {item.componentIds.length} 个组件 · {item.platforms.join("、") || "未选平台"}</Typography.Text>
+                    ) : <Form className="flow-panel" layout="vertical">
                       <div className="storage-form-grid">
                         <Form.Item label="GitLab 代码源" required>
                           <AutoComplete
@@ -611,7 +681,7 @@ export function ComponentDeliveryPage({
                           />
                         </Form.Item>
                       </div>
-                    </Form>
+                    </Form>}
                   </Card>
                 );
               })

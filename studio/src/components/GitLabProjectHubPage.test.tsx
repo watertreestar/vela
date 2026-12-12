@@ -79,6 +79,12 @@ describe("GitLabProjectHubPage", () => {
     await user.click(screen.getByRole("combobox", { name: "选择 GitLab 项目" }));
     await user.click(await screen.findByText("lsap/location-engine (#88)", { selector: ".ant-select-item-option-content" }));
     expect(screen.getByLabelText("项目名称")).toHaveValue("Location Engine");
+    expect(screen.queryByRole("button", { name: "保存纳管配置" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "下一步" }));
+    expect(await screen.findByText("Webhook 托管")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "下一步" }));
+    expect(await screen.findByText("保存时创建或更新流水线回调")).toBeVisible();
+    expect(gitlabHubApi.create).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "保存纳管配置" }));
     await waitFor(() =>
       expect(gitlabHubApi.create).toHaveBeenCalledWith(

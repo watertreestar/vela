@@ -1,3 +1,4 @@
+import { FlowSteps } from "./FlowSteps";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Breadcrumb, Button, Collapse, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
@@ -47,6 +48,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState<ManagedGitLabProject | "new">();
+  const [editorStep, setEditorStep] = useState(0);
   const [triggerModalOpen, setTriggerModalOpen] = useState(false);
   const [variablesText, setVariablesText] = useState("{}");
 
@@ -238,6 +240,8 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
   }
 
   function openEditor(value: ManagedGitLabProject | "new") {
+    setEditorStep(0);
+    setError("");
     setEditing(value);
     setRemoteSearch("");
     setRemoteError("");
@@ -268,8 +272,23 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
     });
   }
 
+  async function advanceEditor() {
+    try {
+      if (editorStep === 0) {
+        await form.validateFields(["providerId", "projectId", "projectPath", "name", "stack"]);
+        setEditorStep(1);
+      } else {
+        await form.validateFields();
+        setEditorStep(2);
+      }
+      setError("");
+    } catch {
+      setError(editorStep === 0 ? "请先选择项目并补全基本信息。" : "请检查联动配置和默认触发变量。");
+    }
+  }
+
   async function save(values: EditorValues) {
-    if (!canManage || !editing) return;
+    if (!canManage || !editing || busy || editorStep !== 2) return;
     const { variablesText: text, ...fields } = values;
     const body = { ...fields, defaultVariables: parseVariables(text), id: editing === "new" ? "" : editing.id };
     await mutate(
@@ -571,13 +590,18 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
         width={580}
         destroyOnHidden
         footer={
-          <Space>
-            <Button type="primary" loading={busy} onClick={() => form.submit()}>保存纳管配置</Button>
-            <Button onClick={() => setEditing(undefined)}>取消编辑</Button>
+          <Space wrap>
+            <Button disabled={busy} onClick={() => setEditing(undefined)}>取消编辑</Button>
+            {editorStep > 0 && <Button disabled={busy} onClick={() => setEditorStep(editorStep - 1)}>上一步</Button>}
+            {editorStep < 2 ? <Button type="primary" onClick={() => void advanceEditor()}>下一步</Button>
+              : <Button type="primary" loading={busy} onClick={() => form.submit()}>保存纳管配置</Button>}
           </Space>
         }
       >
+        <FlowSteps name="项目纳管流程" labels={["选择项目", "配置联动", "确认纳管"]} current={editorStep} />
+        {error && <InlineNotice title={error} />}
         <Form form={form} layout="vertical" onFinish={save} disabled={busy}>
+          <div className="flow-panel" hidden={editorStep !== 0}>
           <div className="gitlab-hub-fields">
             <Form.Item name="providerId" label="GitLab 代码源" rules={[{ required: true, message: "请选择 GitLab 代码源" }]}>
               <Select
@@ -671,6 +695,10 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
             <Form.Item name="componentId" label="关联组件 ID">
               <Input placeholder="例如 location-engine（可选）" />
             </Form.Item>
+          </div>
+          </div>
+          <div className="flow-panel" hidden={editorStep !== 1}>
+          <div className="gitlab-hub-fields">
             <Form.Item name="allowedTriggerRefs" label="允许触发的分支/标签（支持通配符）">
               <Select mode="tags" tokenSeparators={[","]} placeholder="例如 main, release/*" />
             </Form.Item>
@@ -700,6 +728,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
             items={[
               {
                 key: "default-vars",
+                forceRender: true,
                 label: "默认触发变量（JSON，可选）",
                 children: (
                   <Form.Item
@@ -712,6 +741,18 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
               },
             ]}
           />
+          </div>
+          {editorStep === 2 && <div className="flow-panel">
+            <p className="flow-summary">{form.getFieldValue("providerId")} / {form.getFieldValue("projectPath")} · #{form.getFieldValue("projectId")}</p>
+            <dl className="gate-qa-details">
+              <dt>项目状态</dt><dd>{form.getFieldValue("enabled") ? "启用" : "停用"}</dd>
+              <dt>允许触发</dt><dd>{form.getFieldValue("allowedTriggerRefs")?.join("、") || "未设置"}</dd>
+              <dt>Webhook</dt><dd>{form.getFieldValue("webhookManaged") ? "保存时创建或更新流水线回调" :
+                editing && editing !== "new" && editing.webhookManaged ? "移除已托管回调，改为轮询" : "仅轮询"}</dd>
+              <dt>通知路由</dt><dd>{form.getFieldValue("notificationRouteIds")?.join("、") || "未选择"}</dd>
+              <dt>通知状态</dt><dd>{form.getFieldValue("notifyOn")?.map((value: string) => getPipelineStatusMeta(value).label).join("、") || "未选择"}</dd>
+            </dl>
+          </div>}
         </Form>
       </Drawer>
     </section>

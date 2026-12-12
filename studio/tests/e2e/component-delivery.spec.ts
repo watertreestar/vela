@@ -66,7 +66,16 @@ test("组件构建记录在长字段和人工处理操作下不横向滚动", as
   });
   await page.goto("/storage?asset=requests");
   const table = page.locator(".component-requests");
-  await expect(table.getByRole("button", { name: "绑定流水线" })).toBeVisible();
+  await table.getByRole("button", { name: "处理提交状态" }).click();
+  const resolution = page.getByRole("dialog", { name: "处理提交状态" });
+  await expect(resolution.getByRole("spinbutton")).toHaveCount(0);
+  await resolution.getByText("已生成流水线", {exact:true}).click();
+  await expect(resolution.getByRole("spinbutton")).toBeVisible();
+  await resolution.getByText("确认提交失败").click();
+  await expect(resolution.getByRole("spinbutton")).toHaveCount(0);
+  await expect(resolution.getByRole("button", {name:"标记失败"})).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(resolution).toBeHidden();
   for (const width of [1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 850 });
     await expect.poll(() => table.evaluate(table => {
@@ -78,4 +87,40 @@ test("组件构建记录在长字段和人工处理操作下不横向滚动", as
       }).map(node => node.className);
     }), { message: String(width) }).toEqual([]);
   }
+});
+
+test("组件请求按项目、输出、确认推进，返回保留内容且仅最终提交触发请求", async ({ page }) => {
+  const submissions: unknown[] = [];
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "POST" && path === "/api/component-build-requests") submissions.push(request.postDataJSON());
+    const body = path === "/api/component-build-policy" ? [{providerId:"test", project:"org/engine", refs:["main"], componentIds:["engine"], platforms:["linux"], variableKeys:["PROFILE"]}]
+      : path === "/api/component-versions" ? {items:[],total:0} : path === "/api/health" ? {status:"ok"} : [];
+    await route.fulfill({json:body});
+  });
+  await page.goto("/storage?asset=requests");
+  await page.getByRole("button",{name:"创建构建请求"}).click();
+  const editor = page.getByRole("dialog", {name:"创建组件构建请求"});
+  const next = editor.getByRole("button",{name:"下一步"});
+  await expect(next).toBeDisabled();
+  async function select(label: string, option: string) {
+    await editor.getByRole("combobox", {name:label, exact:true}).click();
+    await page.locator(".ant-select-dropdown:visible .ant-select-item-option").filter({hasText:option}).click();
+  }
+  await select("允许的项目","org/engine");
+  await editor.getByRole("combobox", {name:"分支或标签"}).fill("main");
+  await next.click();
+  await select("组件 1","engine");
+  await editor.getByLabel("版本 1").fill("1.2.3");
+  await select("平台 1","linux");
+  await next.click();
+  await expect(editor.getByText("engine · 1.2.3 · linux")).toBeVisible();
+  await editor.getByRole("button",{name:"上一步"}).click();
+  await expect(editor.getByLabel("版本 1")).toHaveValue("1.2.3");
+  await next.click();
+  expect(submissions).toHaveLength(0);
+  await editor.getByRole("button",{name:"提交构建请求"}).click();
+  await expect(editor).toBeHidden();
+  expect(submissions).toEqual([expect.objectContaining({project:"org/engine",ref:"main",expected:[{componentId:"engine",version:"1.2.3",platform:"linux"}]})]);
 });

@@ -9,7 +9,7 @@ import { formatChannelLabel, getQAStatusMeta } from "../lib/statusLabels";
 import type { BuildRecord, ReleaseCheckResult } from "../types/vela";
 import { StatusDot } from "./TablePrimitives";
 
-import { GateSteps } from "./BuildQAQualification";
+import { GateSteps } from "./FlowSteps";
 import type { ReleaseChannel as Channel } from "../lib/releaseApi";
 const channels: Channel[] = ["stable", "rc", "beta"];
 

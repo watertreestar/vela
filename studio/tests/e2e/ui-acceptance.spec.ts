@@ -421,6 +421,10 @@ test("双平台发布单的五步导航和缺包构建回程", async ({ page }) 
     const step = page.getByRole("button", {name, exact: true});
     await step.click();
     await expect(step).toHaveAttribute("aria-current", "step");
+    if (name === "审批与发布" || name === "正式封包与验证") {
+      await expect(page.getByRole("button",{name:"补齐各平台发布包"})).toBeVisible();
+      await expect(page.getByLabel("终审意见")).toHaveCount(0);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
   await page.locator(".release-platform").nth(1).getByRole("button", {name:"发起构建"}).click();
@@ -460,4 +464,36 @@ test("发布草稿在侧栏、后退与面包屑导航中可继续编辑", async
   await menu("总览").click();
   await page.getByRole("button", {name:"放弃修改"}).click();
   await expect(page).toHaveURL(/\/overview/);
+});
+
+test("发布单待验收包直达目标通道并返回原发布单", async ({page}) => {
+  await installMockAPI(page);
+  await page.route("**/api/builds**", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/builds") return route.fulfill({json:[{
+      id:"candidate-beta", kind:"candidate", productId:sampleProduct.id, version:sampleRelease.version, target:"linux",
+      status:"succeeded", profile:"qa", qaQualification:{status:"unverified"},
+    }]});
+    if (url.pathname.endsWith("/release-check")) return route.fulfill({json:{
+      releaseReady:false, checks:[{id:"release.qa-eligible",status:"blocked",title:"QA"}],
+    }});
+    return route.fulfill({json:[]});
+  });
+  await page.goto("/releases");
+  await page.getByLabel("用户名").fill("admin");
+  await page.getByLabel("密码").fill("AdminPass123!");
+  await page.getByRole("button", {name:"登录", exact:true}).click();
+  await page.getByRole("button", {name:"2.4.0 / Beta"}).click();
+  const check = page.waitForRequest(request => request.url().includes("candidate-beta/release-check?channel=beta"));
+  await page.getByRole("button",{name:/查看.*Beta.*门禁/}).click();
+  await check;
+  const drawer = page.getByRole("dialog",{name:"构建详情"});
+  await expect(drawer.getByRole("tab",{name:"发布门禁"})).toHaveAttribute("aria-selected","true");
+  await drawer.getByRole("button",{name:"填写验收"}).click();
+  await drawer.locator(".gate-editor").getByText("通过",{exact:true}).click();
+  await expect(drawer.getByRole("checkbox",{name:"Beta"})).toBeChecked();
+  await expect(drawer.getByRole("checkbox",{name:"Stable"})).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(page.locator(".release-platform")).toHaveCount(2);
 });

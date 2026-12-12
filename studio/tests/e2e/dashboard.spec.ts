@@ -451,6 +451,7 @@ test("减少动画模式下产品下拉可点击且目标选择宽度稳定", as
   await mockApi(page);
   await page.goto("/");
   await nav(page, "发起构建", testInfo.project.name);
+  await expect(page.locator(".vela-form-step")).toHaveCSS("animation-name", "none");
   const select = page.locator("#vela-product-select");
   const selectControl = select.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' ant-select ')][1]");
   const targets = page.locator(".vela-target-choice");
@@ -824,6 +825,10 @@ test("手动上传不带产品，构建按上传 ID 明确引用已有文件", a
   await page.getByRole("button", { name: "上传制品" }).click();
   const upload = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/uploads"));
   await page.locator("input[type=file]").setInputFiles({ name: "shared.tar.gz", mimeType: "application/gzip", buffer: Buffer.from("shared") });
+  const drawer = page.getByRole("dialog", {name: "上传制品"});
+  await expect(drawer.getByText("shared.tar.gz")).toBeVisible();
+  expect(state.requests.filter(r => r.path === "/api/uploads" && r.method === "POST")).toHaveLength(0);
+  await drawer.getByRole("button", {name:"确认上传"}).click();
   const body = (await upload).postDataBuffer()?.toString();
   expect(body).toContain('name="metadata.purpose"');
   expect(body).not.toContain("metadata.productId");
@@ -915,4 +920,17 @@ test("发布门禁撤销前展示全部受影响通道，返回修改保留原�
   await expect(page).toHaveURL(/\/releases\?.*product=lsap/);
   await expect(drawer).toBeHidden();
   expect(state.requests.filter(r => r.method === "PUT" && r.path.endsWith("/qa-qualification"))).toHaveLength(0);
+});
+
+test("向导动效遵循系统偏好，组件字段只淡入", async ({page}) => {
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await mockApi(page);
+  await page.goto("/create");
+  await page.getByRole("button", {name:"下一步"}).click();
+  await expect(page.locator(".vela-form-step")).toHaveCSS("animation-name", "vela-flow-enter");
+  await page.getByRole("button", {name:/更\s*换/}).first().click();
+  await expect(page.locator(".component-edit-fields").first()).toHaveCSS("animation-name", "vela-field-enter");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect(page.locator(".vela-form-step")).toHaveCSS("animation-name", "none");
+  await expect(page.locator(".component-edit-fields").first()).toHaveCSS("animation-name", "none");
 });

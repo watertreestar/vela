@@ -117,7 +117,7 @@ export function ProductReleasePage({
   windowsSigningConfigured?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onBuild?: (release: ProductRelease, target: string) => void;
-  onInspect?: (id: string) => void;
+  onInspect?: (id: string, channel?: ReleaseChannel) => void;
   onDownload?: (build: BuildRecord) => void;
 }) {
   const [notice, holder] = message.useMessage();
@@ -465,6 +465,8 @@ export function ProductReleasePage({
   const published = selected?.releaseStatus === "published";
   const steps = ["发布计划", "选择发布包", "发布说明", "正式封包与验证", "审批与发布"];
   const complete = [true, selected?.artifactsStatus === "ready" && !drift, selected?.docsStatus === "approved", releaseReady, published];
+  const pendingStage = !complete[1] ? 1 : !complete[2] ? 2 : !releaseReady ? 3 : 4;
+  const blockedStage = !published && selected?.releaseStatus !== "canceled" && stage > pendingStage && stage > 2;
   const cancelNotes = async (block: keyof typeof drafts) => {
     if (!selected || (changed[block] && !(await confirmDiscard(block === "product" ? "产品说明" : "研发说明")))) return;
     if (block === "product") resetProductNotes(selected);
@@ -799,7 +801,7 @@ export function ProductReleasePage({
               <span aria-hidden="true">{complete[index] ? "✓" : index + 1}</span>{label}
             </Button>)}
           </nav>
-          {stage === 0 && <Descriptions size="small" column={{xs:1, sm:2}}>
+          {stage === 0 && <Descriptions className="flow-panel" size="small" column={{xs:1, sm:2}}>
             <Descriptions.Item label="产品">{products.find(p => p.id === selected.productId)?.name || selected.productId}</Descriptions.Item>
             <Descriptions.Item label="发布版本">{selected.version}</Descriptions.Item>
             <Descriptions.Item label="目标通道">{formatChannelLabel(selected.targetChannel)}</Descriptions.Item>
@@ -827,6 +829,7 @@ export function ProductReleasePage({
                 <Space wrap>
                   {bound ? <Button disabled={!canBind || busy} onClick={() => void mutate(() => unbindReleaseBuild(selected,target))}>解除绑定</Button>
                     : eligible.length ? <Button disabled={!binding[target] || !canBind || busy} onClick={() => void mutate(() => releaseAction(selected,"bind-build",{buildId:binding[target]}))}>确认选择</Button>
+                    : pending?.status === "succeeded" ? <Button onClick={() => onInspect?.(pending.id, selected.targetChannel)}>查看{formatChannelLabel(selected.targetChannel)} 门禁</Button>
                     : pending ? <Button onClick={() => onInspect?.(pending.id)}>查看构建</Button>
                     : onBuild && selected.releaseStatus === "open" && <Button onClick={() => onBuild(selected,target)}>发起构建</Button>}
                 </Space>
@@ -855,7 +858,7 @@ export function ProductReleasePage({
                     </div>
             </>}
           </section>}
-          <div hidden={stage !== 2}>
+          <div className="flow-panel" hidden={stage !== 2}>
                   <Space direction="vertical" size={12} style={{ width: "100%" }}>
                     {editing && published && (
                       <Form.Item label="本次在线文案修订原因（必填）" style={{ marginBottom: 0 }}>
@@ -1003,9 +1006,13 @@ export function ProductReleasePage({
                   />
             </details>
           </div>
-          {stage === 3 && <section className="release-stage">
-            {!complete[1] && <Button onClick={() => setStage(1)}>请先选择各平台发布包并处理漂移</Button>}
-            {!complete[2] && <Button onClick={() => setStage(2)}>等待产品与研发确认发布说明</Button>}
+          {blockedStage && <section className="release-stage" key={stage}>
+            <strong>{steps[stage]}前还需要完成以下事项</strong>
+            {!complete[1] && <Button onClick={() => setStage(1)}>{drift ? "处理发布包漂移" : "补齐各平台发布包"}</Button>}
+            {!complete[2] && <Button onClick={() => setStage(2)}>完成产品和研发说明确认</Button>}
+            {pendingStage === 3 && <Button onClick={() => setStage(3)}>查看封包与验证进度</Button>}
+          </section>}
+          {stage === 3 && !blockedStage && <section className="release-stage">
             {selected.targetPlatforms.map(target => {
               const bound = selected.boundBuilds?.find(item => item.target === target);
               const outputId = bound?.repackagedBuildId;
@@ -1040,7 +1047,7 @@ export function ProductReleasePage({
             </Button>
             )}
           </section>}
-          {stage === 4 && <section className="release-stage">
+          {stage === 4 && !blockedStage && <section className="release-stage">
             <strong>{selected.productNotes?.releaseTitle || selected.version}</strong>
             <div className="release-copy">{selected.productNotes?.releaseNotesMarkdown || "尚未填写发布说明"}</div>
             <Space wrap><StatusTag meta={getReleaseDocsMeta(selected.docsStatus)} /><StatusTag meta={getReleaseArtifactsMeta(selected.artifactsStatus)} /><StatusTag meta={getReleaseRepackageMeta(selected.repackageStatus)} /></Space>
@@ -1071,7 +1078,16 @@ export function ProductReleasePage({
           </section>}
           {!editing && <footer className="delivery-footer">
             <Button disabled={stage === 0 || busy} onClick={() => setStage(stage - 1)}>上一步</Button>
-            {stage < 4 && <Button disabled={busy} onClick={() => setStage(stage + 1)}>下一步 · {steps[stage + 1]}</Button>}
+            {!blockedStage && stage < 4 && (
+              stage === 2 && pendingStage < 3
+                ? pendingStage === 1 ? <Button disabled={busy} onClick={() => setStage(1)}>返回补齐发布包</Button>
+                  : <Typography.Text type="secondary">产品与研发说明确认后可正式封包</Typography.Text>
+                : stage === 3 && !releaseReady
+                  ? <Typography.Text type="secondary">封包与冒烟验证通过后可审批</Typography.Text>
+                  : <Button disabled={busy} onClick={() => setStage(stage + 1)}>
+                    {stage === 1 && !complete[1] ? "先准备发布说明" : "下一步 · " + steps[stage + 1]}
+                  </Button>
+            )}
           </footer>}
         </section>
       )}
