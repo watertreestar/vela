@@ -477,3 +477,11 @@ func TestResolveBuildPinsOCIImageWithoutFallback(t *testing.T) {
 		t.Fatalf("OCI workload not pinned: %#v", lock.Workloads)
 	}
 }
+
+func TestWindowsBuildOmitsSystemdUnits(t *testing.T) {
+	product := domain.Product{ID: "demo", Workloads: []domain.Workload{{ID: "worker", Runtime: "systemd"}}}
+	_, _, lock, err := ResolveBuild(product, domain.BuildRequest{ProductID: "demo", Target: "windows", Version: "1"}, "demo", fakeOverlayStore{})
+	if err != nil || len(lock.Workloads) != 0 {
+		t.Fatalf("Windows lock should omit systemd: %+v, %v", lock.Workloads, err)
+	}
+}

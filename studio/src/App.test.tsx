@@ -289,7 +289,7 @@ async function action(user: UserEventInstance, buildId: string, label: string): 
 
 async function continueBuild(user: UserEventInstance, count = 1): Promise<void> {
   for (let index = 0; index < count; index += 1) {
-    await user.click(screen.getByRole("button", { name: "保存并继续" }));
+    await user.click(screen.getByRole("button", { name: "下一步" }));
   }
 }
 
@@ -405,7 +405,8 @@ describe("AntD 控制台业务合约", () => {
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "创建构建");
     await user.type(screen.getByPlaceholderText("可选，例如 city-bank"), "city-bank");
-    await continueBuild(user, 3);
+    await continueBuild(user);
+    await user.click(screen.getByRole("button", { name: /调整安装参数/ }));
     const port = screen.getByRole("spinbutton");
     await user.clear(port);
     await user.type(port, "49100");
@@ -428,11 +429,12 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "创建构建");
-    await continueBuild(user, 3);
+    await continueBuild(user);
+    await user.click(screen.getByRole("button", { name: /调整安装参数/ }));
     const port = screen.getByRole("spinbutton");
     await user.clear(port);
     await user.type(port, "70000");
-    await user.click(screen.getByRole("button", { name: "保存并继续" }));
+    await user.click(screen.getByRole("button", { name: "下一步" }));
     expect(await screen.findByText(/1–65535 范围内的 Web 端口/)).toBeInTheDocument();
     expect(state.calls.filter((c) => c.path === "/api/builds" && c.method === "POST")).toHaveLength(0);
   });
@@ -447,12 +449,13 @@ describe("AntD 控制台业务合约", () => {
     expect(windowsLabel).not.toBeNull();
     if (windowsLabel) await user.click(windowsLabel);
     await continueBuild(user);
+    await user.click(screen.getAllByRole("button", { name: /更\s*换/ })[0]!);
     await user.click(screen.getByRole("combobox", { name: "guard 来源" }));
     await user.click(await screen.findByText("固定链接", { selector: ".ant-select-item-option-content" }));
     const url = screen.getByPlaceholderText("https://downloads.example.com/component.tar.gz");
     await user.type(url, "https://downloads.example.com/guard.zip");
     expect(url).toHaveValue("https://downloads.example.com/guard.zip");
-    await continueBuild(user, 2);
+    await user.click(screen.getByRole("button", { name: /调整安装参数/ }));
     expect(screen.getByDisplayValue("C:\\Program Files\\LSAP")).toBeInTheDocument();
   });
 
@@ -573,7 +576,7 @@ describe("AntD 控制台业务合约", () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "创建构建" });
-    await continueBuild(user, 4);
+    await continueBuild(user, 2);
     expect(screen.getByRole("button", { name: "发起候选构建" })).toBeDisabled();
     await open(user, "构建记录");
     expect(screen.getByRole("button", { name: /创建构建/ })).toBeDisabled();
@@ -707,6 +710,7 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "组件与存储");
+    await user.click(await screen.findByRole("button", { name: "仓库设置" }));
     await user.click(await screen.findByRole("tab", { name: "输出存储" }));
     expect(await screen.findByText("https://objects.example.test")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("https://objects.example.test")).not.toBeInTheDocument();

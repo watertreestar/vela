@@ -339,9 +339,10 @@ test("创建向导提交 configOverrides 而非法端口不发请求", async ({ 
   await page.goto("/");
   await nav(page, "创建构建", testInfo.project.name);
   await page.getByPlaceholder("可选，例如 city-bank").fill("city-bank");
-  for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: /调整安装参数/ }).click();
   await page.getByRole("spinbutton").fill("49100");
-  await page.getByRole("button", { name: "保存并继续" }).click();
+  await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: "发起候选构建" }).click();
   await expect(page.getByText("构建请求已创建，已进入调度队列")).toBeVisible();
   expect(state.builds[0]).toMatchObject({ id: "build-created", kind: "candidate", status: "queued" });
@@ -353,7 +354,8 @@ test("组件可切换固定链接和上传来源且不显示 BuildLock 侧栏", 
   await mockApi(page);
   await page.goto("/");
   await nav(page, "创建构建", testInfo.project.name);
-  await page.getByRole("button", { name: "保存并继续" }).click();
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: /更\s*换/ }).first().click();
   const sourceSelect = page.locator(".ant-select").filter({ has: page.getByLabel("guard 来源") });
   expect((await requireBoundingBox(sourceSelect)).width).toBeLessThanOrEqual(169);
   await expect(page.locator(".vela-component-heading .ant-radio-group")).toHaveCount(0);
@@ -469,13 +471,14 @@ test("创建向导使用平面内容区和受控表单宽度", async ({ page }, 
   const productSelect = page.locator(".ant-select").filter({ has: page.locator("#vela-product-select") });
   expect((await requireBoundingBox(productSelect)).width).toBeLessThanOrEqual(561);
   expect((await requireBoundingBox(page.locator(".vela-form-grid"))).width).toBeLessThanOrEqual(761);
-  for (let index = 0; index < 3; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: /调整安装参数/ }).click();
   await expect(page.getByRole("heading", { name: "运行与安装参数" })).toBeVisible();
   const fieldWidths = await page
     .locator(".vela-form-grid .ant-form-item")
     .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().width));
   expect(Math.max(...fieldWidths)).toBeLessThanOrEqual(380);
-  expect((await requireBoundingBox(page.locator(".vela-runtime-preview"))).width).toBeLessThanOrEqual(761);
+  await expect(page.locator(".vela-runtime-preview")).toHaveCount(0);
 });
 
 test("审计和日志工作区可定位证据上下文", async ({ page }, testInfo) => {
@@ -529,7 +532,7 @@ test("高级构建 JSON 语法错误会阻止发起构建", async ({ page }, tes
   await expect(variables).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByText("JSON 语法错误")).toBeVisible();
   await page.keyboard.press("Escape");
-  for (let index = 0; index < 4; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
+  for (let index = 0; index < 2; index += 1) await page.getByRole("button", { name: "下一步" }).click();
   await expect(page.getByText("高级 JSON 语法有效")).toBeVisible();
   await expect(page.getByRole("button", { name: "发起候选构建" })).toBeDisabled();
 });
@@ -578,11 +581,10 @@ test("窗口缩小后导航切换为移动抽屉且无页面横向溢出", async
   await expect(page.getByRole("heading", { name: "创建构建", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(page.getByRole("button", { name: "保存并继续" })).toBeEnabled();
-  for (let index = 0; index < 3; index += 1) {
-    await page.getByRole("button", { name: "保存并继续" }).click();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  }
+  await expect(page.getByRole("button", { name: "下一步" })).toBeEnabled();
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: /调整安装参数/ }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expect(page.getByText("Web 端口", { exact: true })).toBeVisible();
 });
 
@@ -636,7 +638,8 @@ test("工作区视觉检查保留可操作布局", async ({ page }, testInfo) =>
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     if (name === "日志与锁定") await expect(page.getByText("logs for build-pending")).toBeVisible();
     if (name === "创建构建") {
-      for (let index = 0; index < 2; index += 1) await page.getByRole("button", { name: "保存并继续" }).click();
+      await page.getByRole("button", { name: "下一步" }).click();
+      await page.getByRole("button", { name: /调整工作负载/ }).click();
       await expect(page.getByRole("switch", { name: "停用 location-guard" })).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

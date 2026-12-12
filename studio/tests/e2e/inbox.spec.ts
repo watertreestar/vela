@@ -237,9 +237,9 @@ test("五类安全深链、删除资源与不可信链接回退", async ({ page 
   const state = await setup(page);
   const cases: Array<{ extra: Partial<NotificationItem>; url: RegExp; text: string }> = [
     { extra: { buildId: "b" }, url: /\/builds\?.*build=b/, text: "构建 ID" },
-    { extra: { resourceType: "product_release", resourceId: "r" }, url: /\/releases\?.*release=r/, text: "产品说明" },
+    { extra: { resourceType: "product_release", resourceId: "r" }, url: /\/releases\?.*release=r/, text: "发布说明" },
     { extra: { resourceType: "gitlab_pipeline", metadata: { managedProjectId: "managed" } }, url: /\/integrations\?.*managedProject=managed/, text: "站内信项目" },
-    { extra: { type: "storage.unavailable" }, url: /\/storage$/, text: "组件目录" },
+    { extra: { type: "storage.unavailable" }, url: /\/storage$/, text: "组件库" },
     { extra: { resourceType: "notification_route", resourceId: "ops" }, url: /\/notifications$/, text: "通知路由" },
     { extra: { resourceType: "product_release", resourceId: "deleted" }, url: /\/overview$/, text: "资源已不可用或无权访问" },
     { extra: { actionUrl: "https://evil.invalid/" }, url: /\/overview$/, text: "资源已不可用或无权访问" },

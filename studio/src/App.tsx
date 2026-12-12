@@ -322,6 +322,7 @@ interface RouteSyncOptions {
 interface SelectProductOptions {
   syncRoute?: boolean;
   confirmDirty?: boolean;
+  preset?: {target: string; version: string; signing?: boolean};
 }
 
 interface InspectOptions {
@@ -1184,6 +1185,10 @@ export default function App() {
       logBuild: value === "logs" ? logBuildId || null : null,
       release: null,
       managedProject: null,
+      asset: null,
+      target: null,
+      version: null,
+      fromRelease: null,
       action: value === "audit" ? auditFilter.action : null,
       resourceType: value === "audit" ? auditFilter.resourceType : null,
       resourceId: value === "audit" ? auditFilter.resourceId : null,
@@ -1226,7 +1231,11 @@ export default function App() {
       setWindowsSigningConfigured(Boolean(caps?.windowsSigningConfigured));
       const selectedProduct = p.find((item) => item.id === routeProductId) || p.find((item) => item.id === form.productId) || p[0];
       if (selectedProduct && selectedProduct.id !== product?.id) {
-        await selectProduct(selectedProduct, true, { syncRoute: false, confirmDirty: false });
+        const target = resourceRoute.get("target");
+        const version = resourceRoute.get("version");
+        const preset = page === "create" && target && version && selectedProduct.targets?.includes(target)
+          ? { target, version } : undefined;
+        await selectProduct(selectedProduct, true, { syncRoute: false, confirmDirty: false, preset });
       }
       if (manual) notice.success("数据已刷新");
     } catch (e) {
@@ -1403,7 +1412,8 @@ export default function App() {
     if (load && options.confirmDirty !== false && manifest !== savedManifest && !window.confirm("产品配置有未保存修改，确认丢弃草稿？")) {
       return;
     }
-    const target = next.targets?.[0] || "linux";
+    const preset = options.preset;
+    const target = preset?.target || next.targets?.[0] || "linux";
     const config = next.targetConfig?.[target] || {};
     setRouteProductId(next.id);
     if (options.syncRoute !== false) updateBrowserRoute(page, { product: next.id });
@@ -1412,10 +1422,11 @@ export default function App() {
       productId: next.id,
       target,
       profile: next.profiles?.[0] || "qa",
-      version: next.versions?.[0] || "latest",
+      version: preset?.version || next.versions?.[0] || "latest",
+      windowsSigning: preset?.signing,
       installDir: config.installDir || "",
       webPort: String(next.config?.ports?.web || 48000),
-      serviceVersion: next.versions?.[0] || "latest",
+      serviceVersion: preset?.version || next.versions?.[0] || "latest",
       customerName: next.config?.customer?.name || "",
       license: next.config?.customer?.license || "community",
       passwordPolicy: next.config?.database?.passwordPolicy || "strong",
@@ -2400,6 +2411,7 @@ function Page(props: PageProps) {
             { title: "新建构建" },
           ]}
         />
+        {props.resourceRoute.get("fromRelease") && <Button type="link" onClick={() => props.changePage("releases", {product:productId, release:props.resourceRoute.get("fromRelease")})}>返回发布单</Button>}
         <CreateForm {...props} />
       </Space>
     );
@@ -2427,9 +2439,22 @@ function Page(props: PageProps) {
       />
     );
   }
-  if (page === "releases") return <ProductReleasePage key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} windowsSigningConfigured={props.windowsSigningConfigured} />;
+  if (page === "releases") return <ProductReleasePage
+    onBuild={can(props.auth,"build.create") ? (release, target) => {
+      const product = props.products.find(p => p.id === release.productId);
+      if (!product) return;
+      void props.selectProduct(product,true,{syncRoute:false,preset:{target,version:release.version,signing:release.windowsSigning}});
+      props.changePage("create",{product:release.productId,target,version:release.version,fromRelease:release.id});
+    } : undefined}
+    onInspect={id => {
+      const build = (props.allBuilds || props.builds).find(item => item.id === id);
+      if (build) void props.inspect(build, {syncRoute:false,resetTab:true});
+      else props.changePage("builds",{build:id});
+    }}
+    onDownload={can(props.auth,"download.platform") ? props.download : undefined}
+    key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} windowsSigningConfigured={props.windowsSigningConfigured} />;
   if (page === "storage" || page === "uploads" || page === "registries") {
-    const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : "catalog";
+    const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : props.resourceRoute.get("asset") || "catalog";
     return (
       <ComponentDeliveryPage
         canManage={can(props.auth, "storage.manage")}
@@ -2438,11 +2463,26 @@ function Page(props: PageProps) {
         onTabSelect={(key) => {
           if (key === "uploads" || key === "registries") {
             props.changePage(key);
-          } else if (page !== "storage") {
-            props.changePage("storage");
+          } else {
+            props.changePage("storage", {asset:key === "catalog" ? null : key});
           }
         }}
-        uploadsTab={<Uploads {...props} />}
+        uploadsTab={<Uploads {...props} uploads={props.uploads.filter(u => !["final","checksum"].includes(u.kind || ""))} />}
+        packagesTab={<TableCard toolbar={<Text type="secondary">候选包用于 QA 验收。正式封包来自发布单，发布状态请到产品发布查看。</Text>}>
+          <Table<BuildRecord> size="small" rowKey="id" scroll={{x:700}}
+            dataSource={(props.allBuilds || props.builds).filter(b => b.status === "succeeded" && (b.artifactUri || b.downloadUrl))}
+            locale={{emptyText:"构建成功后的安装包会出现在这里"}}
+            columns={[
+              {title:"产品 / 版本", render:(_,b) => <PrimaryCell title={props.products.find(p=>p.id===b.productId)?.name || b.productId} subtitle={b.version} />},
+              {title:"平台", render:(_,b) => formatTargetLabel(b.target)},
+              {title:"类型", render:(_,b) => b.kind === "release_repackage" ? "正式封包" : "候选包"},
+              {title:"构建时间",render:(_,b)=>when(b.createdAt)},
+              {title:"操作",align:"right",render:(_,b)=><Space>
+                <Button type="link" onClick={() => void props.inspect(b,{syncRoute:false,resetTab:true})}>查看构建</Button>
+                <Button type="link" disabled={!can(props.auth,b.downloadPolicy === "restricted" ? "download.restricted" : "download.platform")} onClick={() => void props.download(b)}>下载</Button>
+              </Space>},
+            ]} />
+        </TableCard>}
         registriesTab={<OCIRegistryPage canManage={can(props.auth, "storage.manage")} />}
       />
     );
@@ -2689,7 +2729,7 @@ function CreateForm({
   });
 
   useEffect(() => {
-    if (step !== 3 || !form.productId) return;
+    if (step !== 1 || !form.productId) return;
     let active = true;
     void listProductConfigFiles(form.productId, {
       resolve: true,
@@ -2710,7 +2750,16 @@ function CreateForm({
   const patch = <K extends keyof BuildFormState>(key: K, value: BuildFormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
   const components = (product?.components || []).filter((item) => !item.targets?.length || item.targets.includes(form.target));
-  const workloads = product?.workloads || [];
+  const workloads = (product?.workloads || []).filter(item =>
+    !(form.target === "windows" && item.runtime === "systemd") &&
+    (!item.component || !product?.components?.some(c => c.id === item.component) || components.some(c => c.id === item.component)));
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
+  const [servicesOpen, setServicesOpen] = useState(false);
+  useEffect(() => {
+    setExpanded([]);
+    setStepError("");
+  }, [form.productId, form.target]);
   const overrides = useMemo(() => parseDraftObject<Record<string, ComponentSource>>(form.componentOverridesText), [form.componentOverridesText]);
   const componentVersions = useMemo(() => parseDraftObject<Record<string, string>>(form.componentVersionsText), [form.componentVersionsText]);
   const variablesInspection = useMemo(() => inspectJson(form.variablesText), [form.variablesText]);
@@ -2755,7 +2804,7 @@ function CreateForm({
   const workloadsReady = workloads.length === 0 || enabledWorkloads.length > 0;
   const port = Number(form.webPort);
   const runtimeReady = Boolean(form.installDir && Number.isInteger(port) && port > 0 && port <= 65535);
-  const stepReady = [targetReady, componentsReady, workloadsReady, runtimeReady, targetReady && componentsReady && workloadsReady && runtimeReady && advancedReady][step];
+  const stepReady = [targetReady, componentsReady && workloadsReady && runtimeReady, targetReady && componentsReady && workloadsReady && runtimeReady && advancedReady][step];
   const sourceModes = [
     { label: "组件目录版本", value: "component-version" },
     { label: "产品默认", value: "manifest" },
@@ -2797,19 +2846,16 @@ function CreateForm({
   const toggleModule = (module: string, enabled: boolean) => patch("modules", { ...form.modules, [module]: enabled });
   const nextStep = () => {
     if (!stepReady) {
-      setStepError(
-        [
-          "请选择完整的产品、目标平台、目标环境和版本。",
-          "必需组件还没有可解析的来源。",
-          "至少需要启用一个可执行工作负载。",
-          "请填写安装目录，并使用 1–65535 范围内的 Web 端口。",
-          "构建配置还不完整。",
-        ][step] || "构建配置还不完整。",
-      );
+      if (!runtimeReady) setRuntimeOpen(true);
+      if (!workloadsReady) setServicesOpen(true);
+      setStepError(!targetReady ? "请选择完整的产品、目标平台、目标环境和版本。"
+        : !componentsReady ? "必需组件还没有可解析的来源。"
+        : !workloadsReady ? "至少需要启用一个可执行工作负载。"
+        : "请填写安装目录，并使用 1–65535 范围内的 Web 端口。");
       return;
     }
     setStepError("");
-    setStep((current) => Math.min(current + 1, 4));
+    setStep((current) => Math.min(current + 1, 2));
   };
   const sourceEditor = (component: ProductComponent) => {
     const override = overrides[component.id];
@@ -2960,17 +3006,6 @@ function CreateForm({
           onChange={(id) => void selectProduct(products.find((item) => item.id === id))}
         />
       </Form.Item>
-      {product && (
-        <div className="vela-product-choice">
-          <div>
-            <Text strong>{product.name || product.id}</Text>
-            <Text type="secondary">{product.description || `${components.length} 个组件，${workloads.length} 个工作负载`}</Text>
-          </div>
-          <span>
-            {components.length} 组件 / {workloads.length} 工作负载
-          </span>
-        </div>
-      )}
       <div className="vela-form-grid">
         <Form.Item className="is-wide" label={<FieldLabel tip="目标平台会改变安装目录、模板和 Runner 调度约束。">目标平台</FieldLabel>}>
           <Radio.Group
@@ -3038,8 +3073,8 @@ function CreateForm({
     <section className="vela-create-panel">
       <div className="vela-panel-heading">
         <div>
-          <Title level={2}>选择组件来源</Title>
-          <Text type="secondary">默认来源不产生覆盖；仅保存本次构建替换的组件来源。</Text>
+          <Title level={2}>组件与配置</Title>
+          <Text type="secondary">沿用产品配置。更换来源、版本或文件仅影响本次构建。</Text>
         </div>
         <Tag>{overrideCount} 个覆盖</Tag>
       </div>
@@ -3048,6 +3083,8 @@ function CreateForm({
           {components.map((component) => {
             const source = overrides[component.id] || component.source || {};
             const mode = overrides[component.id] ? source.kind || "manifest" : "manifest";
+            const requiredInput = !sourceReady(component);
+            const open = expanded.includes(component.id) || requiredInput;
             return (
               <article
                 className={`vela-component-editor ${sourceReady(component) ? "is-ready" : "has-error"} ${mode === "manifest" ? "is-default-source" : "has-override"}`}
@@ -3063,6 +3100,15 @@ function CreateForm({
                       <Text type="secondary">{component.type || "artifact"}</Text>
                     </div>
                   </div>
+                  <span className="component-version">{componentVersions[component.id] || component.version || form.version}</span>
+                  <span>{componentSourceLabel(source)}</span>
+                  <span className={requiredInput ? "source-missing" : ""}>{requiredInput ? "缺少输入" : mode !== "manifest" ? "已更换" : "沿用默认"}</span>
+                  <Button size="small" type="link" aria-expanded={open} disabled={requiredInput}
+                    onClick={() => setExpanded(list => open ? list.filter(id => id !== component.id) : [...list, component.id])}>
+                    {requiredInput ? "待补充" : open ? "收起" : "更换"}
+                  </Button>
+                </div>
+                {open && <div className="component-edit-fields">
                   <div className="vela-component-mode">
                     <Text type="secondary">来源</Text>
                     <Select
@@ -3074,8 +3120,8 @@ function CreateForm({
                       options={sourceModes}
                     />
                   </div>
-                </div>
-                <div className="vela-component-source">{sourceEditor(component)}</div>
+                  <div className="vela-component-source">{sourceEditor(component)}</div>
+                </div>}
               </article>
             );
           })}
@@ -3152,7 +3198,7 @@ function CreateForm({
           <Title level={2}>运行与安装参数</Title>
           <Text type="secondary">这些参数将作为本次构建覆盖配置，并参与工作负载模板渲染。</Text>
         </div>
-        <Button onClick={() => setAdvancedOpen(true)}>高级变量</Button>
+
       </div>
       <div className="vela-form-grid">
         <Form.Item label={<FieldLabel tip="随目标平台自动切换，可在本次构建覆盖。">安装目录</FieldLabel>}>
@@ -3190,21 +3236,7 @@ function CreateForm({
           />
         </Form.Item>
       </div>
-      <div className="vela-runtime-preview">
-        <div>
-          <Text type="secondary">安装根目录</Text>
-          <code>{form.installDir || "未设置"}</code>
-        </div>
-        <div>
-          <Text type="secondary">启用服务</Text>
-          <strong>{enabledWorkloads.length}</strong>
-        </div>
-        <div>
-          <Text type="secondary">对外端口</Text>
-          <strong>{form.webPort || "—"}</strong>
-        </div>
-      </div>
-      <div style={{ marginTop: 18, maxWidth: 760 }}>
+      <div style={{ marginTop: 18 }}>
         <TableCard
           toolbar={
             <>
@@ -3370,9 +3402,9 @@ function CreateForm({
       <div className="vela-panel-heading">
         <div>
           <Title level={2}>检查并发起构建</Title>
-          <Text type="secondary">服务端会重新解析全部来源，生成不可变构建快照，再保存为待审批构建。</Text>
+          <Text type="secondary">提交后将锁定组件和配置，生成用于 QA 验收的候选包。</Text>
         </div>
-        <Tag color="gold">待审批</Tag>
+
       </div>
       <div className="vela-review-grid">
         <div>
@@ -3400,15 +3432,17 @@ function CreateForm({
           </span>
         </div>
       </div>
-      <div className="vela-preflight-list">
-        {preflightChecks.map(([ok, label]) => (
-          <div className={ok ? "is-pass" : "is-blocked"} key={label}>
-            {ok ? <CheckCircleOutlined /> : <WarningOutlined />}
-            <span>{label}</span>
-            <Tag color={ok ? "success" : "warning"}>{ok ? "通过" : "需处理"}</Tag>
-          </div>
-        ))}
+      <div className="delivery-diff">
+        <strong>本次调整</strong>
+        {components.filter(c => overrides[c.id] || componentVersions[c.id]).map(c =>
+          <div key={c.id}>{c.id} · {componentSourceLabel(overrides[c.id] || c.source)} · {componentVersions[c.id] || c.version || form.version}</div>)}
+        {Object.keys(form.configFileOverrides || {}).map(path => <div key={path}>配置文件 · {path}</div>)}
+        {!overrideCount && !Object.keys(componentVersions).length && !Object.keys(form.configFileOverrides || {}).length &&
+          <span> 组件和配置文件沿用默认值</span>}
       </div>
+      {preflightChecks.every(([ok]) => ok)
+        ? <StatusDot tone="success" label="构建输入检查通过" />
+        : preflightChecks.filter(([ok]) => !ok).map(([, label]) => <div key={label}><StatusDot tone="warning" label={"请检查：" + label} /></div>)}
       <Space wrap style={{ marginTop: 12 }}>
         <Tag color={product?.candidateApprovalRequired ? "warning" : "processing"}>
           {product?.candidateApprovalRequired ? "提交后等待候选审批" : "提交后自动排队"}
@@ -3420,8 +3454,23 @@ function CreateForm({
     </section>
   );
 
-  const panels = [targetPanel, componentsPanel, workloadsPanel, runtimePanel, confirmPanel];
-  const stepItems = [{ title: "目标" }, { title: "组件" }, { title: "工作负载" }, { title: "运行参数" }, { title: "发起" }];
+  const configuration = <>
+    {componentsPanel}
+    {workloads.length > 0 && <div className="delivery-disclosure">
+      <Button type="text" aria-expanded={servicesOpen} onClick={() => setServicesOpen(!servicesOpen)}>
+        {servicesOpen ? "收起" : "调整"}工作负载 · 已启用 {enabledWorkloads.length} / {workloads.length}
+      </Button>
+      {servicesOpen && workloadsPanel}
+    </div>}
+    <div className="delivery-disclosure">
+      <Button type="text" aria-expanded={runtimeOpen} onClick={() => setRuntimeOpen(!runtimeOpen)}>
+        {runtimeOpen ? "收起" : "调整"}安装参数与配置文件 · {form.installDir || "请填写安装目录"}
+      </Button>
+      {runtimeOpen && runtimePanel}
+    </div>
+  </>;
+  const panels = [targetPanel, configuration, confirmPanel];
+  const stepItems = [{ title: "构建目标" }, { title: "组件与配置" }, { title: "确认构建" }];
 
   return (
     <div className="vela-create-workspace">
@@ -3455,12 +3504,12 @@ function CreateForm({
             <Button onClick={() => setAdvancedOpen(true)}>查看高级 JSON</Button>
           </Space>
           <Space wrap>
-            {step < 4 && (
+            {step < 2 && (
               <Button type="primary" onClick={nextStep}>
-                保存并继续
+                下一步
               </Button>
             )}
-            {step === 4 && (
+            {step === 2 && (
               <GuardedButton
                 auth={auth}
                 permission="build.create"
@@ -3922,7 +3971,7 @@ function Uploads({ uploads, upload, form, auth }: Pick<PageProps, "uploads" | "u
           <>
             <div className="vela-table-card-toolbar-meta">
               <Text strong>上传记录</Text>
-              <Text type="secondary">共 {uploads.length} 个上传记录 · 保留状态由服务端读取时计算</Text>
+              <Text type="secondary">共 {uploads.length} 个文件 · 上传后可用于构建，不会自动进入已核验组件库</Text>
             </div>
             <div className="vela-table-card-toolbar-actions">
               <Button type="primary" icon={<UploadOutlined />} disabled={!can(auth, "upload.write")} onClick={() => setUploadOpen(true)}>

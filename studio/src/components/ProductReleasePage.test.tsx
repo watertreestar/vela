@@ -78,12 +78,14 @@ describe("independent release documentation revisions", () => {
       return new Response(JSON.stringify(current), { status: 200 });
     });
     const user = await openRelease();
+    await user.click(screen.getByRole("button", { name: "发布说明" }));
+    for (const name of ["编辑产品说明", "编辑研发说明"]) await user.click(screen.getByRole("button", { name }));
     for (const [label, value] of [["发布标题", "Product draft title"], ["发布说明（Markdown）", "Product draft markdown"], ["迁移指南", "Engineering draft migration"]]) {
       fireEvent.change(screen.getByLabelText(label!), { target: { value: value! } });
     }
     await user.click(screen.getByRole("button", { name: firstButton }));
     await waitFor(() => expect(payloads).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: firstButton })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: firstButton.replace("保存", "编辑") })).toBeEnabled());
     expect(payloads[0]?.body[firstRevision]).toBe(firstExpected);
     expect(payloads[0]?.body).not.toHaveProperty(secondRevision);
     expect(payloads[0]?.body).not.toHaveProperty("expectedRevision");
@@ -93,7 +95,7 @@ describe("independent release documentation revisions", () => {
 
     await user.click(screen.getByRole("button", { name: secondButton }));
     await waitFor(() => expect(payloads).toHaveLength(2));
-    await waitFor(() => expect(screen.getByRole("button", { name: secondButton })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: secondButton.replace("保存", "编辑") })).toBeEnabled());
     const productRequest = payloads.find((request) => request.path.endsWith("/product-notes"));
     const engineeringRequest = payloads.find((request) => request.path.endsWith("/engineering-notes"));
     expect(productRequest).toEqual({ path: "/api/product-releases/release-a/product-notes", method: "PUT", body: { expectedProductNotesRevision: 3, ...release.productNotes, releaseTitle: "Product draft title", releaseNotesMarkdown: "Product draft markdown" } });
@@ -102,9 +104,10 @@ describe("independent release documentation revisions", () => {
     expect(payloads[1]?.body).not.toHaveProperty(firstRevision);
     expect(screen.queryByText("RELEASE_REVISION_CONFLICT")).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: firstButton.replace("保存", "编辑") }));
     await user.click(screen.getByRole("button", { name: firstButton }));
     await waitFor(() => expect(payloads).toHaveLength(3));
-    await waitFor(() => expect(screen.getByRole("button", { name: firstButton })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: firstButton.replace("保存", "编辑") })).toBeEnabled());
     expect(payloads[2]?.body[firstRevision]).toBe(firstExpected + 1);
   });
 
@@ -122,11 +125,13 @@ describe("independent release documentation revisions", () => {
       return new Response(JSON.stringify({ error: { code: "RELEASE_REVISION_CONFLICT", message: "Revision changed" } }), { status: 409 });
     });
     const user = await openRelease();
+    await user.click(screen.getByRole("button", { name: "发布说明" }));
+    for (const name of ["编辑产品说明", "编辑研发说明"]) await user.click(screen.getByRole("button", { name }));
     await user.clear(screen.getByLabelText(draftLabel));
     await user.type(screen.getByLabelText(draftLabel), "Unsaved local draft");
     await user.click(screen.getByRole("button", { name: firstButton }));
     await waitFor(() => expect(payloads).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: firstButton })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: firstButton.replace("保存", "编辑") })).toBeEnabled());
     expect(screen.getByLabelText(draftLabel)).toHaveValue("Unsaved local draft");
     await user.click(screen.getByRole("button", { name: otherButton }));
     expect(await screen.findByText("RELEASE_REVISION_CONFLICT")).toBeInTheDocument();
@@ -143,6 +148,8 @@ describe("independent release documentation revisions", () => {
 it("confirms each documentation block through its own accessible label", async () => {
   installHTTP(release);
   const user = await openRelease();
+    await user.click(screen.getByRole("button", { name: "发布说明" }));
+    for (const name of ["编辑产品说明", "编辑研发说明"]) await user.click(screen.getByRole("button", { name }));
   const productConfirmation = screen.getByRole("switch", { name: /^产品确认$/ });
   const engineeringConfirmation = screen.getByRole("switch", { name: /^研发确认$/ });
   await user.click(engineeringConfirmation);
@@ -162,18 +169,18 @@ describe("release server authority and action controls", () => {
       return new Response(JSON.stringify({ error: { code: "RELEASE_APPROVAL_SOD_VIOLATION", message: "Actor is the release creator" } }), { status: 403 });
     });
     const user = await openRelease(stable);
-    await user.clear(screen.getByLabelText("发布标题"));
-    await user.type(screen.getByLabelText("发布标题"), "Local draft before final approval");
+    await user.clear(screen.getByLabelText("终审意见"));
+    await user.type(screen.getByLabelText("终审意见"), "Local draft before final approval");
     await user.click(screen.getByRole("button", { name: "Stable 管理员终审" }));
     const confirmation = await screen.findByRole("tooltip");
     await user.click(within(confirmation).getByRole("button", { name: "OK" }));
     expect(await screen.findByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
     expect(screen.getByText("Stable 终审必须由不同于发布单创建人及任一源 QA 验收人的管理员执行。")).toBeInTheDocument();
-    expect(screen.getByLabelText("发布标题")).toHaveValue("Local draft before final approval");
+    expect(screen.getByLabelText("终审意见")).toHaveValue("Local draft before final approval");
     expect(screen.getAllByText("待终审签发", { selector: ".vela-status-dot-label" }).length).toBeGreaterThanOrEqual(1);
-    await user.type(screen.getByLabelText("发布标题"), " retained");
+    await user.type(screen.getByLabelText("终审意见"), " retained");
     expect(screen.getByText("RELEASE_APPROVAL_SOD_VIOLATION")).toBeInTheDocument();
-    expect(mutations).toEqual([{ path: "/api/product-releases/release-a/publish", method: "POST", body: { expectedRevision: 31, comment: "" } }]);
+    expect(mutations).toEqual([{ path: "/api/product-releases/release-a/publish", method: "POST", body: { expectedRevision: 31, comment: "Local draft before final approval" } }]);
     expect(screen.getByRole("button", { name: "Stable 管理员终审" })).toBeEnabled();
   });
 
@@ -188,11 +195,12 @@ describe("release server authority and action controls", () => {
     const user = await openRelease(release, { token: "authenticated", role });
     expect(screen.getByLabelText("发布标题").hasAttribute("disabled")).toBe(!productNotes);
     expect(screen.getByLabelText("迁移指南").hasAttribute("disabled")).toBe(!engineeringNotes);
-    for (const [name, enabled] of [["保存产品说明", productNotes], ["保存研发说明", engineeringNotes], ["开始 / 重试未完成封包", mutate], ["发布 / 刷新通道", mutate], ["取消发布单", mutate]] as const) {
-      expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(!enabled);
-    }
-    await user.click(screen.getByRole("tab", { name: /平台绑定与封包/ }));
-    expect(screen.getByRole("button", { name: /^解\s*绑$/ }).hasAttribute("disabled")).toBe(!bind);
+    expect(screen.getByRole("button", { name: "确认发布" }).hasAttribute("disabled")).toBe(!mutate);
+    await user.click(screen.getByRole("button", { name: "发布说明" }));
+    expect(!!screen.queryByRole("button", { name: "编辑产品说明" })).toBe(productNotes);
+    expect(!!screen.queryByRole("button", { name: "编辑研发说明" })).toBe(engineeringNotes);
+    await user.click(screen.getByRole("button", { name: "选择发布包" }));
+    expect(screen.getByRole("button", { name: "解除绑定" }).hasAttribute("disabled")).toBe(!bind);
     await user.click(screen.getByRole("button", { name: /产品发布单/ }));
     expect(screen.getByRole("button", { name: /新建发布单/ }).hasAttribute("disabled")).toBe(!mutate);
     await user.click(screen.getByRole("tab", { name: /通道与回滚/ }));

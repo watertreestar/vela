@@ -17,16 +17,16 @@ const button = (name: string) => page.getByRole("button", {name, exact:true});
 try {
   await page.goto(STUDIO_URL+"/create");
   await page.getByText("Windows 安装包",{exact:true}).first().click();
-  await button("保存并继续").click();
-  await button("保存并继续").click();
+  await button("下一步").click();
+  await button("下一步").click();
   await page.getByText("必需组件还没有可解析的来源。").first().waitFor();
   const inputs = ["demo.exe", "settings.json"];
   for (const [index, name] of inputs.entries()) {
     const component = page.locator(".vela-component-editor").nth(index);
     await component.locator('input[type=file]').setInputFiles(path.join(DEMO_DIR, name));
-    await component.getByText(/已关联 /).waitFor();
+    await component.getByText("已更换").waitFor();
   }
-  for (let i=0;i<3;i++) await button("保存并继续").click();
+  await button("下一步").click();
   const created = page.waitForResponse(r=>r.request().method()==="POST" && r.url().endsWith("/api/builds"));
   await button("发起候选构建").click();
   const build = await (await created).json();

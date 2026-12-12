@@ -16,7 +16,7 @@ const sampleRelease = {
   productId: "demo-product",
   version: "2.4.0",
   targetChannel: "beta",
-  targetPlatforms: ["linux"],
+  targetPlatforms: ["linux", "windows"],
   createdBy: "admin",
   docsStatus: "draft",
   artifactsStatus: "pending",
@@ -341,7 +341,7 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await expect(page.getByRole("dialog", { name: "新建发布单" })).toBeVisible();
   await page.getByRole("dialog", { name: "新建发布单" }).getByRole("button", { name: /^取\s*消$/ }).click();
   await page.getByRole("button", { name: "2.4.0 / Beta" }).click();
-  await expect(page.getByRole("tab", { name: "发布说明" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "发布说明", exact: true })).toBeVisible();
   await page.getByRole("button", { name: /产品发布单/ }).click();
   await expect(page.getByRole("button", { name: "2.4.0 / Beta" })).toBeVisible();
 
@@ -391,4 +391,28 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await expect(page.getByLabel("构建 ID", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "更多筛选" }).click();
   await expect(page.getByLabel("构建 ID", { exact: true })).toBeVisible();
+});
+
+
+test("双平台发布单的五步导航和缺包构建回程", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await installMockAPI(page, { oidcEnabled: true });
+  await page.goto("/releases");
+  await page.getByLabel("用户名").fill("admin");
+  await page.getByLabel("密码").fill("AdminPass123!");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/releases/);
+
+  await page.getByRole("button", {name: "2.4.0 / Beta"}).click();
+  for (const name of ["发布计划", "发布说明", "正式封包与验证", "审批与发布", "选择发布包"]) {
+    const step = page.getByRole("button", {name, exact: true});
+    await step.click();
+    await expect(step).toHaveAttribute("aria-current", "step");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  }
+  await page.locator(".release-platform").nth(1).getByRole("button", {name:"发起构建"}).click();
+  await expect(page).toHaveURL(/target=windows/);
+  await expect(page.locator('input[value="2.4.0"]')).toBeVisible();
+  await page.getByRole("button", {name:"返回发布单"}).click();
+  await expect(page.locator(".release-platform")).toHaveCount(2);
 });

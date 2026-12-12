@@ -862,6 +862,8 @@ export interface ServerCapabilities {
 }
 
 export interface UploadRecord {
+  kind?: string;
+  buildId?: string;
   id: string;
   fileName: string;
   name?: string;

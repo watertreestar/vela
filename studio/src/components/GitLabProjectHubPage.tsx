@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Breadcrumb, Button, Collapse, Drawer, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { GitLabJob, GitLabProject, NotificationRoute, SourceProvider } from "../types/vela";
-import { getNotificationRoutingSettings, listSourceProviderProjects, listSourceProviders } from "../lib/api";
+import { getSourceProviderReadiness, getGitLabProjectWebhookStatus, getNotificationRoutingSettings, listSourceProviderProjects, listSourceProviders } from "../lib/api";
 import { translateError } from "../lib/i18n";
 import { formatStackLabel, getPipelineStatusMeta } from "../lib/statusLabels";
 import { gitlabHubApi, type JobLogTail, type ManagedGitLabProject, type PipelineRun, type ProjectRefs } from "../lib/gitlabHubApi";
@@ -193,6 +193,21 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
   }, [selected, pipeline, job]);
 
   const project = projects.find((item) => item.id === selected);
+  const [connection, setConnection] = useState("");
+  useEffect(() => {
+    let active = true;
+    setConnection("");
+    if (!project || !canManage) return;
+    void Promise.all([getSourceProviderReadiness(project.providerId),
+      project.webhookManaged ? getGitLabProjectWebhookStatus(project.providerId,project.projectId) : undefined])
+      .then(([api, hooks]) => {
+        if (!active) return;
+        const valid = hooks?.configured && !hooks.duplicateCount && hooks.items?.some(h => h.managed && h.pipelineEvents && (!h.alertStatus || h.alertStatus === "executable"));
+        setConnection(!api.authenticated || !api.reachable ? "API 连接异常" : !project.webhookManaged ? "API 已连接 · 仅轮询"
+          : valid ? "API 已连接 · Webhook 已配置" : "回调异常 · 检查项目配置");
+      }).catch(() => { if (active) setConnection("连接状态检查失败"); });
+    return () => {active = false;};
+  }, [project, canManage, refresh]);
 
   const managedKeys = useMemo(
     () => new Set(projects.map((item) => `${item.providerId}:${item.projectId}`)),
@@ -231,7 +246,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
     form.resetFields();
     form.setFieldsValue(
       value === "new"
-        ? { stack: "mixed", enabled: true, webhookManaged: false, allowedTriggerRefs: ["main"], notificationRouteIds: [], notifyOn: ["success", "failed"], variablesText: "{}" }
+        ? { stack: "mixed", enabled: true, webhookManaged: true, allowedTriggerRefs: ["main"], notificationRouteIds: [], notifyOn: ["success", "failed"], variablesText: "{}" }
         : { ...value, variablesText: JSON.stringify(value.defaultVariables || {}, null, 2) },
     );
   }
@@ -402,6 +417,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
                   <StatusDot label={project.enabled ? "启用" : "停用"} tone={project.enabled ? "success" : "default"} />
                 </div>
                 <div className="vela-table-card-toolbar-actions">
+                  {connection && <Typography.Text type="secondary">{connection}</Typography.Text>}
                   <Button icon={<ReloadOutlined aria-hidden="true" />} loading={detailLoading} onClick={() => setRefresh((value) => value + 1)}>刷新流水线</Button>
                   {canManage && <Button onClick={() => openEditor(project)}>项目配置</Button>}
                   {canTrigger && (
@@ -676,7 +692,7 @@ export function GitLabProjectHubPage({ canManage, canTrigger, initialProjectId =
               />
             </Form.Item>
             <Form.Item name="enabled" label="启用项目" valuePropName="checked"><Switch /></Form.Item>
-            <Form.Item name="webhookManaged" label="Webhook 托管" valuePropName="checked"><Switch /></Form.Item>
+            <Form.Item name="webhookManaged" label="Webhook 托管" extra="保存时自动创建或更新流水线回调。关闭托管将移除托管回调，改用轮询。" valuePropName="checked"><Switch /></Form.Item>
           </div>
           <Collapse
             ghost

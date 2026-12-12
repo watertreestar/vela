@@ -106,7 +106,7 @@ export function ProductReleasePage({
   auth,
   initialReleaseId = "",
   initialProductId = "",
-  windowsSigningConfigured = false,
+  windowsSigningConfigured = false, onBuild, onInspect, onDownload,
 }: {
   products: Product[];
   builds: BuildRecord[];
@@ -114,11 +114,17 @@ export function ProductReleasePage({
   initialReleaseId?: string;
   initialProductId?: string;
   windowsSigningConfigured?: boolean;
+  onBuild?: (release: ProductRelease, target: string) => void;
+  onInspect?: (id: string) => void;
+  onDownload?: (build: BuildRecord) => void;
 }) {
   const [notice, holder] = message.useMessage();
   const [productId, setProductId] = useState(initialProductId || products[0]?.id || "");
   const [releases, setReleases] = useState<ProductRelease[]>([]);
   const [selected, setSelected] = useState<ProductRelease | null>(null);
+  const [stage, setStage] = useState(0);
+  const [drafts, setDrafts] = useState({ product: false, engineering: false });
+  const editing = drafts.product || drafts.engineering;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorLike | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -141,6 +147,7 @@ export function ProductReleasePage({
   const [productForm] = Form.useForm<ProductForm>();
   const [engineeringForm] = Form.useForm<EngineeringForm>();
   const [reason, setReason] = useState("");
+  const [driftComment, setDriftComment] = useState("");
   const [comment, setComment] = useState("");
   const [binding, setBinding] = useState<Record<string, string>>({});
   const [channels, setChannels] = useState<ChannelPointer[]>([]);
@@ -210,18 +217,28 @@ export function ProductReleasePage({
     }
     if (syncedReleaseId.current === selected.id) return;
     syncedReleaseId.current = selected.id;
-    const notes = { ...emptyProduct, ...selected.productNotes };
+    setDrafts({ product: false, engineering: false });
+    resetProductNotes(selected);
+    resetEngineeringNotes(selected);
+  }, [selected, productForm, engineeringForm]);
+
+  function resetProductNotes(release: ProductRelease) {
+    const notes = { ...emptyProduct, ...release.productNotes };
     productForm.setFieldsValue({
       ...notes,
       changeItemsText: JSON.stringify(notes.changeItems || [], null, 2),
     });
-    const engineering = { ...emptyEngineering, ...selected.engineeringNotes };
+  }
+
+  function resetEngineeringNotes(release: ProductRelease) {
+    const engineering = { ...emptyEngineering, ...release.engineeringNotes };
     engineeringForm.setFieldsValue({
       ...engineering,
       breakingChangesText: (engineering.breakingChanges || []).join("\n"),
       baselineText: JSON.stringify(engineering.baselineComponentCommits || {}, null, 2),
     });
-  }, [selected, productForm, engineeringForm]);
+  }
+
 
   useEffect(() => {
     if (permitted("policy")) {
@@ -241,9 +258,14 @@ export function ProductReleasePage({
 
   function loadRelease(release: ProductRelease) {
     syncedReleaseId.current = undefined;
+    if (selected?.id !== release.id) {
+      setStage(release.releaseStatus !== "open" || release.repackageStatus === "succeeded" ? 4
+        : release.artifactsStatus !== "ready" ? 1 : release.docsStatus !== "approved" ? 2 : 3);
+    }
     setSelected(release);
     setReason("");
     setComment("");
+    setDriftComment("");
     setBinding({});
   }
 
@@ -265,6 +287,7 @@ export function ProductReleasePage({
       ) {
         return;
       }
+      if (savedBlock) setDrafts(current => ({ ...current, [savedBlock]: false }));
       setReleases((items) => [updated, ...items.filter((item) => item.id !== updated.id)]);
       if (reload || !selected || selected.id !== updated.id) {
         loadRelease(updated);
@@ -281,21 +304,8 @@ export function ProductReleasePage({
               }
             : {}),
         });
-        if (savedBlock === "product") {
-          const notes = { ...emptyProduct, ...updated.productNotes };
-          productForm.setFieldsValue({
-            ...notes,
-            changeItemsText: JSON.stringify(notes.changeItems || [], null, 2),
-          });
-        }
-        if (savedBlock === "engineering") {
-          const notes = { ...emptyEngineering, ...updated.engineeringNotes };
-          engineeringForm.setFieldsValue({
-            ...notes,
-            breakingChangesText: (notes.breakingChanges || []).join("\n"),
-            baselineText: JSON.stringify(notes.baselineComponentCommits || {}, null, 2),
-          });
-        }
+        if (savedBlock === "product") resetProductNotes(updated);
+        if (savedBlock === "engineering") resetEngineeringNotes(updated);
       }
       const nextChannels = await getProductChannels(updated.productId);
       if (requestId === sequence.current) {
@@ -438,6 +448,17 @@ export function ProductReleasePage({
     !selected.notesRepackagePending &&
     permitted("bind");
 
+  const drift = selected?.boundBuilds?.some(item => item.driftStatus === "drift_detected");
+  const published = selected?.releaseStatus === "published";
+  const steps = ["发布计划", "选择发布包", "发布说明", "正式封包与验证", "审批与发布"];
+  const complete = [true, selected?.artifactsStatus === "ready" && !drift, selected?.docsStatus === "approved", releaseReady, published];
+  const cancelNotes = (block: keyof typeof drafts) => {
+    if (!selected || !window.confirm("放弃本份说明的未保存修改？")) return;
+    if (block === "product") resetProductNotes(selected);
+    else resetEngineeringNotes(selected);
+    if (!(drafts.product && drafts.engineering)) setReason("");
+    setDrafts({ ...drafts, [block]: false });
+  };
   const errorBanner = error ? (
     <InlineNotice
       title={translateError(error)}
@@ -678,6 +699,7 @@ export function ProductReleasePage({
                     icon={<ArrowLeftOutlined />}
                     style={{ padding: 0 }}
                     onClick={() => {
+                      if (editing && !window.confirm("放弃所有未保存的说明？")) return;
                       setSelected(null);
                       setError(null);
                     }}
@@ -701,11 +723,14 @@ export function ProductReleasePage({
             <Space wrap>
               <Button
                 icon={<ReloadOutlined />}
-                loading={busy}
+                loading={busy} disabled={editing}
                 onClick={() => void mutate(() => getProductRelease(selected.id), undefined, true)}
               >
                 重新载入
               </Button>
+              <details className="release-more">
+                <summary>更多操作</summary>
+                <div>
               <Button
                 disabled={!permitted("create")}
                 onClick={() =>
@@ -719,66 +744,15 @@ export function ProductReleasePage({
               >
                 克隆到新通道
               </Button>
-            </Space>
-          </div>
-          {errorBanner}
-          <Descriptions
-            size="small"
-            bordered
-            column={{ xs: 1, sm: 2, lg: 4 }}
-            items={[
-              { key: "docs", label: "文档", children: <StatusTag meta={getReleaseDocsMeta(selected.docsStatus)} /> },
-              {
-                key: "artifacts",
-                label: "产物",
-                children: <StatusTag meta={getReleaseArtifactsMeta(selected.artifactsStatus)} />,
-              },
-              {
-                key: "repackage",
-                label: "封包",
-                children: <StatusTag meta={getReleaseRepackageMeta(selected.repackageStatus)} />,
-              },
-              { key: "revision", label: "动作修订", children: selected.revision },
-            ]}
-          />
-          <Space wrap className="vela-release-actions">
-            <Button
-              disabled={
-                busy ||
-                !permitted("repackage") ||
-                selected.releaseStatus !== "open" ||
-                selected.docsStatus !== "approved" ||
-                selected.artifactsStatus !== "ready" ||
-                (selected.boundBuilds || []).some((item) => item.driftStatus === "drift_detected")
-              }
-              onClick={() => void mutate(() => releaseAction(selected, "repackage"))}
-            >
-              开始 / 重试未完成封包
-            </Button>
-            <Popconfirm
-              title={selected.targetChannel === "stable" ? "确认终审并原子切换 Stable 通道？" : "确认发布并切换通道？"}
-              onConfirm={() => mutate(() => releaseAction(selected, "publish", { comment }))}
-            >
-              <Button
-                type="primary"
-                disabled={
-                  busy ||
-                  !permitted("publish") ||
-                  !releaseReady ||
-                  (selected.targetChannel === "stable"
-                    ? selected.releaseStatus !== "pending_final_approval"
-                    : !["open", "published"].includes(selected.releaseStatus))
-                }
-              >
-                {selected.targetChannel === "stable" ? "Stable 管理员终审" : "发布 / 刷新通道"}
-              </Button>
-            </Popconfirm>
+                {published && (
             <Button
               disabled={busy || !permitted("repackage") || selected.releaseStatus !== "published"}
               onClick={() => void mutate(() => releaseAction(selected, "repackage-notes"))}
             >
               基于原构建快照重封包文档
             </Button>
+                )}
+                {!selected.publishedAt && selected.releaseStatus !== "canceled" && (
             <Popconfirm
               title="取消发布单并释放此单据占用？"
               onConfirm={() => mutate(() => releaseAction(selected, "cancel"))}
@@ -796,16 +770,77 @@ export function ProductReleasePage({
                 取消发布单
               </Button>
             </Popconfirm>
-          </Space>
-
-          <Tabs
-            items={[
-              {
-                key: "notes",
-                label: "发布说明",
-                children: (
+                )}
+                </div>
+              </details>
+            </Space>
+          </div>
+          {errorBanner}
+          <nav className="release-progress" aria-label="发布步骤">
+            {steps.map((label, index) => <button type="button" key={label} aria-current={index === stage ? "step" : undefined}
+              disabled={busy || editing} onClick={() => setStage(index)}>
+              <span aria-hidden="true">{complete[index] ? "✓" : index + 1}</span>{label}
+            </button>)}
+          </nav>
+          {stage === 0 && <Descriptions size="small" column={{xs:1, sm:2}}>
+            <Descriptions.Item label="产品">{products.find(p => p.id === selected.productId)?.name || selected.productId}</Descriptions.Item>
+            <Descriptions.Item label="发布版本">{selected.version}</Descriptions.Item>
+            <Descriptions.Item label="目标通道">{formatChannelLabel(selected.targetChannel)}</Descriptions.Item>
+            <Descriptions.Item label="目标平台">{selected.targetPlatforms.map(t => formatTargetLabel(t)).join("、")}</Descriptions.Item>
+            <Descriptions.Item label="创建人">{selected.createdBy}</Descriptions.Item>
+            {selected.targetPlatforms.includes("windows") && <Descriptions.Item label="Windows 签名">{selected.windowsSigning ? "开启" : "关闭"}</Descriptions.Item>}
+          </Descriptions>}
+          {stage === 1 && <section className="release-stage">
+            <Typography.Text type="secondary">每个平台选择同产品、同版本且已通过当前通道 QA 验收的候选包。发布说明可同时准备。</Typography.Text>
+            {selected.targetPlatforms.map(target => {
+              const bound = selected.boundBuilds?.find(b => b.target === target);
+              const matches = builds.filter(b => b.productId === selected.productId && b.target === target && b.version === selected.version && b.kind !== "release_repackage");
+              const eligible = matches.filter(b => b.status === "succeeded" && b.qaQualification?.status === "release_eligible" && b.qaQualification.eligibleChannels?.includes(selected.targetChannel));
+              const pending = matches.find(b => b.status === "succeeded" && b.qaQualification?.status !== "rejected") || matches.find(b => ["pending_approval","queued","running"].includes(b.status));
+              return <div key={target} className="release-platform">
+                <strong>{formatTargetLabel(target)}</strong>
+                <div>{bound ? <Button type="link" onClick={() => onInspect?.(bound.sourceQaBuildId)}>{bound.sourceQaBuildId}</Button>
+                  : eligible.length ? <Select aria-label={target + " QA 构建"} style={{width:"100%"}} placeholder="选择已验收候选包"
+                    value={binding[target]} disabled={!canBind} options={eligible.map(b => ({label:b.id + " · " + (b.profile || "默认环境"),value:b.id}))}
+                    onChange={id => setBinding(current => ({...current,[target]:id}))} />
+                  : pending ? pending.status === "succeeded" ? "尚未通过当前通道 QA 验收" : "候选构建尚未完成" : "没有匹配的候选包"}
+                  {bound?.driftStatus === "drift_detected" && <div>组件版本有变动{bound.driftDiffs?.map(d => <p key={d.componentId}>{d.componentId} · {d.fromRef} → {d.toRef}</p>)}</div>}
+                  {bound && <details><summary>构建证据</summary><code>{bound.buildLockHash}</code></details>}
+                </div>
+                <Space wrap>
+                  {bound ? <Button disabled={!canBind || busy} onClick={() => void mutate(() => unbindReleaseBuild(selected,target))}>解除绑定</Button>
+                    : eligible.length ? <Button disabled={!binding[target] || !canBind || busy} onClick={() => void mutate(() => releaseAction(selected,"bind-build",{buildId:binding[target]}))}>确认选择</Button>
+                    : pending ? <Button onClick={() => onInspect?.(pending.id)}>查看构建</Button>
+                    : onBuild && selected.releaseStatus === "open" && <Button onClick={() => onBuild(selected,target)}>发起构建</Button>}
+                </Space>
+              </div>;
+            })}
+            {drift && <>
+                    <Form.Item label="漂移确认意见" style={{ marginBottom: 0 }}>
+                      <Input.TextArea
+                        value={driftComment}
+                        onChange={(event) => setDriftComment(event.target.value)}
+                        rows={2}
+                      />
+                    </Form.Item>
+                    <div>
+                      <Button
+                        disabled={
+                          busy ||
+                          !permitted("drift") ||
+                          !driftComment.trim() ||
+                          !(selected.boundBuilds || []).some((item) => item.driftStatus === "drift_detected")
+                        }
+                        onClick={() => void mutate(() => releaseAction(selected, "acknowledge-drift", { comment: driftComment }))}
+                      >
+                        确认全部组件漂移
+                      </Button>
+                    </div>
+            </>}
+          </section>}
+          <div hidden={stage !== 2}>
                   <Space direction="vertical" size={12} style={{ width: "100%" }}>
-                    {selected.releaseStatus === "published" && (
+                    {editing && published && (
                       <Form.Item label="本次在线文案修订原因（必填）" style={{ marginBottom: 0 }}>
                         <Input.TextArea
                           maxLength={500}
@@ -818,6 +853,19 @@ export function ProductReleasePage({
                     <div className="vela-release-notes">
                       <section>
                         <Typography.Title level={4}>产品说明 · r{selected.productNotesRevision}</Typography.Title>
+
+            <StatusDot tone={selected.productNotes?.confirmed ? "success" : "default"} label={selected.productNotes?.confirmed ? "已确认" : "待确认"} />
+            {!drafts.product && <>
+              <div className="release-copy">
+                <strong>{selected.productNotes?.releaseTitle || "尚未填写发布标题"}</strong>
+                <p>{selected.productNotes?.releaseNotesMarkdown || "说明产品变化与用户收益。"}</p>
+                {selected.productNotes?.changeItems?.map((item,i) => <p key={i}>{item.type} · {item.text}</p>)}
+                {selected.productNotes?.upgradeNotice && <p>升级注意事项 · {selected.productNotes.upgradeNotice}</p>}
+                {selected.productNotes?.audience && <p>面向用户 · {selected.productNotes.audience}</p>}
+              </div>
+              {editable && permitted("productNotes") && <Button disabled={busy} onClick={() => setDrafts({ ...drafts, product: true })}>编辑产品说明</Button>}
+            </>}
+            <div hidden={!drafts.product}>
                         <Form
                           name="product-notes"
                           form={productForm}
@@ -833,9 +881,11 @@ export function ProductReleasePage({
                           <Form.Item name="releaseNotesMarkdown" label="发布说明（Markdown）">
                             <Input.TextArea rows={6} maxLength={65536} />
                           </Form.Item>
+<details className="delivery-disclosure"><summary>高级变更条目</summary>
                           <Form.Item name="changeItemsText" label="变更条目（JSON）">
                             <Input.TextArea rows={3} />
                           </Form.Item>
+</details>
                           <Form.Item name="upgradeNotice" label="升级注意事项">
                             <Input.TextArea rows={2} />
                           </Form.Item>
@@ -854,9 +904,21 @@ export function ProductReleasePage({
                             保存产品说明
                           </Button>
                         </Form>
+              <Button disabled={busy} type="text" onClick={() => cancelNotes("product")}>取消编辑</Button></div>
                       </section>
                       <section>
                         <Typography.Title level={4}>研发说明 · r{selected.engineeringNotesRevision}</Typography.Title>
+            <StatusDot tone={selected.engineeringNotes?.confirmed ? "success" : "default"} label={selected.engineeringNotes?.confirmed ? "已确认" : "待确认"} />
+            {!drafts.engineering && <>
+              <div className="release-copy">
+                <p>{selected.engineeringNotes?.noMigrationRequired ? "无需迁移" : selected.engineeringNotes?.migrationGuide || "尚未填写迁移指南"}</p>
+                <p>{selected.engineeringNotes?.noBreakingChanges ? "无不兼容变更" : selected.engineeringNotes?.breakingChanges?.join("、")}</p>
+                {selected.engineeringNotes?.rollbackGuide && <p>回滚指引 · {selected.engineeringNotes.rollbackGuide}</p>}
+                {selected.engineeringNotes?.minDependencies && <p>最低依赖 · {selected.engineeringNotes.minDependencies}</p>}
+              </div>
+              {editable && permitted("engineeringNotes") && <Button disabled={busy} onClick={() => setDrafts({ ...drafts, engineering: true })}>编辑研发说明</Button>}
+            </>}
+            <div hidden={!drafts.engineering}>
                         <Form
                           name="engineering-notes"
                           form={engineeringForm}
@@ -884,10 +946,10 @@ export function ProductReleasePage({
                           <Form.Item name="minDependencies" label="最低依赖版本">
                             <Input />
                           </Form.Item>
-                          <Form.Item name="baselineText" label="组件基线（JSON）">
+                          <details className="delivery-disclosure"><summary>高级组件基线</summary><Form.Item name="baselineText" label="组件基线（JSON）">
                             <Input.TextArea rows={3} />
                           </Form.Item>
-                          <Form.Item name="confirmed" label="研发确认" valuePropName="checked">
+                          </details><Form.Item name="confirmed" label="研发确认" valuePropName="checked">
                             <Switch />
                           </Form.Item>
                           <Button
@@ -899,166 +961,11 @@ export function ProductReleasePage({
                             保存研发说明
                           </Button>
                         </Form>
+              <Button disabled={busy} type="text" onClick={() => cancelNotes("engineering")}>取消编辑</Button></div>
                       </section>
                     </div>
                   </Space>
-                ),
-              },
-              {
-                key: "bindings",
-                label: `平台绑定与封包 (${selected.targetPlatforms.length})`,
-                children: (
-                  <Space direction="vertical" size={12} style={{ width: "100%" }}>
-                    <div className="vela-table-surface">
-                      <Table
-                        size="small"
-                        rowKey="target"
-                        pagination={false}
-                        scroll={{ x: 960 }}
-                        dataSource={selected.targetPlatforms.map((target) => ({
-                          target,
-                          bound: selected.boundBuilds?.find((item) => item.target === target),
-                        }))}
-                        columns={[
-                          { title: "平台", dataIndex: "target", width: 100, render: (value: string) => formatTargetLabel(value) },
-                          {
-                            title: "源验收构建",
-                            key: "source",
-                            render: (_, row) => (
-                              <Space direction="vertical" size={4}>
-                                <span>{row.bound?.sourceQaBuildId || "未绑定"}</span>
-                                <Select
-                                  aria-label={`${row.target} QA 构建`}
-                                  style={{ width: 240 }}
-                                  value={binding[row.target]}
-                                  placeholder="选择同版本已验收构建"
-                                  onChange={(value) => setBinding((current) => ({ ...current, [row.target]: value }))}
-                                  options={builds
-                                    .filter(
-                                      (item) =>
-                                        item.productId === selected.productId &&
-                                        item.target === row.target &&
-                                        item.version === selected.version &&
-                                        item.kind !== "release_repackage" &&
-                                        item.status === "succeeded" &&
-                                        item.qaQualification?.status === "release_eligible" &&
-                                        item.qaQualification.eligibleChannels?.includes(selected.targetChannel),
-                                    )
-                                    .map((item) => ({ value: item.id, label: item.id }))}
-                                  disabled={!canBind}
-                                />
-                              </Space>
-                            ),
-                          },
-                          {
-                            title: "漂移 / 证据",
-                            key: "drift",
-                            render: (_, row) => (
-                              <Space direction="vertical" size={2}>
-                                <StatusTag meta={getDriftStatusMeta(row.bound?.driftStatus)} />
-                                {row.bound?.driftDiffs?.map((diff) => (
-                                  <span key={diff.componentId}>
-                                    {diff.componentId}: {diff.fromRef || "空"} → {diff.toRef || "空"}
-                                  </span>
-                                ))}
-                                <Typography.Text code>{row.bound?.buildLockHash}</Typography.Text>
-                              </Space>
-                            ),
-                          },
-                          {
-                            title: "封包 / 冒烟",
-                            key: "package",
-                            render: (_, row) => (
-                              <Space direction="vertical" size={2}>
-                                <StatusTag meta={getReleaseRepackageMeta(row.bound?.repackageStatus)} />
-                                {row.target === "windows" && (
-                                  row.bound?.windowsSigningStatus === "signed" || row.bound?.windowsSigningApplied ? (
-                                    <StatusDot label="已签名" tone="success" />
-                                  ) : row.bound?.windowsSigningStatus === "pending" ? (
-                                    <StatusDot label="待签名" tone="processing" />
-                                  ) : row.bound?.windowsSigningStatus === "skipped" || selected.windowsSigning === false ? (
-                                    <StatusDot label="未签名（已跳过）" tone="default" />
-                                  ) : (
-                                    <StatusDot label="未签名" tone="warning" />
-                                  )
-                                )}
-                                <span>{row.bound?.repackagedBuildId}</span>
-                                <span>{row.bound?.smokeVerifiedAt ? "冒烟通过" : "未验证"}</span>
-                                {row.bound?.repackageError && (
-                                  <Typography.Text type="danger">{row.bound.repackageError}</Typography.Text>
-                                )}
-                                <Typography.Text code>{row.bound?.finalSha256}</Typography.Text>
-                              </Space>
-                            ),
-                          },
-                          {
-                            title: "操作",
-                            key: "actions",
-                            render: (_, row) => (
-                              <Space wrap size="small">
-                                <Button
-                                  size="small"
-                                  type="primary"
-                                  disabled={busy || !binding[row.target] || !canBind}
-                                  onClick={() =>
-                                    void mutate(() =>
-                                      releaseAction(selected, "bind-build", { buildId: binding[row.target] }),
-                                    )
-                                  }
-                                >
-                                  绑定
-                                </Button>
-                                <Button
-                                  size="small"
-                                  disabled={busy || !row.bound || !canBind}
-                                  onClick={() => void mutate(() => unbindReleaseBuild(selected, row.target))}
-                                >
-                                  解绑
-                                </Button>
-                                {row.bound?.repackageStatus === "failed" && (
-                                  <Button
-                                    size="small"
-                                    disabled={busy || !permitted("repackage") || selected.releaseStatus !== "open"}
-                                    onClick={() =>
-                                      void mutate(() => releaseAction(selected, "repackage", { targets: [row.target] }))
-                                    }
-                                  >
-                                    重试此平台
-                                  </Button>
-                                )}
-                              </Space>
-                            ),
-                          },
-                        ]}
-                      />
-                    </div>
-                    <Form.Item label="漂移确认 / 终审意见" style={{ marginBottom: 0 }}>
-                      <Input.TextArea
-                        value={comment}
-                        onChange={(event) => setComment(event.target.value)}
-                        rows={2}
-                      />
-                    </Form.Item>
-                    <div>
-                      <Button
-                        disabled={
-                          busy ||
-                          !permitted("drift") ||
-                          !comment.trim() ||
-                          !(selected.boundBuilds || []).some((item) => item.driftStatus === "drift_detected")
-                        }
-                        onClick={() => void mutate(() => releaseAction(selected, "acknowledge-drift", { comment }))}
-                      >
-                        确认全部组件漂移
-                      </Button>
-                    </div>
-                  </Space>
-                ),
-              },
-              {
-                key: "history",
-                label: `修订历史 (${selected.notesRevisions?.length || 0})`,
-                children: (
+            <details><summary>修订历史 ({selected.notesRevisions?.length || 0})</summary>
                   <List
                     size="small"
                     dataSource={selected.notesRevisions || []}
@@ -1069,10 +976,78 @@ export function ProductReleasePage({
                       </List.Item>
                     )}
                   />
-                ),
-              },
-            ]}
-          />
+            </details>
+          </div>
+          {stage === 3 && <section className="release-stage">
+            {!complete[1] && <Button onClick={() => setStage(1)}>请先选择各平台发布包并处理漂移</Button>}
+            {!complete[2] && <Button onClick={() => setStage(2)}>等待产品与研发确认发布说明</Button>}
+            {selected.targetPlatforms.map(target => {
+              const bound = selected.boundBuilds?.find(item => item.target === target);
+              const outputId = bound?.repackagedBuildId;
+              const output = builds.find(item => item.id === outputId);
+              return <div key={target} className="release-platform">
+                <strong>{formatTargetLabel(target)}</strong>
+                <div><StatusTag meta={getReleaseRepackageMeta(bound?.repackageStatus)} />
+                  {bound && <p>{bound.smokeVerifiedAt ? "冒烟通过" : "等待验证"}{target === "windows" && (" · " + (bound.windowsSigningApplied || bound.windowsSigningStatus === "signed" ? "已签名" : selected.windowsSigning === false ? "已跳过签名" : "待签名"))}</p>}
+                  {bound?.repackageError && <Typography.Text type="danger">{bound.repackageError}</Typography.Text>}
+                  {bound?.finalSha256 && <details><summary>SHA-256</summary><code>{bound.finalSha256}</code></details>}
+                </div>
+                <Space wrap>
+                  {outputId && <Button onClick={() => onInspect?.(outputId)}>查看日志</Button>}
+                  {output?.status === "succeeded" && onDownload && <Button onClick={() => onDownload(output)}>下载</Button>}
+                  {bound?.repackageStatus === "failed" && <Button disabled={busy || !permitted("repackage") || selected.releaseStatus !== "open"} onClick={() => void mutate(() => releaseAction(selected,"repackage",{targets:[target]}))}>重试此平台</Button>}
+                </Space>
+              </div>;
+            })}
+            {complete[1] && complete[2] && !["succeeded","running"].includes(selected.repackageStatus) && (
+            <Button type="primary"
+              disabled={
+                busy ||
+                !permitted("repackage") ||
+                selected.releaseStatus !== "open" ||
+                selected.docsStatus !== "approved" ||
+                selected.artifactsStatus !== "ready" ||
+                (selected.boundBuilds || []).some((item) => item.driftStatus === "drift_detected")
+              }
+              onClick={() => void mutate(() => releaseAction(selected, "repackage"))}
+            >
+              {selected.repackageStatus === "failed" ? "重试未完成封包" : "开始正式封包"}
+            </Button>
+            )}
+          </section>}
+          {stage === 4 && <section className="release-stage">
+            <strong>{selected.productNotes?.releaseTitle || selected.version}</strong>
+            <div className="release-copy">{selected.productNotes?.releaseNotesMarkdown || "尚未填写发布说明"}</div>
+            <Space wrap><StatusTag meta={getReleaseDocsMeta(selected.docsStatus)} /><StatusTag meta={getReleaseArtifactsMeta(selected.artifactsStatus)} /><StatusTag meta={getReleaseRepackageMeta(selected.repackageStatus)} /></Space>
+            {selected.boundBuilds?.map(item => <div key={item.target}>{formatTargetLabel(item.target)} · {item.displayFileName || item.repackagedBuildId || "待封包"} · {item.smokeVerifiedAt ? "已验证" : "等待验证"}</div>)}
+            {!releaseReady && !published && <Typography.Text type="secondary">完成选包、说明确认和封包验证后才能发布。</Typography.Text>}
+            {!published && selected.releaseStatus !== "canceled" && <>
+              <Input.TextArea aria-label="终审意见" placeholder="终审意见" rows={2} value={comment} onChange={event => setComment(event.target.value)} />
+            <Popconfirm
+              title={selected.targetChannel === "stable" ? "确认终审并原子切换 Stable 通道？" : "确认发布并切换通道？"}
+              onConfirm={() => mutate(() => releaseAction(selected, "publish", { comment }))}
+            >
+              <Button
+                type="primary"
+                disabled={
+                  busy ||
+                  !permitted("publish") ||
+                  !releaseReady ||
+                  (selected.targetChannel === "stable"
+                    ? selected.releaseStatus !== "pending_final_approval"
+                    : !["open", "published"].includes(selected.releaseStatus))
+                }
+              >
+                {selected.targetChannel === "stable" ? "Stable 管理员终审" : "确认发布"}
+              </Button>
+            </Popconfirm>
+            </>}
+            {published && <p>已发布 · {selected.publishedAt}</p>}
+          </section>}
+          {!editing && <footer className="delivery-footer">
+            <Button disabled={stage === 0 || busy} onClick={() => setStage(stage - 1)}>上一步</Button>
+            {stage < 4 && <Button disabled={busy} onClick={() => setStage(stage + 1)}>下一步 · {steps[stage + 1]}</Button>}
+          </footer>}
         </section>
       )}
 

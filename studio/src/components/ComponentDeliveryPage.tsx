@@ -48,7 +48,7 @@ export function ComponentDeliveryPage({
   canOperate = false,
   initialTab = "catalog",
   onTabSelect,
-  uploadsTab,
+  uploadsTab, packagesTab,
   registriesTab,
 }: {
   canManage?: boolean;
@@ -56,6 +56,7 @@ export function ComponentDeliveryPage({
   initialTab?: string;
   onTabSelect?: (key: string) => void;
   uploadsTab?: ReactNode;
+  packagesTab?: ReactNode;
   registriesTab?: ReactNode;
 }) {
   const [activeTab, setActiveTab] = useState(initialTab);
@@ -192,18 +193,31 @@ export function ComponentDeliveryPage({
   function editExpected(index: number, patch: Partial<ComponentExpectedOutput>) { setExpected((rows) => rows.map((row, position) => position === index ? { ...row, ...patch } : row)); setIdempotencyKey(createIdempotencyKey()); }
   const valid = Boolean(policy && ref.trim() && expected.length && expected.every((row) => policy.componentIds.includes(row.componentId) && policy.platforms.includes(row.platform) && row.version.trim()) && new Set(expected.map((row) => `${row.componentId}\u0000${row.version}\u0000${row.platform}`)).size === expected.length);
 
+  const settings = ["registries","input","output","raw"];
+  const [detail, setDetail] = useState<ComponentVersion>();
+  const inSettings = settings.includes(activeTab);
   return <div className="component-delivery">
+    <Drawer title="组件详情" open={!!detail} onClose={() => setDetail(undefined)}>
+      {detail && <div style={{overflowWrap:"anywhere"}}>
+        <strong>{detail.output.componentId} · {detail.output.version}</strong>
+        <p>目录 ID · {detail.id || "历史记录"}</p>
+        <p>存储位置 · {detail.location?.backend} / {detail.output.objectKey}</p>
+        <p>SHA-256 · {detail.output.sha256}</p>
+        {detail.gitlab && <p>项目 {detail.gitlab.projectId} · 流水线 #{detail.gitlab.pipelineId} · 任务 #{detail.gitlab.jobId} · {detail.gitlab.commit}</p>}
+      </div>}
+    </Drawer>
     {error && <InlineNotice title="组件交付操作未完成" detail={error} onClose={() => setError("")} />}
     <Tabs
       activeKey={activeTab}
       onChange={selectTab}
-      tabBarExtraContent={
+      tabBarExtraContent={<Space wrap>
+        <Button icon={<SettingOutlined aria-hidden="true" />} onClick={() => selectTab(inSettings ? "catalog" : "input")}>{inSettings ? "返回制品管理" : "仓库设置"}</Button>
         <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
           刷新目录与请求
-        </Button>
+        </Button></Space>
       }
       items={[
-      { key: "catalog", label: "组件目录", children: (
+      { key: "catalog", label: "组件库", children: (
         <TableCard
           toolbar={
             <>
@@ -217,16 +231,15 @@ export function ComponentDeliveryPage({
             </>
           }
         >
-          <Table<ComponentVersion> size="small" loading={loading} dataSource={versions} rowKey={(row) => row.id || `${row.output.componentId}:${row.output.version}:${row.output.platform}`} scroll={{ x: 1100 }} locale={{ emptyText: search ? "没有匹配的组件，请调整搜索条件。" : "尚无组件版本，提交构建后等待清单与文件验证。" }} pagination={{ current: offset / 50 + 1, pageSize: 50, total, showSizeChanger: false, onChange: (page) => setOffset((page - 1) * 50) }} columns={[
+          <Table<ComponentVersion> size="small" loading={loading} dataSource={versions} rowKey={(row) => row.id || `${row.output.componentId}:${row.output.version}:${row.output.platform}`} scroll={{ x: 720 }} locale={{ emptyText: search ? "没有匹配的组件，请调整搜索条件。" : "尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。" }} pagination={{ current: offset / 50 + 1, pageSize: 50, total, showSizeChanger: false, onChange: (page) => setOffset((page - 1) * 50) }} columns={[
             {
-              title: "组件 / 目录 ID",
+              title: "组件 / 版本",
               width: "24%",
               render: (_, row) => (
                 <PrimaryCell
                   title={row.output.componentId}
                   badge={<SubtleChip>{row.output.version}</SubtleChip>}
-                  subtitle={row.id ? <Typography.Text type="secondary" copyable>{row.id}</Typography.Text> : "历史记录，无目录 ID"}
-                  monoSubtitle
+                  subtitle={row.gitlab ? "GitLab CI" : "历史记录"}
                 />
               ),
             },
@@ -242,31 +255,15 @@ export function ComponentDeliveryPage({
               ),
             },
             {
-              title: "位置 / 字节",
-              render: (_, row) => (
-                <PrimaryCell
-                  title={<MonoText>{row.location?.backend || "历史声明"} / {row.output.objectKey}</MonoText>}
-                  subtitle={`${row.output.size.toLocaleString()} B`}
-                  monoSubtitle
-                />
-              ),
-            },
-            {
-              title: "SHA-256 / 来源",
-              render: (_, row) => (
-                <PrimaryCell
-                  title={<MonoText className="component-digest">{row.output.sha256}</MonoText>}
-                  subtitle={row.gitlab ? `项目 ${row.gitlab.projectId} · 流水线 #${row.gitlab.pipelineId} · 任务 #${row.gitlab.jobId} · ${row.gitlab.commit}` : undefined}
-                  monoSubtitle
-                />
-              ),
+              title: "大小", render: (_, row) => row.output.size.toLocaleString() + " B",
             },
             {
               title: "操作",
               align: "right",
-              width: 110,
+              width: 170,
               render: (_, row) => (
                 <span className="vela-table-actions">
+                  <Button size="small" type="link" onClick={() => setDetail(row)}>详情</Button>
                   <Button type="text" size="small" disabled={!row.id || row.verification?.status !== "verified" || busy} onClick={() => void mutate(() => downloadComponentVersion(row.id || "", row.output.objectKey.split("/").at(-1) || "component"))}>
                     授权下载
                   </Button>
@@ -277,6 +274,7 @@ export function ComponentDeliveryPage({
         </TableCard>
       ) },
       ...(uploadsTab ? [{ key: "uploads", label: "手动上传", children: uploadsTab }] : []),
+      ...(packagesTab ? [{ key:"packages", label:"安装包", children:packagesTab }] : []),
       ...(registriesTab ? [{ key: "registries", label: "镜像仓库", children: registriesTab }] : []),
       { key: "raw", label: "原始存储", children: <>
         {rawError && <InlineNotice title="无法浏览原始组件存储" detail={rawError} onClose={() => setRawError("")} />}
@@ -334,7 +332,7 @@ export function ComponentDeliveryPage({
           ]} />
         </TableCard>
       </> },
-      { key: "requests", label: "构建请求", children: <>
+      { key: "requests", label: "组件构建记录", children: <>
         <TableCard
           toolbar={
             <>
@@ -610,6 +608,6 @@ export function ComponentDeliveryPage({
       </> },
       { key: "output", label: "输出存储", children: <ArtifactStoragePage canManage={canManage} /> },
       { key: "input", label: "输入存储", children: <ArtifactStoragePage canManage={canManage} input /> },
-    ]} />
+    ].filter(item => settings.includes(item.key) === inSettings)} />
   </div>;
 }

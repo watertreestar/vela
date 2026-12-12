@@ -11,6 +11,10 @@ vi.mock("../lib/api", async () => {
   const actual = await vi.importActual<typeof import("../lib/api")>("../lib/api");
   return {
     ...actual,
+    getSourceProviderReadiness: async () => ({ authenticated: true, reachable: true }),
+    getGitLabProjectWebhookStatus: async () => ({
+      configured: true, items: [{ managed: true, pipelineEvents: true, alertStatus: "executable" }],
+    }),
     listSourceProviders: vi.fn(),
     listSourceProviderProjects: vi.fn(),
     getNotificationRoutingSettings: vi.fn(),
@@ -59,6 +63,12 @@ describe("GitLabProjectHubPage", () => {
     expect(screen.queryByText(/line-1 ok/)).not.toBeInTheDocument();
   });
 
+  it("shows the checked API and webhook state in project details", async () => {
+    render(<GitLabProjectHubPage canManage canTrigger />);
+    fireEvent.click(await screen.findByRole("button", { name: "Worker" }));
+    expect(await screen.findByText("API 已连接 · Webhook 已配置")).toBeVisible();
+  });
+
   it("lets admins select a GitLab project from the provider catalog instead of typing ID and path manually", async () => {
     const user = userEvent.setup();
     vi.mocked(gitlabHubApi.create).mockResolvedValue({ ...project, id: "managed-88", projectId: 88, projectPath: "lsap/location-engine", name: "Location Engine" });
@@ -75,6 +85,7 @@ describe("GitLabProjectHubPage", () => {
         expect.objectContaining({
           providerId: "corp",
           projectId: 88,
+          webhookManaged: true,
           projectPath: "lsap/location-engine",
           name: "Location Engine",
         }),

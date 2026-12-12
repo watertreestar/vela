@@ -120,7 +120,7 @@ func ResolveBuild(
 	}
 	workloadInputs := make([]domain.Workload, 0, len(product.Workloads))
 	for _, workload := range product.Workloads {
-		if !excluded[workload.Component] {
+		if !excluded[workload.Component] && !(request.Target == "windows" && workload.Runtime == "systemd") {
 			workloadInputs = append(workloadInputs, workload)
 		}
 	}

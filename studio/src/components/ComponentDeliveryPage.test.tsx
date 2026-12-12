@@ -21,7 +21,7 @@ it("uses empty policy as a hard disabled state for request creation", async () =
   globalThis.fetch = vi.fn<typeof fetch>((url) => response(new URL(String(url)).pathname === "/api/component-versions" ? { items: [], total: 0 } : []));
   const user = userEvent.setup();
   render(<ComponentDeliveryPage canOperate />);
-  await user.click(screen.getByRole("tab", { name: "构建请求" }));
+  await user.click(screen.getByRole("tab", { name: "组件构建记录" }));
   expect(await screen.findByText(/尚未配置组件构建策略/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "创建构建请求" })).toBeDisabled();
 });
@@ -38,8 +38,9 @@ it("separates unverified raw storage browsing from verified catalog and enforces
   });
   const user = userEvent.setup();
   render(<ComponentDeliveryPage canOperate={false} />);
-  await screen.findByText("尚无组件版本，提交构建后等待清单与文件验证。");
+  await screen.findByText("尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。");
   expect(requests.some((entry) => entry.startsWith("/api/component-storage/objects"))).toBe(false);
+  await user.click(screen.getByRole("button", { name: "仓库设置" }));
   await user.click(screen.getByRole("tab", { name: "原始存储" }));
   expect(await screen.findByText("未核验 · 不可用于组装")).toBeInTheDocument();
   expect(screen.getByText("原始对象未核验 · 不可用于组装")).toBeInTheDocument();
@@ -60,7 +61,7 @@ it("renders cleanly in non-secure HTTP contexts where crypto.randomUUID is unava
   try {
     globalThis.fetch = vi.fn<typeof fetch>((url) => response(new URL(String(url)).pathname === "/api/component-versions" ? { items: [], total: 0 } : []));
     render(<ComponentDeliveryPage canOperate />);
-    expect(await screen.findByText("尚无组件版本，提交构建后等待清单与文件验证。")).toBeInTheDocument();
+    expect(await screen.findByText("尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。")).toBeInTheDocument();
   } finally {
     Object.defineProperty(globalThis, "crypto", { configurable: true, value: originalCrypto });
   }
