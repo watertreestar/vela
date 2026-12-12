@@ -958,3 +958,27 @@ test("公共导航过渡覆盖工作区并遵循减少动态效果设置", async
   await expect(page.locator(".vela-header-title")).toHaveCSS("animation-name", "none");
   await expect(workspace).not.toHaveAttribute("data-animated", "yes");
 });
+
+test("实时日志留在当前页，带认证重连并按序号去重", async ({page}, testInfo) => {
+  await mockApi(page);
+  await page.goto("/overview");
+  await nav(page, "日志与锁定", testInfo.project.name);
+  await expect(page.getByText("logs for build-pending")).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("packaging.auth", JSON.stringify({token:"stream-test"})));
+  let attempts = 0;
+  await page.route("**/logs/stream?follow=true", async route => {
+    expect(route.request().headers().authorization).toBe("Bearer stream-test");
+    expect(route.request().url()).not.toContain("stream-test");
+    if (++attempts === 1) return route.fulfill({status:401, body:"{}"});
+    const frame = 'event: log\ndata: {"sequence":2,"message":"新增日志"}\n\n';
+    await route.fulfill({contentType:"text/event-stream", body:frame + frame});
+  });
+  await page.getByText("打开实时日志流", {exact:true}).click();
+  await expect(page.getByText("登录已过期，请重新登录")).toBeVisible();
+  await expect(page.getByText("logs for build-pending")).toBeVisible();
+  await page.getByRole("button", {name:"重新连接"}).click();
+  await expect(page.getByText("实时连接已断开")).toBeVisible();
+  await expect(page.locator(".vela-log-output > div")).toHaveCount(2);
+  await expect(page.getByText("新增日志", {exact:false})).toHaveCount(1);
+  expect(page.context().pages()).toHaveLength(1);
+});

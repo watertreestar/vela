@@ -1262,8 +1262,57 @@ export function buildDownloadUrl(id: string): string {
   return `${API_URL}/api/builds/${id}/download`;
 }
 
-export function buildLogStreamUrl(id: string, follow = true): string {
-  return `${API_URL}/api/builds/${id}/logs/stream${follow ? "?follow=true" : ""}`;
+export async function followBuildLogs(
+  id: string,
+  signal: AbortSignal,
+  onOpen: () => void,
+  onLogs: (entries: BuildLogEntry[]) => void,
+): Promise<void> {
+  const url = `${API_URL}/api/builds/${encodeURIComponent(id)}/logs/stream?follow=true`;
+  const response = await fetchWithNetworkError(url, {
+    signal,
+    headers: { ...authHeaders(url), Accept: "text/event-stream" },
+  });
+  if (response.status === 401) throw new Error("登录已过期，请重新登录");
+  if (response.status === 403) throw new Error("当前账号没有查看日志的权限");
+  if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    throw new Error("无法打开实时日志，请稍后重试");
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  onOpen();
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const events = (pending + value).split(/\r?\n\r?\n/);
+      pending = events.pop() || "";
+      const entries: BuildLogEntry[] = [];
+      for (const event of events) {
+        const lines = event.split(/\r?\n/);
+        const type = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+        if (type === "error") {
+          if (entries.length) onLogs(entries);
+          throw new Error("服务端无法继续读取该构建日志");
+        }
+        if (type !== "log") continue;
+        const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5)).join("\n");
+        const entry: unknown = JSON.parse(data);
+        if (!entry || typeof entry !== "object" || !("message" in entry) || typeof entry.message !== "string" ||
+            !("sequence" in entry) || typeof entry.sequence !== "number" || !Number.isSafeInteger(entry.sequence)) {
+          throw new Error("实时日志格式异常");
+        }
+        entries.push({
+          message: entry.message, sequence: entry.sequence,
+          time: "time" in entry && typeof entry.time === "string" ? entry.time : undefined,
+          source: "source" in entry && typeof entry.source === "string" ? entry.source : undefined,
+        });
+      }
+      if (entries.length) onLogs(entries);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 }
 
 export interface UploadArtifactOptions {

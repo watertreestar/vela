@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearAuthState,
+  followBuildLogs,
   buildOIDCAuthorizationURL,
   completeOIDCRedirect,
   discoverAuthSettings,
@@ -656,4 +657,27 @@ describe("OIDC browser auth helpers", () => {
     expect(params.get("state")).toBe("query");
     expect(params.get("expires_in")).toBe("3600");
   });
+});
+
+it("reads split UTF-8 log frames and reports server errors without exposing the payload", async () => {
+  const bytes = new TextEncoder().encode(
+    'event: log\r\ndata: {"sequence":2,"message":"开始"}\r\n\r\nevent: error\ndata: {"message":"internal"}\n\n',
+  );
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    },
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, {
+    headers: {"Content-Type":"text/event-stream; charset=utf-8"},
+  }));
+  const receive = vi.fn();
+  try {
+    await expect(followBuildLogs("sample", new AbortController().signal, vi.fn(), receive)).rejects.toThrow("服务端无法继续读取");
+    expect(receive).toHaveBeenCalledWith([{sequence:2, message:"开始"}]);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

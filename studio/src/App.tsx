@@ -85,7 +85,7 @@ import {
   AUTH_REQUIRED_EVENT,
   approveBuild,
   buildDownloadUrl,
-  buildLogStreamUrl,
+  followBuildLogs,
   cancelBuild,
   changeOwnPassword,
   completeOIDCRedirect,
@@ -5219,10 +5219,13 @@ function LogsWorkspace({
     setSelectedId(id);
     onSelectBuild?.(id, options);
   };
+  const contextRequest = useRef(0);
+  const [contextId, setContextId] = useState("");
   const loadContext = async (buildId: string, background = false) => {
     if (!buildId) return;
-    if (background) setRefreshing(true);
-    else setLoading(true);
+    const request = ++contextRequest.current;
+    setRefreshing(background);
+    if (!background) setLoading(true);
     setLoadError("");
     try {
       const [logs, lock, release, reproducibility] = await Promise.all([
@@ -5231,13 +5234,17 @@ function LogsWorkspace({
         getBuildReleaseCheck(buildId),
         getBuildReproducibilityReport(buildId),
       ]);
+      if (request !== contextRequest.current) return;
+      setContextId(buildId);
       setData({ logs, lock, release, reproducibility });
       setUpdatedAt(new Date().toISOString());
     } catch (cause) {
-      setLoadError(toErrorValue(cause));
+      if (request === contextRequest.current) setLoadError(toErrorValue(cause));
     } finally {
-      if (background) setRefreshing(false);
-      else setLoading(false);
+      if (request === contextRequest.current) {
+        setRefreshing(false);
+        setLoading(false);
+      }
     }
   };
   useEffect(() => {
@@ -5300,21 +5307,67 @@ function LogsWorkspace({
             <Text type="secondary">加载构建上下文</Text>
           </div>
         ) : (
-          <LogPanel build={build} data={data} />
+          contextId === build.id && <LogPanel key={build.id} build={build} data={data} />
         )}
       </main>
     </div>
   );
 }
 
-function LogPanel({ build, data, logsOnly = false }: { build: BuildRecord; data: LogPanelData; logsOnly?: boolean }) {
+function LogPanel({ build, data, logsOnly = false, visible = true }: {
+  build: BuildRecord; data: LogPanelData; logsOnly?: boolean; visible?: boolean;
+}) {
   const logs: Array<BuildLogEntry | string> = Array.isArray(data.logs) ? data.logs : data.logs?.items || [];
   const [filter, setFilter] = useState("");
-  const uniqueLogs = Array.from(
-    new Map(
-      logs.map((item, index) => [typeof item === "object" && item?.sequence ? `sequence-${item.sequence}` : `index-${index}`, item]),
-    ).values(),
-  );
+  const output = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
+  const [logsTab, setLogsTab] = useState(true);
+  const [following, setFollowing] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [streamError, setStreamError] = useState("");
+  const [received, setReceived] = useState<Map<number, BuildLogEntry>>(new Map());
+  useEffect(() => {
+    if (!visible || !logsTab) {
+      setFollowing(false);
+      return;
+    }
+    if (!following) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setConnected(false);
+    setStreamError("");
+    const disconnected = (message: string) => {
+      if (signal.aborted) return;
+      setFollowing(false);
+      setStreamError(message);
+    };
+    void followBuildLogs(build.id, signal, () => {
+      if (!signal.aborted) setConnected(true);
+    }, entries => {
+      if (signal.aborted) return;
+      setReceived(previous => {
+        const next = new Map(previous);
+        for (const entry of entries) {
+          if (entry.sequence !== undefined) next.set(entry.sequence, entry);
+        }
+        return next;
+      });
+    }).then(
+      () => disconnected("实时连接已断开"),
+      error => disconnected(error instanceof Error && error.name === "Error" ? error.message : "实时连接已中断，请重试"),
+    );
+    return () => controller.abort();
+  }, [build.id, following, visible, logsTab]);
+
+  useLayoutEffect(() => {
+    const node = output.current;
+    if (node && following && atEnd.current) node.scrollTop = node.scrollHeight;
+  }, [received, following, filter]);
+
+  const merged = new Map<number, BuildLogEntry | string>();
+  logs.forEach((entry, index) => merged.set(typeof entry === "string" ? index + 1 : entry.sequence || index + 1, entry));
+  received.forEach((entry, sequence) => merged.set(sequence, entry));
+  const uniqueLogs = Array.from(merged.values());
   const lines = uniqueLogs
     .map((item) =>
       typeof item === "string"
@@ -5330,20 +5383,25 @@ function LogPanel({ build, data, logsOnly = false }: { build: BuildRecord; data:
       label: `日志 ${lines.length}`,
       children: (
         <div className="vela-log-panel">
-          <ContextNote title="快照与实时流用途不同">
-            此处是可重复加载的持久日志快照；实时日志流由服务端推送，断线重连后会自动去重。
-          </ContextNote>
           <div className="vela-log-tools">
             <Input allowClear placeholder="过滤当前日志" value={filter} onChange={(e) => setFilter(e.target.value)} />
             <Button title="复制当前筛选后的日志" onClick={() => void navigator.clipboard?.writeText(lines.join("\n"))}>
               复制日志
             </Button>
-            <a href={build ? buildLogStreamUrl(build.id) : "#"} target="_blank" rel="noreferrer">
-              打开实时日志流
-            </a>
+            <Button onClick={() => setFollowing(!following)}>
+              {following ? "停止实时日志" : streamError ? "重新连接" : "打开实时日志流"}
+            </Button>
+            {following && <span role="status"><Badge status={connected ? "processing" : "default"} text={connected ? "实时接收中" : "连接中"} /></span>}
           </div>
+          {streamError && <div role="alert"><Text type="danger">{streamError}</Text></div>}
           {lines.length ? (
-            <pre className="vela-code vela-log-output">
+            <pre
+              ref={output}
+              className="vela-code vela-log-output"
+              onScroll={({ currentTarget }) => {
+                atEnd.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 24;
+              }}
+            >
               {lines.map((line, index) => (
                 <div key={index} title={line}>
                   {line}
@@ -5373,7 +5431,7 @@ function LogPanel({ build, data, logsOnly = false }: { build: BuildRecord; data:
     { key: "release", label: "发布门禁", children: code(data.release, "发布门禁 JSON") },
     { key: "reproducibility", label: "可复现报告", children: code(data.reproducibility, "可复现报告 JSON") },
   ];
-  return logsOnly ? items[0].children : <Tabs className="vela-log-tabs" items={items} />;
+  return logsOnly ? items[0].children : <Tabs className="vela-log-tabs" items={items} onChange={key => setLogsTab(key === "logs")} />;
 }
 
 interface BuildDrawerProps {
@@ -5599,7 +5657,7 @@ function BuildDrawer({
             </TableCard>
           ),
         },
-        { key: "logs", label: "日志", children: <LogPanel build={build} data={data} logsOnly /> },
+        { key: "logs", label: "日志", children: <LogPanel key={build.id} build={build} data={data} logsOnly visible={open && activeTab === "logs"} /> },
         {
           key: "release",
           label: "发布门禁",
