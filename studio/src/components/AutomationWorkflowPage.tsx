@@ -53,8 +53,10 @@ export interface AutomationWorkflowPageProps {
 
 export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProps) {
   const [workflow, setWorkflow] = useState<AutomationWorkflow>({ version: 1, nodes: [], edges: [] });
+  const [saved, setSaved] = useState(workflow);
   const [routes, setRoutes] = useState<NotificationRoute[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, holder] = message.useMessage();
@@ -70,6 +72,7 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
         getAutomationWorkflow(),
         getNotificationRoutingSettings(),
       ]);
+      setSaved({ ...current, nodes: current.nodes || [], edges: current.edges || [] });
       setWorkflow({ ...current, nodes: current.nodes || [], edges: current.edges || [] });
       setRoutes(notificationSettings.routes || []);
     } catch (cause) {
@@ -116,6 +119,8 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
         edges: workflow.edges,
       });
       setWorkflow(result);
+      setSaved(result);
+      setEditing(false);
       notice.success(`工作流 v${result.version} 已保存`);
     } catch (cause) {
       setError(toErrorMessage(cause));
@@ -142,12 +147,23 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
           <span>连接</span>
           <strong>{workflow.edges.length}</strong>
         </div>
-        <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>
+        <Button icon={<ReloadOutlined />} disabled={editing} onClick={() => void load()} loading={loading}>
           刷新
         </Button>
       </section>
       <div className="storage-layout">
         <main className="storage-editor">
+          {!editing ? <>
+            <div className="storage-editor-heading">
+              <strong>工作流</strong>
+              {canManage ? <Button onClick={() => setEditing(true)}>编辑工作流</Button> : <Tag>当前为只读视图</Tag>}
+            </div>
+            <AutomationWorkflowPreview nodes={workflow.nodes} edges={workflow.edges} />
+          </> : <>
+            <Button disabled={saving} onClick={() => {
+              setWorkflow(saved);
+              setEditing(false);
+            }}>取消编辑</Button>
           <div className="storage-editor-heading">
             <Space size={10} wrap>
               <Tag>v{workflow.version || 1}</Tag>
@@ -223,6 +239,7 @@ export function AutomationWorkflowPage({ canManage }: AutomationWorkflowPageProp
               }
             />
           </section>
+        </>}
         </main>
       </div>
     </div>

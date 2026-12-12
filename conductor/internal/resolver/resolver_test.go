@@ -359,6 +359,18 @@ func TestResolveBuildUsesManualUploadRecord(t *testing.T) {
 	}
 }
 
+func TestManualUploadLocksStoredDigestEvenWithClientURI(t *testing.T) {
+	record := domain.UploadRecord{ID: "up", URI: "local-upload://up/demo.exe", SHA256: "abc"}
+	store := fakeOverlayStore{uploads: map[string]domain.UploadRecord{"up": record}}
+	for _, uri := range []string{record.URI, "local-upload://other/stale.exe"} {
+		source := domain.ComponentSource{Kind: "manual-upload", UploadID: record.ID, URI: uri}
+		got, err := resolveComponent(domain.Component{ID: "app", Required: true}, source, "1", store)
+		if err != nil || got.URI != record.URI || got.Source.URI != record.URI || got.SHA256 != record.SHA256 {
+			t.Fatalf("expected authoritative upload, got %+v, %v", got, err)
+		}
+	}
+}
+
 func TestResolveBuildResolvesWorkloadsFromModuleFlags(t *testing.T) {
 	enabled := true
 	product := domain.Product{

@@ -496,8 +496,10 @@ test("JSON 编辑器即时校验、格式化并高亮只读 BuildLock", async ({
   await mockApi(page);
   await page.goto("/");
   await nav(page, "产品配置", testInfo.project.name);
-  await expect(page.getByLabel("产品名称")).toBeVisible();
+  await expect(page.getByLabel("产品名称")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "编辑产品" })).toBeVisible();
   await expect(page.getByLabel("产品配置 JSON")).toHaveCount(0);
+  await page.getByRole("button", { name: "编辑产品" }).click();
   await page.getByRole("button", { name: /查看 JSON 源码/ }).click();
   const editor = page.getByLabel("产品配置 JSON");
   await editor.fill('{"id":}');
@@ -615,7 +617,8 @@ test("空总览提供创建入口且资源链接保持可用", async ({ page }, 
   await page.screenshot({ path: testInfo.outputPath("create.png"), fullPage: true });
   await nav(page, "总览", testInfo.project.name);
   await page.getByRole("navigation", { name: "平台资源" }).getByRole("button", { name: /产品定义/ }).click();
-  await expect(page.getByLabel("产品名称")).toBeVisible();
+  await expect(page.getByLabel("产品名称")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "编辑产品" })).toBeVisible();
   await expect(page.getByLabel("产品配置 JSON")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("manifest.png"), fullPage: true });
 });
@@ -668,12 +671,14 @@ test("自动化、通知与高级工作负载页面保持可视回归覆盖", as
   await page.goto("/");
   await nav(page, "交付工作流", testInfo.project.name);
   await expect(page.locator("h1", { hasText: "交付工作流" })).toBeVisible();
+  await page.getByRole("button", { name: "编辑工作流" }).click();
   await expect(page.getByRole("button", { name: /保存工作流/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("automation-workflow.png"), fullPage: true });
   await nav(page, "通知路由", testInfo.project.name);
   await expect(page.locator("h1", { hasText: "通知路由" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("notification-routing.png"), fullPage: true });
   await nav(page, "产品配置", testInfo.project.name);
+  await page.getByRole("button", { name: "编辑产品" }).click();
   await page.getByRole("tab", { name: /工作负载/ }).click();
   await expect(page.getByRole("button", { name: /添加工作负载/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("advanced-workloads.png"), fullPage: true });
@@ -695,4 +700,39 @@ test("产品发布与镜像仓库路由直接加载且刷新后保持工作区",
   await page.reload();
   await expect(page).toHaveURL(/\/registries$/);
   await expect(page.getByRole("tab", { name: "镜像仓库", selected: true })).toBeVisible();
+});
+
+test("产品默认只读，取消编辑恢复已保存内容且不写入", async ({page}) => {
+  const state = await mockApi(page);
+  await page.goto("/products");
+  const edit = page.getByRole("button", {name:"编辑产品"});
+  await expect(edit).toBeVisible();
+  await expect(page.getByLabel("产品名称")).toHaveCount(0);
+  await expect(page.getByRole("button", {name:"保存产品配置"})).toHaveCount(0);
+  await page.getByRole("button", {name:"查看完整配置"}).click();
+  await expect(page.getByLabel("已保存的产品配置")).toContainText(product.id);
+  await expect(page.getByRole("button", {name:"保存产品配置"})).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await edit.click();
+  await expect(page.getByLabel("产品名称")).toHaveValue(product.name);
+  await page.getByLabel("产品名称").fill("临时名称");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", {name:"取消编辑"}).click();
+  await expect(edit).toBeVisible();
+  await edit.click();
+  await expect(page.getByLabel("产品名称")).toHaveValue(product.name);
+  expect(state.requests.filter(r => r.method === "PUT")).toEqual([]);
+});
+
+test("趋势按创建日切换时间范围，队列保留全部记录", async ({ page }) => {
+  const state = await mockApi(page);
+  state.builds = state.builds.map((build, i) => ({
+    ...build, createdAt: new Date(Date.now() - i * 10 * 86400000).toISOString(),
+  }));
+  await page.goto("/overview");
+  const trend = page.getByRole("region", {name:"构建趋势"});
+  await expect(trend.locator(".delivery-totals b").first()).toHaveText("1");
+  await trend.getByText("30 天").click();
+  await expect(trend.locator(".delivery-totals b").first()).toHaveText("3");
+  await expect(page.getByRole("region",{name:"发布流水线概览"}).getByRole("button")).toHaveCount(5);
 });

@@ -81,6 +81,7 @@ afterEach(() => vi.restoreAllMocks());
 it("loads managed S3 settings and secret references without rendering raw credential inputs", async () => {
   setup();
   render(<ArtifactStoragePage canManage />);
+  await userEvent.click(await screen.findByRole("button", { name: "编辑存储配置" }));
 
   expect(await screen.findByDisplayValue("https://objects.example.test")).toBeInTheDocument();
   expect(screen.getByDisplayValue("packaging-artifacts")).toBeInTheDocument();
@@ -95,6 +96,7 @@ it("tests the current connection and saves it through the managed settings endpo
   const calls = setup();
   const user = userEvent.setup();
   render(<ArtifactStoragePage canManage />);
+  await userEvent.click(await screen.findByRole("button", { name: "编辑存储配置" }));
   await screen.findByDisplayValue("https://objects.example.test");
 
   await user.click(screen.getByRole("button", { name: "测试连接" }));
@@ -123,9 +125,9 @@ it("keeps the form and mutation actions read-only without storage management per
   render(<ArtifactStoragePage canManage={false} />);
 
   expect(await screen.findByText("当前为只读视图")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
-  expect(screen.getByDisplayValue("https://objects.example.test")).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "测试连接" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "保存并应用" })).not.toBeInTheDocument();
+  expect(screen.queryByDisplayValue("https://objects.example.test")).not.toBeInTheDocument();
 });
 
 it("shows a recoverable warning when the provider is reachable and apply may create the bucket", async () => {
@@ -135,6 +137,7 @@ it("shows a recoverable warning when the provider is reachable and apply may cre
   );
   const user = userEvent.setup();
   render(<ArtifactStoragePage canManage />);
+  await userEvent.click(await screen.findByRole("button", { name: "编辑存储配置" }));
   await screen.findByDisplayValue("https://objects.example.test");
 
   await user.click(screen.getByRole("button", { name: "测试连接" }));
@@ -145,6 +148,7 @@ it("shows a recoverable warning when the provider is reachable and apply may cre
 it("hides S3-only fields when the local development backend is selected", async () => {
   setup({ ...settings, backend: "local", endpoint: "", bucket: "", credentialMode: "bootstrap" });
   render(<ArtifactStoragePage canManage />);
+  await userEvent.click(await screen.findByRole("button", { name: "编辑存储配置" }));
 
   expect(await screen.findByText("本地文件")).toBeInTheDocument();
   expect(screen.queryByPlaceholderText("https://objects.example.com")).not.toBeInTheDocument();
@@ -154,15 +158,16 @@ it("hides S3-only fields when the local development backend is selected", async 
 it("keeps Astrum read-only and never exposes a token input", async () => {
   setup({ backend: "astrum", endpoint: "https://astrum.example.test", repository: "components", authMode: "bearer", secretRef: "secret:astrum/token" });
   render(<ArtifactStoragePage />);
-  expect(await screen.findByDisplayValue("https://astrum.example.test")).toBeDisabled();
+  expect(await screen.findByText("https://astrum.example.test")).toBeInTheDocument();
   expect(screen.getByText("Astrum 制品仓不支持防篡改锁定（Object Lock）")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "保存并应用" })).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/token value|password/i)).not.toBeInTheDocument();
 });
 
 it("rejects Astrum with retained WORM settings without silently discarding them", async () => {
   const calls = setup({ ...settings, backend: "astrum", repository: "outputs", authMode: "bearer", secretRef: "secret:astrum/token" });
   render(<ArtifactStoragePage canManage />);
+  await userEvent.click(await screen.findByRole("button", { name: "编辑存储配置" }));
   await screen.findByDisplayValue("https://objects.example.test");
   expect(screen.getByRole("button", { name: "测试连接" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "保存并应用" })).toBeDisabled();
@@ -173,6 +178,7 @@ it("saves independent Astrum input credentials without output or S3 fields", asy
   const calls = setup({ backend: "astrum", endpoint: "https://astrum.example.test", repository: "components", authMode: "basic", username: "reader", secretRef: "secret:astrum/input", allowedPrefix: "trusted" });
   const user = userEvent.setup();
   render(<ArtifactStoragePage canManage input />);
+  await user.click(await screen.findByRole("button", { name: "编辑存储配置" }));
   await screen.findByDisplayValue("https://astrum.example.test");
   await user.click(screen.getByRole("button", { name: "保存并应用" }));
   expect(await screen.findByText("制品存储已热切换，无需重启")).toBeInTheDocument();

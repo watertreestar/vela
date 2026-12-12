@@ -208,6 +208,7 @@ test.describe("P0 dual-target packaging delivery & config files E2E", () => {
 
     const state = await installP0MockAPI(page);
     await page.goto("/products");
+    await page.getByRole("button", { name: "编辑产品" }).click();
 
     // Verify Product Config page loaded with Linux & Windows panes
     await expect(page.getByText("受保护目录（安装不覆盖、默认跳过备份）")).toBeVisible();
@@ -264,9 +265,13 @@ test.describe("P0 dual-target packaging delivery & config files E2E", () => {
     // Verify 「组件来源」 tab renders and supports adding a component with placement/extract
     await page.getByRole("tab", { name: /组件来源/ }).click();
     await expect(page.getByText("core-service").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /新增组件/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "编辑产品" }).click();
     await page.getByRole("button", { name: /新增组件/ }).click();
     await expect(page.getByText(/新增组件/).first()).toBeVisible();
     await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: "取消编辑" }).click();
 
     // Switch to 「配置文件」 tab, create & save online config file, verify rendered preview
     await page.getByRole("tab", { name: "配置文件" }).click();

@@ -599,12 +599,15 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
+    expect(screen.queryByLabelText("产品名称")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "新建产品" }));
     expect(await screen.findByLabelText("新产品标识")).toBeInTheDocument();
     await user.type(screen.getByLabelText("新产品标识"), "edge-gw");
     await user.type(screen.getByLabelText("新产品名称"), "边缘网关");
     await user.click(screen.getByRole("button", { name: "创建产品" }));
     await waitFor(() => expect(state.calls.some((c) => c.path === "/api/products" && c.method === "POST")).toBe(true));
+    await screen.findByText("边缘网关 (edge-gw)");
+    await user.click(await screen.findByRole("button", { name: "编辑产品" }));
     expect(await screen.findByLabelText("产品名称")).toHaveValue("边缘网关");
   });
 
@@ -614,6 +617,8 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
+    expect(screen.queryByLabelText("产品名称")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "编辑产品" }));
     expect(screen.queryByLabelText("产品配置 JSON")).not.toBeInTheDocument();
     expect(await screen.findByLabelText("产品名称")).toHaveValue("智能定位平台");
     await user.click(screen.getByRole("button", { name: /查看 JSON 源码/ }));
@@ -633,6 +638,8 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
+    expect(screen.queryByLabelText("产品名称")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "编辑产品" }));
     await user.click(screen.getByRole("button", { name: "配置预检" }));
     expect(await screen.findByText(/配置预检未通过（1 项）/)).toBeInTheDocument();
     expect(screen.getByText("targetConfig.linux 缺少 installDir")).toBeInTheDocument();
@@ -656,6 +663,8 @@ describe("AntD 控制台业务合约", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "产品配置");
+    expect(screen.queryByLabelText("产品名称")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "编辑产品" }));
     await user.click(screen.getByRole("button", { name: /查看 JSON 源码/ }));
     const editor = await screen.findByLabelText("产品配置 JSON");
     await user.clear(editor);
@@ -699,6 +708,9 @@ describe("AntD 控制台业务合约", () => {
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "组件与存储");
     await user.click(await screen.findByRole("tab", { name: "输出存储" }));
+    expect(await screen.findByText("https://objects.example.test")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("https://objects.example.test")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", {name:"编辑存储配置"}));
     expect(await screen.findByDisplayValue("https://objects.example.test")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/storage");
   });

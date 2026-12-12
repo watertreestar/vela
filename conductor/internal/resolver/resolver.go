@@ -290,6 +290,10 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 		return domain.ResolvedComponent{}, apperr.Validation("VALIDATION_INVALID_REQUEST", "catalog or OCI selection cannot supply a direct URI")
 	}
 	uri := source.URI
+	// Studio sends both fields. Only the stored upload can supply the locked URI and digest.
+	if source.Kind == "manual-upload" && source.UploadID != "" && uploads != nil {
+		uri = ""
+	}
 	sha256 := ""
 	var sourceIdentity *domain.ComponentSourceIdentity
 	if uri == "" {
@@ -365,6 +369,7 @@ func resolveComponent(component domain.Component, source domain.ComponentSource,
 					).WithParam("componentId", component.ID).WithParam("uploadId", source.UploadID)
 				}
 				uri = record.URI
+				source.URI = record.URI
 				sha256 = record.SHA256
 				break
 			}

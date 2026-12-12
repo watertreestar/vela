@@ -64,6 +64,7 @@ describe("SecuritySettingsPage", () => {
 
   it("loads, tests, and applies operator-safe settings", async () => {
     render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑密钥后端" }));
     expect(await screen.findByDisplayValue("PACKAGING_SECRET_")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("环境变量前缀"), { target: { value: "VELA_" } });
     fireEvent.click(screen.getByRole("button", { name: "测试 Secret Backend" }));
@@ -81,11 +82,12 @@ describe("SecuritySettingsPage", () => {
   it("is read-only without management permission", async () => {
     render(<SecuritySettingsPage canManage={false} />);
     expect((await screen.findAllByText("当前为只读视图")).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "保存并应用 Secret Backend" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存并应用 Secret Backend" })).not.toBeInTheDocument();
   });
 
   it("tests and applies authentication settings without raw secrets", async () => {
     render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑认证配置" }));
     await screen.findByText("单点登录（OIDC）");
     fireEvent.change(screen.getByLabelText("OIDC 测试角色值"), { target: { value: "release-qa" } });
     fireEvent.change(screen.getByLabelText("OIDC 产品角色值"), { target: { value: "release-product" } });
@@ -108,6 +110,7 @@ describe("SecuritySettingsPage", () => {
       origin: "managed",
     });
     render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑认证配置" }));
     fireEvent.click(await screen.findByRole("button", { name: "发现 OIDC 配置" }));
     await waitFor(() => expect(discoverAuthSettings).toHaveBeenCalledWith("https://idp.example.test"));
     expect(await screen.findByDisplayValue("https://idp.example.test/jwks")).toBeInTheDocument();

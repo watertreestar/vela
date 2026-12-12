@@ -370,6 +370,8 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
 
   // 5. Product Config: Structured UI-first workbench (no raw JSON on first screen; Drawer on demand)
   await page.goto("/products");
+  await page.getByRole("button", { name: "编辑产品" }).click();
+
   await expect(page.getByLabel("产品名称")).toBeVisible();
   await expect(page.getByLabel("产品配置 JSON")).toHaveCount(0);
   await page.getByRole("button", { name: /查看 JSON 源码/ }).click();

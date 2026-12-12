@@ -94,6 +94,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
   const [references, setReferences] = useState<SecretReference[]>([]);
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>("");
   const [testState, setTestState] = useState<StorageTestState | null>(null);
@@ -109,6 +110,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
       const effective: ArtifactStorageFormState = { ...initial, ...(input ? { backend: "" } : {}), ...current };
       setSettings(effective);
       setApplied(effective);
+      setEditing(false);
       setReferences(refs || []);
       setTestState(null);
     } catch (cause) {
@@ -169,6 +171,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
       const effective: ArtifactStorageFormState = { ...initial, ...result };
       setSettings(effective);
       setApplied(effective);
+      setEditing(false);
       setTestState({ status: "ready" });
       notice.success("制品存储已热切换，无需重启");
     } catch (cause) {
@@ -227,12 +230,24 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
                 : "未启用锁定"}
           </strong>
         </div>
-        <Button aria-label="刷新" icon={<ReloadOutlined />} onClick={() => void load()}>
+        <Button disabled={editing} aria-label="刷新" icon={<ReloadOutlined />} onClick={() => void load()}>
           刷新
         </Button>
       </section>
       <div className="storage-layout">
         <main className="storage-editor">
+          {!editing ? <>
+            <div className="storage-editor-heading">
+              <strong>存储配置</strong>
+              {canManage ? <Button onClick={() => setEditing(true)}>编辑存储配置</Button> : <Tag>当前为只读视图</Tag>}
+            </div>
+            <Text type="secondary">{applied.endpoint || (applied.backend === "local" ? "本地文件" : "未配置地址")}</Text>
+            {applied.backend === "astrum" && <Text type="secondary">Astrum 制品仓不支持防篡改锁定（Object Lock）</Text>}
+          </> : <>
+            <Button disabled={saving} onClick={() => {
+              setSettings(applied); setTestState(null);
+              setEditing(false);
+            }}>取消编辑</Button>
           <div className="storage-editor-heading">
             <Space wrap align="center">
               <Tag color={applied.origin === "managed" ? "success" : "warning"}>
@@ -453,6 +468,7 @@ export function ArtifactStoragePage({ canManage = false, input = false }: Artifa
           {testState?.status === "bucket_missing" && (
             <InlineNotice inline tone="warning" title="连接可用，Bucket 尚不存在" detail="测试没有执行写操作；保存配置时将按当前“自动创建 Bucket”策略创建它。" />
           )}
+        </>}
         </main>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { DeliveryTrend } from "./components/DeliveryTrend";
 import {
   useEffect,
   useMemo,
@@ -1088,6 +1089,7 @@ export default function App() {
   const [savedManifest, setSavedManifest] = useState("{}");
   const [revisions, setRevisions] = useState<ManifestRevision[]>([]);
   const [dryRun, setDryRun] = useState<ManifestDryRunResult | null>(null);
+  useEffect(() => setDryRun(null), [manifest]);
   const [overlayKind, setOverlayKind] = useState<OverlayKind>("profiles");
   const [overlayName, setOverlayName] = useState("");
   const [overlayText, setOverlayText] = useState("{}");
@@ -1167,6 +1169,10 @@ export default function App() {
 
   const changePage = (next: string, routeUpdates: Record<string, string | number | null | undefined> = {}) => {
     const value = toPageKey(next);
+    if (page === "products" && value !== page && manifest !== savedManifest) {
+      if (!window.confirm("放弃未保存的产品修改？")) return;
+      setManifest(savedManifest);
+    }
     setPageState(value);
     setMobileNav(false);
     const productScoped = ["create", "products", "overlays"].includes(value);
@@ -1613,8 +1619,10 @@ export default function App() {
       const text = asJson(parsed);
       setManifest(text);
       setSavedManifest(text);
+      setProducts(items => items.map(item => item.id === form.productId ? { ...item, ...parsed } : item));
       setRevisions(await listProductManifestRevisions(form.productId));
       notice.success("产品配置已保存");
+      return true;
     } catch (e) {
       setError(toErrorValue(e));
     } finally {
@@ -2061,7 +2069,7 @@ export default function App() {
                 selectProduct={selectProduct}
                 onProductCreated={async (created: Product) => {
                   const nextList = await listProducts().catch(() => [...products.filter((item) => item.id !== created.id), created]);
-                  setProducts(nextList);
+                  setProducts(nextList.some(item => item.id === created.id) ? nextList : [...nextList, created]);
                   const chosen = nextList.find((item) => item.id === created.id) || created;
                   await selectProduct(chosen, true, { confirmDirty: false });
                   notice.success(`产品「${chosen.name || chosen.id}」已创建`);
@@ -2347,7 +2355,7 @@ interface PageProps {
   setManifest: Dispatch<SetStateAction<string>>;
   savedManifest: string;
   revisions: ManifestRevision[];
-  saveManifest: () => Promise<void>;
+  saveManifest: () => Promise<boolean | undefined>;
   manifestDryRun: () => Promise<void>;
   dryRun: ManifestDryRunResult | null;
   overlay: OverlaySectionProps;
@@ -2558,7 +2566,10 @@ function Overview({
   ];
   return (
     <div className="vela-overview">
-      <section className="vela-queue-summary" aria-label="发布流水线概览">
+      <div className="delivery-board">
+        <DeliveryTrend records={records} products={products} />
+        <section className="vela-queue-summary" aria-label="发布流水线概览">
+          <header><strong>当前队列</strong><small>全部产品 · 状态可重叠</small></header>
         {metrics.map(([title, value, filter]) => (
           <Button type="text" className="vela-metric-btn" key={filter} aria-label={`${title}：${value}，查看队列`} onClick={() => queue(filter)}>
             <span>{title}</span>
@@ -2566,6 +2577,7 @@ function Overview({
           </Button>
         ))}
       </section>
+      </div>
       <section className="vela-recent" aria-labelledby="recent-title">
         <TableCard
           toolbar={
@@ -2819,7 +2831,7 @@ function CreateForm({
         </div>
       </div>
     );
-    if (mode === "manual-upload") {
+    if (mode === "manual-upload" || (mode === "manifest" && source.kind === "manual-upload" && !source.uploadId && !source.uri)) {
       editor = (
         <Upload.Dragger
           className="vela-component-upload"
@@ -3657,7 +3669,7 @@ function BuildTable({
                   <Button
                     key={key}
                     aria-pressed={buildFilter === key}
-                    type={buildFilter === key ? "primary" : "text"}
+                    type="text"
                     size="small"
                     onClick={() => setBuildFilter(key)}
                   >
@@ -4024,6 +4036,11 @@ function ProductsWorkbench({
   | "changePage"
 > & { initialSection?: "basics" | "overlays" }) {
   const [section, setSection] = useState<string>(initialSection);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    setEditing(false);
+    setSourceOpen(false);
+  }, [product?.id]);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMode, setCreateMode] = useState<"blank" | "clone">("blank");
@@ -4095,6 +4112,7 @@ function ProductsWorkbench({
       );
       setCreateOpen(false);
       await onProductCreated(created);
+      setSection("basics");
     } catch (cause) {
       if (cause && typeof cause === "object" && "errorFields" in cause) return;
       setCreateProductError(errorText(toErrorValue(cause) as ErrorLike));
@@ -4104,6 +4122,18 @@ function ProductsWorkbench({
   };
 
   const dirty = manifest !== savedManifest;
+  const cancelEdit = () => {
+    if (dirty && !window.confirm("放弃未保存的产品修改？")) return;
+    setManifest(savedManifest);
+    setEditing(false);
+    setSourceOpen(false);
+  };
+  const commitEdit = async () => {
+    if (await saveManifest()) {
+      setEditing(false);
+      setSourceOpen(false);
+    }
+  };
   const syntax = useMemo(() => inspectJson(manifest), [manifest]);
   const parsedManifest = useMemo<Product | null>(() => {
     if (!syntax.valid) return null;
@@ -4270,6 +4300,28 @@ function ProductsWorkbench({
 
   return (
     <div className="vela-product-workbench">
+      <div className="product-actions">
+        <Select showSearch optionFilterProp="label" aria-label="选择产品配置" style={{ minWidth: 180 }} value={product?.id}
+          options={products.map(item => ({ value: item.id, label: (item.name || item.id) + " (" + item.id + ")" }))}
+          onChange={id => void selectProduct(products.find(item => item.id === id))} />
+        {dirty && <Tag color="warning">未保存</Tag>}
+        <Space wrap size={6}>
+          {editing ? <>
+            <Button disabled={busy === "manifest"} onClick={cancelEdit}>取消编辑</Button>
+            <Button icon={<CodeOutlined />} onClick={() => setSourceOpen(true)}>查看 JSON 源码</Button>
+            <Button disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>配置预检</Button>
+            <Button type="primary" disabled={!syntax.valid} loading={busy === "manifest"} onClick={() => void commitEdit()}>保存产品配置</Button>
+          </> : <>
+            {product && <Button type="text" onClick={() => setSourceOpen(true)}>查看完整配置</Button>}
+            {canWrite && <Button icon={<PlusOutlined aria-hidden="true" />} onClick={openCreateProductDrawer}>新建产品</Button>}
+            {canWrite && product && <Button onClick={() => {
+              if (!["basics", "components", "workloads"].includes(section)) setSection("basics");
+              setEditing(true);
+            }}>编辑产品</Button>}
+            {product && can(auth, "build.create") && <Button type="primary" onClick={() => changePage("create")}>发起构建</Button>}
+          </>}
+        </Space>
+      </div>
       <Tabs
         destroyOnHidden
         activeKey={section}
@@ -4278,78 +4330,56 @@ function ProductsWorkbench({
           if (key === "overlays") changePage("overlays");
           else if (initialSection === "overlays") changePage("products");
         }}
-        tabBarExtraContent={
-          <Space wrap align="center" size={6}>
-            <Select
-              aria-label="选择产品配置"
-              style={{ minWidth: 180 }}
-              value={product?.id}
-              options={products.map((item) => ({ value: item.id, label: `${item.name || item.id} (${item.id})` }))}
-              onChange={(id) => {
-                const chosen = products.find((item) => item.id === id);
-                if (chosen) void selectProduct(chosen);
-              }}
-            />
-            {dirty && <Tag color="warning">未保存</Tag>}
-            {!syntax.valid && <Tag color="error">JSON 待修正</Tag>}
-            <GuardedButton
-              auth={auth}
-              permission="manifest.write"
-              icon={<PlusOutlined aria-hidden="true" />}
-              onClick={openCreateProductDrawer}
-            >
-              新建产品
-            </GuardedButton>
-            <Button icon={<CodeOutlined aria-hidden="true" />} onClick={() => setSourceOpen(true)}>
-              查看 JSON 源码
-            </Button>
-            <Button disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
-              配置预检
-            </Button>
-            <Button
-              onClick={() => {
-                if (dirty && !window.confirm("确认丢弃未保存修改并重新加载产品配置")) return;
-                void selectProduct(product);
-              }}
-            >
-              重新加载
-            </Button>
-            <GuardedButton
-              auth={auth}
-              permission="manifest.write"
-              type="primary"
-              disabled={!syntax.valid}
-              loading={busy === "manifest"}
-              onClick={() => void saveManifest()}
-            >
-              保存产品配置
-            </GuardedButton>
-          </Space>
-        }
         items={[
-          { key: "basics", label: "基础与目标平台", children: basicsContent },
+          { key: "basics", label: "基础与目标平台", children: editing ? basicsContent : product ? (
+            <div className="product-summary">
+              <Descriptions size="small" column={{ xs:1, sm:2, lg:3 }}>
+                <Descriptions.Item label="产品标识">{product.id}</Descriptions.Item>
+                <Descriptions.Item label="预设版本">{product.versions?.join("、") || "—"}</Descriptions.Item>
+                <Descriptions.Item label="候选审批">{product.candidateApprovalRequired ? "需要审批" : "自动排队"}</Descriptions.Item>
+                <Descriptions.Item label="可用环境">{product.profiles?.join("、") || "—"}</Descriptions.Item>
+                <Descriptions.Item label="产品描述">{product.description || "—"}</Descriptions.Item>
+              </Descriptions>
+              <Table size="small" pagination={false} rowKey={target => target} dataSource={product.targets || []}
+                columns={[
+                  {title:"平台", render:(_,target) => formatTargetLabel(target)},
+                  {title:"安装目录", render:(_,target) => product.targetConfig?.[target]?.installDir || "—"},
+                  {title:"打包方式", render:(_,target) => String(product.targetConfig?.[target]?.config?.installer || product.targetConfig?.[target]?.config?.runtime || (target === "windows" ? "inno" : "—"))},
+                  {title:"包名", render:(_,target) => product.targetConfig?.[target]?.packageName || "—"},
+                ]} />
+            </div>
+          ) : <Empty description="暂无产品" /> },
           {
             key: "components",
             label: `组件来源 (${parsedManifest?.components?.length || 0})`,
-            children: <ManifestComponentSources manifestText={manifest} onChange={setManifest} disabled={!canWrite} />,
+            children: !editing ? (
+              <Table size="small" rowKey="id" dataSource={product?.components || []} pagination={false}
+                columns={[{title:"组件",dataIndex:"id"},{title:"类型",dataIndex:"type"},
+                  {title:"来源",render:(_,item) => componentSourceLabel(item.source)},
+                  {title:"要求",render:(_,item) => item.required ? "必需" : "可选"},
+                  {title:"目标路径",render:(_,item) => item.targetPath || "默认"}]} />
+            ) : <ManifestComponentSources manifestText={manifest} onChange={setManifest} disabled={!canWrite} />,
           },
           {
             key: "workloads",
             label: `工作负载 (${parsedManifest?.workloads?.length || 0})`,
-            children: <AdvancedWorkloadEditor manifestText={manifest} onChange={setManifest} disabled={!canWrite} />,
+            children: !editing ? (
+              <Table size="small" rowKey="id" dataSource={product?.workloads || []} pagination={false}
+                columns={[{title:"工作负载",dataIndex:"id"},{title:"运行方式",dataIndex:"runtime"},{title:"组件",dataIndex:"component"},{title:"模块",dataIndex:"module"}]} />
+            ) : <AdvancedWorkloadEditor manifestText={manifest} onChange={setManifest} disabled={!canWrite} />,
           },
           {
-            key: "overlays",
+            key: "overlays", disabled: editing,
             label: "覆盖配置",
             children: <Overlays product={product} overlay={overlay} auth={auth} />,
           },
           {
-            key: "configFiles",
+            key: "configFiles", disabled: editing,
             label: "配置文件",
             children: <ProductConfigFilesPanel product={product || null} canWrite={canWrite} />,
           },
           {
-            key: "revisions",
+            key: "revisions", disabled: editing,
             label: `修订历史 (${revisions.length})`,
             children: revisionsContent,
           },
@@ -4360,7 +4390,7 @@ function ProductsWorkbench({
         open={sourceOpen}
         onClose={() => setSourceOpen(false)}
         width={720}
-        extra={
+        extra={editing &&
           <Space size="small">
             <Button size="small" disabled={!syntax.valid} loading={busy === "dryrun"} onClick={() => void manifestDryRun()}>
               配置预检
@@ -4372,14 +4402,15 @@ function ProductsWorkbench({
               type="primary"
               disabled={!syntax.valid}
               loading={busy === "manifest"}
-              onClick={() => void saveManifest()}
+              onClick={() => void commitEdit()}
             >
               保存产品配置
             </GuardedButton>
           </Space>
         }
       >
-        <JsonEditor label="产品配置 JSON" rows={26} value={manifest} onChange={setManifest} />
+        {editing ? <JsonEditor label="产品配置 JSON" rows={26} value={manifest} onChange={setManifest} />
+          : <JsonCodeBlock value={product} label="已保存的产品配置" />}
       </Drawer>
       <Drawer
         title="新建产品定义"

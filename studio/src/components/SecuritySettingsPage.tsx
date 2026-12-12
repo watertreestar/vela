@@ -124,6 +124,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
   const [testSecretRef, setTestSecretRef] = useState("");
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>("");
   const [tested, setTested] = useState(false);
@@ -143,6 +144,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
       const effective: SecretBackendFormState = { ...initial, ...current };
       setSettings(effective);
       setApplied(effective);
+      setEditing(false);
       setReferences(refs || []);
       setTested(false);
     } catch (cause) {
@@ -200,6 +202,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
       const effective: SecretBackendFormState = { ...initial, ...result };
       setSettings(effective);
       setApplied(effective);
+      setEditing(false);
       setTested(true);
       notice.success("Secret Backend 已热切换，无需重启");
     } catch (cause) {
@@ -251,6 +254,17 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
       </section>
       <div className="storage-layout">
         <main className="storage-editor">
+          {!editing ? <>
+            <div className="storage-editor-heading">
+              <strong>密钥后端</strong>
+              {canManage ? <Button onClick={() => setEditing(true)}>编辑密钥后端</Button> : <Tag>当前为只读视图</Tag>}
+            </div>
+            <Text type="secondary">{backendLabels[applied.backend] || applied.backend}</Text>
+          </> : <>
+            <Button disabled={saving} onClick={() => {
+              setSettings(applied); setTested(false);
+              setEditing(false);
+            }}>取消编辑</Button>
           <div className="storage-editor-heading">
             <Space size={10} wrap>
               <Title level={2}>密钥后端</Title>
@@ -433,6 +447,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
             )}
           </Form>
           {tested && <Text type="secondary">草稿已验证；保存时服务端仍会验证全部已启用的密钥引用。</Text>}
+        </>}
         </main>
       </div>
       <AuthenticationSettings canManage={canManage} references={references} />
@@ -475,6 +490,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
   const [applied, setApplied] = useState<AuthSettingsFormState>(initialAuth);
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [error, setError] = useState<unknown>("");
@@ -495,6 +511,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
       const effective: AuthSettingsFormState = { ...initialAuth, ...current };
       setSettings(effective);
       setApplied(effective);
+      setEditing(false);
       setTested(false);
     } catch (cause) {
       setError(cause);
@@ -571,6 +588,7 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
       const effective: AuthSettingsFormState = { ...initialAuth, ...result };
       setSettings(effective);
       setApplied(effective);
+      setEditing(false);
       setTested(true);
       notice.success("认证与会话策略已热切换");
     } catch (cause) {
@@ -600,7 +618,18 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
             onClose={() => setError("")}
           />
         )}
-        <div className="storage-editor-heading">
+        {!editing ? <>
+            <div className="storage-editor-heading">
+              <strong>单点登录（OIDC）</strong>
+              {canManage ? <Button onClick={() => setEditing(true)}>编辑认证配置</Button> : <Tag>当前为只读视图</Tag>}
+            </div>
+            <Text type="secondary">{applied.enabled ? "已启用" : "未启用"} · {applied.issuer || "未设置发行方"}</Text>
+          </> : <>
+            <Button disabled={saving} onClick={() => {
+              setSettings(applied); setTested(false);
+              setEditing(false);
+            }}>取消编辑</Button>
+          <div className="storage-editor-heading">
           <Space direction="vertical" size={2}>
             <Space size={8} wrap>
               <Title level={2}>单点登录（OIDC）</Title>
@@ -803,7 +832,8 @@ function AuthenticationSettings({ canManage, references }: AuthenticationSetting
           </div>
         </Form>
         {tested && <Text type="secondary">认证草稿已验证；保存后新请求立即使用新策略。</Text>}
-      </main>
+      </>}
+        </main>
     </div>
   );
 }

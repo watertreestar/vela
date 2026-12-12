@@ -1,5 +1,19 @@
 # 一键本地验收流程
 
+## Windows 候选安装包
+
+在已安装 Python 3、Go、Bun、Node.js（支持 `--experimental-strip-types`）、Studio 和 Runner 依赖、Playwright Chromium 及 Inno Setup 的 Windows 主机上，从仓库根目录运行：
+
+```text
+python scripts/windows_local_acceptance.py
+```
+
+脚本临时启动仅限回环地址的 Conductor 和 Studio。Go 构建通过临时 overlay 限制监听地址，产品与 JSON 存储位于临时目录。浏览器先检查必需组件缺失时无法继续，再上传示例程序和 JSON 配置，发起无需审批、跳过签名的候选构建。Windows Runner 直接领取任务，调用 Inno 编译并回传安装包与校验文件。
+
+验收检查构建状态、签名跳过状态、两个输入的锁定摘要、下载文件的 PE 头和服务端 SHA-256。下载结果保存在 `.artifacts/windows-local/`，文件名含构建 ID。脚本不安装、不发布，不连接生产服务。调度使用 `DRY_RUN=true`，因此不覆盖 Nomad、生产鉴权、远端对象存储、签名或客户机安装升级。
+
+## Docker 与 Dagger 候选构建
+
 本文档说明如何在本机用一条命令验证 Vela 的核心闭环：
 
 ```text
