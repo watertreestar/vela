@@ -122,7 +122,7 @@ type LocalUserView struct {
   - Playwright 浏览器门禁（`studio/tests/e2e/ui-acceptance.spec.ts`）：运行时读取 `:root` 语义 Token 并与实际渲染的 Ant Design 元素计算样式（`body`、`.ant-btn-primary`、`.ant-table-thead th`、`.vela-sider`、`.vela-header`）逐项比对。
 
 ### 2.5 精简导航融合与低权重错误反馈契约
-- **9 项融合菜单**：侧栏固定收敛为 3 组 9 项（交付中心：`overview`, `builds`, `releases`；制品与配置：`storage`, `products`, `integrations`；平台治理：`runners`, `security`, `audit`）。所有历史子路由（`/create`, `/logs`, `/uploads`, `/registries`, `/overlays`, `/automation`, `/notifications`, `/users`, `/secrets`）继续完全可用，自动激活所属父菜单及对应页签/子视图。
+- **10 项融合菜单**：侧栏固定收敛为 4 组 10 项（交付中心：`overview`, `builds`, `releases`；制品与配置：`storage`, `products`, `integrations`；平台治理：`runners`, `security`, `audit`，系统设置下为 `repositories`）。仓库设置默认展示输入存储，沿用原有权限。旧链接 `/storage?asset=input|output|raw|registries` 和 `/registries` 归属仓库设置，保留页签。所有历史子路由（`/create`, `/logs`, `/uploads`, `/registries`, `/overlays`, `/automation`, `/notifications`, `/users`, `/secrets`）继续完全可用，自动激活所属父菜单及对应页签/子视图。
 - **零抢眼红色错误 Alert**：非测试 `.tsx` 禁止使用 `<Alert type="error">`（由 `ui.no-loud-error-alerts` 静态门禁约束）；统一使用轻量单行组件 [InlineNotice.tsx](file:///C:/Users/Administrator/gearlic/vela/studio/src/components/InlineNotice.tsx)（仅消耗 `studio/src/theme/tokens.css` 语义 Token，32px 紧凑行高、中性浅底 + 2px 左侧状态线、可折叠详情），并在 Playwright 实时验收中断言全站核心页面零 `.ant-alert-error` 与零非预期接口错误提示。
 
 ### 2.6 统一字体体系、极简去线与产品配置结构化契约

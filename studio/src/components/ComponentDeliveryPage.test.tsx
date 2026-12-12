@@ -37,10 +37,12 @@ it("separates unverified raw storage browsing from verified catalog and enforces
     return response([]);
   });
   const user = userEvent.setup();
-  render(<ComponentDeliveryPage canOperate={false} />);
+  const { rerender } = render(<ComponentDeliveryPage canOperate={false} />);
   await screen.findByText("尚无已核验组件。可在「组件构建记录」请求 GitLab 构建，已有文件请使用「手动上传」。");
   expect(requests.some((entry) => entry.startsWith("/api/component-storage/objects"))).toBe(false);
-  await user.click(screen.getByRole("button", { name: "仓库设置" }));
+  expect(screen.queryByRole("tab", { name: "原始存储" })).not.toBeInTheDocument();
+  rerender(<ComponentDeliveryPage canOperate={false} initialTab="input" />);
+  await screen.findByRole("tab", { name: "输入存储" });
   await user.click(screen.getByRole("tab", { name: "原始存储" }));
   expect(await screen.findByText("未核验 · 不可用于组装")).toBeInTheDocument();
   expect(screen.getByText("原始对象未核验 · 不可用于组装")).toBeInTheDocument();

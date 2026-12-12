@@ -43,6 +43,11 @@ function createIdempotencyKey(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const repositoryTabs = ["input", "output", "registries", "raw"];
+export function isRepositoryTab(key: string | null) {
+  return key !== null && repositoryTabs.includes(key);
+}
+
 export function ComponentDeliveryPage({
   canManage = false,
   canOperate = false,
@@ -173,7 +178,8 @@ export function ComponentDeliveryPage({
       setRawLoading(false);
     }
   }
-  useEffect(() => { void refresh(); }, [search, offset]);
+  const inSettings = isRepositoryTab(activeTab);
+  useEffect(() => { if (!inSettings) void refresh(); }, [inSettings, search, offset]);
   useEffect(() => {
     if (activeTab === "raw" && !rawLoaded && !rawLoading) {
       void loadRawObjects(rawPrefix);
@@ -193,9 +199,7 @@ export function ComponentDeliveryPage({
   function editExpected(index: number, patch: Partial<ComponentExpectedOutput>) { setExpected((rows) => rows.map((row, position) => position === index ? { ...row, ...patch } : row)); setIdempotencyKey(createIdempotencyKey()); }
   const valid = Boolean(policy && ref.trim() && expected.length && expected.every((row) => policy.componentIds.includes(row.componentId) && policy.platforms.includes(row.platform) && row.version.trim()) && new Set(expected.map((row) => `${row.componentId}\u0000${row.version}\u0000${row.platform}`)).size === expected.length);
 
-  const settings = ["registries","input","output","raw"];
   const [detail, setDetail] = useState<ComponentVersion>();
-  const inSettings = settings.includes(activeTab);
   return <div className="component-delivery">
     <Drawer title="组件详情" open={!!detail} onClose={() => setDetail(undefined)}>
       {detail && <div style={{overflowWrap:"anywhere"}}>
@@ -210,12 +214,11 @@ export function ComponentDeliveryPage({
     <Tabs
       activeKey={activeTab}
       onChange={selectTab}
-      tabBarExtraContent={<Space wrap>
-        <Button icon={<SettingOutlined aria-hidden="true" />} onClick={() => selectTab(inSettings ? "catalog" : "input")}>{inSettings ? "返回制品管理" : "仓库设置"}</Button>
-        <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={() => { void refresh(); if (activeTab === "raw") void loadRawObjects(rawPrefix); }} loading={loading || rawLoading} disabled={busy}>
+      tabBarExtraContent={!inSettings && (
+        <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={() => void refresh()} loading={loading} disabled={busy}>
           刷新目录与请求
-        </Button></Space>
-      }
+        </Button>
+      )}
       items={[
       { key: "catalog", label: "组件库", children: (
         <TableCard
@@ -283,6 +286,8 @@ export function ComponentDeliveryPage({
       ) },
       ...(uploadsTab ? [{ key: "uploads", label: "手动上传", children: uploadsTab }] : []),
       ...(packagesTab ? [{ key:"packages", label:"安装包", children:packagesTab }] : []),
+      { key: "input", label: "输入存储", children: <ArtifactStoragePage canManage={canManage} input /> },
+      { key: "output", label: "输出存储", children: <ArtifactStoragePage canManage={canManage} /> },
       ...(registriesTab ? [{ key: "registries", label: "镜像仓库", children: registriesTab }] : []),
       { key: "raw", label: "原始存储", children: <>
         {rawError && <InlineNotice title="无法浏览原始组件存储" detail={rawError} onClose={() => setRawError("")} />}
@@ -614,8 +619,6 @@ export function ComponentDeliveryPage({
           </Space>
         </Drawer>
       </> },
-      { key: "output", label: "输出存储", children: <ArtifactStoragePage canManage={canManage} /> },
-      { key: "input", label: "输入存储", children: <ArtifactStoragePage canManage={canManage} input /> },
-    ].filter(item => settings.includes(item.key) === inSettings)} />
+    ].filter(item => isRepositoryTab(item.key) === inSettings)} />
   </div>;
 }

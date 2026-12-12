@@ -298,10 +298,11 @@ test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/overview/);
   if (testInfo.project.name === "chromium") {
-    await expect(page.locator("#admin-sidebar .ant-menu-item")).toHaveCount(9);
+    await expect(page.locator("#admin-sidebar .ant-menu-item")).toHaveCount(10);
+    await expect(page.locator(".ant-menu-item-group").filter({ hasText: "系统设置" }).getByRole("menuitem", { name: "导航：仓库设置" })).toHaveCount(1);
   }
 
-  const routes = ["/overview", "/builds", "/releases", "/storage", "/products", "/integrations", "/runners", "/security", "/audit"];
+  const routes = ["/overview", "/builds", "/releases", "/storage", "/repositories", "/products", "/integrations", "/runners", "/security", "/audit"];
   for (const route of routes) {
     await page.goto(route);
     await expect(page.locator("h1").first()).toBeVisible();

@@ -56,6 +56,7 @@ import {
   BellOutlined,
   BuildOutlined,
   CheckCircleOutlined,
+  CloudServerOutlined,
   CloudUploadOutlined,
   CodeOutlined,
   DatabaseOutlined,
@@ -162,7 +163,7 @@ import { GitLabJobArtifactSourceEditor } from "./components/GitLabJobArtifactSou
 import { GitLabContainerImageSourceEditor } from "./components/GitLabContainerImageSourceEditor";
 import { GitLabIntegrationPage } from "./components/GitLabIntegrationPage";
 import { SecretReferencePage } from "./components/SecretReferencePage";
-import { ComponentDeliveryPage } from "./components/ComponentDeliveryPage";
+import { ComponentDeliveryPage, isRepositoryTab } from "./components/ComponentDeliveryPage";
 import { SecuritySettingsPage } from "./components/SecuritySettingsPage";
 import { ScrollArea } from "./components/ScrollArea";
 import { NotificationRoutingPage } from "./components/NotificationRoutingPage";
@@ -223,6 +224,7 @@ type PageKey =
   | "audit"
   | "integrations"
   | "storage"
+  | "repositories"
   | "secrets"
   | "security"
   | "users"
@@ -374,6 +376,7 @@ const pages: ReadonlyArray<readonly [PageKey, string, ReactNode]> = [
   ["audit", "审计日志", <AuditOutlined />],
   ["integrations", "GitLab 联动", <LinkOutlined />],
   ["storage", "制品管理", <DatabaseOutlined />],
+  ["repositories", "仓库设置", <CloudServerOutlined />],
   ["secrets", "密钥引用", <SafetyCertificateOutlined />],
   ["security", "账号与安全", <SettingOutlined />],
   ["users", "用户管理", <UserOutlined />],
@@ -386,11 +389,13 @@ const pageGroups: ReadonlyArray<readonly [string, ReadonlyArray<PageKey>]> = [
   ["交付中心", ["overview", "builds", "releases"]],
   ["制品与配置", ["storage", "products", "integrations"]],
   ["平台治理", ["runners", "security", "audit"]],
+  ["系统设置", ["repositories"]],
 ];
 
 function navMenuKey(page: PageKey): PageKey {
   if (page === "create" || page === "logs") return "builds";
-  if (page === "uploads" || page === "registries") return "storage";
+  if (page === "uploads") return "storage";
+  if (page === "registries") return "repositories";
   if (page === "overlays") return "products";
   if (page === "automation" || page === "notifications") return "runners";
   if (page === "users" || page === "secrets") return "security";
@@ -431,7 +436,7 @@ function readBrowserRoute(): BrowserRouteState {
   const filter = params.get("filter") || "all";
   const tab = params.get("tab") || "logs";
   return {
-    page: toPageKey(segment),
+    page: segment === "storage" && isRepositoryTab(params.get("asset")) ? "repositories" : toPageKey(segment),
     search: params.get("q") || "",
     buildFilter: toBuildFilterKey(filter),
     buildId: params.get("build") || "",
@@ -465,7 +470,8 @@ const agentPrompts: Record<PageKey, string[]> = {
   overlays: ["检查覆盖配置冲突", "解释配置合并优先级", "找出可能覆盖错误的字段"],
   audit: ["总结最近的高风险操作", "按关联 ID 串联审计事件", "生成审计检查清单"],
   integrations: ["检查 GitLab 流水线联动失败", "解释组件核验目录与原始浏览的区别", "追踪提交到 Vela 构建"],
-  storage: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
+  storage: ["查看已核验组件", "解释组件构建记录", "检查手动上传流程"],
+  repositories: ["检查当前制品存储配置", "解释对象存储凭据边界", "给出切换存储前检查项"],
   secrets: ["检查密钥引用健康状态", "找出未验证或即将到期的引用", "解释密钥引用与密钥值的边界"],
   security: ["检查密钥后端配置", "解释启动信任根边界", "给出切换密钥后端前检查项"],
   users: ["检查当前内置账号与角色分布", "解释最小权限与管理员保护策略", "梳理账号启用与密码重置清单"],
@@ -2540,18 +2546,25 @@ function Page(props: PageProps) {
     }}
     onDownload={can(props.auth,"download.platform") ? props.download : undefined}
     key={`${productId}:${releaseId}:${props.inboxNavigation}`} products={props.products} builds={props.allBuilds || props.builds} auth={props.auth} initialReleaseId={releaseId} initialProductId={productId} windowsSigningConfigured={props.windowsSigningConfigured} />;
-  if (page === "storage" || page === "uploads" || page === "registries") {
-    const activeTab = page === "uploads" ? "uploads" : page === "registries" ? "registries" : props.resourceRoute.get("asset") || "catalog";
+  if (page === "storage" || page === "uploads" || page === "registries" || page === "repositories") {
+    const asset = props.resourceRoute.get("asset");
+    const settings = navMenuKey(page) === "repositories";
+    const activeTab = page === "uploads" || page === "registries" ? page
+      : settings ? (asset && isRepositoryTab(asset) ? asset : "input")
+      : asset === "requests" || asset === "packages" ? asset : "catalog";
     return (
       <ComponentDeliveryPage
+        key={navMenuKey(page)}
         canManage={can(props.auth, "storage.manage")}
         canOperate={can(props.auth, "pipeline.trigger")}
         initialTab={activeTab}
         onTabSelect={(key) => {
           if (key === "uploads" || key === "registries") {
             props.changePage(key);
+          } else if (isRepositoryTab(key)) {
+            props.changePage("repositories", { asset: key === "input" ? null : key });
           } else {
-            props.changePage("storage", {asset:key === "catalog" ? null : key});
+            props.changePage("storage", { asset: key === "catalog" ? null : key });
           }
         }}
         uploadsTab={<Uploads {...props} uploads={props.uploads.filter(u => !["final","checksum"].includes(u.kind || ""))} />}

@@ -200,7 +200,7 @@ async function nav(page: Page, name: string, projectName: string): Promise<void>
     日志与锁定: { menu: "安装包构建", tab: "日志与锁定" },
     组件与存储: { menu: "制品管理" },
     制品上传: { menu: "制品管理", tab: "手动上传" },
-    镜像仓库: { menu: "制品管理", tab: "镜像仓库" },
+    镜像仓库: { menu: "仓库设置", tab: "镜像仓库" },
     覆盖配置: { menu: "产品配置", tab: "覆盖配置" },
     Runner: { menu: "执行与自动化" },
     交付工作流: { menu: "执行与自动化", tab: "交付工作流" },

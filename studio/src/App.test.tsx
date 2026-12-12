@@ -257,7 +257,7 @@ async function open(user: UserEventInstance, name: string): Promise<void> {
     日志与锁定: { menu: "安装包构建", tab: "日志与锁定" },
     组件与存储: { menu: "制品管理" },
     制品上传: { menu: "制品管理", tab: "手动上传" },
-    镜像仓库: { menu: "制品管理", tab: "镜像仓库" },
+    镜像仓库: { menu: "仓库设置", tab: "镜像仓库" },
     覆盖配置: { menu: "产品配置", tab: "覆盖配置" },
     Runner: { menu: "执行与自动化" },
     交付工作流: { menu: "执行与自动化", tab: "交付工作流" },
@@ -705,18 +705,19 @@ describe("AntD 控制台业务合约", () => {
     expect(screen.getByLabelText("用途")).toBeInTheDocument();
   });
 
-  it("从组件与存储导航进入独立输出配置", async () => {
+  it("从系统设置的仓库设置进入独立输出配置", async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("heading", { name: "总览" });
     await open(user, "组件与存储");
-    await user.click(await screen.findByRole("button", { name: "仓库设置" }));
+    expect(screen.queryByRole("button", { name: "仓库设置" })).not.toBeInTheDocument();
+    await open(user, "仓库设置");
     await user.click(await screen.findByRole("tab", { name: "输出存储" }));
     expect(await screen.findByText("https://objects.example.test")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("https://objects.example.test")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", {name:"编辑存储配置"}));
     expect(await screen.findByDisplayValue("https://objects.example.test")).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/storage");
+    expect(window.location.pathname + window.location.search).toBe("/repositories?asset=output");
   });
 
   it("审计页加载事件并支持组合筛选", async () => {
