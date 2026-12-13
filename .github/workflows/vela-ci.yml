@@ -73,7 +73,7 @@ jobs:
   studio-unit-e2e:
     name: Layer 2 - Studio Unit, Build & Playwright E2E
     needs: fast-gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
