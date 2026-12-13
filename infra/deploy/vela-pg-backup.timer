@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Vela PostgreSQL backup, verification, and retention prune
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=vela-pg-backup.service
+
+[Install]
+WantedBy=timers.target

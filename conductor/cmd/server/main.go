@@ -207,9 +207,13 @@ func main() {
 			cfg.ComponentInputS3.SecretKeySecretRef,
 			cfg.ComponentInputS3.SessionTokenSecretRef,
 		},
-		GitLabProviderSecretRef:  cfg.GitLabProviderSecretRef,
-		GitLabWebhookSecretRef:   cfg.GitLabWebhookSecretRef,
-		WindowsSigningConfigured: strings.TrimSpace(cfg.WindowsSigningCmd) != "",
+		GitLabProviderSecretRef:          cfg.GitLabProviderSecretRef,
+		GitLabWebhookSecretRef:           cfg.GitLabWebhookSecretRef,
+		WindowsSigningConfigured:         strings.TrimSpace(cfg.WindowsSigningCmd) != "",
+		CORSAllowedOrigins:               cfg.CORSAllowedOrigins,
+		MaxJSONBodyBytes:                 cfg.MaxJSONBodyBytes,
+		NotificationAllowPrivateNetworks: cfg.NotificationAllowPrivateNetworks,
+		NotificationAllowedHosts:         cfg.NotificationAllowedHosts,
 	})
 	go server.RunComponentBuildRequests(ctx, cfg.ReconcileInterval)
 	go func() {

@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Validate Vela Prometheus alert rule files."""
+"""Validate Vela Prometheus alert rule files and Grafana dashboards."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 DEFAULT_RULES = Path("infra/prometheus/vela-rules.yml")
+DEFAULT_DASHBOARDS_DIR = Path("infra/grafana")
 REQUIRED_ALERTS = {
     "VelaNotificationInventoryUnavailable",
     "VelaNotificationStorageGrowing",
@@ -58,6 +61,26 @@ KNOWN_METRICS = {
     "vela_secret_reference_backend_enabled",
     "vela_secret_references",
 }
+# Additional real Conductor Prometheus metrics exposed on /metrics that are valid in Grafana panels
+# even when not mandatory in Prometheus alert rules.
+EXTRA_DASHBOARD_METRICS = {
+    "packaging_preview_ready_builds_total",
+    "packaging_release_ready_builds_total",
+    "packaging_upload_bytes_total",
+    "packaging_notifications_total",
+    "packaging_notification_read_details_total",
+    "packaging_notification_read_tombstones_total",
+    "vela_gitlab_provider_inflight_requests",
+    "vela_gitlab_provider_requests_total",
+    "vela_gitlab_provider_failures_total",
+    "vela_gitlab_provider_retries_total",
+    "vela_gitlab_provider_rejected_total",
+    "vela_gitlab_catalog_cache_hits_total",
+    "vela_gitlab_catalog_cache_misses_total",
+}
+DASHBOARD_KNOWN_METRICS = KNOWN_METRICS | EXTRA_DASHBOARD_METRICS
+QUOTED_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`')
+DASHBOARD_METRIC_RE = re.compile(r"\b((?:vela|packaging)_[a-z0-9_]+)\b")
 
 
 @dataclass
@@ -136,6 +159,104 @@ def validate_rules(content: str) -> list[RuleCheck]:
     return checks
 
 
+def extract_dashboard_metrics(expr: str) -> set[str]:
+    stripped = QUOTED_LITERAL_RE.sub(" ", expr)
+    return set(DASHBOARD_METRIC_RE.findall(stripped))
+
+
+def _iter_panels(panels: list[Any]) -> list[dict[str, Any]]:
+    collected: list[dict[str, Any]] = []
+    for item in panels:
+        if isinstance(item, dict):
+            collected.append(item)
+            nested = item.get("panels")
+            if isinstance(nested, list):
+                collected.extend(_iter_panels(nested))
+    return collected
+
+
+def validate_dashboard(path: Path, allowed_metrics: set[str] | None = None) -> list[RuleCheck]:
+    label = f"Grafana dashboard ({path.name})"
+    allowed = DASHBOARD_KNOWN_METRICS if allowed_metrics is None else allowed_metrics
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, json.JSONDecodeError) as exc:
+        return [RuleCheck(label, "fail", f"invalid JSON: {exc}")]
+
+    if not isinstance(data, dict):
+        return [RuleCheck(label, "fail", "dashboard root must be a JSON object")]
+
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return [RuleCheck(label, "fail", "missing or empty dashboard title")]
+
+    raw_panels = data.get("panels")
+    if not isinstance(raw_panels, list) or not raw_panels:
+        return [RuleCheck(label, "fail", "missing or empty panels list")]
+
+    panels = _iter_panels(raw_panels)
+    if len(panels) != len(raw_panels) and not all(isinstance(p, dict) for p in raw_panels):
+        return [RuleCheck(label, "fail", "panels list contains non-object entries")]
+
+    untitled_panels = [
+        idx for idx, panel in enumerate(panels)
+        if not isinstance(panel.get("title"), str) or not str(panel.get("title")).strip()
+    ]
+    if untitled_panels:
+        return [RuleCheck(label, "fail", f"panel(s) missing non-empty title at index {untitled_panels}")]
+
+    expressions: list[str] = []
+    referenced_metrics: set[str] = set()
+    for panel in panels:
+        targets = panel.get("targets")
+        if not isinstance(targets, list):
+            continue
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            expr = target.get("expr")
+            if isinstance(expr, str) and expr.strip():
+                expressions.append(expr.strip())
+                referenced_metrics.update(extract_dashboard_metrics(expr))
+
+    if not expressions:
+        return [RuleCheck(label, "fail", "no PromQL target expressions found in panels")]
+
+    unknown_metrics = sorted(referenced_metrics - allowed)
+    if unknown_metrics:
+        return [
+            RuleCheck(
+                label,
+                "fail",
+                f"unknown metric(s) referenced: {','.join(unknown_metrics)}",
+            )
+        ]
+
+    return [
+        RuleCheck(
+            label,
+            "ok",
+            f"title={title!r}, panels={len(panels)}, exprs={len(expressions)}, metrics={len(referenced_metrics)}",
+        )
+    ]
+
+
+def validate_dashboards_dir(dashboards_dir: Path, allowed_metrics: set[str] | None = None) -> list[RuleCheck]:
+    if not dashboards_dir.exists() or not dashboards_dir.is_dir():
+        return [RuleCheck("Grafana dashboards", "fail", f"dashboards directory not found: {dashboards_dir}")]
+
+    dashboard_files = sorted(dashboards_dir.glob("*.json"))
+    if not dashboard_files:
+        return [RuleCheck("Grafana dashboards", "fail", f"no *.json dashboards found in {dashboards_dir}")]
+
+    checks: list[RuleCheck] = []
+    for path in dashboard_files:
+        checks.extend(validate_dashboard(path, allowed_metrics=allowed_metrics))
+    return checks
+
+
 def result_exit_code(results: list[RuleCheck]) -> int:
     return 1 if any(result.status == "fail" for result in results) else 0
 
@@ -147,9 +268,10 @@ def print_results(results: list[RuleCheck]) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Validate Vela Prometheus alert rules.")
+    parser = argparse.ArgumentParser(description="Validate Vela Prometheus alert rules and Grafana dashboards.")
     parser.add_argument("command", choices=["check"], nargs="?", default="check")
     parser.add_argument("--rules", type=Path, default=DEFAULT_RULES)
+    parser.add_argument("--dashboards-dir", type=Path, default=DEFAULT_DASHBOARDS_DIR)
     return parser
 
 
@@ -157,6 +279,7 @@ def main() -> int:
     args = build_parser().parse_args()
     content = read_rules(args.rules)
     results = validate_rules(content)
+    results.extend(validate_dashboards_dir(args.dashboards_dir))
     print_results(results)
     return result_exit_code(results)
 

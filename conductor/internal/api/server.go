@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"vela/conductor/internal/apperr"
@@ -51,9 +53,13 @@ type Server struct {
 	componentRequestMu      *sync.Mutex
 	gitLabHub               *GitLabHubRuntime
 	loginLimiter             *loginRateLimiter
-	ephemeralSessionKey      string
-	windowsSigningConfigured bool
-	dryRun                   bool
+	ephemeralSessionKey              string
+	windowsSigningConfigured         bool
+	dryRun                           bool
+	corsAllowedOrigins               []string
+	maxJSONBodyBytes                 int64
+	notificationAllowPrivateNetworks bool
+	notificationAllowedHosts         []string
 }
 
 type resolveDependencies struct {
@@ -100,10 +106,14 @@ type ServerOptions struct {
 	ConfiguredSecretRefs []string
 	// These role-specific references enforce governance immediately before a
 	// GitLab provider or webhook credential is resolved or used.
-	GitLabProviderSecretRef  string
-	GitLabWebhookSecretRef   string
-	WindowsSigningConfigured bool
-	DryRun                   bool
+	GitLabProviderSecretRef          string
+	GitLabWebhookSecretRef           string
+	WindowsSigningConfigured         bool
+	DryRun                           bool
+	CORSAllowedOrigins               []string
+	MaxJSONBodyBytes                 int64
+	NotificationAllowPrivateNetworks bool
+	NotificationAllowedHosts         []string
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
@@ -145,10 +155,14 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		secretResolver:          options.SecretResolver,
 		secretBackend:           options.SecretBackend,
 		configuredSecretRefs:    normalizeConfiguredSecretRefs(configuredSecretRefs),
-		gitLabProviderSecretRef:  providerSecretRef,
-		gitLabWebhookSecretRef:   webhookSecretRef,
-		windowsSigningConfigured: options.WindowsSigningConfigured,
-		dryRun:                   options.DryRun,
+		gitLabProviderSecretRef:          providerSecretRef,
+		gitLabWebhookSecretRef:           webhookSecretRef,
+		windowsSigningConfigured:         options.WindowsSigningConfigured,
+		dryRun:                           options.DryRun,
+		corsAllowedOrigins:               normalizeCORSAllowedOrigins(options.CORSAllowedOrigins),
+		maxJSONBodyBytes:                 options.MaxJSONBodyBytes,
+		notificationAllowPrivateNetworks: options.NotificationAllowPrivateNetworks,
+		notificationAllowedHosts:         normalizeNotificationAllowedHosts(options.NotificationAllowedHosts),
 	}
 }
 
@@ -316,7 +330,7 @@ func (s Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/notification-deliveries/{id}/retry", s.withAuth(s.retryNotificationDelivery, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/notifications/{id}/read", s.withAuth(s.markNotificationRead, roleViewer, roleOperator, roleAdmin))
 	mux.HandleFunc("POST /api/notifications/read-all", s.withAuth(s.markAllNotificationsRead, roleViewer, roleOperator, roleAdmin))
-	return requestContext(cors(mux))
+	return requestContext(securityHeaders(s.cors(s.defaultBodyLimit(mux))))
 }
 
 func (s Server) health(w http.ResponseWriter, r *http.Request) {
@@ -2644,6 +2658,12 @@ func writeRawJSON(w http.ResponseWriter, status int, payload json.RawMessage) {
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		logAPIError(w, http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE", err)
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE", fmt.Sprintf("request body exceeds maximum allowed size of %d bytes", maxErr.Limit), nil)
+		return
+	}
 	var appErr *apperr.AppError
 	if errors.As(err, &appErr) {
 		status = appErrorStatus(appErr, status)
@@ -2989,6 +3009,15 @@ var errorSpecs = map[string]errorSpec{
 		Category:   "system",
 		Retryable:  true,
 	},
+	"REQUEST_BODY_TOO_LARGE": {
+		Code:          "REQUEST_BODY_TOO_LARGE",
+		MessageKey:    "errors.request.bodyTooLarge",
+		Message:       "request body exceeds maximum allowed size",
+		Severity:      "error",
+		Category:      "validation",
+		UserActionKey: "errors.request.bodyTooLarge.action",
+		UserAction:    "Reduce the request payload size and retry.",
+	},
 	"REQUEST_FAILED": {
 		Code:       "REQUEST_FAILED",
 		MessageKey: "errors.request.failed",
@@ -3129,6 +3158,8 @@ func defaultErrorCode(status int) string {
 		return "BUILD_STATE_CONFLICT"
 	case http.StatusGone:
 		return "ARTIFACT_EXPIRED"
+	case http.StatusRequestEntityTooLarge:
+		return "REQUEST_BODY_TOO_LARGE"
 	case http.StatusUnprocessableEntity:
 		return "BUSINESS_RULE_FAILED"
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
@@ -3785,14 +3816,202 @@ func (w *statusResponseWriter) Flush() {
 	}
 }
 
-func cors(next http.Handler) http.Handler {
+const defaultMaxJSONBodyBytes int64 = 4 << 20
+
+func normalizeCORSOrigin(origin string) string {
+	origin = strings.TrimSpace(origin)
+	if origin == "*" {
+		return "*"
+	}
+	return strings.TrimRight(origin, "/")
+}
+
+func normalizeCORSAllowedOrigins(origins []string) []string {
+	if len(origins) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		if value := normalizeCORSOrigin(origin); value != "" {
+			normalized = append(normalized, value)
+		}
+	}
+	return normalized
+}
+
+func normalizeNotificationAllowedHosts(hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		if value := strings.ToLower(strings.TrimSpace(host)); value != "" {
+			normalized = append(normalized, value)
+		}
+	}
+	return normalized
+}
+
+func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s Server) cors(next http.Handler) http.Handler {
+	allowAll := false
+	allowedSet := make(map[string]struct{}, len(s.corsAllowedOrigins))
+	for _, origin := range s.corsAllowedOrigins {
+		normalized := normalizeCORSOrigin(origin)
+		if normalized == "" {
+			continue
+		}
+		if normalized == "*" {
+			allowAll = true
+			break
+		}
+		allowedSet[normalized] = struct{}{}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if allowAll {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		} else if len(allowedSet) > 0 {
+			rawOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+			if rawOrigin != "" {
+				if _, ok := allowedSet[normalizeCORSOrigin(rawOrigin)]; ok {
+					w.Header().Set("Access-Control-Allow-Origin", rawOrigin)
+					w.Header().Add("Vary", "Origin")
+				}
+			}
+		}
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Request-Id,X-Correlation-Id,X-Release-Token,X-Runner-Execution")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
 		w.Header().Set("Access-Control-Expose-Headers", "X-Vela-Unread-Count,X-Vela-Next-Cursor")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isBodyLimitExempt(r *http.Request) bool {
+	cleanPath := strings.TrimRight(r.URL.Path, "/")
+	if cleanPath == "/api/uploads" {
+		return true
+	}
+	if strings.HasPrefix(cleanPath, "/api/runner/tasks/") &&
+		(strings.HasSuffix(cleanPath, "/artifacts/final") || strings.HasSuffix(cleanPath, "/artifacts/checksum")) {
+		parts := strings.Split(cleanPath, "/")
+		if len(parts) == 7 && parts[1] == "api" && parts[2] == "runner" && parts[3] == "tasks" && parts[4] != "" && parts[5] == "artifacts" && (parts[6] == "final" || parts[6] == "checksum") {
+			return true
+		}
+	}
+	if ct := strings.TrimSpace(r.Header.Get("Content-Type")); ct != "" {
+		if mediaType, _, err := mime.ParseMediaType(ct); err == nil {
+			if strings.EqualFold(mediaType, "multipart/form-data") {
+				return true
+			}
+		} else if strings.HasPrefix(strings.ToLower(ct), "multipart/form-data") {
+			return true
+		}
+	}
+	return false
+}
+
+type maxBytesBodyTracker struct {
+	io.ReadCloser
+	exceeded atomic.Bool
+}
+
+func (t *maxBytesBodyTracker) Read(p []byte) (int, error) {
+	n, err := t.ReadCloser.Read(p)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			t.exceeded.Store(true)
+		}
+	}
+	return n, err
+}
+
+type bodyLimitResponseWriter struct {
+	http.ResponseWriter
+	tracker     *maxBytesBodyTracker
+	limit       int64
+	wroteHeader bool
+	rewritten   bool
+}
+
+func (w *bodyLimitResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	if w.tracker.exceeded.Load() && status != http.StatusRequestEntityTooLarge {
+		w.wroteHeader = true
+		w.rewritten = true
+		writeAPIError(w.ResponseWriter, http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE", fmt.Sprintf("request body exceeds maximum allowed size of %d bytes", w.limit), nil)
+		return
+	}
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *bodyLimitResponseWriter) Write(p []byte) (int, error) {
+	if w.rewritten {
+		return len(p), nil
+	}
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+		if w.rewritten {
+			return len(p), nil
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *bodyLimitResponseWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *bodyLimitResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (s Server) defaultBodyLimit(next http.Handler) http.Handler {
+	limit := s.maxJSONBodyBytes
+	if limit <= 0 {
+		limit = defaultMaxJSONBodyBytes
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+		default:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isBodyLimitExempt(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.ContentLength > limit {
+			writeAPIError(w, http.StatusRequestEntityTooLarge, "REQUEST_BODY_TOO_LARGE", fmt.Sprintf("request body exceeds maximum allowed size of %d bytes", limit), nil)
+			return
+		}
+		if r.Body != nil {
+			tracker := &maxBytesBodyTracker{ReadCloser: http.MaxBytesReader(w, r.Body, limit)}
+			r.Body = tracker
+			lrw := &bodyLimitResponseWriter{
+				ResponseWriter: w,
+				tracker:        tracker,
+				limit:          limit,
+			}
+			next.ServeHTTP(lrw, r)
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
@@ -21,6 +21,8 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsp
 SCHEMA_VERSION = "vela.pg_backup/v1"
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+MANAGED_DUMP_GLOB = "vela-pg-*.dump"
+BACKUP_STAMP_RE = re.compile(r"(?:^|-)(\d{8}T\d{6}Z)(?:-|\.|$)")
 CHUNK_SIZE = 1024 * 1024
 
 
@@ -434,6 +436,113 @@ def restore_database(
     }
 
 
+@dataclass(frozen=True)
+class BackupSet:
+    dump_path: Path
+    files: tuple[Path, ...]
+    timestamp: datetime
+    size_bytes: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "backupFile": str(self.dump_path),
+            "timestamp": self.timestamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "files": [str(path) for path in self.files],
+            "sizeBytes": self.size_bytes,
+        }
+
+
+def _extract_backup_timestamp(dump_path: Path) -> datetime:
+    matches = BACKUP_STAMP_RE.findall(dump_path.name)
+    for token in reversed(matches):
+        try:
+            return datetime.strptime(token, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return datetime.fromtimestamp(dump_path.stat().st_mtime, tz=timezone.utc)
+
+
+def discover_backup_sets(backup_dir: Path) -> list[BackupSet]:
+    sets: list[BackupSet] = []
+    for dump_path in backup_dir.glob(MANAGED_DUMP_GLOB):
+        if not dump_path.is_file():
+            continue
+        files: list[Path] = [dump_path]
+        checksum_path = default_checksum_path(dump_path)
+        if checksum_path.is_file():
+            files.append(checksum_path)
+        meta_path = default_meta_path(dump_path)
+        if meta_path.is_file():
+            files.append(meta_path)
+        size_bytes = sum(path.stat().st_size for path in files)
+        sets.append(
+            BackupSet(
+                dump_path=dump_path,
+                files=tuple(files),
+                timestamp=_extract_backup_timestamp(dump_path),
+                size_bytes=size_bytes,
+            )
+        )
+    sets.sort(key=lambda item: (item.timestamp, item.dump_path.name), reverse=True)
+    return sets
+
+
+def prune_backups(
+    *,
+    backup_dir: Path,
+    retain_days: int = 30,
+    retain_count: int = 7,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    if not backup_dir.exists() or not backup_dir.is_dir():
+        raise ValueError(f"backup directory does not exist or is not a directory: {backup_dir}")
+    if retain_days < 0:
+        raise ValueError("--retain-days must be >= 0")
+    if retain_count < 1:
+        raise ValueError("--retain-count must be >= 1")
+
+    ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = ref_now - timedelta(days=retain_days) if retain_days > 0 else None
+
+    discovered = discover_backup_sets(backup_dir)
+    kept: list[BackupSet] = []
+    deleted: list[BackupSet] = []
+
+    for index, item in enumerate(discovered):
+        if index < retain_count:
+            kept.append(item)
+            continue
+        if cutoff is None or item.timestamp < cutoff:
+            deleted.append(item)
+        else:
+            kept.append(item)
+
+    if not dry_run:
+        for item in deleted:
+            for path in item.files:
+                if path.exists():
+                    path.unlink()
+
+    reclaimed_bytes = sum(item.size_bytes for item in deleted)
+    return {
+        "ok": True,
+        "schemaVersion": SCHEMA_VERSION,
+        "command": "prune",
+        "backupDir": str(backup_dir),
+        "dryRun": dry_run,
+        "retainDays": retain_days,
+        "retainCount": retain_count,
+        "cutoff": cutoff.strftime("%Y-%m-%dT%H:%M:%SZ") if cutoff is not None else "",
+        "scannedSets": len(discovered),
+        "keptCount": len(kept),
+        "deletedCount": len(deleted),
+        "reclaimedBytes": reclaimed_bytes,
+        "kept": [item.to_dict() for item in kept],
+        "deleted": [item.to_dict() for item in deleted],
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pg_backup_cli.py",
@@ -477,6 +586,30 @@ def build_parser() -> argparse.ArgumentParser:
     restore_p.add_argument("--pg-restore-bin", default="pg_restore", help="Path to pg_restore executable.")
     restore_p.add_argument("--json", action="store_true", help="Output JSON report.")
 
+    prune_p = subparsers.add_parser(
+        "prune",
+        help="Prune old managed vela-pg-*.dump backup sets while preserving at least --retain-count newest backups.",
+    )
+    prune_p.add_argument("--backup-dir", required=True, help="Directory containing vela-pg-*.dump backup sets.")
+    prune_p.add_argument(
+        "--retain-days",
+        type=int,
+        default=30,
+        help="Keep backups newer than N days; set 0 to prune everything beyond --retain-count (default: 30).",
+    )
+    prune_p.add_argument(
+        "--retain-count",
+        type=int,
+        default=7,
+        help="Always retain at least the newest N backup sets regardless of age (minimum: 1, default: 7).",
+    )
+    prune_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report backup sets that would be deleted without removing any files.",
+    )
+    prune_p.add_argument("--json", action="store_true", help="Output JSON report.")
+
     return parser
 
 
@@ -485,7 +618,14 @@ def emit_result(payload: dict[str, Any], as_json: bool) -> None:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return
     if payload.get("ok"):
-        if "metadataFile" in payload and "createdAt" in payload:
+        if payload.get("command") == "prune":
+            mode = "dry-run" if payload.get("dryRun") else "applied"
+            print(
+                f"[OK] prune ({mode}): dir={payload['backupDir']} "
+                f"scanned={payload['scannedSets']} kept={payload['keptCount']} "
+                f"deleted={payload['deletedCount']} reclaimed={payload['reclaimedBytes']} bytes"
+            )
+        elif "metadataFile" in payload and "createdAt" in payload:
             db = payload.get("database") or {}
             print(
                 f"[OK] backup created: {payload['backupFile']} "
@@ -543,6 +683,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sha256_file=Path(args.sha256_file) if args.sha256_file else None,
                 meta_file=Path(args.meta_file) if args.meta_file else None,
                 pg_restore_bin=args.pg_restore_bin,
+            )
+            emit_result(result, as_json)
+            return 0
+
+        if args.command == "prune":
+            result = prune_backups(
+                backup_dir=Path(args.backup_dir),
+                retain_days=int(args.retain_days),
+                retain_count=int(args.retain_count),
+                dry_run=bool(args.dry_run),
             )
             emit_result(result, as_json)
             return 0

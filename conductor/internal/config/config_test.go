@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -215,6 +216,110 @@ func TestLoadPrunerDefaultsAndOverrides(t *testing.T) {
 		}
 		if cfg.UploadPruneEnabled || cfg.UploadPruneInterval != 3600*time.Second || cfg.UploadPruneBatchLimit != 100 {
 			t.Fatalf("unexpected upload pruner fallback: %#v", cfg)
+		}
+	})
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("unset %s: %v", key, err)
+	}
+}
+
+func TestLoadSecurityHardeningDefaultsAndOverrides(t *testing.T) {
+	t.Run("defaults_dry_run_true", func(t *testing.T) {
+		t.Setenv("DRY_RUN", "true")
+		unsetEnvForTest(t, "CORS_ALLOWED_ORIGINS")
+		unsetEnvForTest(t, "MAX_JSON_BODY_BYTES")
+		unsetEnvForTest(t, "NOTIFICATION_ALLOW_PRIVATE_NETWORKS")
+		unsetEnvForTest(t, "NOTIFICATION_ALLOWED_HOSTS")
+
+		cfg := Load()
+		if !cfg.DryRun {
+			t.Fatal("expected DryRun=true")
+		}
+		if !reflect.DeepEqual(cfg.CORSAllowedOrigins, []string{"*"}) {
+			t.Fatalf("expected wildcard CORS in dry-run when unset, got %#v", cfg.CORSAllowedOrigins)
+		}
+		if cfg.MaxJSONBodyBytes != 4<<20 {
+			t.Fatalf("expected default MaxJSONBodyBytes=%d, got %d", 4<<20, cfg.MaxJSONBodyBytes)
+		}
+		if cfg.NotificationAllowPrivateNetworks {
+			t.Fatal("expected NotificationAllowPrivateNetworks default false")
+		}
+		if len(cfg.NotificationAllowedHosts) != 0 {
+			t.Fatalf("expected empty NotificationAllowedHosts by default, got %#v", cfg.NotificationAllowedHosts)
+		}
+	})
+
+	t.Run("defaults_dry_run_false", func(t *testing.T) {
+		t.Setenv("DRY_RUN", "false")
+		unsetEnvForTest(t, "CORS_ALLOWED_ORIGINS")
+		unsetEnvForTest(t, "MAX_JSON_BODY_BYTES")
+		unsetEnvForTest(t, "NOTIFICATION_ALLOW_PRIVATE_NETWORKS")
+		unsetEnvForTest(t, "NOTIFICATION_ALLOWED_HOSTS")
+
+		cfg := Load()
+		if cfg.DryRun {
+			t.Fatal("expected DryRun=false")
+		}
+		if cfg.CORSAllowedOrigins != nil {
+			t.Fatalf("expected nil CORSAllowedOrigins (same-origin) when DRY_RUN=false and unset, got %#v", cfg.CORSAllowedOrigins)
+		}
+		if cfg.MaxJSONBodyBytes != 4<<20 {
+			t.Fatalf("expected default MaxJSONBodyBytes=%d, got %d", 4<<20, cfg.MaxJSONBodyBytes)
+		}
+		if cfg.NotificationAllowPrivateNetworks {
+			t.Fatal("expected NotificationAllowPrivateNetworks default false")
+		}
+		if len(cfg.NotificationAllowedHosts) != 0 {
+			t.Fatalf("expected empty NotificationAllowedHosts by default, got %#v", cfg.NotificationAllowedHosts)
+		}
+	})
+
+	t.Run("explicit_empty_cors_honored_in_dry_run", func(t *testing.T) {
+		t.Setenv("DRY_RUN", "true")
+		t.Setenv("CORS_ALLOWED_ORIGINS", "")
+
+		cfg := Load()
+		if len(cfg.CORSAllowedOrigins) != 0 {
+			t.Fatalf("expected explicit empty CORS_ALLOWED_ORIGINS to disable wildcard even in dry-run, got %#v", cfg.CORSAllowedOrigins)
+		}
+	})
+
+	t.Run("explicit_overrides", func(t *testing.T) {
+		t.Setenv("DRY_RUN", "false")
+		t.Setenv("CORS_ALLOWED_ORIGINS", " https://studio.example.com , https://ops.example.com:8443 , ")
+		t.Setenv("MAX_JSON_BODY_BYTES", "1048576")
+		t.Setenv("NOTIFICATION_ALLOW_PRIVATE_NETWORKS", "true")
+		t.Setenv("NOTIFICATION_ALLOWED_HOSTS", " Hook.Internal , 10.0.0.5:8443 , ")
+
+		cfg := Load()
+		if !reflect.DeepEqual(cfg.CORSAllowedOrigins, []string{"https://studio.example.com", "https://ops.example.com:8443"}) {
+			t.Fatalf("unexpected CORSAllowedOrigins: %#v", cfg.CORSAllowedOrigins)
+		}
+		if cfg.MaxJSONBodyBytes != 1048576 {
+			t.Fatalf("unexpected MaxJSONBodyBytes: %d", cfg.MaxJSONBodyBytes)
+		}
+		if !cfg.NotificationAllowPrivateNetworks {
+			t.Fatal("expected NotificationAllowPrivateNetworks=true")
+		}
+		if !reflect.DeepEqual(cfg.NotificationAllowedHosts, []string{"hook.internal", "10.0.0.5:8443"}) {
+			t.Fatalf("unexpected NotificationAllowedHosts: %#v", cfg.NotificationAllowedHosts)
+		}
+	})
+
+	t.Run("invalid_overrides_fallback", func(t *testing.T) {
+		t.Setenv("MAX_JSON_BODY_BYTES", "-10")
+		t.Setenv("NOTIFICATION_ALLOW_PRIVATE_NETWORKS", "not-a-bool")
+		cfg := Load()
+		if cfg.MaxJSONBodyBytes != 4<<20 {
+			t.Fatalf("expected fallback MaxJSONBodyBytes=%d, got %d", 4<<20, cfg.MaxJSONBodyBytes)
+		}
+		if cfg.NotificationAllowPrivateNetworks {
+			t.Fatal("expected fallback NotificationAllowPrivateNetworks=false")
 		}
 	})
 }

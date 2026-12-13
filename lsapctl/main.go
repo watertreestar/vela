@@ -177,6 +177,7 @@ func newRootCommand() *cobra.Command {
 		}
 	}))
 	root.AddCommand(newRestoreCommand())
+	root.AddCommand(newUpgradeCommand())
 	root.AddCommand(command("uninstall", "Stop and remove installed systemd units", func(manifest RuntimeManifest, baseDir string) {
 		requireDoctor(manifest, baseDir, opts, true, "uninstall")
 		runUninstall(manifest, baseDir, opts)
@@ -340,7 +341,7 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 		if compose == "" || !pathExists(compose) {
 			add("docker.compose_file", "error", "docker compose file is missing")
 		}
-	} else if !opts.SkipDockerLoad && len(offlineDockerImageComponents(manifest)) > 0 && (commandName == "install" || commandName == "doctor" || commandName == "") {
+	} else if !opts.SkipDockerLoad && len(offlineDockerImageComponents(manifest)) > 0 && (commandName == "install" || commandName == "upgrade" || commandName == "doctor" || commandName == "") {
 		if _, err := lookPathFn("docker"); err != nil {
 			add("docker.cli", "error", "docker CLI is required to load offline image tarballs (or pass --skip-docker-load)")
 		} else if err := dockerInfoFn(); err != nil {
@@ -685,7 +686,7 @@ func needsRootForCommand(commandName string, manifest RuntimeManifest, opts Opti
 	switch commandName {
 	case "install", "uninstall", "restore":
 		return true
-	case "start", "stop", "restart":
+	case "start", "stop", "restart", "upgrade":
 		selected, err := selectWorkloads(manifest, opts.Workload)
 		if err != nil {
 			return false
@@ -698,7 +699,7 @@ func needsRootForCommand(commandName string, manifest RuntimeManifest, opts Opti
 
 func checksSystemdWritability(commandName string) bool {
 	switch commandName {
-	case "install", "uninstall", "restore", "doctor":
+	case "install", "uninstall", "restore", "upgrade", "doctor":
 		return true
 	default:
 		return false

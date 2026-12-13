@@ -300,8 +300,18 @@ func validateSafeInstallDir(installDir string) (string, error) {
 }
 
 func readBackupManifest(backupDir string) (RuntimeManifest, error) {
-	manifestPath := filepath.Join(backupDir, "rendered", "lsapctl-runtime.json")
-	content, err := os.ReadFile(manifestPath)
+	candidates := []string{
+		filepath.Join(backupDir, "rendered", "lsapctl-runtime.json"),
+		filepath.Join(backupDir, "lsapctl-runtime.json"),
+	}
+	var content []byte
+	var err error
+	for _, candidate := range candidates {
+		content, err = os.ReadFile(candidate)
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return RuntimeManifest{}, fmt.Errorf("backup %q is missing rendered/lsapctl-runtime.json: %w", backupDir, err)
 	}

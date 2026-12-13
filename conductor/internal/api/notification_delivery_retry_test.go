@@ -37,8 +37,10 @@ func TestNotificationRetryPreservesReleaseAtMostOnceBoundary(t *testing.T) {
 			if err := st.CreateNotificationDelivery(domain.NotificationDelivery{ID: item.id, NotificationID: "notice", RouteID: "route", Status: item.status, Attempt: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
 				t.Fatal(err)
 			}
-			s := NewServer(st, nil, nil)
-			s.secretResolver = func(string) (string, error) { return endpoint.URL, nil }
+			s := NewServerWithOptions(st, nil, nil, ServerOptions{
+				SecretResolver:                   func(string) (string, error) { return endpoint.URL, nil },
+				NotificationAllowPrivateNetworks: true,
+			})
 			response := doRequest(t, s.Routes(), http.MethodPost, "/api/notification-deliveries/"+item.id+"/retry", `{}`)
 			if item.allowed {
 				assertStatus(t, response, http.StatusAccepted)

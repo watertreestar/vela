@@ -32,8 +32,10 @@ func TestReleaseNotificationOutboxRecoversOnceAcrossConcurrentSweeps(t *testing.
 	}
 	// No API callback ran after the committed release notification. A recovery
 	// sweep must consume the persisted intent, not create a duplicate intent.
-	s := NewServer(st, nil, nil)
-	s.secretResolver = func(string) (string, error) { return endpoint.URL, nil }
+	s := NewServerWithOptions(st, nil, nil, ServerOptions{
+		SecretResolver:                   func(string) (string, error) { return endpoint.URL, nil },
+		NotificationAllowPrivateNetworks: true,
+	})
 	var wg sync.WaitGroup
 	wg.Add(2)
 	for range 2 {

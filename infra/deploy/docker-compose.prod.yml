@@ -1,0 +1,143 @@
+name: vela-prod
+
+services:
+  postgres:
+    image: ${VELA_POSTGRES_IMAGE:-postgres:18-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vela}
+      POSTGRES_USER: ${POSTGRES_USER:-vela}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - vela_pg_data:/var/lib/postgresql
+      - ../postgres/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - vela-internal
+
+  conductor:
+    build:
+      context: ../..
+      dockerfile: conductor/Dockerfile
+    image: ${VELA_CONDUCTOR_IMAGE:-vela-conductor:prod}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DATA_DIR: /app/data
+      PRODUCTS_DIR: /app/products
+      STORE_DRIVER: postgres
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-vela}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-vela}?sslmode=disable}
+      DRY_RUN: ${DRY_RUN:-false}
+      PACKAGING_API_URL: ${PACKAGING_API_URL:-http://conductor:8080}
+
+      # Authentication, sessions, and cryptographic signing keys
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      AUTH_SESSION_STORE_ENABLED: ${AUTH_SESSION_STORE_ENABLED:-true}
+      AUTH_SESSION_TTL_SECONDS: ${AUTH_SESSION_TTL_SECONDS:-3600}
+      AUTH_SESSION_HMAC_KEY: ${AUTH_SESSION_HMAC_KEY:?AUTH_SESSION_HMAC_KEY must be set}
+      AUTH_RUNNER_TOKEN: ${AUTH_RUNNER_TOKEN:?AUTH_RUNNER_TOKEN must be set}
+      RUNNER_AUTH_REQUIRED: ${RUNNER_AUTH_REQUIRED:-true}
+      RUNNER_EXECUTION_HMAC_KEY: ${RUNNER_EXECUTION_HMAC_KEY:?RUNNER_EXECUTION_HMAC_KEY must be set}
+      AUDIT_ARCHIVE_HMAC_KEY: ${AUDIT_ARCHIVE_HMAC_KEY:?AUDIT_ARCHIVE_HMAC_KEY must be set}
+      AUTH_BOOTSTRAP_ADMIN_USERNAME: ${AUTH_BOOTSTRAP_ADMIN_USERNAME:-}
+      AUTH_BOOTSTRAP_ADMIN_PASSWORD: ${AUTH_BOOTSTRAP_ADMIN_PASSWORD:-}
+      AUTH_ADMIN_TOKEN: ${AUTH_ADMIN_TOKEN:-}
+
+      # HTTP security baseline and notification egress protection
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-4194304}
+      NOTIFICATION_ALLOW_PRIVATE_NETWORKS: ${NOTIFICATION_ALLOW_PRIVATE_NETWORKS:-false}
+      NOTIFICATION_ALLOWED_HOSTS: ${NOTIFICATION_ALLOWED_HOSTS:-}
+
+      # Background retention and pruning
+      UPLOAD_PRUNE_ENABLED: ${UPLOAD_PRUNE_ENABLED:-true}
+      UPLOAD_PRUNE_INTERVAL_SECONDS: ${UPLOAD_PRUNE_INTERVAL_SECONDS:-3600}
+      UPLOAD_PRUNE_BATCH_LIMIT: ${UPLOAD_PRUNE_BATCH_LIMIT:-100}
+      AUTH_SESSION_PRUNE_ENABLED: ${AUTH_SESSION_PRUNE_ENABLED:-true}
+      AUTH_SESSION_PRUNE_INTERVAL_SECONDS: ${AUTH_SESSION_PRUNE_INTERVAL_SECONDS:-3600}
+      AUTH_SESSION_PRUNE_GRACE_HOURS: ${AUTH_SESSION_PRUNE_GRACE_HOURS:-24}
+      NOTIFICATION_RETENTION_DAYS: ${NOTIFICATION_RETENTION_DAYS:-90}
+
+      # Nomad scheduler and runner runtime
+      NOMAD_ADDR: ${NOMAD_ADDR:-http://127.0.0.1:4646}
+      NOMAD_REGION: ${NOMAD_REGION:-global}
+      NOMAD_NAMESPACE: ${NOMAD_NAMESPACE:-default}
+      NOMAD_TOKEN: ${NOMAD_TOKEN:-}
+      PACKAGING_RUNNER_IMAGE: ${PACKAGING_RUNNER_IMAGE:-packaging-runner:local}
+      NOMAD_LINUX_NODE_CLASS: ${NOMAD_LINUX_NODE_CLASS:-linux-packager}
+      NOMAD_WINDOWS_NODE_CLASS: ${NOMAD_WINDOWS_NODE_CLASS:-windows-packager}
+
+      # Artifact storage (local / S3 / Astrum)
+      ARTIFACT_STORE: ${ARTIFACT_STORE:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_BUCKET: ${S3_BUCKET:-packaging-artifacts}
+      S3_REGION: ${S3_REGION:-}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      S3_USE_SSL: ${S3_USE_SSL:-true}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      S3_USE_IAM: ${S3_USE_IAM:-false}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      ASTRUM_ENDPOINT: ${ASTRUM_ENDPOINT:-}
+      ASTRUM_REPOSITORY: ${ASTRUM_REPOSITORY:-}
+      ASTRUM_AUTH_MODE: ${ASTRUM_AUTH_MODE:-basic}
+      ASTRUM_USERNAME: ${ASTRUM_USERNAME:-}
+      ASTRUM_SECRET_REF: ${ASTRUM_SECRET_REF:-}
+
+      # External secret backend
+      SECRET_BACKEND: ${SECRET_BACKEND:-env}
+      SECRET_ENV_PREFIX: ${SECRET_ENV_PREFIX:-PACKAGING_SECRET_}
+      VAULT_ADDR: ${VAULT_ADDR:-}
+      VAULT_TOKEN: ${VAULT_TOKEN:-}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      VAULT_KV_MOUNT: ${VAULT_KV_MOUNT:-secret}
+    volumes:
+      - vela_conductor_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - vela-internal
+
+  studio:
+    build:
+      context: ../../studio
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: same-origin
+    image: ${VELA_STUDIO_IMAGE:-vela-studio:prod}
+    restart: unless-stopped
+    depends_on:
+      conductor:
+        condition: service_healthy
+    environment:
+      VELA_API_UPSTREAM: conductor:8080
+    ports:
+      - "${VELA_STUDIO_BIND:-127.0.0.1}:${VELA_STUDIO_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - vela-internal
+
+volumes:
+  vela_pg_data:
+  vela_conductor_data:
+
+networks:
+  vela-internal:
+    driver: bridge

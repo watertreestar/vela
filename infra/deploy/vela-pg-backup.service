@@ -1,0 +1,23 @@
+[Unit]
+Description=Vela PostgreSQL logical backup, verification, and retention prune
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vela
+Group=vela
+WorkingDirectory=/opt/vela
+UMask=0077
+# /etc/vela/pg-backup.env must be mode 0600 (root:vela or vela:vela) and define DATABASE_URL
+EnvironmentFile=/etc/vela/pg-backup.env
+Environment=VELA_PG_BACKUP_DIR=/var/backups/vela/postgres
+Environment=VELA_PG_RETAIN_DAYS=30
+Environment=VELA_PG_RETAIN_COUNT=7
+
+ExecStart=/usr/bin/python3 -c "import json, os, subprocess, sys; backup_dir = os.environ.get('VELA_PG_BACKUP_DIR', '/var/backups/vela/postgres'); retain_days = os.environ.get('VELA_PG_RETAIN_DAYS', '30'); retain_count = os.environ.get('VELA_PG_RETAIN_COUNT', '7'); cli = '/opt/vela/scripts/pg_backup_cli.py'; created = subprocess.run([sys.executable, cli, 'backup', '--database-url', 'env:DATABASE_URL', '--output-dir', backup_dir, '--label', 'daily', '--json'], check=True, capture_output=True, text=True); backup_file = json.loads(created.stdout)['backupFile']; subprocess.run([sys.executable, cli, 'verify', '--backup-file', backup_file], check=True); subprocess.run([sys.executable, cli, 'prune', '--backup-dir', backup_dir, '--retain-days', retain_days, '--retain-count', retain_count], check=True)"
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/vela/postgres

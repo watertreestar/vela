@@ -2,12 +2,16 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -107,7 +111,7 @@ func (s Server) dispatchNotificationRoute(route domain.NotificationRoute, notifi
 			return
 		}
 	}
-	status, err := postNotificationJSON(endpoint, payload)
+	status, err := s.postNotificationJSON(endpoint, payload)
 	metadata["httpStatus"] = strconv.Itoa(status)
 	if err != nil {
 		s.finishNotificationDelivery(&delivery, "failed", status, err)
@@ -172,7 +176,72 @@ func signedDingTalkEndpoint(raw string, secret string, now time.Time) (string, e
 	return parsed.String(), nil
 }
 
+var notificationBlockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("::/128"),
+	netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+}
+
+func validateNotificationTargetIP(ip net.IP) error {
+	if ip == nil {
+		return fmt.Errorf("notification target IP is empty")
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return fmt.Errorf("notification target IP %q is invalid", ip.String())
+	}
+	addr = addr.Unmap()
+	if addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() ||
+		addr.IsInterfaceLocalMulticast() {
+		return fmt.Errorf("notification endpoint resolves to blocked address %s", addr.String())
+	}
+	for _, prefix := range notificationBlockedPrefixes {
+		if prefix.Contains(addr) {
+			return fmt.Errorf("notification endpoint resolves to blocked address %s", addr.String())
+		}
+	}
+	return nil
+}
+
+func notificationHostAllowed(host, port string, allowedHosts []string) bool {
+	if len(allowedHosts) == 0 {
+		return false
+	}
+	cleanHost := strings.ToLower(strings.TrimSpace(strings.Trim(host, "[]")))
+	if cleanHost == "" {
+		return false
+	}
+	hostPort := strings.ToLower(net.JoinHostPort(cleanHost, strings.TrimSpace(port)))
+	for _, entry := range allowedHosts {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if entry == "" {
+			continue
+		}
+		if entry == hostPort || strings.Trim(entry, "[]") == cleanHost {
+			return true
+		}
+	}
+	return false
+}
+
+func (s Server) postNotificationJSON(endpoint string, payload any) (int, error) {
+	return postNotificationJSONWithPolicy(endpoint, payload, s.notificationAllowPrivateNetworks, s.notificationAllowedHosts)
+}
+
 func postNotificationJSON(endpoint string, payload any) (int, error) {
+	return postNotificationJSONWithPolicy(endpoint, payload, false, nil)
+}
+
+func postNotificationJSONWithPolicy(endpoint string, payload any, allowPrivate bool, allowedHosts []string) (int, error) {
 	parsed, err := url.ParseRequestURI(strings.TrimSpace(endpoint))
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		return 0, fmt.Errorf("notification endpoint must be an HTTP(S) URL")
@@ -186,8 +255,74 @@ func postNotificationJSON(endpoint string, payload any) (int, error) {
 		return 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, splitErr := net.SplitHostPort(addr)
+			if splitErr != nil {
+				return nil, fmt.Errorf("invalid notification target address %q: %w", addr, splitErr)
+			}
+			if allowPrivate || notificationHostAllowed(host, port, allowedHosts) {
+				return dialer.DialContext(ctx, network, addr)
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if ipErr := validateNotificationTargetIP(ip); ipErr != nil {
+					return nil, ipErr
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
+			ips, lookupErr := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if lookupErr != nil {
+				return nil, lookupErr
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("notification endpoint %q did not resolve to any IP address", host)
+			}
+			for _, ipAddr := range ips {
+				if ipErr := validateNotificationTargetIP(ipAddr.IP); ipErr != nil {
+					return nil, ipErr
+				}
+			}
+			var lastErr error
+			for _, ipAddr := range ips {
+				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if dialErr == nil {
+					return conn, nil
+				}
+				lastErr = dialErr
+			}
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, fmt.Errorf("failed to connect to notification endpoint %q", host)
+		},
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	defer transport.CloseIdleConnections()
+
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("notification endpoint redirects are not allowed")
+		},
+	}
+	response, err := client.Do(request)
 	if err != nil {
+		if response != nil {
+			status := response.StatusCode
+			_ = response.Body.Close()
+			return status, err
+		}
 		return 0, err
 	}
 	defer response.Body.Close()

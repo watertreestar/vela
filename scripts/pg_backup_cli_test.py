@@ -8,7 +8,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -393,6 +393,190 @@ class BackupVerifyRestoreTests(unittest.TestCase):
         err_payload = json.loads(stdout_buf.getvalue())
         self.assertFalse(err_payload["ok"])
         self.assertIn("***", err_payload["error"])
+
+
+class PruneBackupsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self._tmp.name)
+        self.fixed_now = datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _create_backup_set(self, age_days: int, *, label: str = "daily", with_sidecars: bool = True) -> Path:
+        dt = self.fixed_now - timedelta(days=age_days)
+        stamp = dt.strftime("%Y%m%dT%H%M%SZ")
+        stem = f"vela-pg-packaging-{stamp}-{label}" if label else f"vela-pg-packaging-{stamp}"
+        dump_path = self.tmp_dir / f"{stem}.dump"
+        dump_path.write_bytes(f"dump-{age_days}".encode("utf-8"))
+        if with_sidecars:
+            Path(f"{dump_path}.sha256").write_text(f"{'a' * 64}  {dump_path.name}\n", encoding="utf-8")
+            dump_path.with_suffix(".meta.json").write_text(json.dumps({"ageDays": age_days}) + "\n", encoding="utf-8")
+        return dump_path
+
+    def test_prune_dry_run_then_apply_respects_retain_days_and_ignores_unrelated_files(self) -> None:
+        kept_dumps = [
+            self._create_backup_set(1),
+            self._create_backup_set(5),
+            self._create_backup_set(10),
+        ]
+        old_dumps = [
+            self._create_backup_set(35),
+            self._create_backup_set(45),
+            self._create_backup_set(60, with_sidecars=False),
+        ]
+
+        unrelated_txt = self.tmp_dir / "notes.txt"
+        unrelated_txt.write_text("keep me\n", encoding="utf-8")
+        unrelated_dump = self.tmp_dir / "other-pg-20200101T000000Z.dump"
+        unrelated_dump.write_bytes(b"unrelated")
+        stray_dir = self.tmp_dir / "vela-pg-subdir.dump"
+        stray_dir.mkdir()
+
+        dry = pg_backup_cli.prune_backups(
+            backup_dir=self.tmp_dir,
+            retain_days=30,
+            retain_count=2,
+            dry_run=True,
+            now=self.fixed_now,
+        )
+        self.assertTrue(dry["ok"])
+        self.assertTrue(dry["dryRun"])
+        self.assertEqual(dry["scannedSets"], 6)
+        self.assertEqual(dry["keptCount"], 3)
+        self.assertEqual(dry["deletedCount"], 3)
+        self.assertGreater(dry["reclaimedBytes"], 0)
+        self.assertEqual(
+            {item["backupFile"] for item in dry["deleted"]},
+            {str(p) for p in old_dumps},
+        )
+        # Dry run must not remove any file
+        for dump in old_dumps:
+            self.assertTrue(dump.exists())
+
+        applied = pg_backup_cli.prune_backups(
+            backup_dir=self.tmp_dir,
+            retain_days=30,
+            retain_count=2,
+            dry_run=False,
+            now=self.fixed_now,
+        )
+        self.assertTrue(applied["ok"])
+        self.assertFalse(applied["dryRun"])
+        self.assertEqual(applied["deletedCount"], 3)
+        self.assertEqual(applied["keptCount"], 3)
+
+        for dump in kept_dumps:
+            self.assertTrue(dump.exists())
+            self.assertTrue(Path(f"{dump}.sha256").exists())
+            self.assertTrue(dump.with_suffix(".meta.json").exists())
+
+        for dump in old_dumps:
+            self.assertFalse(dump.exists())
+            self.assertFalse(Path(f"{dump}.sha256").exists())
+            self.assertFalse(dump.with_suffix(".meta.json").exists())
+
+        self.assertTrue(unrelated_txt.exists())
+        self.assertTrue(unrelated_dump.exists())
+        self.assertTrue(stray_dir.is_dir())
+
+    def test_prune_always_protects_newest_retain_count_even_when_all_exceed_retain_days(self) -> None:
+        d40 = self._create_backup_set(40)
+        d50 = self._create_backup_set(50)
+        d60 = self._create_backup_set(60)
+        d70 = self._create_backup_set(70)
+
+        result = pg_backup_cli.prune_backups(
+            backup_dir=self.tmp_dir,
+            retain_days=30,
+            retain_count=2,
+            dry_run=False,
+            now=self.fixed_now,
+        )
+        self.assertEqual(result["keptCount"], 2)
+        self.assertEqual(result["deletedCount"], 2)
+        self.assertTrue(d40.exists())
+        self.assertTrue(d50.exists())
+        self.assertFalse(d60.exists())
+        self.assertFalse(d70.exists())
+
+    def test_prune_with_retain_days_zero_prunes_everything_beyond_retain_count(self) -> None:
+        d1 = self._create_backup_set(1)
+        d2 = self._create_backup_set(2)
+        d3 = self._create_backup_set(3)
+        d4 = self._create_backup_set(4)
+
+        result = pg_backup_cli.prune_backups(
+            backup_dir=self.tmp_dir,
+            retain_days=0,
+            retain_count=2,
+            dry_run=False,
+            now=self.fixed_now,
+        )
+        self.assertEqual(result["keptCount"], 2)
+        self.assertEqual(result["deletedCount"], 2)
+        self.assertTrue(d1.exists())
+        self.assertTrue(d2.exists())
+        self.assertFalse(d3.exists())
+        self.assertFalse(d4.exists())
+
+    def test_prune_falls_back_to_mtime_when_filename_has_no_utc_stamp(self) -> None:
+        newer = self.tmp_dir / "vela-pg-legacy-newer.dump"
+        older = self.tmp_dir / "vela-pg-legacy-older.dump"
+        newer.write_bytes(b"newer")
+        older.write_bytes(b"older")
+
+        newer_ts = (self.fixed_now - timedelta(days=2)).timestamp()
+        older_ts = (self.fixed_now - timedelta(days=45)).timestamp()
+        os.utime(newer, (newer_ts, newer_ts))
+        os.utime(older, (older_ts, older_ts))
+
+        result = pg_backup_cli.prune_backups(
+            backup_dir=self.tmp_dir,
+            retain_days=30,
+            retain_count=1,
+            dry_run=False,
+            now=self.fixed_now,
+        )
+        self.assertEqual(result["keptCount"], 1)
+        self.assertEqual(result["deletedCount"], 1)
+        self.assertTrue(newer.exists())
+        self.assertFalse(older.exists())
+
+    def test_prune_validates_inputs_and_cli_json(self) -> None:
+        with self.assertRaises(ValueError):
+            pg_backup_cli.prune_backups(backup_dir=self.tmp_dir / "missing")
+        with self.assertRaises(ValueError):
+            pg_backup_cli.prune_backups(backup_dir=self.tmp_dir, retain_count=0)
+        with self.assertRaises(ValueError):
+            pg_backup_cli.prune_backups(backup_dir=self.tmp_dir, retain_days=-1)
+
+        old_dump = self._create_backup_set(90)
+        new_dump = self._create_backup_set(1)
+        stdout_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            rc = pg_backup_cli.main(
+                [
+                    "prune",
+                    "--backup-dir",
+                    str(self.tmp_dir),
+                    "--retain-days",
+                    "30",
+                    "--retain-count",
+                    "1",
+                    "--dry-run",
+                    "--json",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        payload = json.loads(stdout_buf.getvalue())
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["dryRun"])
+        self.assertEqual(payload["command"], "prune")
+        self.assertEqual(payload["deletedCount"], 1)
+        self.assertTrue(old_dump.exists())
+        self.assertTrue(new_dump.exists())
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 FORBIDDEN_PATH_PATTERNS = (
-    re.compile(r"(^|/)\.env(\.(?!example$)[^/]+)?$", re.IGNORECASE),
+    re.compile(r"(^|/)\.env(?:\.[^/]+)?(?<!\.example)$", re.IGNORECASE),
     re.compile(r"(^|/)credentials\.txt$", re.IGNORECASE),
     re.compile(r"(^|/)\.auth/", re.IGNORECASE),
     re.compile(r"(^|/)id_(rsa|ed25519|ecdsa)$", re.IGNORECASE),

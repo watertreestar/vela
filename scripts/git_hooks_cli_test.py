@@ -26,6 +26,7 @@ class GitHooksCLITest(unittest.TestCase):
         errors = git_hooks_cli.check_staged_paths(
             [
                 ".env.example",
+                "infra/deploy/.env.production.example",
                 "studio/src/components/Good.tsx",
                 "studio/tests/e2e/smoke.spec.ts",
                 "studio/vite.config.js",

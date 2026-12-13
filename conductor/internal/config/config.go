@@ -9,12 +9,16 @@ import (
 )
 
 type Config struct {
-	Port                      string
-	DataDir                   string
-	ProductsDir               string
-	StoreDriver               string
-	DatabaseURL               string
-	DryRun                    bool
+	Port                             string
+	DataDir                          string
+	ProductsDir                      string
+	StoreDriver                      string
+	DatabaseURL                      string
+	DryRun                           bool
+	CORSAllowedOrigins               []string
+	MaxJSONBodyBytes                 int64
+	NotificationAllowPrivateNetworks bool
+	NotificationAllowedHosts         []string
 	NomadAddr                 string
 	NomadRegion               string
 	NomadNamespace            string
@@ -177,13 +181,18 @@ func Load() Config {
 	s3PublicURL := envFirst("S3_PUBLIC_URL", "MINIO_PUBLIC_URL")
 	s3Region := envFirst("S3_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
 	s3UseSSL := envBoolFirst(strings.HasPrefix(strings.ToLower(s3Endpoint), "https://"), "S3_USE_SSL", "MINIO_USE_SSL")
+	dryRun := env("DRY_RUN", "true") != "false"
 	return Config{
-		Port:                  env("PORT", "8080"),
-		DataDir:               env("DATA_DIR", "./data"),
-		ProductsDir:           env("PRODUCTS_DIR", "../products"),
-		StoreDriver:           env("STORE_DRIVER", "postgres"),
-		DatabaseURL:           env("DATABASE_URL", "postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable"),
-		DryRun:                env("DRY_RUN", "true") != "false",
+		Port:                             env("PORT", "8080"),
+		DataDir:                          env("DATA_DIR", "./data"),
+		ProductsDir:                      env("PRODUCTS_DIR", "../products"),
+		StoreDriver:                      env("STORE_DRIVER", "postgres"),
+		DatabaseURL:                      env("DATABASE_URL", "postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable"),
+		DryRun:                           dryRun,
+		CORSAllowedOrigins:               envCORSAllowedOrigins(dryRun),
+		MaxJSONBodyBytes:                 envInt64("MAX_JSON_BODY_BYTES", 4<<20),
+		NotificationAllowPrivateNetworks: envBool("NOTIFICATION_ALLOW_PRIVATE_NETWORKS", false),
+		NotificationAllowedHosts:         envLowerList("NOTIFICATION_ALLOWED_HOSTS"),
 		NomadAddr:             env("NOMAD_ADDR", "http://127.0.0.1:4646"),
 		NomadRegion:           env("NOMAD_REGION", "global"),
 		NomadNamespace:        env("NOMAD_NAMESPACE", "default"),
@@ -528,4 +537,31 @@ func envListDefault(key string, fallback []string) []string {
 		return append([]string(nil), fallback...)
 	}
 	return values
+}
+
+func envLowerList(key string) []string {
+	var values []string
+	for _, value := range strings.Split(os.Getenv(key), ",") {
+		if value = strings.ToLower(strings.TrimSpace(value)); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+func envCORSAllowedOrigins(dryRun bool) []string {
+	raw, ok := os.LookupEnv("CORS_ALLOWED_ORIGINS")
+	if !ok {
+		if dryRun {
+			return []string{"*"}
+		}
+		return nil
+	}
+	var origins []string
+	for _, value := range strings.Split(raw, ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			origins = append(origins, value)
+		}
+	}
+	return origins
 }

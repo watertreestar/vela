@@ -167,7 +167,7 @@ func (s Server) sendReleaseNotification(route domain.NotificationRoute, notifica
 			return "failed", 0, err
 		}
 	}
-	status, err := postNotificationJSON(endpoint, payload)
+	status, err := s.postNotificationJSON(endpoint, payload)
 	if err != nil {
 		if status == 0 {
 			return "delivery_unknown", status, err

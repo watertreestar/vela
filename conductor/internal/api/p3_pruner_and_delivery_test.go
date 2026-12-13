@@ -288,7 +288,8 @@ func TestDispatchNotificationRouteNeverLeavesDeliveryStuckQueued(t *testing.T) {
 		}
 		delivery := seedQueuedDelivery(t, st, "ntd-http-502", route, notification)
 		srv := NewServerWithOptions(st, nil, nil, ServerOptions{
-			SecretResolver: func(ref string) (string, error) { return downstream.URL, nil },
+			SecretResolver:                   func(ref string) (string, error) { return downstream.URL, nil },
+			NotificationAllowPrivateNetworks: true,
 		})
 
 		srv.dispatchNotificationRoute(route, notification, delivery)
@@ -319,7 +320,8 @@ func TestDispatchNotificationRouteNeverLeavesDeliveryStuckQueued(t *testing.T) {
 		}
 		delivery := seedQueuedDelivery(t, st, "ntd-http-200", route, notification)
 		srv := NewServerWithOptions(st, nil, nil, ServerOptions{
-			SecretResolver: func(ref string) (string, error) { return downstream.URL, nil },
+			SecretResolver:                   func(ref string) (string, error) { return downstream.URL, nil },
+			NotificationAllowPrivateNetworks: true,
 		})
 
 		srv.dispatchNotificationRoute(route, notification, delivery)

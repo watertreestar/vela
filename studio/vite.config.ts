@@ -30,6 +30,16 @@ export default defineConfig({
               priority: 45,
             },
             {
+              name: "antd-form",
+              test: /node_modules[\\/]antd[\\/](?:es|lib)[\\/](?:form|input|input-number|select|radio|switch|checkbox|upload|auto-complete|cascader|date-picker|slider|transfer)[\\/]/,
+              priority: 44,
+            },
+            {
+              name: "antd-overlay",
+              test: /node_modules[\\/]antd[\\/](?:es|lib)[\\/](?:modal|drawer|dropdown|tooltip|popover|popconfirm|message|notification)[\\/]/,
+              priority: 43,
+            },
+            {
               name: "antd-components",
               test: /node_modules[\\/]antd[\\/]/,
               priority: 40,
@@ -53,6 +63,26 @@ export default defineConfig({
               name: "vendor",
               test: /node_modules[\\/]/,
               minSize: 24 * 1024,
+            },
+            {
+              name: "app-products",
+              test: /src[\\/]components[\\/](?:ProductsWorkbenchPage|OverlaysPanel|ProductConfigFilesPanel|ManifestComponentSources|ManifestTargetAndDefaultsEditor|AdvancedWorkloadEditor)\.(?:ts|tsx)$/,
+              priority: 15,
+            },
+            {
+              name: "app-builds",
+              test: /src[\\/]components[\\/](?:CreateBuildPage|BuildsPage|BuildDrawer|BuildExecutionGraph|BuildChannelGate|BuildQAQualification|GitLabPackageSourceEditor|GitLabJobArtifactSourceEditor|GitLabContainerImageSourceEditor|OCIImageSourceEditor)\.(?:ts|tsx)$/,
+              priority: 14,
+            },
+            {
+              name: "app-releases-delivery",
+              test: /src[\\/]components[\\/](?:ProductReleasePage|ComponentDeliveryPage|ArtifactStoragePage|OCIRegistryPage)\.(?:ts|tsx)$/,
+              priority: 13,
+            },
+            {
+              name: "app-integrations-governance",
+              test: /src[\\/]components[\\/](?:GitLabProjectHubPage|GitLabIntegrationPage|GitLabProviderSettingsPanel|AutomationWorkflowPage|AutomationWorkflowNodeCard|AutomationWorkflowEdgeEditor|AutomationWorkflowPreview|NotificationRoutingPage|SecuritySettingsPage|SecretReferencePage|UserManagementPage|OperationsViews)\.(?:ts|tsx)$/,
+              priority: 12,
             },
           ],
         },
