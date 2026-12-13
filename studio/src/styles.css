@@ -506,17 +506,23 @@ select { font: inherit; }
 .vela-audit-inputs .ant-input { width: 170px; flex: 1 1 140px; max-width: 220px; }
 .vela-audit-more-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); gap: 8px; }
 .vela-product-workbench { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
-.vela-product-basics { display: grid; gap: 18px; max-width: 1040px; }
-.vela-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: var(--vela-radius); background: var(--vela-bg-subtle); margin-bottom: 18px; }
+.vela-product-basics { display: grid; gap: 16px; max-width: 1040px; }
+.vela-product-editor { display: grid; gap: 16px; max-width: 1040px; min-width: 0; }
+.vela-product-step-intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.vela-product-issue-list { display: grid; gap: 4px; margin: 0; padding-left: 18px; }
+.vela-product-issue-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vela-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: var(--vela-radius); background: var(--vela-bg-subtle); margin-bottom: 4px; }
 .vela-switch-row > div { display: grid; gap: 2px; }
 .vela-switch-row strong { color: var(--vela-ink); font-size: var(--vela-text-body); font-weight: 500; }
-.vela-target-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.vela-target-pane { display: grid; gap: 4px; padding: 16px 18px; border-radius: var(--vela-radius); background: var(--vela-bg-subtle); }
-.vela-target-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-.vela-target-templates { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+.vela-target-selector-bar { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--vela-border-subtle); border-radius: var(--vela-radius); background: var(--vela-bg-subtle); }
+.vela-target-selector-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.vela-target-switcher { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.vela-target-pane { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--vela-border-subtle); border-radius: var(--vela-radius); background: var(--vela-bg-surface); }
+.vela-target-pane-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.vela-target-pane-sub { margin-top: 2px; }
+.vela-target-templates { display: grid; gap: 6px; padding-top: 4px; }
 .vela-overlays-workbench { display: grid; gap: 12px; min-width: 0; }
 .vela-overlay-modules { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: var(--vela-radius); background: var(--vela-bg-subtle); }
-@media (max-width: 860px) { .vela-target-grid { grid-template-columns: 1fr; } }
 .vela-json-workbench { overflow: hidden; border: 1px solid var(--vela-border-strong); border-radius: var(--vela-radius-lg); background: var(--vela-bg-surface); transition: border-color 180ms ease, box-shadow 180ms ease; }
 .vela-json-workbench:focus-within { border-color: var(--vela-text-subtle); box-shadow: 0 0 0 3px var(--vela-neutral-glow); }
 .vela-json-workbench.is-invalid { border-color: var(--vela-status-danger-border); }

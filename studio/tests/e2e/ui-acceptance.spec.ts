@@ -399,7 +399,7 @@ test("递进交互闭环：列表页不同屏展开编辑器，通过 Modal/Draw
   await page.getByRole("button", { name: /查看 JSON 源码/ }).click();
   await expect(page.getByRole("dialog", { name: "产品配置源码（JSON）" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("tab", { name: /组件来源/ }).click();
+  await page.locator(".ant-steps-item").filter({ hasText: /组件来源/ }).click();
   await expect(page.getByRole("button", { name: "配置" }).first()).toBeVisible();
 
   // 6. Manual Uploads & Audit: List-first with on-demand Drawer / More Filters

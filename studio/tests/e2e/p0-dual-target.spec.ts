@@ -210,12 +210,22 @@ test.describe("P0 dual-target packaging delivery & config files E2E", () => {
     await page.goto("/products");
     await page.getByRole("button", { name: "编辑产品" }).click();
 
-    // Verify Product Config page loaded with Linux & Windows panes
+    // Guided Step 0 -> Step 1 (Platform & Packaging): single-platform view (no Linux/Windows side-by-side)
+    await expect(page.getByText("步骤 1 · 基础信息")).toBeVisible();
+    await page.getByRole("button", { name: "下一步" }).click();
+    await expect(page.getByText("步骤 2 · 平台与打包")).toBeVisible();
+    await expect(page.locator('section[aria-label="目标平台 linux"]')).toBeVisible();
+    await expect(page.locator('section[aria-label="目标平台 windows"]')).toHaveCount(0);
     await expect(page.getByText("受保护目录（安装不覆盖、默认跳过备份）")).toBeVisible();
+
+    // Switch to Windows pane via Segmented platform switcher
+    await page.getByRole("radiogroup", { name: "切换编辑目标平台" }).getByText("Windows 安装包 (.exe)").click();
+    const winSection = page.locator('section[aria-label="目标平台 windows"]');
+    await expect(winSection).toBeVisible();
+    await expect(page.locator('section[aria-label="目标平台 linux"]')).toHaveCount(0);
     await expect(page.getByText("Inno Setup（默认）")).toBeVisible();
 
     // Switch Windows installer engine from Inno Setup to NSIS
-    const winSection = page.locator('section[aria-label="目标平台 windows"]');
     await winSection.locator(".ant-select").first().click();
     await page.locator(".ant-select-item-option").filter({ hasText: "NSIS（makensis）" }).click();
     await expect(winSection.getByTitle("NSIS（makensis）")).toBeVisible();

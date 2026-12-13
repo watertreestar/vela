@@ -39,7 +39,10 @@ const product: Product = {
   id: "lsap",
   name: "智能定位平台",
   targets: ["linux", "windows"],
-  targetConfig: { linux: { installDir: "/opt/lsap" }, windows: { installDir: "C:\\Program Files\\LSAP" } },
+  targetConfig: {
+    linux: { installDir: "/opt/lsap", packageName: "lsap-linux-x86_64" },
+    windows: { installDir: "C:\\Program Files\\LSAP", packageName: "lsap-windows-x64-setup" },
+  },
   profiles: ["qa", "prod"],
   versions: ["latest", "1.0.0"],
   components: [{ id: "guard", required: true, source: { kind: "artifact-repository", repository: "s3", path: "guard/{{version}}/guard.tar.gz" } }],

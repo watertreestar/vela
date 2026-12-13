@@ -712,7 +712,7 @@ test("自动化、通知与高级工作负载页面保持可视回归覆盖", as
   await page.screenshot({ path: testInfo.outputPath("notification-routing.png"), fullPage: true });
   await nav(page, "产品配置", testInfo.project.name);
   await page.getByRole("button", { name: "编辑产品" }).click();
-  await page.getByRole("tab", { name: /工作负载/ }).click();
+  await page.locator(".ant-steps-item").filter({ hasText: /工作负载/ }).click();
   await expect(page.getByRole("button", { name: /添加工作负载/ })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("advanced-workloads.png"), fullPage: true });
 });

@@ -50,7 +50,7 @@ function makeProduct(): Product {
 }
 
 describe("ManifestTargetAndDefaultsEditor", () => {
-  it("renders Linux preservePaths and Windows installer engine/metadata with .ico upload", async () => {
+  it("switches between single Linux and Windows panes without side-by-side layout and handles .ico upload", async () => {
     const patched: Array<{ target: string; patch: Partial<TargetConfig> }> = [];
     const onUploadIcon = vi.fn().mockResolvedValue({ id: "ico-upload-99", fileName: "brand.ico" });
 
@@ -64,7 +64,19 @@ describe("ManifestTargetAndDefaultsEditor", () => {
       />,
     );
 
+    // Initially renders only Linux pane (never side-by-side with Windows)
+    expect(screen.getByLabelText("目标平台 linux")).toBeTruthy();
+    expect(screen.queryByLabelText("目标平台 windows")).toBeNull();
     expect(screen.getByText("受保护目录（安装不覆盖、默认跳过备份）")).toBeTruthy();
+    // Legacy runtime & template mapping are collapsed inside 高级与兼容设置
+    expect(screen.queryByRole("combobox", { name: "linux 运行方式" })).toBeNull();
+    fireEvent.click(screen.getByText("高级与兼容设置"));
+    expect(await screen.findByRole("combobox", { name: "linux 运行方式" })).toBeTruthy();
+
+    // Switch to Windows pane via Segmented control
+    fireEvent.click(screen.getByText("Windows 安装包 (.exe)"));
+    expect(screen.getByLabelText("目标平台 windows")).toBeTruthy();
+    expect(screen.queryByLabelText("目标平台 linux")).toBeNull();
     expect(screen.getByText("Inno Setup（默认）")).toBeTruthy();
 
     // Expand Windows metadata panel

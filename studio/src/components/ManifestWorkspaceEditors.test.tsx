@@ -22,7 +22,7 @@ beforeAll(() => {
 });
 
 describe("ManifestTargetAndDefaultsEditor", () => {
-  it("adds, updates, and removes target template mappings and default modules without raw JSON", () => {
+  it("adds, updates, and removes target template mappings inside advanced settings and default modules without raw JSON", () => {
     function Harness() {
       const [manifest, setManifest] = useState<Product>({
         id: "edge",
@@ -30,8 +30,8 @@ describe("ManifestTargetAndDefaultsEditor", () => {
         targets: ["linux", "windows"],
         profiles: ["qa"],
         targetConfig: {
-          linux: { installDir: "/opt/edge", templates: { "docker-compose.yml": "linux/compose.yml" } },
-          windows: { installDir: "C:\\Edge", templates: {} },
+          linux: { installDir: "/opt/edge", packageName: "edge-linux", templates: { "docker-compose.yml": "linux/compose.yml" } },
+          windows: { installDir: "C:\\Edge", packageName: "edge-win", templates: {} },
         },
         config: { ports: { web: 8080 }, modules: { camera: true } },
       });
@@ -58,18 +58,21 @@ describe("ManifestTargetAndDefaultsEditor", () => {
     }
 
     render(<Harness />);
-    // Add windows template mapping
+    // Linux is active first: expand advanced settings and remove existing linux template mapping
+    fireEvent.click(screen.getByText("高级与兼容设置"));
+    fireEvent.click(screen.getByLabelText("删除 linux 模板 docker-compose.yml"));
+    const afterDel = JSON.parse(screen.getByTestId("manifest-json").textContent || "{}");
+    expect(afterDel.targetConfig.linux.templates["docker-compose.yml"]).toBeUndefined();
+
+    // Switch to Windows pane, expand advanced settings, and add windows template mapping
+    fireEvent.click(screen.getByText("Windows 安装包 (.exe)"));
+    fireEvent.click(screen.getByText("高级与兼容设置"));
     fireEvent.change(screen.getByLabelText("windows 新增模板输出文件"), { target: { value: "setup.iss" } });
     fireEvent.change(screen.getByLabelText("windows 新增模板源路径"), { target: { value: "windows/setup.iss" } });
     fireEvent.click(screen.getByLabelText("添加 windows 打包模板"));
 
     const afterAdd = JSON.parse(screen.getByTestId("manifest-json").textContent || "{}");
     expect(afterAdd.targetConfig.windows.templates["setup.iss"]).toBe("windows/setup.iss");
-
-    // Remove existing linux template mapping
-    fireEvent.click(screen.getByLabelText("删除 linux 模板 docker-compose.yml"));
-    const afterDel = JSON.parse(screen.getByTestId("manifest-json").textContent || "{}");
-    expect(afterDel.targetConfig.linux.templates["docker-compose.yml"]).toBeUndefined();
 
     // Expand default runtime config and add a module
     fireEvent.click(screen.getByText("默认运行时配置（端口 / 客户 / 密码策略 / 功能模块）"));
