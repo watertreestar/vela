@@ -27,6 +27,11 @@ REQUIRED_ALERTS = {
     "VelaGitLabProviderReadinessSlow",
     "VelaGitLabProviderCircuitOpen",
     "VelaGitLabLegacyCredentialConfigured",
+    "VelaSecretReferenceGovernanceUnavailable",
+    "VelaSecretReferenceResolutionFailing",
+    "VelaSecretReferenceExpired",
+    "VelaSecretReferenceNeedsValidation",
+    "VelaSecretReferenceInventoryDrift",
 }
 KNOWN_METRICS = {
     "packaging_notification_inventory_available",
@@ -48,6 +53,10 @@ KNOWN_METRICS = {
     "vela_gitlab_provider_legacy_credential",
     "vela_gitlab_provider_readiness_latency_seconds",
     "vela_gitlab_provider_circuit_open",
+    "vela_secret_reference_store_up",
+    "vela_secret_reference_inventory_up",
+    "vela_secret_reference_backend_enabled",
+    "vela_secret_references",
 }
 
 

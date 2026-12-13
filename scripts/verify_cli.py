@@ -272,8 +272,16 @@ def build_gates(
                 "unit",
                 "unit.conductor-race",
                 "Conductor core race tests",
-                ["go", "test", "-race", "-count=1", "./internal/domain", "./internal/store", "./internal/resolver", "./internal/manifest"],
+                ["go", "test", "-race", "-count=1", "./internal/domain", "./internal/store", "./internal/resolver", "./internal/manifest", "./internal/lifecycle"],
                 rel_cwd="conductor",
+                runner_exec=runner_exec,
+            ),
+            make_cmd_gate(
+                "unit",
+                "unit.lsapctl-unit",
+                "lsapctl Go race tests",
+                ["go", "test", "-race", "./...", "-count=1"],
+                rel_cwd="lsapctl",
                 runner_exec=runner_exec,
             ),
             make_cmd_gate("unit", "unit.studio-unit", "Studio Vitest unit tests", ["npm", "test", "--", "--run"], rel_cwd="studio", runner_exec=runner_exec),
@@ -344,7 +352,7 @@ def execute_suites(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run Phase verification suites: static, unit, e2e, live.")
-    parser.add_argument("action", choices=["check"], help="action to execute")
+    parser.add_argument("action", choices=["check", "ts-ratchet"], help="action to execute")
     parser.add_argument("--suite", choices=list(SUITE_ORDER), default="unit", help="last verification suite to run cumulatively")
     parser.add_argument("--only-suite", action="store_true", help="run only the specified suite without preceding suites")
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON report")
@@ -355,6 +363,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.action == "ts-ratchet":
+        gate = check_ts_ratchet(repo_root())
+        payload = {
+            "schema": SCHEMA,
+            "generatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "status": gate.status,
+            "exitCode": 1 if gate.status == "fail" else 0,
+            "gates": [asdict(gate)],
+        }
+        if args.report_file:
+            Path(args.report_file).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            tag = gate.status.upper()
+            print(f"[{tag:4s}] ({gate.suite}) {gate.id} ({gate.durationMs}ms): {gate.detail}")
+        return int(payload["exitCode"])
     payload = execute_suites(repo_root(), args.suite, only_suite=args.only_suite, live_args=args.live_arg)
     if args.report_file:
         Path(args.report_file).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

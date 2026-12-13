@@ -55,7 +55,33 @@ import type {
   UploadRecord,
 } from "../types/vela";
 
-export const API_URL: string = import.meta.env.VITE_API_URL || "http://localhost:8080";
+export const DEFAULT_API_URL = "http://localhost:8080";
+
+export function resolveApiUrl(
+  configured: string | null | undefined = import.meta.env.VITE_API_URL,
+  origin?: string | null,
+): string {
+  const trimmed = String(configured ?? "").trim();
+  if (!trimmed) {
+    return DEFAULT_API_URL;
+  }
+  if (trimmed.toLowerCase() === "same-origin") {
+    const candidateOrigin =
+      origin !== undefined
+        ? origin
+        : typeof window !== "undefined"
+          ? window.location?.origin
+          : undefined;
+    const normalizedOrigin = String(candidateOrigin ?? "").trim().replace(/\/+$/, "");
+    if (normalizedOrigin && normalizedOrigin !== "null") {
+      return normalizedOrigin;
+    }
+    return DEFAULT_API_URL;
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+export const API_URL: string = resolveApiUrl();
 const AUTH_STORAGE_KEY = "packaging.auth";
 const OIDC_STATE_KEY = "packaging.oidc.state";
 const OIDC_CODE_VERIFIER_KEY = "packaging.oidc.codeVerifier";
@@ -209,14 +235,14 @@ function readStoredAuth(): AuthState {
   }
 }
 
-function shouldAttachAuth(url: string): boolean {
+export function shouldAttachAuth(url: string, apiBaseUrl: string = API_URL): boolean {
   const token = readStoredAuth().token;
   if (!token) return false;
   const raw = String(url || "");
   if (raw.startsWith("/api/")) return true;
   try {
-    const requestUrl = new URL(raw, API_URL);
-    const apiUrl = new URL(API_URL);
+    const requestUrl = new URL(raw, apiBaseUrl);
+    const apiUrl = new URL(apiBaseUrl);
     return requestUrl.origin === apiUrl.origin;
   } catch {
     return false;

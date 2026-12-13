@@ -71,6 +71,12 @@ type Config struct {
 	RunnerTimeout             time.Duration
 	ReconcileInterval         time.Duration
 	NotificationRetention     time.Duration
+	AuthSessionPruneEnabled   bool
+	AuthSessionPruneInterval  time.Duration
+	AuthSessionPruneGrace     time.Duration
+	UploadPruneEnabled        bool
+	UploadPruneInterval       time.Duration
+	UploadPruneBatchLimit     int
 	ArtifactRoot              string
 	GitLabPackageBaseURL      string
 	GitLabPackageToken        string
@@ -242,6 +248,12 @@ func Load() Config {
 		RunnerTimeout:             envDuration("RUNNER_TIMEOUT_SECONDS", 1800),
 		ReconcileInterval:         envDuration("RECONCILE_INTERVAL_SECONDS", 30),
 		NotificationRetention:     envDays("NOTIFICATION_RETENTION_DAYS", 90),
+		AuthSessionPruneEnabled:   envBool("AUTH_SESSION_PRUNE_ENABLED", true),
+		AuthSessionPruneInterval:  envDuration("AUTH_SESSION_PRUNE_INTERVAL_SECONDS", 3600),
+		AuthSessionPruneGrace:     envHours("AUTH_SESSION_PRUNE_GRACE_HOURS", 24),
+		UploadPruneEnabled:        envBool("UPLOAD_PRUNE_ENABLED", false),
+		UploadPruneInterval:       envDuration("UPLOAD_PRUNE_INTERVAL_SECONDS", 3600),
+		UploadPruneBatchLimit:     envPositiveInt("UPLOAD_PRUNE_BATCH_LIMIT", 100),
 		ArtifactRoot:              os.Getenv("ARTIFACT_ROOT"),
 		GitLabPackageBaseURL:      os.Getenv("GITLAB_PACKAGE_BASE_URL"),
 		GitLabPackageToken:        os.Getenv("GITLAB_PACKAGE_TOKEN"),
@@ -399,6 +411,45 @@ func envBoolFirst(fallback bool, keys ...string) bool {
 		}
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envHours(key string, fallbackHours int) time.Duration {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return time.Duration(fallbackHours) * time.Hour
+	}
+	hours, err := strconv.Atoi(value)
+	if err != nil || hours < 0 {
+		return time.Duration(fallbackHours) * time.Hour
+	}
+	if hours == 0 {
+		return 0
+	}
+	return time.Duration(hours) * time.Hour
+}
+
+func envPositiveInt(key string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
 }
 
 func firstNonEmpty(values ...string) string {

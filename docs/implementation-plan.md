@@ -1,16 +1,18 @@
 # Vela Implementation Plan
 
+> **Document Status**: Historical implementation roadmap updated to align with the current repository architecture and technology stack. For the live architecture and API contract, see [Architecture](architecture.md), [Nomad & Dagger Architecture](nomad-and-dagger-architecture.md), and [OpenAPI Specification](openapi.yaml).
+
 ## Goal
 
 Build an internal packaging system that manages product packaging configuration and delegates builds to controlled runners.
 
 The system uses:
 
-- Go conductor as the control plane API.
-- React, HeroUI, and Tailwind CSS for the web console.
-- Nomad as the execution scheduler for Linux and Windows builder nodes.
-- Dagger as the packaging workflow engine executed by runner jobs.
-- MinIO as the artifact source and final installer storage.
+- Go Conductor as the control plane API.
+- React + Ant Design 5 for the web console (Vela Studio).
+- Nomad as the execution scheduler for Linux (Docker) and Windows (`raw_exec`) builder nodes.
+- Bun Runner with optional Dagger (`USE_DAGGER_FOR_LINUX=true` default) for Linux packaging, and host-native Inno Setup + optional SignTool on Windows `raw_exec` runners (Windows packaging does not run inside Dagger).
+- Pluggable artifact storage (local filesystem, S3-compatible / RustFS, or Astrum) plus governed upstream component sources (GitLab, OCI registries, manual uploads).
 
 ## Phase 1 - MVP Control Plane
 
@@ -27,15 +29,15 @@ Scope:
 
 - Linux and Windows targets are represented in the model.
 - Actual Windows builder execution is deferred to later phases.
-- MinIO is represented in build metadata and runner environment, not fully proxied by the API yet.
+- S3-compatible / Astrum object storage is represented in build metadata and runner environment, with server-side credential proxying added in later phases.
 
 ## Phase 2 - Runner Integration
 
 Deliverables:
 
-- Nomad job template per target.
-- Linux runner image with Bun, Docker CLI, MinIO client, and Dagger.
-- Windows runner with Bun, Inno Setup, MinIO client, and signing tools.
+- Nomad job template per target (Docker for Linux, `raw_exec` for Windows).
+- Linux runner image with Bun, Docker CLI, precompiled `lsapctl`, and optional Dagger.
+- Windows runner (`raw_exec`) with Bun, Inno Setup, and optional SignTool signing tools.
 - Build log collection.
 - Artifact upload metadata.
 
@@ -98,10 +100,10 @@ The detailed data model, API/Studio boundaries, compatibility rules, acceptance 
 
 ## Production Flow
 
-1. User selects product, target, profile, customer, and version.
-2. API validates manifest and creates a build request.
-3. API submits a Nomad batch job.
-4. Nomad schedules a Linux or Windows runner.
-5. Runner executes Dagger workflow.
-6. Dagger downloads source artifacts from MinIO, renders templates, builds the installer, and uploads outputs to MinIO.
-7. API records final artifact metadata.
+1. User selects product, target, profile, customer, version, signing option, and overrides in Vela Studio.
+2. Conductor validates the manifest, resolves immutable component digests into a Build Lock, and creates a build record (`dispatching` or `pending_approval`).
+3. Conductor writes a task-scoped Nomad Variable (bearing the Runner token and `X-Runner-Execution` HMAC capability) and submits a Nomad batch job.
+4. Nomad schedules a Linux Docker runner or Windows `raw_exec` runner.
+5. Runner claims the build via `POST /api/runner/tasks/{id}/claim` and downloads locked components through Conductor's build-scoped proxy (keeping S3/Astrum, GitLab, and OCI credentials server-side).
+6. Linux runners render templates and package `.tar.gz` via Dagger (or local fallback when `USE_DAGGER_FOR_LINUX=false`); Windows runners compile `setup.exe` directly via host Inno Setup + optional SignTool (never via Dagger).
+7. Runner uploads the final artifact and SHA-256 checksum to Conductor (`artifacts/final` and `artifacts/checksum`), Conductor verifies readback integrity into configured artifact storage (local, S3/RustFS, or Astrum), and marks the build `succeeded` ready for QA qualification and `ProductRelease` / `ChannelPointer` promotion.

@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"vela/conductor/internal/api"
@@ -174,9 +178,12 @@ func main() {
 		}
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	go lifecycle.NewMonitor(st, scheduler, cfg.ReconcileInterval, cfg.RunnerTimeout).
 		WithNotificationRetention(cfg.NotificationRetention).
-		Run(context.Background())
+		Run(ctx)
 
 	server := api.NewServerWithOptions(st, scheduler, artifacts, api.ServerOptions{
 		Auth:                   authBootstrap,
@@ -204,9 +211,9 @@ func main() {
 		GitLabWebhookSecretRef:   cfg.GitLabWebhookSecretRef,
 		WindowsSigningConfigured: strings.TrimSpace(cfg.WindowsSigningCmd) != "",
 	})
-	go server.RunComponentBuildRequests(context.Background(), cfg.ReconcileInterval)
+	go server.RunComponentBuildRequests(ctx, cfg.ReconcileInterval)
 	go func() {
-		if err := server.RunGitLabHub(context.Background()); err != nil {
+		if err := server.RunGitLabHub(ctx); err != nil {
 			log.Printf("GitLab hub stopped: %v", err)
 		}
 	}()
@@ -214,19 +221,63 @@ func main() {
 		ticker := time.NewTicker(cfg.ReconcileInterval)
 		defer ticker.Stop()
 		for {
+			if ctx.Err() != nil {
+				return
+			}
 			if err := server.ReconcileProductReleaseRepackages(); err != nil {
 				log.Printf("release repackage reconciliation: %v", err)
 			}
 			if err := server.ReconcileProductReleaseNotifications(); err != nil {
 				log.Printf("release notification reconciliation: %v", err)
 			}
-			<-ticker.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
+	if cfg.AuthSessionPruneEnabled {
+		go server.RunAuthSessionPruner(ctx, cfg.AuthSessionPruneInterval, cfg.AuthSessionPruneGrace)
+	}
+	if cfg.UploadPruneEnabled {
+		go server.RunUploadPruner(ctx, cfg.UploadPruneInterval, cfg.UploadPruneBatchLimit)
+	}
+
 	addr := ":" + cfg.Port
-	log.Printf("packaging api listening on %s", addr)
-	if err := http.ListenAndServe(addr, server.Routes()); err != nil {
-		log.Fatal(err)
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           server.Routes(),
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("packaging api listening on %s", addr)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			stop()
+			log.Fatal(err)
+		}
+	case <-ctx.Done():
+		log.Printf("shutdown signal received; draining HTTP server")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			log.Printf("graceful shutdown error: %v", err)
+		}
+		if err := <-errCh; err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("packaging api stopped cleanly")
 	}
 }
 

@@ -22,18 +22,18 @@ Use this mode to debug one queued build without Nomad.
 PACKAGING_API_URL=http://localhost:8080 \
 TARGET=linux \
 S3_PUBLIC_URL=http://localhost:9000 \
-bun package-runner.js
+bun package-runner.ts
 ```
 
-The runner claims one queued task. If no task is available it exits with `no queued build`.
+The runner claims one queued task (using legacy `POST /api/runner/tasks/claim` only when `AUTH_ENABLED=false`; auth-enabled Nomad jobs always use build-scoped `POST /api/runner/tasks/{id}/claim`). If no task is available it exits with `no queued build`.
 
 Local smoke test checklist:
 
 1. Start the API with `DRY_RUN=true` and a local artifact store.
-2. Create and approve one preview build from the admin console.
+2. Create (and approve, if `candidateApprovalRequired=true`) one candidate build from Vela Studio.
 3. Run the command above with `TARGET=linux` or `TARGET=windows`.
 4. Confirm the build moves from `queued` to `running` to `succeeded`.
-5. Open the build detail page and check logs, artifact URI, download URL, and release gate status.
+5. Open the build detail page and check logs, artifact URI, download URL, and release-check / QA qualification status.
 
 ### 2. Linux Runner Through Nomad
 
@@ -52,10 +52,10 @@ Host prerequisites:
 - Network access from the runner to `PACKAGING_API_URL`; `S3_PUBLIC_URL` is only needed for legacy/unlocked direct object downloads.
 - Stable cache directories for Bun, Dagger, and mirrored artifacts.
 
-Build the image on every Linux packager node or push it to an internal registry:
+Build the image from the repository root on every Linux packager node or push it to an internal registry:
 
 ```bash
-docker build -t packaging-runner:local .
+docker build -f runner/Dockerfile -t packaging-runner:local .
 ```
 
 Prepare cache directories on each Linux runner host:
@@ -68,14 +68,14 @@ sudo chmod -R 0777 /var/cache/packaging
 The Packaging API submits a Nomad Docker task for Linux builds. The task runs:
 
 ```bash
-bun /app/package-runner.js
+bun /app/package-runner.ts
 ```
 
 The API controls this with:
 
 ```bash
 PACKAGING_RUNNER_IMAGE=packaging-runner:local
-PACKAGING_RUNNER_COMMAND='bun /app/package-runner.js'
+PACKAGING_RUNNER_COMMAND='bun /app/package-runner.ts'
 NOMAD_LINUX_NODE_CLASS=linux-packager
 DAGGER_DOCKER_SOCKET=/var/run/docker.sock
 ```
@@ -100,7 +100,7 @@ export ARTIFACT_ROOT=/var/cache/packaging/artifacts
 export DAGGER_DOCKER_SOCKET=/var/run/docker.sock
 ```
 
-For production Linux packages, set `LSAPCTL_SOURCE_DIR` and `LSAPCTL_BUILD_CMD` so the final tarball includes `lsapctl` at the package root:
+For production Linux packages, the runner image ships a precompiled `lsapctl` binary at `LSAPCTL_BINARY_PATH` (default `/opt/vela/bin/lsapctl`). You can also override compilation by setting `LSAPCTL_SOURCE_DIR` and `LSAPCTL_BUILD_CMD` so the final tarball includes `lsapctl` at the package root:
 
 ```bash
 export LSAPCTL_SOURCE_DIR=/opt/vela/lsapctl
@@ -109,12 +109,12 @@ export LSAPCTL_BUILD_CMD='cd /workspace/context/lsapctl-src && GOOS=linux GOARCH
 
 ### 3. Windows Runner Through Nomad
 
-Windows builds run through Nomad `raw_exec`, not Docker. This lets the runner use host-installed Inno Setup, WiX, SignTool, certificates, and vendor tools.
+Windows builds run through Nomad `raw_exec`, not Docker or Dagger. This lets the runner use host-installed Inno Setup, SignTool, certificates, and vendor tools.
 
 Windows production topology:
 
 ```text
-Packaging API -> Nomad server -> Windows Nomad client raw_exec -> Bun runner -> Inno Setup/WiX/SignTool -> API upload endpoint
+Packaging API -> Nomad server -> Windows Nomad client raw_exec -> Bun runner -> Inno Setup + optional SignTool -> API upload endpoint
 ```
 
 Host prerequisites:
@@ -122,9 +122,9 @@ Host prerequisites:
 - Windows Server or a dedicated Windows workstation.
 - Nomad client running as Administrator.
 - Bun installed and available in `PATH`.
-- Inno Setup or WiX installed for real `setup.exe` output.
+- Inno Setup (`ISCC.exe`) installed for `setup.exe` compilation.
 - Optional SignTool and signing certificate configured on the host.
-- Network access to the Packaging API and, only when direct object downloads are enabled, the S3 public URL.
+- Network access to the Packaging API and, only when direct object downloads are enabled, the S3/Astrum public URL.
 
 Prepare the Windows runner host:
 
@@ -132,7 +132,7 @@ Prepare the Windows runner host:
 powershell -ExecutionPolicy Bypass -File infra\windows\prepare-runner.ps1 `
   -RunnerDir C:\packaging-runner `
   -ApiUrl http://<api-host>:8080 `
-  -MinioPublicUrl http://<minio-host>:9000 `
+  -S3PublicUrl http://<object-storage-host>:9000 `
   -WindowsPackagerCmd 'iscc C:\packaging-runner\context\rendered\setup.iss'
 ```
 
@@ -140,7 +140,7 @@ The API controls the Windows Nomad task with:
 
 ```bash
 NOMAD_WINDOWS_NODE_CLASS=windows-packager
-WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.js'
+WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.ts'
 ```
 
 Recommended Windows install sequence:
@@ -153,7 +153,7 @@ New-Item -ItemType Directory -Force -Path C:\packaging-cache\artifacts | Out-Nul
 [Environment]::SetEnvironmentVariable("ARTIFACT_ROOT", "C:\packaging-cache\artifacts", "Machine")
 [Environment]::SetEnvironmentVariable("HTTP_PROXY", "", "Machine")
 [Environment]::SetEnvironmentVariable("HTTPS_PROXY", "", "Machine")
-[Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1,<api-host>,<minio-host>,<nomad-host>", "Machine")
+[Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1,<api-host>,<object-storage-host>,<nomad-host>", "Machine")
 ```
 
 Then start the Windows Nomad client from an Administrator PowerShell:
@@ -164,9 +164,9 @@ powershell -ExecutionPolicy Bypass -File infra\windows\start-nomad-client.ps1 `
   -ServerAddr <nomad-server-ip>:4647
 ```
 
-Production Windows builds should set `WINDOWS_PACKAGER_CMD`. Without it, the runner only creates a clearly marked placeholder file for local control-plane testing. If release candidates require code signing, set `WINDOWS_SIGNING_CMD` as well. The signing command runs after the setup file is created and before checksum/upload, so the uploaded digest always describes the signed artifact.
+By default (and unconditionally for controlled `release_repackage` builds), the Windows runner compiles `setup.exe` directly via the built-in Inno Setup integration (`runner/windows-installer.ts`). For candidate builds, you may optionally set `WINDOWS_PACKAGER_CMD` to invoke a custom packager command (such as an explicit `iscc` wrapper or a CI fixture). If release candidates require code signing, set `WINDOWS_SIGNING_CMD` as well. The signing command runs after the setup file is created and before checksum/upload, so the uploaded digest always describes the signed artifact.
 
-Example Inno Setup command:
+Example Inno Setup and SignTool commands:
 
 ```powershell
 WINDOWS_PACKAGER_CMD='iscc C:\packaging-runner\context\rendered\setup.iss'
@@ -182,21 +182,21 @@ python scripts\windows_runner_check_cli.py check `
   --signing-command "signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 %OUTPUT%"
 ```
 
-The check fails if production packaging would fall back to the fixture packager/signing command, if `WINDOWS_PACKAGER_CMD` is missing, if signing is required but missing, or if the expected Inno/WiX/SignTool executables are not visible from the runner host. Use `--no-require-signing` only for an explicitly unsigned Preview environment; Release candidate hosts should keep signing required. The full Windows live gate must run inside the actual raw_exec allocation with `--live`, allocation/build/job evidence, both secret-file basenames, and `--runner-env-file`; provide the human operator credential only as `PACKAGING_OPERATOR_TOKEN` in the controlled verification environment (never argv or `runner.env`). It rejects bearer/capability/HMAC entries in `runner.env`. A non-Windows invocation is diagnostic only, never a Windows live success.
+The check fails if production packaging would fall back to a fixture packager/signing command, if `WINDOWS_PACKAGER_CMD` is missing when explicitly checked, if signing is required but missing, or if the expected Inno Setup / SignTool executables are not visible from the runner host. Use `--no-require-signing` only for an explicitly unsigned non-production environment; production Release hosts should keep signing required. The full Windows live gate must run inside the actual raw_exec allocation with `--live`, allocation/build/job evidence, both secret-file basenames, and `--runner-env-file`; provide the human operator credential only as `PACKAGING_OPERATOR_TOKEN` in the controlled verification environment (never argv or `runner.env`). It rejects bearer/capability/HMAC entries in `runner.env`. A non-Windows invocation is diagnostic only, never a Windows live success.
 
-For local or CI acceptance without a Windows packager host, the Docker runner image includes a deterministic fixture packager:
+For local or CI acceptance without a Windows packager host, repository fixtures under `runner/fixtures/` provide deterministic candidate testing (they are excluded from the production Linux runner image):
 
 ```bash
-WINDOWS_PACKAGER_CMD='python3 /app/fixtures/windows_setup_packager.py'
-WINDOWS_SIGNING_CMD='python3 /app/fixtures/windows_signing_fixture.py'
+WINDOWS_PACKAGER_CMD='python3 runner/fixtures/windows_setup_packager.py'
+WINDOWS_SIGNING_CMD='python3 runner/fixtures/windows_signing_fixture.py'
 ```
 
-The packager fixture reads the generated runner workspace, writes a `*-setup.exe` fixture artifact, and embeds the marker `PACKAGING_PLATFORM_WINDOWS_SETUP_FIXTURE_V1` plus build metadata and context checksums. The signing fixture appends marker `PACKAGING_PLATFORM_WINDOWS_SIGNING_FIXTURE_V1` plus deterministic signing metadata. They are intended for Preview/control-plane validation only; production Release builds should use the real Inno/WiX/signing toolchain.
+The packager fixture reads the generated runner workspace, writes a `*-setup.exe` fixture artifact, and embeds the marker `PACKAGING_PLATFORM_WINDOWS_SETUP_FIXTURE_V1` plus build metadata and context checksums. The signing fixture appends marker `PACKAGING_PLATFORM_WINDOWS_SIGNING_FIXTURE_V1` plus deterministic signing metadata. They are intended for local/CI control-plane validation only; production candidate and `release_repackage` builds must use real Inno Setup and SignTool toolchains.
 
 Linux builds use Dagger by default. The runner generates `context/rendered/pipeline-plan.json` from the build lock, final config, and resolved components, then runs:
 
 ```bash
-dagger run -- bun runner/dagger/linux-package.mjs ...
+dagger run -- bun runner/dagger/linux-package.ts ...
 ```
 
 Set `USE_DAGGER_FOR_LINUX=false` for local fallback packaging.
@@ -236,7 +236,7 @@ The check runs the Linux package fixture, Windows setup fixture, and Windows sig
 
 It is intended for Dagger/control-plane validation only; production Release builds should use the real product packaging command.
 
-In production, Nomad starts this runner on Linux or Windows builder nodes. The API submits a batch job whose Docker image is controlled by `PACKAGING_RUNNER_IMAGE` and whose command defaults to `bun /app/package-runner.js`.
+In production, Nomad starts this runner on Linux or Windows builder nodes. The API submits a batch job whose Docker image is controlled by `PACKAGING_RUNNER_IMAGE` and whose command defaults to `bun /app/package-runner.ts`.
 
 ## Environment
 
@@ -273,7 +273,7 @@ Linux Dagger:
 
 Windows:
 
-- `WINDOWS_PACKAGER_CMD` - optional custom Windows packaging command, usually an Inno Setup or WiX invocation.
+- `WINDOWS_PACKAGER_CMD` - optional custom Windows packaging command for candidate builds (e.g., custom Inno Setup invocation or local fixture). When omitted (or always for `release_repackage`), the runner compiles `setup.exe` directly via `runner/windows-installer.ts` (Inno Setup).
 - `OUTPUT` - set by the runner when invoking `WINDOWS_PACKAGER_CMD`; the packager must write the final `setup.exe` to this path.
 - `WINDOWS_SIGNING_CMD` - optional Windows signing command, usually a SignTool invocation. It runs after packaging and before checksum/upload.
 - `OUTPUT` / `ARTIFACT` - set by the runner when invoking `WINDOWS_SIGNING_CMD`; both point to the setup file that should be signed in place or replaced at the same path.
@@ -298,7 +298,7 @@ Proxy variables are supported by normal process inheritance and are passed to `f
 Recommended `NO_PROXY` values:
 
 ```text
-localhost,127.0.0.1,<packaging-api-host>,<minio-host>,<nomad-host>
+localhost,127.0.0.1,<packaging-api-host>,<object-storage-host>,<nomad-host>
 ```
 
 Cache variables:
@@ -352,10 +352,10 @@ Cleanup refuses paths that do not look like cache or packaging paths, to reduce 
 
 Default behavior:
 
-- Linux creates a `tar.gz` from the generated build context. Production packages should set `LSAPCTL_SOURCE_DIR` and `LSAPCTL_BUILD_CMD` so `lsapctl` is written to the context root before packaging.
-- Windows creates a placeholder setup file unless `WINDOWS_PACKAGER_CMD` is configured.
-- Local/CI Windows acceptance can set `WINDOWS_PACKAGER_CMD='python3 /app/fixtures/windows_setup_packager.py'` and `WINDOWS_SIGNING_CMD='python3 /app/fixtures/windows_signing_fixture.py'` to generate a deterministic signed fixture instead of the placeholder.
-- Both targets upload the resulting file through the Packaging API upload endpoint.
+- Linux creates a `tar.gz` from the generated build context (via Dagger by default, or local `tar` when `USE_DAGGER_FOR_LINUX=false`) and embeds `lsapctl` from `LSAPCTL_BINARY_PATH` (default `/opt/vela/bin/lsapctl`) or `LSAPCTL_SOURCE_DIR` + `LSAPCTL_BUILD_CMD`.
+- Windows compiles `setup.exe` via the built-in Inno Setup integration (`runner/windows-installer.ts`), or runs `WINDOWS_PACKAGER_CMD` when configured for candidate builds.
+- Local/CI Windows acceptance can set `WINDOWS_PACKAGER_CMD='python3 runner/fixtures/windows_setup_packager.py'` and `WINDOWS_SIGNING_CMD='python3 runner/fixtures/windows_signing_fixture.py'` to generate a deterministic signed fixture without host Inno Setup/SignTool.
+- Both targets upload the final artifact and SHA-256 checksum through Conductor's build-scoped endpoints (`/api/runner/tasks/{id}/artifacts/final` and `/checksum`).
 
 ## Deployment Verification
 
@@ -364,13 +364,13 @@ After deploying a runner, verify the full control-plane loop:
 1. Confirm the Nomad client appears with the expected node class:
    - Linux: `linux-packager`
    - Windows: `windows-packager`
-2. Create a preview build for the matching target.
-3. Approve the build from the admin console.
-4. Confirm the build receives a `nomadJobId`.
-5. Confirm runner logs show task claim, component downloads, packaging, checksum upload, and artifact upload.
+2. Create a candidate build for the matching target in Vela Studio.
+3. Approve the build if the product has `candidateApprovalRequired=true`.
+4. Confirm the build transitions `dispatching` -> `queued` and receives a `nomadJobId`.
+5. Confirm runner logs show build-scoped task claim, component downloads, packaging, checksum upload, and artifact upload.
 6. Confirm the build reaches `succeeded`.
-7. Run Preview validation in the admin console and inspect the release gate checks.
-8. For release candidates, confirm the version and component URIs are fixed before promoting to Release.
+7. Inspect build release checks (`GET /api/builds/{id}/release-check`) and record QA qualification (`POST /api/builds/{id}/qa-qualification`).
+8. Create a `ProductRelease`, run controlled BuildLock Repackage, complete dual-track sign-off, and update the target `ChannelPointer` (`beta` / `rc` / `stable`).
 
 Useful checks:
 

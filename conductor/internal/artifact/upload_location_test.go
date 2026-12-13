@@ -169,3 +169,29 @@ func TestLocatedS3UploadUsesExactKeyAndVersion(t *testing.T) {
 		t.Fatalf("unexpected requests: %v", requests)
 	}
 }
+
+func TestLocalDeleteUploadRecordIdempotentAndRemovesEmptyDir(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := NewStore(config.Config{DataDir: dataDir, ArtifactStore: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := saveLocatedUpload(t, store)
+	uploadDir := filepath.Join(dataDir, "uploads", record.ID)
+	if _, err := os.Stat(uploadDir); err != nil {
+		t.Fatalf("expected upload dir to exist: %v", err)
+	}
+
+	// First delete removes the file and its now-empty uploads/<id> directory.
+	if err := store.DeleteUploadRecord(record); err != nil {
+		t.Fatalf("first delete failed: %v", err)
+	}
+	if _, err := os.Stat(uploadDir); !os.IsNotExist(err) {
+		t.Fatalf("expected empty upload dir %q to be removed, stat err=%v", uploadDir, err)
+	}
+
+	// Second delete on already-missing file must be idempotent (nil error).
+	if err := store.DeleteUploadRecord(record); err != nil {
+		t.Fatalf("second delete must be idempotent on os.ErrNotExist, got: %v", err)
+	}
+}

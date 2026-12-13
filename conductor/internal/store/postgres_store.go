@@ -54,8 +54,8 @@ func NewPostgresStore(databaseURL string, productsDir string) (*PostgresStore, e
 	return store, nil
 }
 
-func (s *PostgresStore) migrate(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `
+func postgresMigrationDDL() string {
+	return `
 create table if not exists products (
   id text primary key,
   manifest jsonb not null,
@@ -259,7 +259,11 @@ create table if not exists channel_pointers (
 );
 
 create index if not exists channel_pointers_product_idx on channel_pointers(product_id, channel);
-`+GitLabHubDDL+OCIRegistrySchema+LocalUsersDDL+ProductConfigFilesDDL)
+` + GitLabHubDDL + OCIRegistrySchema + LocalUsersDDL + ProductConfigFilesDDL
+}
+
+func (s *PostgresStore) migrate(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, postgresMigrationDDL())
 	return err
 }
 
@@ -970,6 +974,28 @@ where id = $1
 		return domain.AuthSession{}, apperr.NotFound("auth_session", id)
 	}
 	return session, nil
+}
+
+func (s *PostgresStore) PruneAuthSessionsBefore(before time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	result, err := s.db.Exec(`
+delete from auth_sessions
+where ctid in (
+  select ctid from auth_sessions
+  where expires_at < $1 or (revoked_at is not null and revoked_at < $1)
+  limit $2
+)
+`, before.UTC(), limit)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return int(affected), nil
 }
 
 func (s *PostgresStore) SaveNotification(notification domain.Notification) error {

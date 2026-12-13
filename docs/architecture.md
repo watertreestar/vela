@@ -67,24 +67,31 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-  [*] --> pending_approval
-  pending_approval --> queued: approve
+  [*] --> pending_approval: candidateApprovalRequired=true
+  [*] --> dispatching: direct candidate or release_repackage
+  pending_approval --> dispatching: approve
   pending_approval --> rejected: reject
   pending_approval --> canceled: cancel
-  queued --> running: runner claim
+  dispatching --> queued: nomad batch job submitted
+  dispatching --> failed: dispatch / nomad submit failed
+  dispatching --> canceled: cancel
+  queued --> running: build-scoped runner claim
   queued --> canceled: cancel
-  running --> canceled: cancel
-  running --> succeeded: runner complete
-  running --> failed: runner failed
-  succeeded --> preview_validated: validate preview
-  preview_validated --> published: promote release
-  failed --> queued: retry
-  canceled --> queued: retry
   queued --> failed: nomad allocation failed
-  running --> failed: heartbeat timeout / allocation failed
+  running --> canceled: cancel
+  running --> succeeded: runner complete + readback verified
+  running --> failed: runner failed / heartbeat timeout / integrity mismatch
+  failed --> dispatching: retry
+  canceled --> dispatching: retry
   rejected --> [*]
-  published --> [*]
+  succeeded --> [*]
 ```
+
+After a candidate Build reaches `succeeded`, release governance transitions out of the Build state machine into:
+
+1. **QA Qualification** (`POST /api/builds/{id}/qa-qualification`): records `release_eligible` (with `eligibleChannels`: `beta` / `rc` / `stable`) or `rejected`.
+2. **ProductRelease** (`POST /api/product-releases`): tracks dual-track release documents (product notes + engineering notes), binds qualified candidate Builds, and executes controlled BuildLock Repackage (`kind: release_repackage`) before final approval.
+3. **ChannelPointer** (`beta` / `rc` / `stable`): atomically points each product channel to the approved `ProductRelease` artifact.
 
 ## Configuration Resolution
 
@@ -99,7 +106,7 @@ flowchart TD
 
   Merge --> Final[Final Build Manifest]
   Final --> Linux[Render Linux manifest<br/>compose.yml, config files]
-  Final --> Windows[Render Windows setup<br/>ISS/WiX, config files]
+  Final --> Windows[Render Windows setup<br/>Inno Setup setup.iss, config files]
   Final --> Runner[Runner Execution Context]
 ```
 
@@ -146,26 +153,26 @@ flowchart TD
 Components define where artifacts come from. Workloads define how artifacts run after installation. Docker and systemd are both first-class workload runtimes.
 `lsapctl` is the only package lifecycle manager; generated runtime files are inputs to `lsapctl`, not competing operational scripts.
 
-## Current MVP Coverage
+## Current Platform Coverage
 
 | Requirement | Current status | Notes |
 |---|---:|---|
-| Product list | Implemented | `GET /api/products`, UI product list |
-| Manifest/config management | Implemented | JSON editor, schema validation, dry-run resolver preview, revisions and restore |
-| Version selection | Implemented basic | Product manifest has `versions` |
-| Build parameters | Implemented | target/profile/customer/channel/version/config/modules/component sources |
+| Product management | Implemented | `GET/POST /api/products`, Studio product list & creation/cloning |
+| Manifest & online config management | Implemented | JSON editor, schema validation, dry-run resolver preview, revisions/restore, online scoped config files (`default`/`profile`/`customer`) |
+| Version selection | Implemented | Product manifest `versions`, component version catalog, GitLab/OCI resolution |
+| Build parameters | Implemented | target/profile/customer/channel/version/config/modules/component sources/Windows signing option |
 | Build records | Implemented | PostgreSQL default storage, JSON fallback available |
-| Preview/release gate | Implemented | preview artifact must be validated before release promotion |
-| Download address | Implemented | `artifactUri`, `downloadUrl`, build download endpoint |
-| Logs | Implemented | runner/system logs and heartbeat |
-| Runner claims task | Implemented | `POST /api/runner/tasks/claim` |
-| Linux packaging | Implemented MVP | Runner downloads components, renders config, runs optional `LSAPCTL_BUILD_CMD`, creates `tar.gz` |
-| Windows packaging | Implemented MVP | Runner supports `WINDOWS_PACKAGER_CMD`; fallback marks placeholder setup output |
-| Component repo selection | Implemented MVP | UI and API support repository/manual/fixed/previous-build source kinds |
-| Manual upload | Implemented MVP | Upload endpoint, PostgreSQL upload records, local file storage adapter |
-| Config override without script changes | Implemented MVP | Resolver merges target/profile/customer/build overrides into build lock |
+| QA qualification & Release governance | Implemented | Build release checks, QA qualification (`release_eligible`/`rejected`), `ProductRelease` dual-track docs + BuildLock Repackage, atomic `ChannelPointer` (`beta`/`rc`/`stable`) |
+| Download address | Implemented | `artifactUri`, `downloadUrl`, governed build/upload/release download endpoints |
+| Logs | Implemented | Runner/system logs, SSE streaming (`follow=true`), and heartbeat observability |
+| Runner claims task | Implemented | Build-scoped `POST /api/runner/tasks/{id}/claim` with `X-Runner-Execution` HMAC capability (`POST /api/runner/tasks/claim` retained for auth-disabled local compatibility only) |
+| Linux packaging | Implemented | Bun runner with Dagger (default) or local fallback, precompiled/built `lsapctl`, outputs verified `.tar.gz` + `.sha256` |
+| Windows packaging | Implemented | Nomad `raw_exec` Bun runner with built-in Inno Setup (`windows-installer.ts`) + optional SignTool signing (or custom `WINDOWS_PACKAGER_CMD` for candidate builds) |
+| Component repo selection | Implemented | UI and API support GitLab, OCI registry, component-version catalog, S3/Astrum, manual upload, and fixed sources |
+| Manual upload & artifact storage | Implemented | Upload endpoints, PostgreSQL metadata, local / S3-compatible (RustFS) / Astrum storage adapters |
+| Config override without script changes | Implemented | Resolver merges target/profile/customer/build overrides and online config files into immutable Build Lock |
 
-Release gate enforcement is centralized through the build release check API. The same check set powers the admin dashboard, `validate-preview`, and `publish`, so the UI can show exactly why a build is blocked before the conductor rejects the action. Preview validation checks artifact availability, Build Lock presence, Build Lock target/profile/version consistency, and required component locks. Release publishing adds fixed build versions, fixed component versions, exact component URIs without wildcards, artifact availability, and no recorded build error.
+Release gate enforcement is centralized through the build release-check API (`GET /api/builds/{id}/release-check`), QA qualification (`POST /api/builds/{id}/qa-qualification`), and `ProductRelease` governance endpoints, so Vela Studio can show exactly why a candidate Build or release channel transition is blocked before Conductor rejects the action. Candidate verification checks verified final + checksum artifact binding, Build Lock presence and target/profile/version consistency, and required component locks. Controlled release publication adds QA qualification for the target channel, fixed build and component versions, exact immutable component URIs/digests, controlled BuildLock Repackage verification, dual-track release document sign-off, Separation of Duties (for `stable`), and atomic `ChannelPointer` updates.
 
 ## Target Capability
 

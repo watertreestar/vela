@@ -28,6 +28,35 @@ groups:
         self.assertEqual(observability_rules_cli.result_exit_code(results), 1)
         self.assertTrue(any(result.name == "Required alerts" and result.status == "fail" for result in results))
 
+    def test_missing_secret_reference_alert_or_metric_fails_validation(self):
+        content = observability_rules_cli.read_rules(observability_rules_cli.DEFAULT_RULES)
+
+        missing_alert = content.replace("VelaSecretReferenceInventoryDrift", "VelaSecretReferenceOther")
+        alert_results = observability_rules_cli.validate_rules(missing_alert)
+        self.assertEqual(observability_rules_cli.result_exit_code(alert_results), 1)
+        self.assertTrue(
+            any(
+                result.name == "Required alerts"
+                and result.status == "fail"
+                and "VelaSecretReferenceInventoryDrift" in result.detail
+                for result in alert_results
+            ),
+            alert_results,
+        )
+
+        missing_metric = content.replace("vela_secret_reference_inventory_up", "vela_other_metric")
+        metric_results = observability_rules_cli.validate_rules(missing_metric)
+        self.assertEqual(observability_rules_cli.result_exit_code(metric_results), 1)
+        self.assertTrue(
+            any(
+                result.name == "Known metrics referenced"
+                and result.status == "fail"
+                and "vela_secret_reference_inventory_up" in result.detail
+                for result in metric_results
+            ),
+            metric_results,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

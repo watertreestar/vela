@@ -140,3 +140,81 @@ func TestLoadQAAndProductAuthDefaults(t *testing.T) {
 		t.Fatalf("unexpected default OIDC roles: qa=%q product=%q", cfg.OIDCQARole, cfg.OIDCProductRole)
 	}
 }
+
+func TestLoadPrunerDefaultsAndOverrides(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		for _, key := range []string{
+			"AUTH_SESSION_PRUNE_ENABLED",
+			"AUTH_SESSION_PRUNE_INTERVAL_SECONDS",
+			"AUTH_SESSION_PRUNE_GRACE_HOURS",
+			"UPLOAD_PRUNE_ENABLED",
+			"UPLOAD_PRUNE_INTERVAL_SECONDS",
+			"UPLOAD_PRUNE_BATCH_LIMIT",
+		} {
+			t.Setenv(key, "")
+		}
+		cfg := Load()
+		if !cfg.AuthSessionPruneEnabled {
+			t.Fatal("expected AuthSessionPruneEnabled default true")
+		}
+		if cfg.AuthSessionPruneInterval != 3600*time.Second {
+			t.Fatalf("expected AuthSessionPruneInterval=3600s, got %s", cfg.AuthSessionPruneInterval)
+		}
+		if cfg.AuthSessionPruneGrace != 24*time.Hour {
+			t.Fatalf("expected AuthSessionPruneGrace=24h, got %s", cfg.AuthSessionPruneGrace)
+		}
+		if cfg.UploadPruneEnabled {
+			t.Fatal("expected UploadPruneEnabled default false")
+		}
+		if cfg.UploadPruneInterval != 3600*time.Second {
+			t.Fatalf("expected UploadPruneInterval=3600s, got %s", cfg.UploadPruneInterval)
+		}
+		if cfg.UploadPruneBatchLimit != 100 {
+			t.Fatalf("expected UploadPruneBatchLimit=100, got %d", cfg.UploadPruneBatchLimit)
+		}
+	})
+
+	t.Run("overrides", func(t *testing.T) {
+		t.Setenv("AUTH_SESSION_PRUNE_ENABLED", "false")
+		t.Setenv("AUTH_SESSION_PRUNE_INTERVAL_SECONDS", "900")
+		t.Setenv("AUTH_SESSION_PRUNE_GRACE_HOURS", "48")
+		t.Setenv("UPLOAD_PRUNE_ENABLED", "true")
+		t.Setenv("UPLOAD_PRUNE_INTERVAL_SECONDS", "1800")
+		t.Setenv("UPLOAD_PRUNE_BATCH_LIMIT", "250")
+		cfg := Load()
+		if cfg.AuthSessionPruneEnabled {
+			t.Fatal("expected AuthSessionPruneEnabled=false")
+		}
+		if cfg.AuthSessionPruneInterval != 900*time.Second {
+			t.Fatalf("unexpected AuthSessionPruneInterval: %s", cfg.AuthSessionPruneInterval)
+		}
+		if cfg.AuthSessionPruneGrace != 48*time.Hour {
+			t.Fatalf("unexpected AuthSessionPruneGrace: %s", cfg.AuthSessionPruneGrace)
+		}
+		if !cfg.UploadPruneEnabled {
+			t.Fatal("expected UploadPruneEnabled=true")
+		}
+		if cfg.UploadPruneInterval != 1800*time.Second {
+			t.Fatalf("unexpected UploadPruneInterval: %s", cfg.UploadPruneInterval)
+		}
+		if cfg.UploadPruneBatchLimit != 250 {
+			t.Fatalf("unexpected UploadPruneBatchLimit: %d", cfg.UploadPruneBatchLimit)
+		}
+	})
+
+	t.Run("invalid_values_fallback", func(t *testing.T) {
+		t.Setenv("AUTH_SESSION_PRUNE_ENABLED", "not-a-bool")
+		t.Setenv("AUTH_SESSION_PRUNE_INTERVAL_SECONDS", "0")
+		t.Setenv("AUTH_SESSION_PRUNE_GRACE_HOURS", "-5")
+		t.Setenv("UPLOAD_PRUNE_ENABLED", "not-a-bool")
+		t.Setenv("UPLOAD_PRUNE_INTERVAL_SECONDS", "-10")
+		t.Setenv("UPLOAD_PRUNE_BATCH_LIMIT", "0")
+		cfg := Load()
+		if !cfg.AuthSessionPruneEnabled || cfg.AuthSessionPruneInterval != 3600*time.Second || cfg.AuthSessionPruneGrace != 24*time.Hour {
+			t.Fatalf("unexpected auth session pruner fallback: %#v", cfg)
+		}
+		if cfg.UploadPruneEnabled || cfg.UploadPruneInterval != 3600*time.Second || cfg.UploadPruneBatchLimit != 100 {
+			t.Fatalf("unexpected upload pruner fallback: %#v", cfg)
+		}
+	})
+}

@@ -22,8 +22,10 @@ fast-gate:static:
   stage: fast-gate
   image: $NODE_IMAGE
   script:
+    - git diff --check
+    - python3 scripts/verify_cli.py ts-ratchet
     - python3 scripts/git_hooks_cli.py check
-    - python3 scripts/ui_quality_gate.py
+    - python3 scripts/ui_quality_gate.py check
     - npm --prefix studio ci
     - npm --prefix studio run typecheck
     - python3 scripts/observability_rules_cli.py check
@@ -41,8 +43,10 @@ verify:conductor-race:
   needs: ["fast-gate:go-vet"]
   image: $GO_IMAGE
   script:
+    - (cd conductor && go vet ./...)
+    - (cd lsapctl && go vet ./...)
     - (cd conductor && go test ./... -count=1)
-    - (cd conductor && go test -race ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1)
+    - (cd conductor && go test -race ./internal/domain ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1)
 
 verify:lsapctl-race:
   stage: verify
@@ -75,7 +79,8 @@ verify:scripts-and-golden:
   script:
     - python3 -m unittest discover -s scripts -p "*_test.py"
     - python3 scripts/fixture_golden_cli.py check
-    - python3 scripts/verify_cli.py check --only-suite static --json || true
+    - python3 scripts/lifecycle_cli.py check
+    - python3 scripts/runner_e2e_cli.py check --fixture
 
 verify:security:
   stage: verify

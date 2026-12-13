@@ -1,0 +1,17 @@
+.git
+.idea
+.tmp
+.artifacts
+dist
+dogfood-output
+conductor
+studio
+docs
+infra
+products
+scripts
+runner/node_modules
+runner/.tmp*
+runner/*.test.ts
+runner/fixtures/windows_*.py
+**/*.log

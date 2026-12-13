@@ -1,9 +1,9 @@
 # Dagger Packaging Pipeline
 
-Linux packaging is executed by the Bun runner through Dagger:
+Linux packaging is executed by the Bun runner through Dagger (when `USE_DAGGER_FOR_LINUX=true`, the default). Windows packaging does **not** use Dagger; it runs directly on Windows Nomad `raw_exec` hosts with Inno Setup and optional SignTool.
 
 ```text
-Nomad -> package-runner.js -> generated pipeline-plan.json -> dagger run -> runner/dagger/linux-package.mjs
+Nomad -> package-runner.ts -> generated pipeline-plan.json -> dagger run -> runner/dagger/linux-package.ts
 ```
 
 The runner still owns API lifecycle actions:
@@ -69,7 +69,7 @@ Plan fields:
 Default:
 
 ```bash
-dagger run -- bun /app/dagger/linux-package.mjs \
+dagger run -- bun /app/dagger/linux-package.ts \
   --context /tmp/packaging-build/context \
   --output-dir /tmp/packaging-build/output \
   --plan /tmp/packaging-build/context/rendered/pipeline-plan.json

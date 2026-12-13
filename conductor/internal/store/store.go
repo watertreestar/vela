@@ -59,6 +59,7 @@ type Store interface {
 	SaveAuthSession(session domain.AuthSession) error
 	ReadAuthSession(id string) (domain.AuthSession, error)
 	RevokeAuthSession(id string, revokedAt time.Time) (domain.AuthSession, error)
+	PruneAuthSessionsBefore(before time.Time, limit int) (int, error)
 	SaveNotification(notification domain.Notification) error
 	ReadNotification(id string) (domain.Notification, error)
 	ListNotifications(filter domain.NotificationFilter) ([]domain.Notification, error)

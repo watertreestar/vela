@@ -19,6 +19,8 @@ REQUIRED_RECEIVERS = {
     "packaging-artifact-ops",
     "packaging-build-ops",
     "packaging-gitlab-ops",
+    "packaging-secret",
+    "packaging-notifications",
 }
 REQUIRED_MATCHERS = {
     'severity="critical"',
@@ -27,6 +29,8 @@ REQUIRED_MATCHERS = {
     'category="artifact"',
     'category="build"',
     'category="gitlab"',
+    'category="secret"',
+    'category="notifications"',
 }
 
 

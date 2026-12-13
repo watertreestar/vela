@@ -18,6 +18,8 @@ import (
 
 const notificationDispatchSchema = "packaging.notification.dispatch/v1"
 
+var notificationPayloadBuilder = notificationRoutePayload
+
 func (s Server) dispatchNotification(notification domain.Notification) {
 	settings, found, err := s.store.ReadNotificationRoutingSettings()
 	if err != nil || !found || !settings.Enabled {
@@ -69,6 +71,7 @@ func (s Server) dispatchNotificationRoute(route domain.NotificationRoute, notifi
 	}
 	if route.SigningSecretRef != "" {
 		if err := s.enforceConfiguredSecretReferenceGovernance(route.SigningSecretRef, now); err != nil {
+			s.finishNotificationDelivery(&delivery, "failed", 0, err)
 			s.recordNotificationDispatchAudit(notification, route, "failure", "notification signing secret is not usable", metadata, err)
 			return
 		}
@@ -84,19 +87,22 @@ func (s Server) dispatchNotificationRoute(route domain.NotificationRoute, notifi
 		s.recordNotificationDispatchAudit(notification, route, "failure", "notification endpoint secret could not be resolved", metadata, err)
 		return
 	}
-	payload, err := notificationRoutePayload(route, notification)
+	payload, err := notificationPayloadBuilder(route, notification)
 	if err != nil {
+		s.finishNotificationDelivery(&delivery, "failed", 0, err)
 		s.recordNotificationDispatchAudit(notification, route, "failure", "notification payload could not be created", metadata, err)
 		return
 	}
 	if route.Kind == "dingtalk" && route.SigningSecretRef != "" {
 		secret, resolveErr := s.secretResolver(route.SigningSecretRef)
 		if resolveErr != nil {
+			s.finishNotificationDelivery(&delivery, "failed", 0, resolveErr)
 			s.recordNotificationDispatchAudit(notification, route, "failure", "notification signing secret could not be resolved", metadata, resolveErr)
 			return
 		}
 		endpoint, err = signedDingTalkEndpoint(endpoint, secret, now)
 		if err != nil {
+			s.finishNotificationDelivery(&delivery, "failed", 0, err)
 			s.recordNotificationDispatchAudit(notification, route, "failure", "notification endpoint is invalid", metadata, err)
 			return
 		}

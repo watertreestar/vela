@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AUTH_REQUIRED_EVENT,
+  DEFAULT_API_URL,
   LogAccessError,
   PASSWORD_CHANGE_REQUIRED_EVENT,
+  resolveApiUrl,
+  shouldAttachAuth,
   changeOwnPassword,
   clearAuthState,
   followBuildLogs,
@@ -824,5 +827,53 @@ describe("followBuildLogs auth propagation", () => {
       window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("API base URL resolution and auth attachment", () => {
+  afterEach(() => {
+    clearAuthState();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("defaults to http://localhost:8080 when VITE_API_URL is unset or blank", () => {
+    expect(resolveApiUrl(undefined)).toBe(DEFAULT_API_URL);
+    expect(resolveApiUrl("")).toBe(DEFAULT_API_URL);
+    expect(resolveApiUrl("   ")).toBe(DEFAULT_API_URL);
+  });
+
+  it("resolves same-origin (trimmed, case-insensitive) to browser origin or explicit origin", () => {
+    expect(resolveApiUrl("same-origin", "https://vela.example.test")).toBe("https://vela.example.test");
+    expect(resolveApiUrl("  SAME-ORIGIN  ", "https://vela.example.test/")).toBe("https://vela.example.test");
+    expect(resolveApiUrl("Same-Origin")).toBe(window.location.origin);
+  });
+
+  it("falls back to http://localhost:8080 for same-origin when window or origin is unavailable", () => {
+    expect(resolveApiUrl("same-origin", "")).toBe(DEFAULT_API_URL);
+    expect(resolveApiUrl("same-origin", null)).toBe(DEFAULT_API_URL);
+    expect(resolveApiUrl("same-origin", "null")).toBe(DEFAULT_API_URL);
+
+    vi.stubGlobal("window", undefined);
+    expect(resolveApiUrl("same-origin")).toBe(DEFAULT_API_URL);
+  });
+
+  it("trims explicit API URLs and strips trailing slashes", () => {
+    expect(resolveApiUrl("  https://conductor.example.test///  ")).toBe("https://conductor.example.test");
+    expect(resolveApiUrl("http://127.0.0.1:9090")).toBe("http://127.0.0.1:9090");
+  });
+
+  it("attaches bearer auth only to same-origin or relative /api/ URLs when a token exists", () => {
+    expect(shouldAttachAuth("/api/products")).toBe(false);
+
+    setAuthState({ role: "operator", token: "operator-token" });
+    const sameOriginBase = resolveApiUrl("same-origin", "https://vela.example.test");
+
+    expect(shouldAttachAuth("/api/products", sameOriginBase)).toBe(true);
+    expect(shouldAttachAuth("https://vela.example.test/api/builds", sameOriginBase)).toBe(true);
+    expect(shouldAttachAuth("https://other.example.test/api/builds", sameOriginBase)).toBe(false);
+    expect(shouldAttachAuth("//evil.example.test/api/builds", sameOriginBase)).toBe(false);
+    expect(shouldAttachAuth("http://localhost:8080/api/products")).toBe(true);
+    expect(shouldAttachAuth("http://localhost:9999/api/products")).toBe(false);
   });
 });

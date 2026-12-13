@@ -852,6 +852,39 @@ func (s *JSONStore) RevokeAuthSession(id string, revokedAt time.Time) (domain.Au
 	return domain.AuthSession{}, apperr.NotFound("auth_session", id)
 }
 
+func (s *JSONStore) PruneAuthSessionsBefore(before time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	cutoff := before.UTC()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sessions, err := s.readAuthSessionsLocked()
+	if err != nil {
+		return 0, err
+	}
+	kept := make([]domain.AuthSession, 0, len(sessions))
+	pruned := 0
+	for _, session := range sessions {
+		expired := session.ExpiresAt.Before(cutoff)
+		revoked := session.RevokedAt != nil && session.RevokedAt.Before(cutoff)
+		if (expired || revoked) && pruned < limit {
+			pruned++
+			continue
+		}
+		kept = append(kept, session)
+	}
+	if pruned == 0 {
+		return 0, nil
+	}
+	if err := s.writeAuthSessionsLocked(kept); err != nil {
+		return 0, err
+	}
+	return pruned, nil
+}
+
 func (s *JSONStore) SaveNotification(notification domain.Notification) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

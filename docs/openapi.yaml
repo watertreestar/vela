@@ -2,12 +2,12 @@ openapi: 3.1.0
 info:
   title: Vela Control Plane API
   version: 1.0.0
-  summary: Frontend-facing REST contract for Vela's packaging control plane.
+  summary: Complete HTTP REST contract for Vela's packaging control plane, metrics, and Runner execution protocol.
   description: |
-    This contract describes the current HTTP API used by a redesigned frontend.
-    It deliberately excludes internal Runner-control endpoints and the Prometheus
-    metrics endpoint; those are documented in `docs/api.md` and must not be called
-    from a browser application.
+    This contract covers all 164 HTTP routes exposed by Vela Conductor:
+    - Control plane REST API used by Vela Studio and automation clients (products, manifests, overlays, config files, builds, releases, channels, GitLab/OCI integrations, uploads, audit, notifications, security settings, and local user management).
+    - Prometheus operational telemetry endpoint (`GET /metrics`).
+    - Internal Runner execution protocol (`POST /api/builds/{id}/logs`, `/api/runner/tasks/...`, and legacy auth-disabled compatibility endpoints), which requires a Runner bearer token plus an attempt-fenced `X-Runner-Execution` HMAC capability when `AUTH_ENABLED=true` and must never be called from browser applications.
 
     The server is authoritative for authorization, Build state transitions, release
     gates, artifact download policy, and audit records. Client code must branch on
@@ -25,11 +25,17 @@ servers:
     description: Local development server.
 tags:
   - name: Health
-    description: API process liveness.
+    description: API process liveness and runtime capability probes.
+  - name: Metrics
+    description: Prometheus exposition metrics for builds, uploads, runners, notifications, secret governance, and GitLab readiness.
   - name: Authentication
-    description: OIDC broker and platform-session lifecycle.
+    description: Local account login, OIDC broker, current identity, password rotation, and platform-session lifecycle.
+  - name: Users
+    description: Admin-only local user account management.
   - name: Products
-    description: Declarative product manifests, overlays, and revisions.
+    description: Declarative product manifests, overlays, online config files, and revisions.
+  - name: Automation
+    description: Governed automation workflow definitions and build-scoped automation node execution.
   - name: Source Providers
     description: Server-side component source catalogs and immutable resolution previews.
   - name: Secret References
@@ -52,6 +58,8 @@ tags:
     description: Artifact upload metadata and governed downloads.
   - name: Runners
     description: Read-only, derived Runner observability for the UI.
+  - name: Runner Protocol
+    description: Internal build-scoped Runner execution endpoints secured by Runner bearer token and `X-Runner-Execution` capability; must not be called from browser applications.
   - name: Audit
     description: Read-only audit-event queries and portable archive export.
   - name: Notifications
@@ -74,6 +82,105 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Health'}
         '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/capabilities:
+    get:
+      tags: [Health]
+      operationId: getServerCapabilities
+      summary: Read server-level optional runtime capabilities
+      description: Viewer, product, qa, operator, or admin. Reports whether optional server capabilities such as Windows code signing are configured.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Runtime capability flags.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerCapabilities'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /metrics:
+    get:
+      tags: [Metrics]
+      operationId: getPrometheusMetrics
+      summary: Scrape Prometheus operational metrics
+      description: Viewer, operator, or admin. Emits Prometheus text exposition format (version 0.0.4) covering builds, uploads, runner caches, notifications, secret-reference governance, and GitLab provider readiness.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Prometheus text exposition payload.
+          content:
+            text/plain; version=0.0.4; charset=utf-8:
+              schema:
+                type: string
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: localLogin
+      summary: Authenticate a local user account and issue a platform session token
+      description: |
+        Public login endpoint for local accounts backed by Conductor's store.
+        Rate-limited per username (10 failures within 10 minutes returns 429 `AUTH_RATE_LIMITED`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LocalLoginRequest'}
+      responses:
+        '200':
+          description: Issued platform session token and safe user view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalLoginResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /api/auth/me:
+    get:
+      tags: [Authentication]
+      operationId: getCurrentAuthMe
+      summary: Inspect the currently authenticated caller identity
+      description: |
+        Viewer, product, qa, operator, or admin (runner role is forbidden). Exempt from the
+        `mustChangePassword` gate so Studio can prompt local users to rotate initial passwords.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Authenticated principal metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CurrentAuthMeResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/auth/change-password:
+    post:
+      tags: [Authentication]
+      operationId: changeOwnPassword
+      summary: Change the signed-in local user's password
+      description: |
+        Local accounts only. Exempt from the `mustChangePassword` gate. Verifies the current
+        password, updates the bcrypt hash, clears `mustChangePassword`, revokes prior sessions,
+        and issues a fresh platform session token.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangePasswordRequest'}
+      responses:
+        '200':
+          description: Password updated and replacement session issued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChangePasswordResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '500': {$ref: '#/components/responses/InternalError'}
   /api/auth/oidc/token:
     post:
@@ -127,6 +234,114 @@ paths:
               schema: {$ref: '#/components/schemas/LogoutResponse'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/users:
+    get:
+      tags: [Users]
+      operationId: listLocalUsers
+      summary: List all local user accounts
+      description: Admin only. Returns safe user views without password hashes.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Local user list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalUserListResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    post:
+      tags: [Users]
+      operationId: createLocalUser
+      summary: Create a local user account
+      description: Admin only. Validates username, display name, role, and password strength before persisting a bcrypt hash.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateLocalUserRequest'}
+      responses:
+        '201':
+          description: Created local user view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalUserView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/users/{id}:
+    parameters: [{$ref: '#/components/parameters/UserId'}]
+    put:
+      tags: [Users]
+      operationId: updateLocalUser
+      summary: Update a local user's display name, role, or enabled status
+      description: |
+        Admin only. Prevents disabling or demoting the last enabled local administrator
+        (`USER_LAST_ADMIN_PROTECTED`). Revokes active sessions when role or enabled status changes.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateLocalUserRequest'}
+      responses:
+        '200':
+          description: Updated local user view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalUserView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Users]
+      operationId: deleteLocalUser
+      summary: Delete a local user account
+      description: |
+        Admin only. Rejects self-deletion (`USER_SELF_DELETE_FORBIDDEN`) and deletion of the
+        last enabled local administrator (`USER_LAST_ADMIN_PROTECTED`), and revokes existing sessions.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Local user deleted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeleteLocalUserResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/users/{id}/reset-password:
+    parameters: [{$ref: '#/components/parameters/UserId'}]
+    post:
+      tags: [Users]
+      operationId: resetLocalUserPassword
+      summary: Reset a local user's password and revoke existing sessions
+      description: Admin only. Optionally sets `mustChangePassword` on the target user.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResetLocalUserPasswordRequest'}
+      responses:
+        '200':
+          description: Updated local user view.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LocalUserView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/settings/artifact-storage:
     get:
       tags: [Artifact Storage]
@@ -251,6 +466,33 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {description: State or immutable identity conflict.}
         '502': {$ref: '#/components/responses/UpstreamFailure'}
+    put:
+      tags: [Artifact Storage]
+      operationId: setComponentBuildPolicy
+      summary: Replace managed component build policy rules
+      description: "Admin only. Accepts either a JSON array of policies or `{policies: [...]}` and persists them as managed settings."
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ComponentBuildPolicyUpdateRequest'}
+      responses:
+        '200':
+          description: Normalized managed component build policies.
+          headers:
+            X-Vela-Policy-Origin:
+              description: Origin of the returned policy set (`managed`).
+              schema: {type: string, enum: [managed]}
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ComponentBuildPolicy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/component-build-requests:
     get:
       tags: [Artifact Storage]
@@ -1108,6 +1350,33 @@ paths:
                 items: {$ref: '#/components/schemas/Product'}
         '500': {$ref: '#/components/responses/InternalError'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [Products]
+      operationId: createProduct
+      summary: Create a new product manifest
+      description: |
+        Operator or admin. Supports three creation modes: providing a full `manifest` object,
+        cloning an existing product via `cloneFromProductId` (including templates and online
+        config files), or generating a starter manifest from `targets`, `profiles`, `versions`,
+        and `installDirs`.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateProductRequest'}
+      responses:
+        '201':
+          description: Created product definition.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Product'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /api/products/{id}:
     parameters: [{$ref: '#/components/parameters/ProductId'}]
     get:
@@ -1262,6 +1531,102 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+  /api/products/{id}/config-files:
+    parameters: [{$ref: '#/components/parameters/ProductId'}]
+    get:
+      tags: [Products]
+      operationId: listProductConfigFiles
+      summary: List managed and disk-fallback config files for a product
+      description: |
+        Viewer, product, qa, operator, or admin. Optionally filters by `scope` and `scopeName`,
+        and when `resolve=true` runs the Build resolver to return merged `resolved` config files.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema: {type: string, enum: [default, profile, customer]}
+        - name: scopeName
+          in: query
+          required: false
+          schema: {type: string}
+        - name: target
+          in: query
+          required: false
+          schema: {type: string, enum: [linux, windows]}
+        - name: profile
+          in: query
+          required: false
+          schema: {type: string}
+        - name: customer
+          in: query
+          required: false
+          schema: {type: string}
+        - name: resolve
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Product config files and optional resolved preview.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductConfigFilesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    put:
+      tags: [Products]
+      operationId: saveProductConfigFile
+      summary: Create or update an online product config file
+      description: Operator or admin. Saves a scoped config file (`default`, `profile`, or `customer`) and computes its SHA-256 digest.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveProductConfigFileRequest'}
+      responses:
+        '200':
+          description: Saved product config file record.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProductConfigFile'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+    delete:
+      tags: [Products]
+      operationId: deleteProductConfigFile
+      summary: Delete a managed online product config file
+      description: Operator or admin. Removes a stored override identified by query parameters `scope`, optional `scopeName`, and `path`.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          schema: {type: string, enum: [default, profile, customer]}
+        - name: scopeName
+          in: query
+          required: false
+          schema: {type: string}
+        - name: path
+          in: query
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Config file deleted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeleteProductConfigFileResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/products/{id}/versions:
     parameters: [{$ref: '#/components/parameters/ProductId'}]
     get:
@@ -1465,6 +1830,27 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ReproducibilityReport'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /api/builds/{id}/runner-e2e-evidence:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    get:
+      tags: [Builds]
+      operationId: getRunnerE2EEvidence
+      summary: Read non-secret Runner execution evidence for live readiness gates
+      description: |
+        Operator or admin. Exposes the minimal control-plane evidence required by the
+        auth-enabled Runner live gate (attempt, Nomad job ID, verified final/checksum upload
+        binding) without leaking execution credentials, JTI/expiry, or raw logs.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Narrow Runner E2E verification projection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunnerE2EEvidence'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/builds/{id}/release-evidence/archive:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
     get:
@@ -1627,6 +2013,33 @@ paths:
                 type: array
                 items: {$ref: '#/components/schemas/BuildLog'}
         '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [Runner Protocol]
+      operationId: appendBuildLog
+      summary: Append a log entry to a running Build
+      description: |
+        Internal Runner execution endpoint (runner or admin). Requires `X-Runner-Execution`
+        fenced to the running Build attempt when `AUTH_ENABLED=true`.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BuildLogRequest'}
+      responses:
+        '200':
+          description: Updated Build log list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/BuildLog'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/builds/{id}/logs/stream:
     parameters: [{$ref: '#/components/parameters/BuildId'}]
     get:
@@ -1651,6 +2064,270 @@ paths:
               schema:
                 type: string
                 description: SSE stream; see endpoint description for event payloads.
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runner/tasks/claim:
+    post:
+      tags: [Runner Protocol]
+      operationId: claimRunnerTaskLegacy
+      deprecated: true
+      summary: Claim any queued Build for a target (auth-disabled compatibility only)
+      description: |
+        Legacy target-wide claim endpoint retained strictly for auth-disabled local acceptance.
+        Returns `404` whenever `AUTH_ENABLED=true`; production runners must call
+        `POST /api/runner/tasks/{id}/claim` with an attempt-fenced `X-Runner-Execution` header.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunnerClaimRequest'}
+      responses:
+        '200':
+          description: Claimed Build transitioned to `running`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Build'}
+        '204':
+          description: No queued Build is available for the requested target.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/runner/tasks/{id}/claim:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Runner Protocol]
+      operationId: claimRunnerTask
+      summary: Claim a specific dispatched Build attempt
+      description: |
+        Runner or admin. Validates the attempt-fenced `X-Runner-Execution` capability against
+        a `queued` Build and transitions it to `running`.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunnerClaimRequest'}
+      responses:
+        '200':
+          description: Claimed Build record with Build Lock and resolved configuration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Build'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/BuildStateConflict'}
+  /api/runner/tasks/{id}/complete:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Runner Protocol]
+      operationId: completeRunnerTask
+      summary: Complete or fail a running Build attempt
+      description: |
+        Runner or admin. When `status` is `succeeded`, Conductor performs readback SHA-256
+        verification on the bound final artifact and checksum uploads, enforces release-repackage
+        integrity and Windows signing policies, and cleans up the Nomad task variable.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunnerCompleteRequest'}
+      responses:
+        '200':
+          description: Finalized Build record.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Build'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/BuildStateConflict'}
+        '422': {$ref: '#/components/responses/ReleaseGateBlocked'}
+  /api/runner/tasks/{id}/artifacts/final:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Runner Protocol]
+      operationId: uploadRunnerFinalArtifact
+      summary: Upload the final packaged artifact for a running Build attempt
+      description: |
+        Runner or admin. Multipart form upload (`file` field) bound once per running attempt
+        to the Build's pinned output storage provider.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Final packaged installer archive or executable.
+      responses:
+        '201':
+          description: Bound final artifact upload record.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadRecord'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/runner/tasks/{id}/artifacts/checksum:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Runner Protocol]
+      operationId: uploadRunnerChecksumArtifact
+      summary: Upload the SHA-256 checksum file for a running Build attempt
+      description: |
+        Runner or admin. Must be uploaded after the final artifact (`<= 4 KiB`) and must match
+        `<sha256>  <filename>` of the bound final artifact.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Plain-text SHA-256 checksum file (`<sha256>  <filename>`).
+      responses:
+        '201':
+          description: Bound checksum upload record linked to `parentUploadId`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UploadRecord'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+  /api/runner/tasks/{id}/heartbeat:
+    parameters: [{$ref: '#/components/parameters/BuildId'}]
+    post:
+      tags: [Runner Protocol]
+      operationId: sendRunnerTaskHeartbeat
+      summary: Report runner liveness and optional status message for a running Build
+      description: Runner or admin. Updates `lastHeartbeatAt` and appends a heartbeat log entry.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunnerHeartbeatRequest'}
+      responses:
+        '200':
+          description: Heartbeat accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunnerHeartbeatResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runner/tasks/{id}/inputs/{uploadId}/download:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {$ref: '#/components/parameters/RunnerInputUploadId'}
+    get:
+      tags: [Runner Protocol]
+      operationId: downloadRunnerInput
+      summary: Download a Build-locked manual upload input or Windows installer icon
+      description: |
+        Runner or admin. Streams the upload only if `uploadId` is locked in the Build's
+        `buildLock` (as a `manual-upload` component or Windows installer icon) and matches
+        the locked URI and SHA-256 digest.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      responses:
+        '200':
+          description: Locked input file stream.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/runner/tasks/{id}/components/{componentId}/download:
+    parameters:
+      - {$ref: '#/components/parameters/BuildId'}
+      - {$ref: '#/components/parameters/ComponentId'}
+    get:
+      tags: [Runner Protocol]
+      operationId: downloadRunnerComponent
+      summary: Proxy-download a Build-locked component artifact through Conductor
+      description: |
+        Runner or admin. Available only while the Build is `running`. Keeps upstream GitLab,
+        OCI, and private S3/Astrum credentials strictly server-side while verifying secret
+        reference governance and locked component SHA-256 identity.
+      security:
+        - bearerAuth: []
+          runnerExecution: []
+      responses:
+        '200':
+          description: Locked component binary stream.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/BuildStateConflict'}
+        '502': {$ref: '#/components/responses/UpstreamFailure'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /api/runner/heartbeat:
+    post:
+      tags: [Runner Protocol]
+      operationId: sendRunnerHeartbeatLegacy
+      deprecated: true
+      summary: Report runner heartbeat with body `buildId` (auth-disabled compatibility only)
+      description: |
+        Legacy compatibility endpoint retained only for auth-disabled local runs. Returns `404`
+        whenever `AUTH_ENABLED=true`; use `POST /api/runner/tasks/{id}/heartbeat` instead.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunnerHeartbeatRequest'}
+      responses:
+        '200':
+          description: Heartbeat accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunnerHeartbeatResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
   /api/runners:
     get:
@@ -2300,11 +2977,21 @@ components:
       bearerFormat: JWT or platform session token
       description: |
         Required where declared when `AUTH_ENABLED=true`. The runtime recognizes configured
-        static tokens, validated RS256 OIDC tokens, and broker-issued platform session tokens.
+        static tokens, local account session tokens, validated RS256 OIDC tokens, and
+        broker-issued platform session tokens.
         Roles are action-specific: admin, operator, qa, product, viewer; runner is internal-only.
         OIDC precedence is admin > operator > qa > product > viewer, not permission inheritance.
         QA qualification/binding requires admin/qa, product notes admin/product, engineering
         notes/drift admin/operator, beta/rc publication admin/operator/qa, stable admin with SoD.
+    runnerExecution:
+      type: apiKey
+      in: header
+      name: X-Runner-Execution
+      description: |
+        Attempt-fenced HMAC-SHA256 execution capability (`payload.signature`) issued by
+        Conductor for a single dispatched Build attempt (`typ: vela-runner-execution`,
+        `aud: vela-runner`). Required alongside `bearerAuth` (runner role) on build-scoped
+        Runner protocol endpoints when `AUTH_ENABLED=true`.
     releaseToken:
       type: apiKey
       in: header
@@ -2350,6 +3037,24 @@ components:
       required: true
       schema: {type: string}
       description: Upload identifier.
+    UserId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+      description: Local user identifier.
+    RunnerInputUploadId:
+      name: uploadId
+      in: path
+      required: true
+      schema: {type: string}
+      description: Locked upload identifier referenced by a Build Lock.
+    ComponentId:
+      name: componentId
+      in: path
+      required: true
+      schema: {type: string}
+      description: Component identifier referenced by a Build Lock.
     NotificationId:
       name: id
       in: path
@@ -2492,6 +3197,21 @@ components:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
     UpstreamFailure:
       description: A required upstream dependency was unavailable.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    PayloadTooLarge:
+      description: Uploaded artifact exceeded the server's configured size limit.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    TooManyRequests:
+      description: Request rate limit exceeded (for example `AUTH_RATE_LIMITED` on repeated failed logins).
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    ServiceUnavailable:
+      description: Required local store or upstream proxy is currently unavailable.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResponse'}
@@ -4315,3 +5035,251 @@ components:
     DateTime:
       type: string
       format: date-time
+    ServerCapabilities:
+      type: object
+      required: [windowsSigningConfigured]
+      properties:
+        windowsSigningConfigured:
+          type: boolean
+          description: Whether the server has Windows code signing configured for Windows builds.
+    LocalLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username: {type: string, minLength: 3, maxLength: 64}
+        password: {type: string, format: password, minLength: 1, maxLength: 72}
+    LocalLoginResponse:
+      type: object
+      required: [token, expiresAt, user]
+      properties:
+        token: {type: string}
+        expiresAt: {$ref: '#/components/schemas/DateTime'}
+        user: {$ref: '#/components/schemas/LocalUserView'}
+    CurrentAuthMeResponse:
+      type: object
+      required: [id, role, authType]
+      properties:
+        id: {type: string}
+        role: {type: string, enum: [admin, operator, qa, product, viewer]}
+        authType: {type: string, enum: [open, local, oidc, token]}
+        userId: {type: string}
+        username: {type: string}
+        displayName: {type: string}
+        mustChangePassword: {type: boolean}
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: {type: string, format: password, minLength: 1, maxLength: 72}
+        newPassword: {type: string, format: password, minLength: 8, maxLength: 72}
+    ChangePasswordResponse:
+      type: object
+      required: [status, token, expiresAt, user]
+      properties:
+        status: {type: string, const: ok}
+        token: {type: string}
+        expiresAt: {$ref: '#/components/schemas/DateTime'}
+        user: {$ref: '#/components/schemas/LocalUserView'}
+    LocalUserView:
+      type: object
+      required: [id, username, displayName, role, enabled, createdAt, updatedAt]
+      properties:
+        id: {type: string}
+        username: {type: string}
+        displayName: {type: string}
+        role: {type: string, enum: [admin, operator, qa, product, viewer]}
+        enabled: {type: boolean}
+        mustChangePassword: {type: boolean}
+        createdBy: {type: string}
+        createdAt: {$ref: '#/components/schemas/DateTime'}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+        lastLoginAt: {$ref: '#/components/schemas/DateTime'}
+        passwordUpdatedAt: {$ref: '#/components/schemas/DateTime'}
+    LocalUserListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/LocalUserView'}
+    CreateLocalUserRequest:
+      type: object
+      additionalProperties: false
+      required: [username, role, password]
+      properties:
+        username: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{2,63}$'}
+        displayName: {type: string, maxLength: 80}
+        role: {type: string, enum: [admin, operator, qa, product, viewer]}
+        password: {type: string, format: password, minLength: 8, maxLength: 72}
+        enabled: {type: boolean, default: true}
+        mustChangePassword: {type: boolean, default: false}
+    UpdateLocalUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName: {type: string, minLength: 1, maxLength: 80}
+        role: {type: string, enum: [admin, operator, qa, product, viewer]}
+        enabled: {type: boolean}
+    ResetLocalUserPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [newPassword]
+      properties:
+        newPassword: {type: string, format: password, minLength: 8, maxLength: 72}
+        mustChangePassword: {type: boolean}
+    DeleteLocalUserResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: {type: boolean, const: true}
+        id: {type: string}
+    ComponentBuildPolicyUpdateRequest:
+      oneOf:
+        - type: array
+          items: {$ref: '#/components/schemas/ComponentBuildPolicy'}
+        - type: object
+          additionalProperties: false
+          required: [policies]
+          properties:
+            policies:
+              type: array
+              items: {$ref: '#/components/schemas/ComponentBuildPolicy'}
+    CreateProductRequest:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{1,63}$'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string}
+        targets:
+          type: array
+          items: {type: string, enum: [linux, windows]}
+        profiles:
+          type: array
+          items: {type: string}
+        versions:
+          type: array
+          items: {type: string}
+        installDirs:
+          type: object
+          additionalProperties: {type: string}
+        candidateApprovalRequired: {type: boolean}
+        cloneFromProductId: {type: string}
+        manifest:
+          type: object
+          additionalProperties: true
+          description: Optional full product manifest JSON; when supplied, `id` is enforced from the top-level field.
+    ProductConfigFile:
+      type: object
+      required: [productId, scope, path, content, renderTemplate, sha256]
+      properties:
+        productId: {type: string}
+        scope: {type: string, enum: [default, profile, customer, build]}
+        scopeName: {type: string}
+        path: {type: string}
+        content: {type: string}
+        renderTemplate: {type: boolean}
+        sha256: {type: string}
+        origin: {type: string, enum: [managed, disk]}
+        updatedBy: {type: string}
+        updatedAt: {$ref: '#/components/schemas/DateTime'}
+    ResolvedConfigFile:
+      type: object
+      required: [path, content, sha256, sourceScope, renderTemplate]
+      properties:
+        path: {type: string}
+        content: {type: string}
+        sha256: {type: string}
+        sourceScope: {type: string, enum: [default, profile, customer, build]}
+        sourceScopeName: {type: string}
+        renderTemplate: {type: boolean}
+    ProductConfigFilesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ProductConfigFile'}
+        resolved:
+          type: array
+          items: {$ref: '#/components/schemas/ResolvedConfigFile'}
+    SaveProductConfigFileRequest:
+      type: object
+      required: [scope, path, content]
+      properties:
+        scope: {type: string, enum: [default, profile, customer]}
+        scopeName: {type: string}
+        path: {type: string}
+        content: {type: string}
+        renderTemplate: {type: boolean, default: true}
+    DeleteProductConfigFileResponse:
+      type: object
+      required: [deleted, path, scope]
+      properties:
+        deleted: {type: boolean, const: true}
+        path: {type: string}
+        scope: {type: string}
+        scopeName: {type: string}
+    RunnerE2EEvidence:
+      type: object
+      required: [buildId, status, authEnabled, attempt, target, runnerId, nomadJobId]
+      properties:
+        buildId: {type: string}
+        status: {type: string}
+        authEnabled: {type: boolean}
+        attempt: {type: integer}
+        target: {type: string, enum: [linux, windows]}
+        runnerId: {type: string}
+        nomadJobId: {type: string}
+        dispatchStartedAt: {$ref: '#/components/schemas/DateTime'}
+        artifactUploadId: {type: string}
+        checksumUploadId: {type: string}
+        artifactSha256: {type: string}
+        artifactVerifiedAt: {$ref: '#/components/schemas/DateTime'}
+        verificationStatus: {type: string}
+        finalBuildId: {type: string}
+        finalAttempt: {type: integer}
+        finalRunnerId: {type: string}
+        finalKind: {type: string}
+        checksumBuildId: {type: string}
+        checksumAttempt: {type: integer}
+        checksumRunnerId: {type: string}
+        checksumKind: {type: string}
+        checksumParentUploadId: {type: string}
+    BuildLogRequest:
+      type: object
+      required: [message]
+      properties:
+        source: {type: string, description: Ignored and overwritten by `claims.runnerId` when `AUTH_ENABLED=true`.}
+        message: {type: string}
+    RunnerClaimRequest:
+      type: object
+      properties:
+        runnerId: {type: string}
+        target: {type: string, enum: [linux, windows]}
+    RunnerCompleteRequest:
+      type: object
+      properties:
+        status: {type: string, enum: [succeeded, failed]}
+        artifactUri: {type: string}
+        downloadUrl: {type: string}
+        error: {type: string}
+        buildLockHash: {type: string}
+        releaseDocsSha256: {type: string}
+        smokeVerified: {type: boolean}
+        windowsSigned: {type: boolean}
+    RunnerHeartbeatRequest:
+      type: object
+      properties:
+        runnerId: {type: string}
+        buildId: {type: string}
+        target: {type: string, enum: [linux, windows]}
+        message: {type: string}
+    RunnerHeartbeatResponse:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, const: ok}

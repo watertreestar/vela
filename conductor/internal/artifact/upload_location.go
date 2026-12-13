@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"vela/conductor/internal/domain"
@@ -103,9 +105,17 @@ func (s *Store) DeleteUploadRecord(record domain.UploadRecord) error {
 		return s.deleteAstrumUpload(record)
 	}
 	if s.backend != "s3" {
-		return os.Remove(filepath.Join(s.dataDir, filepath.FromSlash(record.Location.ObjectKey)))
+		target := filepath.Join(s.dataDir, filepath.FromSlash(record.Location.ObjectKey))
+		if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		// Best-effort cleanup of empty uploads/<id> subdirectory without disturbing siblings.
+		_ = os.Remove(filepath.Dir(target))
+		return nil
 	}
-	return s.minioClient.RemoveObject(context.Background(), s.bucket, record.Location.ObjectKey, minio.RemoveObjectOptions{VersionID: record.Location.VersionID})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.minioClient.RemoveObject(ctx, s.bucket, record.Location.ObjectKey, minio.RemoveObjectOptions{VersionID: record.Location.VersionID})
 }
 
 func (s *Store) ServeUploadRecord(w http.ResponseWriter, r *http.Request, record domain.UploadRecord) error {

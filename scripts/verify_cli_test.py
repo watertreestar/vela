@@ -74,6 +74,44 @@ class VerifyCLITest(unittest.TestCase):
             self.assertEqual(failed["exitCode"], 1)
             self.assertEqual(failed["summary"]["fail"], 1)
 
+    def test_unit_suite_includes_lsapctl_race_and_conductor_lifecycle_race(self) -> None:
+        recorded: list[tuple[list[str], str]] = []
+
+        def recording_runner(
+            command: list[str], cwd: Path, timeout: int = 300, env: dict[str, str] | None = None
+        ) -> subprocess.CompletedProcess[str]:
+            recorded.append((command, cwd.name))
+            return subprocess.CompletedProcess(command, 0, stdout="ok", stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = cli.execute_suites(root, "unit", only_suite=True, runner_exec=recording_runner)
+            gate_ids = [gate["id"] for gate in report["gates"]]
+            self.assertIn("unit.lsapctl-unit", gate_ids)
+            self.assertIn("unit.conductor-race", gate_ids)
+            self.assertIn(
+                (
+                    [
+                        "go",
+                        "test",
+                        "-race",
+                        "-count=1",
+                        "./internal/domain",
+                        "./internal/store",
+                        "./internal/resolver",
+                        "./internal/manifest",
+                        "./internal/lifecycle",
+                    ],
+                    "conductor",
+                ),
+                recorded,
+            )
+            self.assertIn((["go", "test", "-race", "./...", "-count=1"], "lsapctl"), recorded)
+
+    def test_parse_args_accepts_ts_ratchet_action(self) -> None:
+        args = cli.parse_args(["ts-ratchet"])
+        self.assertEqual(args.action, "ts-ratchet")
+
 
 if __name__ == "__main__":
     unittest.main()

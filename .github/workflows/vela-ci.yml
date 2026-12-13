@@ -56,14 +56,19 @@ jobs:
           cache-dependency-path: |
             conductor/go.sum
             lsapctl/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Conductor unit & core race tests
         working-directory: conductor
         run: |
           go test ./... -count=1
-          go test -race ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1
+          go test -race ./internal/domain ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1
       - name: lsapctl race tests
         working-directory: lsapctl
         run: go test -race ./... -count=1
+      - name: Lifecycle reconciliation check
+        run: python3 scripts/lifecycle_cli.py check
 
   studio-unit-e2e:
     name: Layer 2 - Studio Unit, Build & Playwright E2E
@@ -106,10 +111,11 @@ jobs:
           bun install --frozen-lockfile
           bun run check
           bun test
-      - name: Python scripts unittest & fixture golden determinism
+      - name: Python scripts unittest, fixture golden & runner E2E fixture
         run: |
-          python -m unittest discover -s scripts -p "*_test.py"
-          python scripts/fixture_golden_cli.py check
+          python3 -m unittest discover -s scripts -p "*_test.py"
+          python3 scripts/fixture_golden_cli.py check
+          python3 scripts/runner_e2e_cli.py check --fixture
 
   security-hygiene:
     name: Layer 2 - Dependency & Secret Hygiene

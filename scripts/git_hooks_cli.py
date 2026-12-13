@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -26,8 +27,17 @@ SECRET_CONTENT_PATTERNS = (
     ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
 )
 
-NON_TS_RATCHET_PATTERN = re.compile(r"^(studio/src|runner)/.+\.(js|jsx|mjs)$")
+NON_TS_RATCHET_PATTERN = re.compile(r"^(studio/(src|tests)|runner)/.+\.(js|jsx|mjs)$")
 NON_TS_ALLOWED_PATTERN = re.compile(r"(\.config\.|/\.tmp-check/)")
+
+FORBIDDEN_GITLAB_CI_PATTERNS = (
+    (
+        "swallowed verification failure (|| true)",
+        re.compile(
+            r"(?:verify_cli\.py|git_hooks_cli\.py|ui_quality_gate\.py|observability_rules_cli\.py|alertmanager_config_cli\.py|fixture_golden_cli\.py|lifecycle_cli\.py|runner_e2e_cli\.py|unittest|go\s+test|go\s+vet|typecheck|bun\s+test|bun\s+run\s+check).*?\|\|\s*true"
+        ),
+    ),
+)
 
 
 def check_staged_paths(paths: list[str]) -> list[str]:
@@ -64,7 +74,8 @@ def check_diff_secrets(diff_text: str) -> list[str]:
 
 
 def run_cmd(cmd: list[str], *, cwd: pathlib.Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=str(cwd), text=True, capture_output=True)
+    resolved = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]] if cmd else cmd
+    return subprocess.run(resolved, cwd=str(cwd), text=True, capture_output=True)
 
 
 def cmd_install() -> int:
@@ -104,6 +115,7 @@ def cmd_pre_commit() -> int:
     touched_conductor = any(p.startswith("conductor/") for p in staged_files)
     touched_lsapctl = any(p.startswith("lsapctl/") for p in staged_files)
     touched_studio = any(p.startswith("studio/") for p in staged_files)
+    touched_runner = any(p.startswith("runner/") for p in staged_files)
 
     if touched_conductor:
         r = run_cmd(["go", "vet", "./..."], cwd=REPO_ROOT / "conductor")
@@ -119,6 +131,11 @@ def cmd_pre_commit() -> int:
         r = run_cmd([sys.executable, str(REPO_ROOT / "scripts" / "ui_quality_gate.py")])
         if r.returncode != 0:
             print(f"studio ui quality gate failed:\n{r.stderr or r.stdout}", file=sys.stderr)
+            return r.returncode
+    if touched_runner:
+        r = run_cmd(["bun", "run", "check"], cwd=REPO_ROOT / "runner")
+        if r.returncode != 0:
+            print(f"runner check failed:\n{r.stderr or r.stdout}", file=sys.stderr)
             return r.returncode
 
     print(f"pre-commit trust gate passed ({len(staged_files)} staged file(s))")
@@ -147,6 +164,8 @@ def check_trust_chain_files(root: pathlib.Path = REPO_ROOT) -> list[str]:
             "git_hooks_cli.py",
             "go test -race",
             "bun test",
+            "lifecycle_cli.py",
+            "runner_e2e_cli.py",
         ],
         ".gitlab-ci.yml": [
             "interruptible: true",
@@ -155,6 +174,8 @@ def check_trust_chain_files(root: pathlib.Path = REPO_ROOT) -> list[str]:
             "verify",
             "verify_cli.py",
             "git_hooks_cli.py",
+            "lifecycle_cli.py",
+            "runner_e2e_cli.py",
         ],
     }
     for rel, tokens in required_files.items():
@@ -166,6 +187,10 @@ def check_trust_chain_files(root: pathlib.Path = REPO_ROOT) -> list[str]:
         for token in tokens:
             if token not in content:
                 errors.append(f"{rel} missing required trust-chain token: {token}")
+        if rel == ".gitlab-ci.yml":
+            for label, pat in FORBIDDEN_GITLAB_CI_PATTERNS:
+                if pat.search(content):
+                    errors.append(f"{rel} contains forbidden pattern ({label})")
     return errors
 
 
