@@ -5,7 +5,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
@@ -306,6 +309,121 @@ func TestSecretRefsAreStableAndDeduplicated(t *testing.T) {
 	}
 	if EnvName("db/root-password", "PACKAGING_SECRET_") != "PACKAGING_SECRET_DB_ROOT_PASSWORD" {
 		t.Fatalf("unexpected env name")
+	}
+}
+
+func TestResolverBlocksCrossOriginRedirectsAndProtectsTokens(t *testing.T) {
+	var attackerHits atomic.Int32
+	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attackerHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer attacker.Close()
+
+	t.Run("vault cross-origin redirect blocked", func(t *testing.T) {
+		vaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, attacker.URL+"/steal", http.StatusFound)
+		}))
+		defer vaultSrv.Close()
+
+		resolver, err := NewResolver(config.Config{
+			SecretBackend: "vault",
+			VaultAddr:     vaultSrv.URL,
+			VaultToken:    "super-secret-vault-token",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolver.httpClient == nil || resolver.httpClient.Timeout != 10*time.Second {
+			t.Fatalf("expected 10s http client timeout, got %#v", resolver.httpClient)
+		}
+		if err := resolver.Probe(); err == nil {
+			t.Fatal("expected Vault cross-origin redirect probe to fail")
+		}
+		if _, err := resolver.ResolveRef("secret:db/password"); err == nil {
+			t.Fatal("expected Vault cross-origin redirect resolve to fail")
+		}
+		if attackerHits.Load() != 0 {
+			t.Fatalf("attacker received %d redirected requests", attackerHits.Load())
+		}
+	})
+
+	t.Run("nomad cross-origin redirect blocked", func(t *testing.T) {
+		nomadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, attacker.URL+"/steal", http.StatusFound)
+		}))
+		defer nomadSrv.Close()
+
+		resolver, err := NewResolver(config.Config{
+			SecretBackend: "nomad",
+			NomadAddr:     nomadSrv.URL,
+			NomadToken:    "super-secret-nomad-token",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.Probe(); err == nil {
+			t.Fatal("expected Nomad cross-origin redirect probe to fail")
+		}
+		if _, err := resolver.ResolveRef("secret:db/password"); err == nil {
+			t.Fatal("expected Nomad cross-origin redirect resolve to fail")
+		}
+		if attackerHits.Load() != 0 {
+			t.Fatalf("attacker received %d redirected requests", attackerHits.Load())
+		}
+	})
+
+	t.Run("same-origin redirect allowed", func(t *testing.T) {
+		vaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/auth/token/lookup-self" {
+				http.Redirect(w, r, "/v1/auth/token/lookup-self-ok", http.StatusFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"id":"ok"}}`))
+		}))
+		defer vaultSrv.Close()
+
+		resolver, err := NewResolver(config.Config{
+			SecretBackend: "vault",
+			VaultAddr:     vaultSrv.URL,
+			VaultToken:    "vault-token",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.Probe(); err != nil {
+			t.Fatalf("expected same-origin redirect to succeed, got %v", err)
+		}
+	})
+}
+
+func TestResolverRejectsOversizedExternalSecretResponses(t *testing.T) {
+	oversized := `{"data":{"data":{"value":"` + strings.Repeat("a", maxSecretResponseBytes+1024) + `"}}}`
+	vaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(oversized))
+	}))
+	defer vaultSrv.Close()
+
+	vaultResolver, err := NewResolver(config.Config{SecretBackend: "vault", VaultAddr: vaultSrv.URL, VaultToken: "vt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vaultResolver.ResolveRef("secret:big"); err == nil {
+		t.Fatal("expected oversized Vault response to be rejected")
+	}
+
+	nomadOversized := `{"Items":{"value":"` + strings.Repeat("b", maxSecretResponseBytes+1024) + `"}}`
+	nomadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(nomadOversized))
+	}))
+	defer nomadSrv.Close()
+
+	nomadResolver, err := NewResolver(config.Config{SecretBackend: "nomad", NomadAddr: nomadSrv.URL, NomadToken: "nt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nomadResolver.ResolveRef("secret:big"); err == nil {
+		t.Fatal("expected oversized Nomad response to be rejected")
 	}
 }
 

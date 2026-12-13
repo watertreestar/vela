@@ -115,4 +115,101 @@ describe("SecuritySettingsPage", () => {
     await waitFor(() => expect(discoverAuthSettings).toHaveBeenCalledWith("https://idp.example.test"));
     expect(await screen.findByDisplayValue("https://idp.example.test/jwks")).toBeInTheDocument();
   });
+
+  it("marks bootstrap-locked secret backend fields read-only while allowing safe metadata test and save", async () => {
+    vi.mocked(getSecretBackendSettings).mockResolvedValue({
+      backend: "vault",
+      secretFile: "/run/secrets/vela.json",
+      sopsFile: "/run/secrets/sops.yaml",
+      sopsCommand: "sops",
+      vaultAddr: "https://vault.internal:8200",
+      vaultNamespace: "team-a",
+      vaultKVMount: "secret",
+      vaultSecretField: "value",
+      nomadAddr: "https://nomad.internal:4646",
+      nomadNamespace: "default",
+      origin: "bootstrap",
+    });
+    vi.mocked(updateSecretBackendSettings).mockResolvedValue({
+      backend: "vault",
+      vaultAddr: "https://vault.internal:8200",
+      vaultNamespace: "team-b",
+      vaultKVMount: "secret",
+      vaultSecretField: "value",
+      origin: "managed",
+    });
+
+    render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑密钥后端" }));
+
+    const vaultAddrInput = await screen.findByLabelText("Vault 地址");
+    expect(vaultAddrInput).toHaveAttribute("readonly");
+    expect(vaultAddrInput).toHaveValue("https://vault.internal:8200");
+    expect(screen.getByText(/由 Conductor 启动环境变量（VAULT_ADDR）托管/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Vault Namespace"), { target: { value: "team-b" } });
+    fireEvent.click(screen.getByRole("button", { name: "测试 Secret Backend" }));
+    await waitFor(() =>
+      expect(testSecretBackendSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: "vault",
+          vaultAddr: "https://vault.internal:8200",
+          vaultNamespace: "team-b",
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存并应用 Secret Backend" }));
+    await waitFor(() =>
+      expect(updateSecretBackendSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: "vault",
+          vaultAddr: "https://vault.internal:8200",
+          vaultNamespace: "team-b",
+        }),
+      ),
+    );
+  });
+
+  it("shows read-only sopsCommand/nomadAddr and allowed-directory hints for file/sops backends", async () => {
+    vi.mocked(getSecretBackendSettings).mockResolvedValue({
+      backend: "sops",
+      secretFile: "/run/secrets/vela.json",
+      sopsFile: "/run/secrets/sops.yaml",
+      sopsCommand: "sops",
+      nomadAddr: "https://nomad.internal:4646",
+      origin: "bootstrap",
+    });
+
+    const { unmount } = render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑密钥后端" }));
+    const sopsCmdInput = await screen.findByLabelText("SOPS 命令");
+    expect(sopsCmdInput).toHaveAttribute("readonly");
+    expect(sopsCmdInput).toHaveValue("sops");
+    expect(screen.getByText(/由 Conductor 启动配置托管/)).toBeInTheDocument();
+    expect(screen.getByText(/须位于 Conductor 启动配置允许目录内/)).toBeInTheDocument();
+    unmount();
+
+    vi.mocked(getSecretBackendSettings).mockResolvedValue({
+      backend: "nomad",
+      nomadAddr: "https://nomad.internal:4646",
+      origin: "bootstrap",
+    });
+    const { unmount: unmountNomad } = render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑密钥后端" }));
+    const nomadAddrInput = await screen.findByLabelText("Nomad 地址");
+    expect(nomadAddrInput).toHaveAttribute("readonly");
+    expect(nomadAddrInput).toHaveValue("https://nomad.internal:4646");
+    expect(screen.getByText(/由 Conductor 启动环境变量（NOMAD_ADDR）托管/)).toBeInTheDocument();
+    unmountNomad();
+
+    vi.mocked(getSecretBackendSettings).mockResolvedValue({
+      backend: "file",
+      secretFile: "/run/secrets/vela.json",
+      origin: "bootstrap",
+    });
+    render(<SecuritySettingsPage canManage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑密钥后端" }));
+    expect(await screen.findByLabelText("JSON 文件路径")).not.toHaveAttribute("readonly");
+    expect(screen.getByText(/须位于 Conductor 启动配置允许目录内/)).toBeInTheDocument();
+  });
 });

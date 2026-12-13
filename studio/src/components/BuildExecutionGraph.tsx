@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Empty, Popover, Tooltip } from "antd";
+import { Button, Empty, Popover, Tooltip } from "antd";
 import { CheckCircleFilled, ClockCircleOutlined, CloseCircleFilled, InfoCircleOutlined,
   MinusCircleOutlined, PauseCircleFilled, RightOutlined, StopOutlined } from "@ant-design/icons";
 import type { BuildRecord, ExecutionGraph, ExecutionGraphNode } from "../types/vela";
@@ -96,14 +96,14 @@ export function BuildExecutionGraph({ graph, build }: BuildExecutionGraphProps) 
                   <div>完成　{timestamp(node.completedAt)}</div>
                 </div>
               }>
-                <button type="button" className="vela-graph-step" aria-busy={tone === "running"}>
+                <Button type="text" htmlType="button" className="vela-graph-step" aria-busy={tone === "running"}>
                   <span className="vela-graph-index">{String(index + 1).padStart(2, "0")}</span>
                   <strong>{node.title}</strong>
                   <span className="vela-graph-state">
                     {tone === "running" ? <span className="vela-graph-spinner" aria-hidden /> : <Icon aria-hidden />}
                     {label}
                   </span>
-                </button>
+                </Button>
               </Popover>
               {index < count - 1 && <RightOutlined aria-hidden className={`vela-graph-arrow to-${direction}`} />}
             </li>

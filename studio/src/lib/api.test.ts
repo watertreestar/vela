@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AUTH_REQUIRED_EVENT,
+  PASSWORD_CHANGE_REQUIRED_EVENT,
+  changeOwnPassword,
   clearAuthState,
   followBuildLogs,
   buildOIDCAuthorizationURL,
@@ -10,6 +13,7 @@ import {
   exportAuditArchive,
   exportBuildReleaseEvidenceArchive,
   getArtifactStorageSettings,
+  getAuthState,
   getBuildExecutionGraph,
   getGitLabProviderSettings,
   getGitLabProjectWebhookStatus,
@@ -386,6 +390,59 @@ describe("api error contract", () => {
         }),
       }),
     );
+  });
+
+  it("does not clear auth or emit AUTH_REQUIRED_EVENT on 401 from /api/auth/change-password", async () => {
+    setAuthState({ role: "operator", token: "local-session-token", source: "local", authType: "local", username: "alice" });
+    mockFetchResolved({
+      ok: false,
+      status: 401,
+      json: async () => ({
+        error: {
+          code: "AUTH_INVALID_CREDENTIALS",
+          message: "current password is incorrect",
+        },
+      }),
+    });
+    const onAuthRequired = vi.fn();
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    try {
+      await expect(changeOwnPassword("wrong-old-pass", "NewStrongPass123!")).rejects.toMatchObject({
+        status: 401,
+        code: "AUTH_INVALID_CREDENTIALS",
+      });
+      expect(getAuthState().token).toBe("local-session-token");
+      expect(onAuthRequired).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    }
+  });
+
+  it("emits PASSWORD_CHANGE_REQUIRED_EVENT and marks mustChangePassword on 403 AUTH_PASSWORD_CHANGE_REQUIRED", async () => {
+    setAuthState({ role: "operator", token: "local-session-token", source: "local", authType: "local", username: "alice" });
+    mockFetchResolved({
+      ok: false,
+      status: 403,
+      json: async () => ({
+        error: {
+          code: "AUTH_PASSWORD_CHANGE_REQUIRED",
+          message: "password change is required before accessing this resource",
+        },
+      }),
+    });
+    const onPasswordRequired = vi.fn();
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
+    try {
+      await expect(listProducts()).rejects.toMatchObject({
+        status: 403,
+        code: "AUTH_PASSWORD_CHANGE_REQUIRED",
+      });
+      expect(getAuthState().token).toBe("local-session-token");
+      expect(getAuthState().mustChangePassword).toBe(true);
+      expect(onPasswordRequired).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
+    }
   });
 });
 

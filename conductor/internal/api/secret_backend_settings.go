@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/domain"
 )
 
@@ -34,6 +36,9 @@ func (s Server) testSecretBackendSettings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := s.secretBackend.TestSettings(input.SecretBackendSettings, input.TestSecretRef); err != nil {
+		if s.writeSecretBackendValidationError(w, err) {
+			return
+		}
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "SECRET_BACKEND_TEST_FAILED", "Secret backend connection test failed", nil, err)
 		return
 	}
@@ -47,6 +52,9 @@ func (s Server) updateSecretBackendSettings(w http.ResponseWriter, r *http.Reque
 	}
 	previous := s.secretBackend.Settings()
 	if err := s.secretBackend.TestSettings(input.SecretBackendSettings, input.TestSecretRef); err != nil {
+		if s.writeSecretBackendValidationError(w, err) {
+			return
+		}
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "SECRET_BACKEND_TEST_FAILED", "Secret backend connection test failed", nil, err)
 		return
 	}
@@ -60,6 +68,9 @@ func (s Server) updateSecretBackendSettings(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 		if err := s.secretBackend.TestSettings(input.SecretBackendSettings, reference.SecretRef); err != nil {
+			if s.writeSecretBackendValidationError(w, err) {
+				return
+			}
 			writeAPIErrorWithCause(w, http.StatusConflict, "SECRET_BACKEND_REFERENCE_FAILED", "An enabled secret reference could not be resolved by the proposed backend", []domain.APIErrorDetail{{Field: "secretReferenceId", Message: reference.ID}}, err)
 			return
 		}
@@ -68,21 +79,35 @@ func (s Server) updateSecretBackendSettings(w http.ResponseWriter, r *http.Reque
 	settings.Origin = "managed"
 	settings.UpdatedAt = time.Now().UTC()
 	if err := s.secretBackend.ApplySettings(settings); err != nil {
+		if s.writeSecretBackendValidationError(w, err) {
+			return
+		}
 		writeAPIErrorWithCause(w, http.StatusBadGateway, "SECRET_BACKEND_APPLY_FAILED", "Secret backend configuration could not be applied", nil, err)
 		return
 	}
-	if err := s.store.WriteSecretBackendSettings(settings); err != nil {
+	applied := s.secretBackend.Settings()
+	if err := s.store.WriteSecretBackendSettings(applied); err != nil {
 		_ = s.secretBackend.ApplySettings(previous)
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.recordAudit(r, domain.AuditEvent{Action: "settings.secret_backend.update", ResourceType: "system_setting", ResourceID: "secret-backend", Status: "success", Summary: "secret backend settings updated", Metadata: map[string]string{"backend": settings.Backend}})
-	writeJSON(w, http.StatusOK, s.secretBackend.Settings())
+	s.recordAudit(r, domain.AuditEvent{Action: "settings.secret_backend.update", ResourceType: "system_setting", ResourceID: "secret-backend", Status: "success", Summary: "secret backend settings updated", Metadata: map[string]string{"backend": applied.Backend}})
+	writeJSON(w, http.StatusOK, applied)
+}
+
+func (s Server) writeSecretBackendValidationError(w http.ResponseWriter, err error) bool {
+	var appErr *apperr.AppError
+	if errors.As(err, &appErr) && appErr.Kind == apperr.KindValidation {
+		code := firstNonEmpty(appErr.Code, "SECRET_BACKEND_POLICY_VIOLATION")
+		writeAPIError(w, http.StatusBadRequest, code, appErr.Message, appErrorDetails(appErr))
+		return true
+	}
+	return false
 }
 
 func (s Server) decodeSecretBackendSettings(w http.ResponseWriter, r *http.Request) (secretBackendSettingsRequest, bool) {
 	var input secretBackendSettingsRequest
-	decoder := json.NewDecoder(r.Body)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "VALIDATION_INVALID_JSON", "Invalid secret backend settings", nil)

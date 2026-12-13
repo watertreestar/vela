@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +38,66 @@ var runSOPSDecrypt = func(command string, file string) ([]byte, error) {
 		return nil, err
 	}
 	return output, nil
+}
+
+const maxSecretResponseBytes = 2 << 20
+
+func newSecretHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			if len(via) == 0 || via[0].URL == nil || req.URL == nil {
+				return fmt.Errorf("redirect is not allowed")
+			}
+			initialOrigin, err := urlOrigin(via[0].URL)
+			if err != nil {
+				return fmt.Errorf("redirect blocked: %w", err)
+			}
+			targetOrigin, err := urlOrigin(req.URL)
+			if err != nil || targetOrigin != initialOrigin {
+				return fmt.Errorf("cross-origin redirect is not allowed")
+			}
+			return nil
+		},
+	}
+}
+
+func urlOrigin(u *url.URL) (string, error) {
+	if u == nil {
+		return "", fmt.Errorf("URL is required")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("URL scheme must be http or https")
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("URL must not contain userinfo")
+	}
+	if u.Opaque != "" {
+		return "", fmt.Errorf("URL must have an explicit host")
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return "", fmt.Errorf("URL host is required")
+	}
+	port := strings.TrimSpace(u.Port())
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	} else {
+		parsedPort, err := strconv.Atoi(port)
+		if err != nil || parsedPort < 1 || parsedPort > 65535 {
+			return "", fmt.Errorf("URL port is invalid")
+		}
+		port = strconv.Itoa(parsedPort)
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), nil
 }
 
 type Resolver struct {
@@ -96,7 +158,7 @@ func NewResolver(cfg config.Config) (*Resolver, error) {
 		if strings.TrimSpace(resolver.cfg.VaultSecretField) == "" {
 			resolver.cfg.VaultSecretField = "value"
 		}
-		resolver.httpClient = http.DefaultClient
+		resolver.httpClient = newSecretHTTPClient()
 		return resolver, nil
 	case "nomad", "nomad-var", "nomad-variables":
 		if strings.TrimSpace(resolver.cfg.NomadAddr) == "" {
@@ -108,7 +170,7 @@ func NewResolver(cfg config.Config) (*Resolver, error) {
 		if strings.TrimSpace(resolver.cfg.NomadVariableItemKey) == "" {
 			resolver.cfg.NomadVariableItemKey = "value"
 		}
-		resolver.httpClient = http.DefaultClient
+		resolver.httpClient = newSecretHTTPClient()
 		return resolver, nil
 	case "disabled", "none":
 		return resolver, nil
@@ -189,13 +251,14 @@ func (r Resolver) Probe() error {
 func (r Resolver) probeRequest(request *http.Request, label string) error {
 	client := r.httpClient
 	if client == nil {
-		client = http.DefaultClient
+		client = newSecretHTTPClient()
 	}
 	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("%s returned HTTP %d", label, response.StatusCode)
 	}
@@ -243,7 +306,7 @@ func (r Resolver) lookupVault(name string) (string, error) {
 	}
 	client := r.httpClient
 	if client == nil {
-		client = http.DefaultClient
+		client = newSecretHTTPClient()
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -256,9 +319,12 @@ func (r Resolver) lookupVault(name string) (string, error) {
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("vault secret %q returned HTTP %d", name, response.StatusCode)
 	}
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxSecretResponseBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > maxSecretResponseBytes {
+		return "", fmt.Errorf("vault secret %q response exceeds maximum allowed size", name)
 	}
 	var payload struct {
 		Data struct {
@@ -310,7 +376,7 @@ func (r Resolver) lookupNomadVariable(name string) (string, error) {
 	}
 	client := r.httpClient
 	if client == nil {
-		client = http.DefaultClient
+		client = newSecretHTTPClient()
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -323,9 +389,12 @@ func (r Resolver) lookupNomadVariable(name string) (string, error) {
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("nomad variable %q returned HTTP %d", name, response.StatusCode)
 	}
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxSecretResponseBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > maxSecretResponseBytes {
+		return "", fmt.Errorf("nomad variable %q response exceeds maximum allowed size", name)
 	}
 	var payload struct {
 		Items map[string]string `json:"Items"`

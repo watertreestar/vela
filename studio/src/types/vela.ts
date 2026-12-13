@@ -18,6 +18,7 @@ export interface AuthState {
   username?: string;
   displayName?: string;
   authType?: string;
+  mustChangePassword?: boolean;
 }
 
 export interface LocalUser {

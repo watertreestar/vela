@@ -32,5 +32,6 @@ describe("i18n auth errors", () => {
     expect(translateError(forbidden)).toBe("当前账号没有执行该操作的权限");
     expect(translateUserAction(forbidden)).toBe("请联系管理员开通所需权限");
     expect(errorSurface(forbidden)).toBe("toast");
+    expect(translateError({ code: "AUTH_PASSWORD_CHANGE_REQUIRED", status: 403 })).toBe("请先修改初始或重置密码后再继续操作");
   });
 });

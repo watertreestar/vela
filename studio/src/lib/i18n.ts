@@ -6,6 +6,8 @@ const errorMessages: Record<string, string> = {
   AUTH_INVALID_CREDENTIALS: "用户名或密码不正确，或账号已停用",
   AUTH_RATE_LIMITED: "登录失败次数过多，请稍后再试",
   AUTH_LOCAL_ACCOUNT_REQUIRED: "仅内置本地账号支持在此修改密码",
+  AUTH_PASSWORD_CHANGE_REQUIRED: "请先修改初始或重置密码后再继续操作",
+  SECRET_BACKEND_POLICY_VIOLATION: "密钥后端配置超出启动安全边界",
   USER_NOT_FOUND: "用户不存在",
   USER_ALREADY_EXISTS: "用户名已存在",
   USER_LAST_ADMIN_PROTECTED: "系统至少需要保留一个启用中的管理员账号",

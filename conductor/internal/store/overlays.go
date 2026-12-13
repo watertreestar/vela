@@ -2,16 +2,35 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
+	"unicode"
 
 	"vela/conductor/internal/apperr"
 )
 
-var overlayNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var (
+	overlayProductIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	overlayNamePattern      = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+func validateOverlayProductID(productID string) error {
+	if strings.TrimSpace(productID) == "" ||
+		strings.Contains(productID, "..") ||
+		strings.ContainsAny(productID, `/\:`) ||
+		strings.IndexFunc(productID, unicode.IsControl) >= 0 ||
+		!overlayProductIDPattern.MatchString(productID) {
+		return apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("invalid product id %q", productID)).
+			WithField("id").
+			WithParam("id", productID)
+	}
+	return nil
+}
 
 func validateOverlayKind(kind string) error {
 	if kind != "profiles" && kind != "customers" {
@@ -23,7 +42,7 @@ func validateOverlayKind(kind string) error {
 }
 
 func validateOverlayName(name string) error {
-	if name == "" || !overlayNamePattern.MatchString(name) {
+	if name == "" || name == "." || strings.Contains(name, "..") || !overlayNamePattern.MatchString(name) {
 		return apperr.Validation("VALIDATION_INVALID_REQUEST", fmt.Sprintf("invalid overlay name %q", name)).
 			WithField("name").
 			WithParam("name", name)
@@ -31,15 +50,40 @@ func validateOverlayName(name string) error {
 	return nil
 }
 
+func unmarshalOverlayMap(content []byte) (map[string]any, error) {
+	var overlay map[string]any
+	if err := json.Unmarshal(content, &overlay); err != nil {
+		return nil, err
+	}
+	return overlay, nil
+}
+
 func listOverlayFiles(productsDir string, productID string, kind string) ([]OverlayRecord, error) {
+	if err := validateOverlayProductID(productID); err != nil {
+		return nil, err
+	}
 	if err := validateOverlayKind(kind); err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(productsDir, productID, kind)
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
+	productsRoot, err := os.OpenRoot(productsDir)
+	if errors.Is(err, os.ErrNotExist) {
 		return []OverlayRecord{}, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	defer productsRoot.Close()
+
+	dir, err := productsRoot.Open(filepath.Join(productID, kind))
+	if errors.Is(err, os.ErrNotExist) {
+		return []OverlayRecord{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +93,14 @@ func listOverlayFiles(productsDir string, productID string, kind string) ([]Over
 			continue
 		}
 		name := entry.Name()[:len(entry.Name())-len(".json")]
-		overlay, err := readOverlayFile(productsDir, productID, kind, name)
+		if err := validateOverlayName(name); err != nil {
+			return nil, err
+		}
+		content, err := productsRoot.ReadFile(filepath.Join(productID, kind, name+".json"))
+		if err != nil {
+			return nil, err
+		}
+		overlay, err := unmarshalOverlayMap(content)
 		if err != nil {
 			return nil, err
 		}
@@ -62,28 +113,37 @@ func listOverlayFiles(productsDir string, productID string, kind string) ([]Over
 }
 
 func readOverlayFile(productsDir string, productID string, kind string, name string) (map[string]any, error) {
+	if err := validateOverlayProductID(productID); err != nil {
+		return nil, err
+	}
 	if err := validateOverlayKind(kind); err != nil {
 		return nil, err
 	}
 	if err := validateOverlayName(name); err != nil {
 		return nil, err
 	}
-	candidates := []string{
-		filepath.Join(productsDir, productID, kind, name+".json"),
-		filepath.Join(filepath.Dir(productsDir), kind, name+".json"),
-	}
 	var lastErr error
-	for _, file := range candidates {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			lastErr = err
-			continue
+	if productsRoot, err := os.OpenRoot(productsDir); err == nil {
+		content, readErr := productsRoot.ReadFile(filepath.Join(productID, kind, name+".json"))
+		_ = productsRoot.Close()
+		if readErr == nil {
+			return unmarshalOverlayMap(content)
 		}
-		var overlay map[string]any
-		if err := json.Unmarshal(content, &overlay); err != nil {
-			return nil, err
+		lastErr = readErr
+	} else {
+		lastErr = err
+	}
+
+	parentDir := filepath.Dir(filepath.Clean(productsDir))
+	if sharedRoot, err := os.OpenRoot(parentDir); err == nil {
+		content, readErr := sharedRoot.ReadFile(filepath.Join(kind, name+".json"))
+		_ = sharedRoot.Close()
+		if readErr == nil {
+			return unmarshalOverlayMap(content)
 		}
-		return overlay, nil
+		lastErr = readErr
+	} else {
+		lastErr = err
 	}
 	if lastErr != nil {
 		return nil, lastErr
@@ -92,25 +152,37 @@ func readOverlayFile(productsDir string, productID string, kind string, name str
 }
 
 func writeOverlayFile(productsDir string, productID string, kind string, name string, raw json.RawMessage) (OverlayRecord, error) {
+	if err := validateOverlayProductID(productID); err != nil {
+		return OverlayRecord{}, err
+	}
 	if err := validateOverlayKind(kind); err != nil {
 		return OverlayRecord{}, err
 	}
 	if err := validateOverlayName(name); err != nil {
 		return OverlayRecord{}, err
 	}
-	var overlay map[string]any
-	if err := json.Unmarshal(raw, &overlay); err != nil {
-		return OverlayRecord{}, err
-	}
-	dir := filepath.Join(productsDir, productID, kind)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	overlay, err := unmarshalOverlayMap(raw)
+	if err != nil {
 		return OverlayRecord{}, err
 	}
 	content, err := json.MarshalIndent(overlay, "", "  ")
 	if err != nil {
 		return OverlayRecord{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".json"), content, 0o644); err != nil {
+	if err := os.MkdirAll(productsDir, 0o755); err != nil {
+		return OverlayRecord{}, err
+	}
+	productsRoot, err := os.OpenRoot(productsDir)
+	if err != nil {
+		return OverlayRecord{}, err
+	}
+	defer productsRoot.Close()
+
+	relDir := filepath.Join(productID, kind)
+	if err := productsRoot.MkdirAll(relDir, 0o755); err != nil {
+		return OverlayRecord{}, err
+	}
+	if err := productsRoot.WriteFile(filepath.Join(relDir, name+".json"), content, 0o644); err != nil {
 		return OverlayRecord{}, err
 	}
 	return OverlayRecord{Name: name, Kind: kind, Data: overlay}, nil

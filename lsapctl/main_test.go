@@ -363,3 +363,330 @@ func TestLoadOfflineDockerImagesRunsLoadSkipsAndBlocksTraversal(t *testing.T) {
 		t.Fatalf("expected traversal rejection, got err=%v", err)
 	}
 }
+
+func writeTestFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRestoreDefaultBackupPreservesRuntimeDataAndLogs(t *testing.T) {
+	origStop := stopWorkloadBestEffortFn
+	origSystemd := reinstallSystemdUnitsFn
+	origNow := nowFn
+	origOut := outputWriter
+	t.Cleanup(func() {
+		stopWorkloadBestEffortFn = origStop
+		reinstallSystemdUnitsFn = origSystemd
+		nowFn = origNow
+		outputWriter = origOut
+	})
+
+	stopWorkloadBestEffortFn = func(manifest RuntimeManifest, baseDir string, opts Options) {}
+	reinstallSystemdUnitsFn = func(manifest RuntimeManifest, baseDir string, opts Options) error { return nil }
+	nowFn = func() time.Time {
+		return time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	}
+
+	root := t.TempDir()
+	installDir := filepath.Join(root, "lsap")
+	backupRoot := filepath.Join(root, ".lsapctl-backups")
+
+	v1Manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "1.0.0",
+		InstallDir:    installDir,
+	}
+	writeTestRuntimeManifest(t, installDir, v1Manifest)
+	writeTestFiles(t, installDir, map[string]string{
+		"conf/app.yaml":  "version: 1.0.0\n",
+		"app/server.bin": "bin-v1",
+		"data/db.sqlite": "v1-initial-db",
+		"logs/app.log":   "v1-initial-log\n",
+	})
+
+	// Create a default pre-install backup (skips data/ and logs/).
+	backupInstall(v1Manifest, Options{Yes: true, BackupDir: backupRoot})
+	backups, err := listBackups(installDir, backupRoot)
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected 1 default backup, got %+v err=%v", backups, err)
+	}
+	if pathExists(filepath.Join(backups[0].Path, "data")) || pathExists(filepath.Join(backups[0].Path, "logs")) {
+		t.Fatalf("default backup must not contain data/ or logs/")
+	}
+
+	// Simulate upgrade to v2 and runtime mutations in data/ and logs/.
+	v2Manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "2.0.0",
+		InstallDir:    installDir,
+	}
+	writeTestRuntimeManifest(t, installDir, v2Manifest)
+	writeTestFiles(t, installDir, map[string]string{
+		"conf/app.yaml":  "version: 2.0.0\n",
+		"app/server.bin": "bin-v2",
+		"app/v2-only.go": "only-in-v2",
+		"data/db.sqlite": "live-prod-db-bytes-\x00\x01\x02",
+		"logs/app.log":   "live-prod-log-line-1\nlive-prod-log-line-2\n",
+	})
+
+	// Dry-run should report preserved paths without modifying files.
+	dryRes, err := executeRestore(installDir, "", Options{Yes: true, DryRun: true, BackupDir: backupRoot})
+	if err != nil {
+		t.Fatalf("dry-run restore failed: %v", err)
+	}
+	if strings.Join(dryRes.PreservedPaths, ",") != "data,logs" {
+		t.Fatalf("expected dry-run preservedPaths [data logs], got %v", dryRes.PreservedPaths)
+	}
+
+	// Execute real restore and verify JSON output.
+	res, err := executeRestore(installDir, "", Options{Yes: true, JSON: true, BackupDir: backupRoot})
+	if err != nil {
+		t.Fatalf("restore failed: %v", err)
+	}
+	var buf bytes.Buffer
+	outputWriter = &buf
+	printRestoreResult(res, true)
+	var decoded RestoreResult
+	if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil {
+		t.Fatalf("failed to decode restore JSON: %v\n%s", err, buf.String())
+	}
+	if strings.Join(decoded.PreservedPaths, ",") != "data,logs" {
+		t.Fatalf("expected restored JSON preservedPaths [data logs], got %v", decoded.PreservedPaths)
+	}
+
+	// Application files restored to v1 and v2-only file removed.
+	gotConf, err := os.ReadFile(filepath.Join(installDir, "conf", "app.yaml"))
+	if err != nil || string(gotConf) != "version: 1.0.0\n" {
+		t.Fatalf("expected v1 conf/app.yaml, got %q err=%v", string(gotConf), err)
+	}
+	gotBin, err := os.ReadFile(filepath.Join(installDir, "app", "server.bin"))
+	if err != nil || string(gotBin) != "bin-v1" {
+		t.Fatalf("expected v1 app/server.bin, got %q err=%v", string(gotBin), err)
+	}
+	if pathExists(filepath.Join(installDir, "app", "v2-only.go")) {
+		t.Fatalf("expected v2-only file to be removed on restore")
+	}
+
+	// Runtime data/ and logs/ bytes preserved untouched.
+	gotDB, err := os.ReadFile(filepath.Join(installDir, "data", "db.sqlite"))
+	if err != nil || string(gotDB) != "live-prod-db-bytes-\x00\x01\x02" {
+		t.Fatalf("expected data/db.sqlite preserved verbatim, got %q err=%v", string(gotDB), err)
+	}
+	gotLog, err := os.ReadFile(filepath.Join(installDir, "logs", "app.log"))
+	if err != nil || string(gotLog) != "live-prod-log-line-1\nlive-prod-log-line-2\n" {
+		t.Fatalf("expected logs/app.log preserved verbatim, got %q err=%v", string(gotLog), err)
+	}
+
+	// Pre-restore safety backup still captured the full v2 directory.
+	safetyDB, err := os.ReadFile(filepath.Join(res.PreRestoreBackup, "data", "db.sqlite"))
+	if err != nil || string(safetyDB) != "live-prod-db-bytes-\x00\x01\x02" {
+		t.Fatalf("expected pre-restore backup to contain data/db.sqlite, got %q err=%v", string(safetyDB), err)
+	}
+}
+
+func TestRestoreNestedPreservedPathsKeepDataAndCleanSiblings(t *testing.T) {
+	origStop := stopWorkloadBestEffortFn
+	origSystemd := reinstallSystemdUnitsFn
+	origNow := nowFn
+	t.Cleanup(func() {
+		stopWorkloadBestEffortFn = origStop
+		reinstallSystemdUnitsFn = origSystemd
+		nowFn = origNow
+	})
+
+	stopWorkloadBestEffortFn = func(manifest RuntimeManifest, baseDir string, opts Options) {}
+	reinstallSystemdUnitsFn = func(manifest RuntimeManifest, baseDir string, opts Options) error { return nil }
+	nowFn = func() time.Time {
+		return time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)
+	}
+
+	root := t.TempDir()
+	installDir := filepath.Join(root, "lsap")
+	backupRoot := filepath.Join(root, ".lsapctl-backups")
+	backupDir := filepath.Join(backupRoot, "lsap-20261212-090000")
+
+	// Current v2 declares var/data and state/runtime; restored v1 declares var/data.
+	// Merging both manifests must protect both var/data and state/runtime.
+	currentManifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "2.0.0",
+		InstallDir:    installDir,
+		PreservePaths: []string{"var/data", "state/runtime"},
+	}
+	writeTestRuntimeManifest(t, installDir, currentManifest)
+	writeTestFiles(t, installDir, map[string]string{
+		"marker.txt":               "v2",
+		"var/data/keep.txt":        "keep-me-forever",
+		"var/data/nested/deep.dat": "deep-state",
+		"var/cache/old.txt":        "v2-cache-content",
+		"var/cache/stale.txt":      "remove-me",
+		"var/sibling.txt":          "remove-sibling",
+		"state/runtime/live.db":    "live-state-from-v2",
+		"state/tmp/junk.txt":       "remove-state-tmp",
+	})
+
+	restoredManifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "1.0.0",
+		InstallDir:    installDir,
+		PreservePaths: []string{"var/data"},
+	}
+	writeTestRuntimeManifest(t, backupDir, restoredManifest)
+	writeTestFiles(t, backupDir, map[string]string{
+		"marker.txt":        "v1",
+		"var/cache/old.txt": "v1-cache-restored",
+	})
+
+	res, err := executeRestore(installDir, backupDir, Options{Yes: true, BackupDir: backupRoot})
+	if err != nil {
+		t.Fatalf("restore with nested preservePaths failed: %v", err)
+	}
+	if strings.Join(res.PreservedPaths, ",") != "var/data,state/runtime" {
+		t.Fatalf("expected preservedPaths [var/data state/runtime], got %v", res.PreservedPaths)
+	}
+
+	// Nested preserved paths remain intact.
+	gotKeep, err := os.ReadFile(filepath.Join(installDir, "var", "data", "keep.txt"))
+	if err != nil || string(gotKeep) != "keep-me-forever" {
+		t.Fatalf("expected var/data/keep.txt preserved, got %q err=%v", string(gotKeep), err)
+	}
+	gotDeep, err := os.ReadFile(filepath.Join(installDir, "var", "data", "nested", "deep.dat"))
+	if err != nil || string(gotDeep) != "deep-state" {
+		t.Fatalf("expected var/data/nested/deep.dat preserved, got %q err=%v", string(gotDeep), err)
+	}
+	gotState, err := os.ReadFile(filepath.Join(installDir, "state", "runtime", "live.db"))
+	if err != nil || string(gotState) != "live-state-from-v2" {
+		t.Fatalf("expected state/runtime/live.db preserved, got %q err=%v", string(gotState), err)
+	}
+
+	// Sibling non-preserved entries under shared ancestors were cleaned and restored from backup.
+	gotCache, err := os.ReadFile(filepath.Join(installDir, "var", "cache", "old.txt"))
+	if err != nil || string(gotCache) != "v1-cache-restored" {
+		t.Fatalf("expected var/cache/old.txt restored to v1, got %q err=%v", string(gotCache), err)
+	}
+	for _, shouldBeGone := range []string{
+		filepath.Join(installDir, "var", "cache", "stale.txt"),
+		filepath.Join(installDir, "var", "sibling.txt"),
+		filepath.Join(installDir, "state", "tmp", "junk.txt"),
+	} {
+		if pathExists(shouldBeGone) {
+			t.Fatalf("expected non-preserved sibling %s to be cleaned", shouldBeGone)
+		}
+	}
+	gotMarker, err := os.ReadFile(filepath.Join(installDir, "marker.txt"))
+	if err != nil || string(gotMarker) != "v1" {
+		t.Fatalf("expected marker.txt restored to v1, got %q err=%v", string(gotMarker), err)
+	}
+}
+
+func TestRestoreBackupContainingDataOverwritesAndRestoresData(t *testing.T) {
+	origStop := stopWorkloadBestEffortFn
+	origSystemd := reinstallSystemdUnitsFn
+	origNow := nowFn
+	t.Cleanup(func() {
+		stopWorkloadBestEffortFn = origStop
+		reinstallSystemdUnitsFn = origSystemd
+		nowFn = origNow
+	})
+
+	stopWorkloadBestEffortFn = func(manifest RuntimeManifest, baseDir string, opts Options) {}
+	reinstallSystemdUnitsFn = func(manifest RuntimeManifest, baseDir string, opts Options) error { return nil }
+	ts := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	nowFn = func() time.Time {
+		cur := ts
+		ts = ts.Add(time.Minute)
+		return cur
+	}
+
+	root := t.TempDir()
+	installDir := filepath.Join(root, "lsap")
+	backupRoot := filepath.Join(root, ".lsapctl-backups")
+
+	v1Manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "1.0.0",
+		InstallDir:    installDir,
+	}
+	writeTestRuntimeManifest(t, installDir, v1Manifest)
+	writeTestFiles(t, installDir, map[string]string{
+		"conf/app.yaml":  "version: 1.0.0\n",
+		"data/db.sqlite": "v1-data-snapshot",
+		"logs/app.log":   "v1-log-snapshot",
+	})
+
+	// Explicit --backup-data backup includes data/ and logs/.
+	backupInstall(v1Manifest, Options{Yes: true, BackupDir: backupRoot, BackupData: true})
+	backups, err := listBackups(installDir, backupRoot)
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected 1 backup with data, got %+v err=%v", backups, err)
+	}
+	dataBackupPath := backups[0].Path
+	if !pathExists(filepath.Join(dataBackupPath, "data", "db.sqlite")) {
+		t.Fatalf("expected --backup-data backup to contain data/db.sqlite")
+	}
+
+	// Mutate installDir data/ and logs/ to simulate v2 state.
+	v2Manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "2.0.0",
+		InstallDir:    installDir,
+	}
+	writeTestRuntimeManifest(t, installDir, v2Manifest)
+	writeTestFiles(t, installDir, map[string]string{
+		"conf/app.yaml":   "version: 2.0.0\n",
+		"data/db.sqlite":  "v2-mutated-data",
+		"data/v2-only.db": "should-be-cleaned-by-data-restore",
+		"logs/app.log":    "v2-mutated-log",
+	})
+
+	// 1. Restore from --backup-data backup overwrites data/ and logs/.
+	res, err := executeRestore(installDir, dataBackupPath, Options{Yes: true, BackupDir: backupRoot})
+	if err != nil {
+		t.Fatalf("restore from --backup-data backup failed: %v", err)
+	}
+	if len(res.PreservedPaths) != 0 {
+		t.Fatalf("expected no skipped preservedPaths when backup includes data/ and logs/, got %v", res.PreservedPaths)
+	}
+	gotDB, err := os.ReadFile(filepath.Join(installDir, "data", "db.sqlite"))
+	if err != nil || string(gotDB) != "v1-data-snapshot" {
+		t.Fatalf("expected data/db.sqlite restored from backup, got %q err=%v", string(gotDB), err)
+	}
+	if pathExists(filepath.Join(installDir, "data", "v2-only.db")) {
+		t.Fatalf("expected data/v2-only.db removed when restoring backup that contains data/")
+	}
+	gotLog, err := os.ReadFile(filepath.Join(installDir, "logs", "app.log"))
+	if err != nil || string(gotLog) != "v1-log-snapshot" {
+		t.Fatalf("expected logs/app.log restored from backup, got %q err=%v", string(gotLog), err)
+	}
+
+	// 2. Restore from pre-restore safety backup (which also contains data/) restores v2 data back.
+	res2, err := executeRestore(installDir, res.PreRestoreBackup, Options{Yes: true, BackupDir: backupRoot})
+	if err != nil {
+		t.Fatalf("restore from pre-restore safety backup failed: %v", err)
+	}
+	if len(res2.PreservedPaths) != 0 {
+		t.Fatalf("expected no skipped preservedPaths when restoring pre-restore backup, got %v", res2.PreservedPaths)
+	}
+	gotDB2, err := os.ReadFile(filepath.Join(installDir, "data", "db.sqlite"))
+	if err != nil || string(gotDB2) != "v2-mutated-data" {
+		t.Fatalf("expected data/db.sqlite restored from pre-restore backup, got %q err=%v", string(gotDB2), err)
+	}
+	gotExtra2, err := os.ReadFile(filepath.Join(installDir, "data", "v2-only.db"))
+	if err != nil || string(gotExtra2) != "should-be-cleaned-by-data-restore" {
+		t.Fatalf("expected data/v2-only.db restored from pre-restore backup, got %q err=%v", string(gotExtra2), err)
+	}
+}

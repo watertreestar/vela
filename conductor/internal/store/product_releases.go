@@ -150,6 +150,28 @@ func (s *JSONStore) writeChannelPointersLocked(items []domain.ChannelPointer) er
 	}
 	return writeJSONAtomic(s.channelPointersPath(), items)
 }
+func productReleaseNotFoundError() error {
+	return apperr.New(apperr.KindNotFound, "RELEASE_NOT_FOUND", "product release was not found")
+}
+
+func channelPointerNotFoundError() error {
+	return apperr.New(apperr.KindNotFound, "CHANNEL_POINTER_NOT_FOUND", "channel pointer was not found")
+}
+
+func (s *JSONStore) readChannelAccessPoliciesLocked() ([]domain.ChannelAccessPolicy, error) {
+	if err := s.recoverReleaseTransactionLocked(); err != nil {
+		return nil, err
+	}
+	var items []domain.ChannelAccessPolicy
+	if err := readReleaseProjection(s.channelPoliciesPath(), &items); err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []domain.ChannelAccessPolicy{}, nil
+	}
+	return items, nil
+}
+
 func readReleaseProjection(path string, result any) error {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -184,34 +206,6 @@ func createProductRelease(s releaseTransactor, release domain.ProductRelease) er
 		t.Releases = append(t.Releases, release)
 		return nil
 	})
-}
-func readProductRelease(s releaseTransactor, id string) (domain.ProductRelease, error) {
-	var result domain.ProductRelease
-	err := s.ReleaseTransaction(func(t *ReleaseTransaction) error {
-		r, err := t.Release(id)
-		if err != nil {
-			return err
-		}
-		result = *r
-		return nil
-	})
-	return result, err
-}
-func listProductReleases(s releaseTransactor, filter domain.ProductReleaseFilter) ([]domain.ProductRelease, error) {
-	result := []domain.ProductRelease{}
-	err := s.ReleaseTransaction(func(t *ReleaseTransaction) error {
-		for _, r := range t.Releases {
-			if productReleaseMatchesFilter(r, filter) {
-				result = append(result, r)
-			}
-		}
-		return nil
-	})
-	sortProductReleases(result)
-	if filter.Limit > 0 && len(result) > filter.Limit {
-		result = result[:filter.Limit]
-	}
-	return result, err
 }
 func updateProductRelease(s releaseTransactor, id string, expected int, update func(*domain.ProductRelease) error) (domain.ProductRelease, error) {
 	var result domain.ProductRelease
@@ -296,31 +290,6 @@ func (t *ReleaseTransaction) ActivatePointer(incoming domain.ChannelPointer) dom
 	t.Pointers = append(t.Pointers, merged)
 	return merged
 }
-func readChannelPointer(s releaseTransactor, product, target, channel string) (domain.ChannelPointer, error) {
-	var result domain.ChannelPointer
-	err := s.ReleaseTransaction(func(t *ReleaseTransaction) error {
-		p, err := t.Pointer(product, target, channel)
-		if err != nil {
-			return err
-		}
-		result = *p
-		return nil
-	})
-	return result, err
-}
-func listChannelPointers(s releaseTransactor, product, channel string) ([]domain.ChannelPointer, error) {
-	result := []domain.ChannelPointer{}
-	err := s.ReleaseTransaction(func(t *ReleaseTransaction) error {
-		for _, p := range t.Pointers {
-			if (product == "" || p.ProductID == product) && (channel == "" || p.Channel == channel) {
-				result = append(result, p)
-			}
-		}
-		return nil
-	})
-	sortChannelPointers(result)
-	return result, err
-}
 func rollbackChannelPointer(s releaseTransactor, product, target, channel string, update func(*domain.ChannelPointer) error) (domain.ChannelPointer, error) {
 	var result domain.ChannelPointer
 	err := s.ReleaseTransaction(func(t *ReleaseTransaction) error {
@@ -349,18 +318,6 @@ func (s *JSONStore) CreateProductRelease(r domain.ProductRelease) error {
 func (s *PostgresStore) CreateProductRelease(r domain.ProductRelease) error {
 	return createProductRelease(s, r)
 }
-func (s *JSONStore) ReadProductRelease(id string) (domain.ProductRelease, error) {
-	return readProductRelease(s, id)
-}
-func (s *PostgresStore) ReadProductRelease(id string) (domain.ProductRelease, error) {
-	return readProductRelease(s, id)
-}
-func (s *JSONStore) ListProductReleases(f domain.ProductReleaseFilter) ([]domain.ProductRelease, error) {
-	return listProductReleases(s, f)
-}
-func (s *PostgresStore) ListProductReleases(f domain.ProductReleaseFilter) ([]domain.ProductRelease, error) {
-	return listProductReleases(s, f)
-}
 func (s *JSONStore) UpdateProductRelease(id string, e int, u func(*domain.ProductRelease) error) (domain.ProductRelease, error) {
 	return updateProductRelease(s, id, e, u)
 }
@@ -372,18 +329,6 @@ func (s *JSONStore) PublishProductReleaseAtomic(id string, e int, u func(*domain
 }
 func (s *PostgresStore) PublishProductReleaseAtomic(id string, e int, u func(*domain.ProductRelease) error, p []domain.ChannelPointer, ids []string) (domain.ProductRelease, []domain.ChannelPointer, error) {
 	return publishProductRelease(s, id, e, u, p, ids)
-}
-func (s *JSONStore) ReadChannelPointer(p, t, c string) (domain.ChannelPointer, error) {
-	return readChannelPointer(s, p, t, c)
-}
-func (s *PostgresStore) ReadChannelPointer(p, t, c string) (domain.ChannelPointer, error) {
-	return readChannelPointer(s, p, t, c)
-}
-func (s *JSONStore) ListChannelPointers(p, c string) ([]domain.ChannelPointer, error) {
-	return listChannelPointers(s, p, c)
-}
-func (s *PostgresStore) ListChannelPointers(p, c string) ([]domain.ChannelPointer, error) {
-	return listChannelPointers(s, p, c)
 }
 func (s *JSONStore) RollbackChannelPointer(p, t, c string, u func(*domain.ChannelPointer) error) (domain.ChannelPointer, error) {
 	return rollbackChannelPointer(s, p, t, c, u)

@@ -67,7 +67,8 @@ type authPrincipal struct {
 	Role string
 	// OIDC carries an issuer-scoped key; legacy actor IDs stay compatible with
 	// existing audit/release records. Local/static keys are derived server-side.
-	ReaderKey string
+	ReaderKey          string
+	MustChangePassword bool
 }
 
 type authPrincipalContextKey struct{}
@@ -109,11 +110,33 @@ func (s Server) requireAuth(w http.ResponseWriter, r *http.Request, roles ...str
 		writeAPIError(w, http.StatusUnauthorized, "AUTH_REQUIRED", "", nil)
 		return authPrincipal{}, false
 	}
+	if principal.MustChangePassword && !isPasswordChangeExemptRequest(r) {
+		writePasswordChangeRequired(w)
+		return authPrincipal{}, false
+	}
 	if !principalCan(principal, roles...) {
 		writeAPIError(w, http.StatusForbidden, "AUTH_FORBIDDEN", "", nil)
 		return authPrincipal{}, false
 	}
 	return principal, true
+}
+
+func isPasswordChangeExemptRequest(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet:
+		return r.URL.Path == "/api/auth/me"
+	case http.MethodPost:
+		return r.URL.Path == "/api/auth/change-password" || r.URL.Path == "/api/auth/logout"
+	default:
+		return false
+	}
+}
+
+func writePasswordChangeRequired(w http.ResponseWriter) {
+	writeAPIError(w, http.StatusForbidden, "AUTH_PASSWORD_CHANGE_REQUIRED", "password change is required before accessing this resource", nil)
 }
 
 func (s Server) authenticate(r *http.Request) (authPrincipal, bool) {
@@ -325,6 +348,7 @@ func (s Server) authenticateSessionToken(token string, now time.Time) (authPrinc
 			return authPrincipal{}, false
 		}
 	}
+	mustChangePassword := false
 	if strings.HasPrefix(claims.Subject, localSubjectPrefix) {
 		if s.store == nil {
 			return authPrincipal{}, false
@@ -334,8 +358,14 @@ func (s Server) authenticateSessionToken(token string, now time.Time) (authPrinc
 		if err != nil || !user.Enabled || user.Role != claims.Role {
 			return authPrincipal{}, false
 		}
+		mustChangePassword = user.MustChangePassword
 	}
-	return authPrincipal{ID: claims.Subject, Role: claims.Role, ReaderKey: claims.ReaderKey}, true
+	return authPrincipal{
+		ID:                 claims.Subject,
+		Role:               claims.Role,
+		ReaderKey:          claims.ReaderKey,
+		MustChangePassword: mustChangePassword,
+	}, true
 }
 
 func signSessionToken(claims sessionTokenClaims, key string) (string, error) {

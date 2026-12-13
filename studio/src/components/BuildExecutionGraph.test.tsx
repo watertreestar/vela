@@ -32,9 +32,19 @@ describe("BuildExecutionGraph", () => {
 
     expect(screen.getByRole("heading", { name: "构建运行图" })).toBeInTheDocument();
     expect(screen.getByText("创建构建")).toBeInTheDocument();
-    expect(screen.getByRole("button", {name: /Runner 执行/})).toBeInTheDocument();
+    const failedBtn = screen.getByRole("button", { name: /Runner 执行/ });
+    expect(failedBtn).toBeInTheDocument();
+    expect(failedBtn).toHaveClass("ant-btn", "ant-btn-text", "vela-graph-step");
+    expect(failedBtn).toHaveAttribute("type", "button");
     expect(screen.getByText("失败")).toBeInTheDocument();
     expect(screen.getByText("dagger exited with status 1")).toBeInTheDocument();
+  });
+
+  it("renders empty state when graph or nodes are missing", () => {
+    const { rerender } = render(<BuildExecutionGraph graph={null} />);
+    expect(screen.getByText("服务端尚未返回运行图，可稍后刷新构建详情。")).toBeInTheDocument();
+    rerender(<BuildExecutionGraph graph={{ buildId: "build-empty", nodes: [] }} />);
+    expect(screen.getByText("服务端尚未返回运行图，可稍后刷新构建详情。")).toBeInTheDocument();
   });
 
   it("marks only active stages busy and exposes details on demand", async () => {

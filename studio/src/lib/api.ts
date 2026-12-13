@@ -202,9 +202,10 @@ function readStoredAuth(): AuthState {
       username: typeof parsed.username === "string" ? parsed.username : "",
       displayName: typeof parsed.displayName === "string" ? parsed.displayName : "",
       authType: typeof parsed.authType === "string" ? parsed.authType : "",
+      mustChangePassword: parsed.mustChangePassword === true,
     };
   } catch {
-    return { token: "", role: "", source: "", username: "", displayName: "", authType: "" };
+    return { token: "", role: "", source: "", username: "", displayName: "", authType: "", mustChangePassword: false };
   }
 }
 
@@ -242,6 +243,7 @@ export function setAuthState(auth: Partial<AuthState> | null | undefined): void 
     username: String(auth?.username || "").trim() || undefined,
     displayName: String(auth?.displayName || "").trim() || undefined,
     authType: String(auth?.authType || "").trim() || undefined,
+    mustChangePassword: auth?.mustChangePassword ? true : undefined,
   };
   if (!next.token) {
     window.localStorage?.removeItem(AUTH_STORAGE_KEY);
@@ -552,10 +554,21 @@ function cleanOIDCCallbackURL(): void {
 }
 
 export const AUTH_REQUIRED_EVENT = "vela:auth-required";
+export const PASSWORD_CHANGE_REQUIRED_EVENT = "vela:password-change-required";
 
 function notifyAuthRequiredIfNeeded(error: ApiError, path: string): void {
+  if (error.status === 403 && error.code === "AUTH_PASSWORD_CHANGE_REQUIRED") {
+    const current = getAuthState();
+    if (current.token && !current.mustChangePassword) {
+      setAuthState({ ...current, mustChangePassword: true });
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(PASSWORD_CHANGE_REQUIRED_EVENT));
+    }
+    return;
+  }
   if (error.status !== 401 && error.code !== "AUTH_REQUIRED") return;
-  if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/oidc") || path.startsWith("/api/auth/password")) return;
+  if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/oidc") || path.startsWith("/api/auth/change-password")) return;
   const hadToken = Boolean(getAuthState().token);
   clearAuthState();
   if (typeof window !== "undefined") {

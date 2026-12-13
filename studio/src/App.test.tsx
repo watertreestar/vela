@@ -926,4 +926,202 @@ describe("AntD 控制台业务合约", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("用户名或密码不正确，或账号已停用");
     expect(screen.getByRole("alert")).not.toHaveTextContent("请求失败");
   });
+
+  it("修改密码输错当前密码时不清空会话、不跳转登录页且保留页面未保存草稿", async () => {
+    const state = setupApi();
+    const baseFetch = state.fetchMock;
+    localStorage.setItem(
+      "packaging.auth",
+      JSON.stringify({
+        token: "pps_local_active_token",
+        role: "admin",
+        source: "local",
+        username: "admin",
+        displayName: "系统管理员",
+        authType: "local",
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+        const url = new URL(typeof input === "string" ? input : input.toString(), "http://localhost:8080");
+        if (url.pathname === "/api/auth/config") {
+          return response({ enabled: true, localLoginEnabled: true, oidcEnabled: false });
+        }
+        if (url.pathname === "/api/auth/me") {
+          return response({
+            id: "usr_admin",
+            role: "admin",
+            authType: "local",
+            username: "admin",
+            displayName: "系统管理员",
+            mustChangePassword: false,
+          });
+        }
+        if (url.pathname === "/api/auth/change-password" && options?.method === "POST") {
+          return response(
+            {
+              error: {
+                code: "AUTH_INVALID_CREDENTIALS",
+                message: "current password is incorrect",
+              },
+            },
+            401,
+          );
+        }
+        return baseFetch(input, options);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "总览" });
+    await open(user, "发起构建");
+    const customerInput = screen.getByPlaceholderText("可选，例如 city-bank");
+    await user.type(customerInput, "unsaved-bank-draft");
+    expect(customerInput).toHaveValue("unsaved-bank-draft");
+
+    await user.click(screen.getByRole("button", { name: "认证与角色" }));
+    await user.click(await screen.findByRole("tab", { name: "修改密码" }));
+    await user.type(screen.getByLabelText("当前密码"), "wrong-old-pass");
+    await user.type(screen.getByLabelText("新密码"), "NewStrongPass123!");
+    await user.type(screen.getByLabelText("确认新密码"), "NewStrongPass123!");
+    await user.click(screen.getByRole("button", { name: "更新密码" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("用户名或密码不正确，或账号已停用");
+    expect(window.location.pathname).not.toBe("/login");
+    expect(JSON.parse(localStorage.getItem("packaging.auth") || "{}")).toMatchObject({
+      token: "pps_local_active_token",
+    });
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByPlaceholderText("可选，例如 city-bank")).toHaveValue("unsaved-bank-draft");
+  });
+
+  it("首次登录需强制改密时弹出不可关闭弹窗且改密成功后刷新工作台", async () => {
+    const state = setupApi();
+    const baseFetch = state.fetchMock;
+    let passwordChanged = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+        const url = new URL(typeof input === "string" ? input : input.toString(), "http://localhost:8080");
+        if (url.pathname === "/api/auth/config") {
+          return response({ enabled: true, localLoginEnabled: true, oidcEnabled: false });
+        }
+        if (url.pathname === "/api/auth/login" && options?.method === "POST") {
+          return response({
+            token: "pps_local_temp_token",
+            expiresAt: "2026-12-07T00:00:00Z",
+            user: {
+              id: "usr_ops",
+              username: "ops.bob",
+              displayName: "Bob Ops",
+              role: "operator",
+              enabled: true,
+              mustChangePassword: true,
+            },
+          });
+        }
+        if (url.pathname === "/api/auth/change-password" && options?.method === "POST") {
+          passwordChanged = true;
+          return response({
+            token: "pps_local_fresh_token",
+            expiresAt: "2026-12-07T01:00:00Z",
+            user: {
+              id: "usr_ops",
+              username: "ops.bob",
+              displayName: "Bob Ops",
+              role: "operator",
+              enabled: true,
+              mustChangePassword: false,
+            },
+          });
+        }
+        if (!passwordChanged && (url.pathname === "/api/products" || url.pathname === "/api/builds")) {
+          return response(
+            {
+              error: {
+                code: "AUTH_PASSWORD_CHANGE_REQUIRED",
+                message: "password change is required before accessing this resource",
+              },
+            },
+            403,
+          );
+        }
+        return baseFetch(input, options);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "登录工作台" })).toBeInTheDocument();
+    await user.type(screen.getByLabelText("用户名"), "ops.bob");
+    await user.type(screen.getByLabelText("密码"), "TempPass123!");
+    await user.click(screen.getByRole("button", { name: /^登\s*录$/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "强制修改密码" });
+    expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /取\s*消/ })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "确认修改密码" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "退出登录" })).toBeInTheDocument();
+    expect(state.calls.some((call) => call.path === "/api/products")).toBe(false);
+
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "强制修改密码" })).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText("当前密码"), "TempPass123!");
+    await user.type(within(dialog).getByLabelText("新密码"), "NewSecurePass123!");
+    await user.type(within(dialog).getByLabelText("确认新密码"), "NewSecurePass123!");
+    await user.click(within(dialog).getByRole("button", { name: "确认修改密码" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "强制修改密码" })).not.toBeInTheDocument());
+    expect(JSON.parse(localStorage.getItem("packaging.auth") || "{}")).toMatchObject({
+      token: "pps_local_fresh_token",
+    });
+    expect(JSON.parse(localStorage.getItem("packaging.auth") || "{}").mustChangePassword).toBeUndefined();
+    expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
+    expect(state.calls.some((call) => call.path === "/api/products")).toBe(true);
+  });
+
+  it("刷新恢复本地会话时通过 /api/auth/me 校验强制改密状态", async () => {
+    const state = setupApi();
+    const baseFetch = state.fetchMock;
+    localStorage.setItem(
+      "packaging.auth",
+      JSON.stringify({
+        token: "pps_local_restored_token",
+        role: "operator",
+        source: "local",
+        username: "ops.bob",
+        displayName: "Bob Ops",
+        authType: "local",
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+        const url = new URL(typeof input === "string" ? input : input.toString(), "http://localhost:8080");
+        if (url.pathname === "/api/auth/config") {
+          return response({ enabled: true, localLoginEnabled: true, oidcEnabled: false });
+        }
+        if (url.pathname === "/api/auth/me") {
+          return response({
+            id: "usr_ops",
+            role: "operator",
+            authType: "local",
+            username: "ops.bob",
+            displayName: "Bob Ops",
+            mustChangePassword: true,
+          });
+        }
+        return baseFetch(input, options);
+      }),
+    );
+
+    render(<App />);
+    const dialog = await screen.findByRole("dialog", { name: "强制修改密码" });
+    expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "确认修改密码" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "退出登录" })).toBeInTheDocument();
+    expect(state.calls.some((call) => call.path === "/api/products")).toBe(false);
+  });
 });

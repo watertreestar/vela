@@ -1186,3 +1186,76 @@ func limitAuditEvents(events []domain.AuditEvent, limit int) []domain.AuditEvent
 func nowUTC() time.Time {
 	return time.Now().UTC()
 }
+
+func (s *JSONStore) ReadProductRelease(id string) (domain.ProductRelease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, err := s.readProductReleasesLocked()
+	if err != nil {
+		return domain.ProductRelease{}, err
+	}
+	for _, item := range items {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return domain.ProductRelease{}, productReleaseNotFoundError()
+}
+
+func (s *JSONStore) ListProductReleases(filter domain.ProductReleaseFilter) ([]domain.ProductRelease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, err := s.readProductReleasesLocked()
+	if err != nil {
+		return nil, err
+	}
+	result := []domain.ProductRelease{}
+	for _, item := range items {
+		if productReleaseMatchesFilter(item, filter) {
+			result = append(result, item)
+		}
+	}
+	sortProductReleases(result)
+	if filter.Limit > 0 && len(result) > filter.Limit {
+		result = result[:filter.Limit]
+	}
+	return result, nil
+}
+
+func (s *JSONStore) ReadChannelPointer(productID string, target string, channel string) (domain.ChannelPointer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, err := s.readChannelPointersLocked()
+	if err != nil {
+		return domain.ChannelPointer{}, err
+	}
+	for _, item := range items {
+		if item.ProductID == productID && item.Target == target && item.Channel == channel {
+			return item, nil
+		}
+	}
+	return domain.ChannelPointer{}, channelPointerNotFoundError()
+}
+
+func (s *JSONStore) ListChannelPointers(productID string, channel string) ([]domain.ChannelPointer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items, err := s.readChannelPointersLocked()
+	if err != nil {
+		return nil, err
+	}
+	result := []domain.ChannelPointer{}
+	for _, item := range items {
+		if (productID == "" || item.ProductID == productID) && (channel == "" || item.Channel == channel) {
+			result = append(result, item)
+		}
+	}
+	sortChannelPointers(result)
+	return result, nil
+}
+
+func (s *JSONStore) ListChannelAccessPolicies() ([]domain.ChannelAccessPolicy, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readChannelAccessPoliciesLocked()
+}

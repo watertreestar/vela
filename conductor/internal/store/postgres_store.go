@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -442,7 +443,7 @@ func (s *PostgresStore) seedProducts(ctx context.Context) error {
 		_, err = s.db.ExecContext(ctx, `
 insert into products (id, manifest, updated_at)
 values ($1, $2::jsonb, now())
-on conflict (id) do update set manifest = excluded.manifest, updated_at = now()
+on conflict (id) do nothing
 `, product.ID, string(content))
 		if err != nil {
 			return err
@@ -1246,4 +1247,143 @@ func sortBuildsNewestFirst(builds []domain.Build) {
 	sort.Slice(builds, func(i, j int) bool {
 		return builds[i].CreatedAt.After(builds[j].CreatedAt)
 	})
+}
+
+func (s *PostgresStore) ReadProductRelease(id string) (domain.ProductRelease, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from product_releases where id = $1`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ProductRelease{}, productReleaseNotFoundError()
+		}
+		return domain.ProductRelease{}, err
+	}
+	var release domain.ProductRelease
+	if err := json.Unmarshal(raw, &release); err != nil {
+		return domain.ProductRelease{}, err
+	}
+	return release, nil
+}
+
+func (s *PostgresStore) ListProductReleases(filter domain.ProductReleaseFilter) ([]domain.ProductRelease, error) {
+	clauses := []string{}
+	args := []any{}
+	addClause := func(column string, value string) {
+		if value == "" {
+			return
+		}
+		args = append(args, value)
+		clauses = append(clauses, fmt.Sprintf("%s = $%d", column, len(args)))
+	}
+	addClause("product_id", filter.ProductID)
+	addClause("target_channel", filter.Channel)
+	addClause("release_status", filter.ReleaseStatus)
+	addClause("docs_status", filter.DocsStatus)
+	query := `select payload from product_releases`
+	if len(clauses) > 0 {
+		query += ` where ` + strings.Join(clauses, ` and `)
+	}
+	query += ` order by updated_at desc, id desc`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []domain.ProductRelease{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var item domain.ProductRelease
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
+		if productReleaseMatchesFilter(item, filter) {
+			result = append(result, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sortProductReleases(result)
+	if filter.Limit > 0 && len(result) > filter.Limit {
+		result = result[:filter.Limit]
+	}
+	return result, nil
+}
+
+func (s *PostgresStore) ReadChannelPointer(productID string, target string, channel string) (domain.ChannelPointer, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from channel_pointers where product_id = $1 and target = $2 and channel = $3`, productID, target, channel).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ChannelPointer{}, channelPointerNotFoundError()
+		}
+		return domain.ChannelPointer{}, err
+	}
+	var pointer domain.ChannelPointer
+	if err := json.Unmarshal(raw, &pointer); err != nil {
+		return domain.ChannelPointer{}, err
+	}
+	return pointer, nil
+}
+
+func (s *PostgresStore) ListChannelPointers(productID string, channel string) ([]domain.ChannelPointer, error) {
+	clauses := []string{}
+	args := []any{}
+	if productID != "" {
+		args = append(args, productID)
+		clauses = append(clauses, fmt.Sprintf("product_id = $%d", len(args)))
+	}
+	if channel != "" {
+		args = append(args, channel)
+		clauses = append(clauses, fmt.Sprintf("channel = $%d", len(args)))
+	}
+	query := `select payload from channel_pointers`
+	if len(clauses) > 0 {
+		query += ` where ` + strings.Join(clauses, ` and `)
+	}
+	query += ` order by product_id, channel, target`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []domain.ChannelPointer{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var item domain.ChannelPointer
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sortChannelPointers(result)
+	return result, nil
+}
+
+func (s *PostgresStore) ListChannelAccessPolicies() ([]domain.ChannelAccessPolicy, error) {
+	var raw []byte
+	if err := s.db.QueryRow(`select payload from system_settings where key = 'release_channel_policies'`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return []domain.ChannelAccessPolicy{}, nil
+		}
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return []domain.ChannelAccessPolicy{}, nil
+	}
+	var policies []domain.ChannelAccessPolicy
+	if err := json.Unmarshal(raw, &policies); err != nil {
+		return nil, err
+	}
+	if policies == nil {
+		return []domain.ChannelAccessPolicy{}, nil
+	}
+	return policies, nil
 }

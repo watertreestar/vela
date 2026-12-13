@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -37,18 +38,16 @@ func (s Server) listProductChannels(w http.ResponseWriter, r *http.Request) {
 		releaseFailure(w, err)
 		return
 	}
-	policies := []domain.ChannelAccessPolicy{}
-	err = s.store.ReleaseTransaction(func(t *store.ReleaseTransaction) error {
-		for _, p := range t.Policies {
-			if p.ProductID == product && (channel == "" || p.Channel == channel) {
-				policies = append(policies, p)
-			}
-		}
-		return nil
-	})
+	allPolicies, err := s.store.ListChannelAccessPolicies()
 	if err != nil {
 		releaseFailure(w, err)
 		return
+	}
+	policies := []domain.ChannelAccessPolicy{}
+	for _, p := range allPolicies {
+		if p.ProductID == product && (channel == "" || p.Channel == channel) {
+			policies = append(policies, p)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pointers": pointers, "policies": policies})
 }
@@ -186,38 +185,34 @@ func (s Server) authorizedChannelPointer(w http.ResponseWriter, r *http.Request)
 		releaseFailure(w, apperr.Validation("VALIDATION_INVALID_REQUEST", err.Error()))
 		return domain.ChannelPointer{}, false
 	}
-	policy := domain.ChannelAccessPolicy{ProductID: product, Target: target, Channel: channel, AccessMode: "platform"}
-	var pointer domain.ChannelPointer
-	err := s.store.ReleaseTransaction(func(t *store.ReleaseTransaction) error {
-		for _, p := range t.Policies {
-			if p.ProductID == product && p.Channel == channel && p.Target == "" {
-				policy = p
-			}
-		}
-		for _, p := range t.Policies {
-			if p.ProductID == product && p.Channel == channel && p.Target == target {
-				policy = p
-			}
-		}
-		p, err := t.Pointer(product, target, channel)
-		if err != nil {
-			return err
-		}
-		pointer = *p
-		return nil
-	})
+	if principal, ok := s.authenticate(r); ok && principal.Role == roleRunner {
+		writeAPIError(w, http.StatusForbidden, "AUTH_FORBIDDEN", "", nil)
+		return domain.ChannelPointer{}, false
+	}
+	policies, err := s.store.ListChannelAccessPolicies()
 	if err != nil {
 		releaseFailure(w, err)
 		return domain.ChannelPointer{}, false
 	}
-	if principal, ok := s.authenticate(r); ok && principal.Role == roleRunner {
-		writeAPIError(w, http.StatusForbidden, "AUTH_FORBIDDEN", "", nil)
-		return domain.ChannelPointer{}, false
+	policy := domain.ChannelAccessPolicy{ProductID: product, Target: target, Channel: channel, AccessMode: "platform"}
+	for _, p := range policies {
+		if p.ProductID == product && p.Channel == channel && p.Target == "" {
+			policy = p
+		}
+	}
+	for _, p := range policies {
+		if p.ProductID == product && p.Channel == channel && p.Target == target {
+			policy = p
+		}
 	}
 	switch policy.AccessMode {
 	case "public":
 	case "token":
 		if principal, ok := s.authenticate(r); ok && principal.Role != roleRunner {
+			if principal.MustChangePassword {
+				writePasswordChangeRequired(w)
+				return domain.ChannelPointer{}, false
+			}
 			break
 		}
 		provided := r.Header.Get("X-Release-Token")
@@ -243,6 +238,11 @@ func (s Server) authorizedChannelPointer(w http.ResponseWriter, r *http.Request)
 			return domain.ChannelPointer{}, false
 		}
 	}
+	pointer, err := s.store.ReadChannelPointer(product, target, channel)
+	if err != nil {
+		releaseFailure(w, err)
+		return domain.ChannelPointer{}, false
+	}
 	return pointer, true
 }
 func (s Server) getPublicChannelLatest(w http.ResponseWriter, r *http.Request) {
@@ -265,19 +265,17 @@ func (s Server) getPublicChannelLatest(w http.ResponseWriter, r *http.Request) {
 		payload["upgradeNotice"] = docs.UpgradeNotice
 	}
 	var online *domain.ProductRelease
-	err := s.store.ReleaseTransaction(func(t *store.ReleaseTransaction) error {
-		for i := range t.Releases {
-			if t.Releases[i].ID == pointer.CurrentProductReleaseID {
-				copy := t.Releases[i]
-				online = &copy
-				break
+	if strings.TrimSpace(pointer.CurrentProductReleaseID) != "" {
+		release, err := s.store.ReadProductRelease(pointer.CurrentProductReleaseID)
+		if err == nil {
+			online = &release
+		} else {
+			var appErr *apperr.AppError
+			if !errors.As(err, &appErr) || appErr.Kind != apperr.KindNotFound {
+				releaseFailure(w, err)
+				return
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		releaseFailure(w, err)
-		return
 	}
 	if online != nil && len(online.NotesRevisions) > 0 {
 		if notes := online.ProductNotes; notes != nil {

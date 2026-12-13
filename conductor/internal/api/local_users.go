@@ -367,12 +367,39 @@ func (s Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 		Summary:      "local user changed password and revoked prior sessions",
 		Metadata:     map[string]string{"username": user.Username},
 	})
+	view := user.View()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
 		"token":     newToken,
 		"expiresAt": expiresAt,
-		"user":      user.View(),
+		"user": localUserPasswordChangeView{
+			ID:                 view.ID,
+			Username:           view.Username,
+			DisplayName:        view.DisplayName,
+			Role:               view.Role,
+			Enabled:            view.Enabled,
+			MustChangePassword: view.MustChangePassword,
+			CreatedBy:          view.CreatedBy,
+			CreatedAt:          view.CreatedAt,
+			UpdatedAt:          view.UpdatedAt,
+			LastLoginAt:        view.LastLoginAt,
+			PasswordUpdatedAt:  view.PasswordUpdatedAt,
+		},
 	})
+}
+
+type localUserPasswordChangeView struct {
+	ID                 string     `json:"id"`
+	Username           string     `json:"username"`
+	DisplayName        string     `json:"displayName"`
+	Role               string     `json:"role"`
+	Enabled            bool       `json:"enabled"`
+	MustChangePassword bool       `json:"mustChangePassword"`
+	CreatedBy          string     `json:"createdBy,omitempty"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
+	LastLoginAt        *time.Time `json:"lastLoginAt,omitempty"`
+	PasswordUpdatedAt  *time.Time `json:"passwordUpdatedAt,omitempty"`
 }
 
 func (s Server) listLocalUsers(w http.ResponseWriter, _ *http.Request) {

@@ -90,6 +90,7 @@ describe("UserManagementPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /新建用户/ }));
     expect(await screen.findByLabelText("初始密码")).toBeInTheDocument();
+    expect(screen.getByLabelText("下次登录强制修改密码")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("用户名"), { target: { value: "ops.bob" } });
     fireEvent.change(screen.getByLabelText("显示名称"), { target: { value: "Bob Ops" } });
     fireEvent.change(screen.getByLabelText("初始密码"), { target: { value: "StrongPass123!" } });

@@ -55,27 +55,42 @@
   --step-bg: var(--vela-status-warning-bg);
 }
 
-.vela-graph-step {
+.vela-execution-graph .vela-graph-step,
+.vela-execution-graph .vela-graph-step.ant-btn {
   display: grid;
   width: 100%;
   height: 100%;
+  min-height: 0;
   grid-template-columns: auto 1fr;
   align-content: center;
+  align-items: start;
+  justify-content: stretch;
   gap: 3px 8px;
   padding: 10px;
   border: 0;
   border-radius: var(--vela-radius-md);
   background: var(--step-bg);
+  box-shadow: none;
   font: inherit;
   line-height: 18px;
   text-align: left;
+  white-space: normal;
   color: var(--vela-text-muted);
   cursor: pointer;
   transition: background-color 180ms ease;
 }
 
-.vela-graph-step:hover { background: var(--vela-bg-hover); }
-.vela-graph-step:focus-visible { outline: 2px solid var(--vela-focus-ring); }
+.vela-execution-graph .vela-graph-step.ant-btn:not(:disabled):not(.ant-btn-disabled):hover,
+.vela-execution-graph .vela-graph-step:hover {
+  background: var(--vela-bg-hover);
+  color: var(--vela-text-muted);
+}
+
+.vela-execution-graph .vela-graph-step.ant-btn:focus-visible,
+.vela-execution-graph .vela-graph-step:focus-visible {
+  outline: 2px solid var(--vela-focus-ring);
+  outline-offset: 1px;
+}
 
 .vela-graph-step strong {
   font-size: var(--vela-text-body);

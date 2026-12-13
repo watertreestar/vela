@@ -321,7 +321,7 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
               </Form.Item>
             )}
             {settings.backend === "file" && (
-              <Form.Item required label="JSON 文件路径">
+              <Form.Item required label="JSON 文件路径" extra="须位于 Conductor 启动配置允许目录内。">
                 <Input
                   aria-label="JSON 文件路径"
                   value={settings.secretFile}
@@ -332,18 +332,18 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
             )}
             {settings.backend === "sops" && (
               <div className="storage-form-grid">
-                <Form.Item required label="SOPS 文件路径">
+                <Form.Item required label="SOPS 文件路径" extra="须位于 Conductor 启动配置允许目录内。">
                   <Input
                     aria-label="SOPS 文件路径"
                     value={settings.sopsFile}
                     onChange={(event) => patch("sopsFile", event.target.value)}
                   />
                 </Form.Item>
-                <Form.Item required label="SOPS 命令">
+                <Form.Item required label="SOPS 命令" extra="由 Conductor 启动配置托管，仅只读展示。">
                   <Input
                     aria-label="SOPS 命令"
                     value={settings.sopsCommand}
-                    onChange={(event) => patch("sopsCommand", event.target.value)}
+                    readOnly
                   />
                 </Form.Item>
                 <Form.Item label="值字段">
@@ -357,11 +357,11 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
             )}
             {vault && (
               <div className="storage-form-grid">
-                <Form.Item required label="Vault 地址">
+                <Form.Item required label="Vault 地址" extra="由 Conductor 启动环境变量（VAULT_ADDR）托管，仅允许调整命名空间、挂载路径与值字段。">
                   <Input
                     aria-label="Vault 地址"
                     value={settings.vaultAddr}
-                    onChange={(event) => patch("vaultAddr", event.target.value)}
+                    readOnly
                     placeholder="https://vault.example.com"
                   />
                 </Form.Item>
@@ -390,11 +390,11 @@ export function SecuritySettingsPage({ canManage = false }: SecuritySettingsPage
             )}
             {nomad && (
               <div className="storage-form-grid">
-                <Form.Item required label="Nomad 地址">
+                <Form.Item required label="Nomad 地址" extra="由 Conductor 启动环境变量（NOMAD_ADDR）托管，仅允许调整命名空间、区域与变量路径。">
                   <Input
                     aria-label="Nomad 地址"
                     value={settings.nomadAddr}
-                    onChange={(event) => patch("nomadAddr", event.target.value)}
+                    readOnly
                     placeholder="https://nomad.example.com"
                   />
                 </Form.Item>

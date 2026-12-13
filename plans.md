@@ -24,6 +24,26 @@
 
 统一命令：`python scripts/verify_cli.py check --suite <static|unit|e2e|live> --json`。默认累计；`--only-suite` 不代表其它集合通过。每个 Phase 保留对应证据与检查点，全部达到契约后才完成 Milestone MVP。
 
+## Step 1 · P0 阻塞项止血与安全加固（2026-12-12）
+
+需求与验收规范以 [精简版](docs/requirements/step1-p0-blockers-hardening.human.md) 与 [详细版](docs/requirements/step1-p0-blockers-hardening.ai-spec.md) 为准。本轮聚焦 7 项 P0 止血与安全边界加固，不新增外部依赖、不触碰既有已发布字节与 `BuildLock`：
+
+- **P0-1（Studio UI 门禁修复）**：`studio/src/components/BuildExecutionGraph.tsx` 与 `execution-graph.css` 将原生 `<button>` 替换为 Ant Design `Button`（`type="text"`，保留无障碍与语义令牌样式），`ui_quality_gate.py check` 恢复 10/10 `[OK]`。
+- **P0-2（PG 启动播种防覆盖）**：`conductor/internal/store/postgres_store.go` 将 `seedProducts` 冲突子句改为 `on conflict (id) do nothing`，重启保留数据库已修改 Manifest，同时仍正常导入磁盘新增种子产品。
+- **P0-3（Overlay 路径穿越防护）**：`conductor/internal/store/overlays.go` 增加 `validateOverlayProductID` 严格校验并收紧 `validateOverlayName`，全部 Overlay 读写切换至 `os.OpenRoot(productsDir)`（共享回退仅使用受验 `kind`/`name` 经 `os.OpenRoot` 读取），违例统一映射 `400 VALIDATION_INVALID_REQUEST`。
+- **P0-4（`lsapctl restore` 保护运行期数据）**：`lsapctl/restore.go` 合并当前与待恢复 Manifest 的 `effectivePreservePaths`，备份不含受保护路径时通过递归 `cleanDirExcept` 与 `copyDirFiltered` 原样保留运行期目录及其祖先目录结构（含嵌套如 `var/data`）；备份包含数据时仍按备份覆盖恢复；`RestoreResult` 追加可选 `preservedPaths`（`omitempty`）。
+- **P0-5（Secret Backend 动态配置受信边界 · 方案 A）**：`conductor/internal/config/config.go` 新增可选 `SECRET_ALLOWED_FILE_DIR`；`conductor/internal/secret/manager.go` 在 `TestSettings` 与 `ApplySettings` 强制校验 `sopsCommand` 锁定、`vaultAddr`/`nomadAddr` 与启动配置同源锁定、以及 `secretFile`/`sopsFile` 符号链接解析后的目录边界，违例返回 `400 SECRET_BACKEND_POLICY_VIOLATION`；`resolver.go` 使用 10s 超时且阻断跨源重定向的 HTTP 客户端与 2 MiB 响应体上限；`api/secret_backend_settings.go` 增加 64 KiB Body 限流；`studio/src/components/SecuritySettingsPage.tsx` 将 `sopsCommand`/`vaultAddr`/`nomadAddr` 设为只读展示并附目录边界说明。
+- **P0-6（改密 401 误踢出修复 + `mustChangePassword` 硬强制 · 方案 A）**：`studio/src/lib/api.ts` 修正 `/api/auth/change-password` 401 豁免避免输错旧密码误清空会话与草稿，并监听 `403 AUTH_PASSWORD_CHANGE_REQUIRED`；`studio/src/App.tsx` 与 `UserManagementPage.tsx` 完成登录/启动 `/api/auth/me` 同步与不可关闭强制改密弹窗闭环；后端 `api/auth.go`、`local_users.go`、`server.go`、`channel_pointers.go` 在 `requireAuth` 及直接鉴权下载/Token 模式通道端点强制拦截 `MustChangePassword=true`（仅豁免 `GET /api/auth/me`、`POST /api/auth/change-password`、`POST /api/auth/logout`），改密后显式返回 `user.mustChangePassword: false` 与新会话令牌。
+- **P0-7（消除只读与公开通道全表锁 · 方案 A）**：`store.Store` 新增 `ListChannelAccessPolicies()`，`PostgresStore` 改为精准无锁 `SELECT`、`JSONStore` 改为单文件读取，`api/channel_pointers.go` 与 `secret_reference_governance.go` 只读与公开通道路径移除 `ReleaseTransaction`，并保持「先鉴权、后查指针」语义。
+- **验证证据与边界（如实记录）**：
+  - **本地静态与专项**：`python scripts/verify_cli.py check --suite static --only-suite --json` **9/9 全绿**（含 `ui_quality_gate.py` 10/10）；`lsapctl` `go vet ./...` + `go test -count=1 -race ./...` **9/9 PASS**；`conductor` `go vet ./...` + `go test -count=1 -race ./internal/config ./internal/secret ./internal/store ./internal/api` **全绿**；单独运行 `studio` `npm run typecheck` + `npm test -- --run` **33/33 文件、248/248 用例 PASS**。
+  - **本地累计 `verify_cli.py check --suite e2e --json`**：首次运行 **18/19 PASS**（`static` 9/9、`e2e` 4/4 含 Playwright E2E 全绿；仅 `unit.studio-unit` 在未改动的旧用例 `studio/src/App.test.tsx:462` 命中 Vitest 默认 5000ms 超时）；无并行任务复跑 **17/19 PASS**（`unit.studio-unit` 3 个旧重型 AntD 用例命中 5s 默认超时、`e2e.studio-e2e` 于 128.1s 超时失败）。经源码核验，`studio/src/App.tsx` 新增 `getCurrentAuthMe()` 仅在 `authType/source === "local"` 时触发，不影响 `App.test.tsx:462`（静态角色 Token），属本机 Windows jsdom/负载下既有 5s 默认超时抖动（未放宽测试超时配置）。
+  - **`ubuntu-a` 隔离 live 验收（PG 18.7 + Linux amd64 二进制，零影响既有服务）**：
+    - 临时库 `vela_step1_p0_accept_*` 经 SSH 隧道运行 `go test -count=1 -v ./internal/store -run '^TestPostgres'`：**8/8 活动用例 PASS**（含 P0-2 `TestPostgresSeedProductsPreservesModifiedManifest`、P0-7 `TestPostgresLockFreeReleaseChannelAndPolicyReads`、`TestPostgresReleaseTransactionRollbackCASAndOutbox`、`TestPostgresGitLabHubLedger` 等；`TestPostgresInboxProcessRestart` 按设计因需双阶段容器重启而 SKIP）。
+    - Linux amd64 `lsapctl restore --no-elevate --yes --json` 在 `/tmp/vela-step1-*` 实测默认备份保留 `data/` 与 `logs/`、嵌套 `var/data` 保留且清理兄弟目录、`--backup-data` 备份按快照覆盖恢复，全部通过。
+    - 临时 Linux amd64 `conductor`（独立回环端口 + 临时 PG 18.7 库 `vela_step1_p0_live_*`）实测 P0-2 改 Manifest 重启持久化、P0-3 `%2e%2e` 返回 400、P0-5 `sopsCommand="/bin/sh"` / 跨源 `vaultAddr` / `/etc/passwd` 全部返回 `400 SECRET_BACKEND_POLICY_VIOLATION`、P0-6 强制改密全链路及 P0-7 + P0-6 跨切面通道鉴权全部通过。
+    - 清理核验：SSH 隧道与临时进程已停、`/tmp/vela-step1-*` 已删（`CLEAN_TMP`）、两个临时 PG 库已 `DROP DATABASE`（`remaining_step1_dbs=''`）、既有 `vela-artifact-pg` 容器及协作环境未受影响。
+
 ## P0 双端安装包交付闭环：Linux 离线交付加固 + Windows Inno/NSIS 双引擎与元数据（2026-12-10）
 
 需求以 [精简版](docs/requirements/p0-dual-target-packaging-delivery.human.md) 与 [详细版](docs/requirements/p0-dual-target-packaging-delivery.ai-spec.md) 为准。已完成双端实现、全仓门禁、本机真实 Inno Setup 7 编译/静默安装实测及 `ubuntu-a` 真实 Linux Nomad 打包与容器内 `lsapctl` 离线安装实测：

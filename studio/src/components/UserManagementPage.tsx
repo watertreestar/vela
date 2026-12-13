@@ -418,7 +418,7 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
           <Form.Item name="enabled" label="账号状态" valuePropName="checked">
             <Switch checkedChildren="启用" unCheckedChildren="停用" />
           </Form.Item>
-          <Form.Item name="mustChangePassword" label="下次登录提示修改密码" valuePropName="checked">
+          <Form.Item name="mustChangePassword" label="下次登录强制修改密码" valuePropName="checked">
             <Switch />
           </Form.Item>
         </Form>
@@ -448,7 +448,7 @@ export function UserManagementPage({ canManage = false, currentUsername }: UserM
           >
             <Input.Password placeholder="至少 8 位字符" autoComplete="new-password" />
           </Form.Item>
-          <Form.Item name="mustChangePassword" label="下次登录提示修改密码" valuePropName="checked">
+          <Form.Item name="mustChangePassword" label="下次登录强制修改密码" valuePropName="checked">
             <Switch />
           </Form.Item>
         </Form>

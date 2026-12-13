@@ -117,6 +117,7 @@ type Config struct {
 	AuditArchiveLegalHold     bool
 	SecretBackend             string
 	SecretFile                string
+	SecretAllowedFileDir      string
 	SecretEnvPrefix           string
 	SOPSFile                  string
 	SOPSCommand               string
@@ -287,6 +288,7 @@ func Load() Config {
 		AuditArchiveLegalHold:     env("AUDIT_ARCHIVE_LEGAL_HOLD", "false") == "true",
 		SecretBackend:             env("SECRET_BACKEND", "env"),
 		SecretFile:                os.Getenv("SECRET_FILE"),
+		SecretAllowedFileDir:      os.Getenv("SECRET_ALLOWED_FILE_DIR"),
 		SecretEnvPrefix:           env("SECRET_ENV_PREFIX", "PACKAGING_SECRET_"),
 		SOPSFile:                  os.Getenv("SOPS_FILE"),
 		SOPSCommand:               env("SOPS_COMMAND", "sops"),

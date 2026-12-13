@@ -2435,6 +2435,10 @@ func (s Server) authorizeUploadDownload(w http.ResponseWriter, r *http.Request, 
 	}
 	switch normalizedDownloadPolicy(record.DownloadPolicy) {
 	case "public":
+		if principal, ok := s.authenticate(r); ok && principal.MustChangePassword {
+			writePasswordChangeRequired(w)
+			return false
+		}
 		return true
 	case "restricted":
 		_, ok := s.requireAuth(w, r, roleOperator, roleAdmin)

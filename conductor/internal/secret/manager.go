@@ -1,10 +1,17 @@
 package secret
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"unicode"
 
+	"vela/conductor/internal/apperr"
 	"vela/conductor/internal/config"
 	"vela/conductor/internal/domain"
 )
@@ -43,7 +50,7 @@ func (m *Manager) ResolveRef(ref string) (string, error) {
 }
 
 func (m *Manager) TestSettings(settings domain.SecretBackendSettings, testRef string) error {
-	normalized, err := normalizeSettings(settings)
+	normalized, err := m.prepareManagedSettings(settings)
 	if err != nil {
 		return err
 	}
@@ -65,7 +72,7 @@ func (m *Manager) TestSettings(settings domain.SecretBackendSettings, testRef st
 }
 
 func (m *Manager) ApplySettings(settings domain.SecretBackendSettings) error {
-	normalized, err := normalizeSettings(settings)
+	normalized, err := m.prepareManagedSettings(settings)
 	if err != nil {
 		return err
 	}
@@ -76,6 +83,314 @@ func (m *Manager) ApplySettings(settings domain.SecretBackendSettings) error {
 	m.settings = normalized
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *Manager) validateManagedSettings(settings domain.SecretBackendSettings) error {
+	_, err := m.prepareManagedSettings(settings)
+	return err
+}
+
+func (m *Manager) prepareManagedSettings(settings domain.SecretBackendSettings) (domain.SecretBackendSettings, error) {
+	settings.Backend = strings.ToLower(strings.TrimSpace(settings.Backend))
+	if settings.Backend == "" {
+		settings.Backend = "env"
+	}
+	switch settings.Backend {
+	case "env", "file", "sops", "vault", "vault-kv2", "nomad", "nomad-var", "nomad-variables", "disabled", "none":
+	default:
+		return settings, policyViolation("backend", fmt.Sprintf("unsupported secret backend %q", settings.Backend))
+	}
+
+	switch settings.Backend {
+	case "env":
+		if hasControlChars(settings.EnvPrefix) {
+			return settings, policyViolation("envPrefix", "envPrefix contains invalid control characters")
+		}
+	case "file":
+		cleaned, err := validateAllowedSecretFilePath(settings.SecretFile, m.bootstrap.SecretFile, m.bootstrap.SecretAllowedFileDir, "secretFile")
+		if err != nil {
+			return settings, err
+		}
+		settings.SecretFile = cleaned
+	case "sops":
+		cmd, err := m.validateSOPSCommand(settings.SOPSCommand)
+		if err != nil {
+			return settings, err
+		}
+		settings.SOPSCommand = cmd
+		cleaned, err := validateAllowedSecretFilePath(settings.SOPSFile, m.bootstrap.SOPSFile, m.bootstrap.SecretAllowedFileDir, "sopsFile")
+		if err != nil {
+			return settings, err
+		}
+		settings.SOPSFile = cleaned
+		if err := validateMetadataField("sopsSecretField", settings.SOPSSecretField, false); err != nil {
+			return settings, err
+		}
+	case "vault", "vault-kv2":
+		addr, err := validateSameOriginEndpoint("vaultAddr", settings.VaultAddr, m.bootstrap.VaultAddr, "VAULT_ADDR")
+		if err != nil {
+			return settings, err
+		}
+		settings.VaultAddr = addr
+		if err := validateMetadataField("vaultNamespace", settings.VaultNamespace, false); err != nil {
+			return settings, err
+		}
+		if err := validateMetadataField("vaultKVMount", settings.VaultKVMount, true); err != nil {
+			return settings, err
+		}
+		if err := validateMetadataField("vaultSecretField", settings.VaultSecretField, false); err != nil {
+			return settings, err
+		}
+	case "nomad", "nomad-var", "nomad-variables":
+		addr, err := validateSameOriginEndpoint("nomadAddr", settings.NomadAddr, m.bootstrap.NomadAddr, "NOMAD_ADDR")
+		if err != nil {
+			return settings, err
+		}
+		settings.NomadAddr = addr
+		if err := validateMetadataField("nomadNamespace", settings.NomadNamespace, false); err != nil {
+			return settings, err
+		}
+		if err := validateMetadataField("nomadRegion", settings.NomadRegion, false); err != nil {
+			return settings, err
+		}
+		if err := validateMetadataField("nomadVariablePathPrefix", settings.NomadVariablePathPrefix, true); err != nil {
+			return settings, err
+		}
+		if err := validateMetadataField("nomadVariableItemKey", settings.NomadVariableItemKey, false); err != nil {
+			return settings, err
+		}
+	}
+
+	if strings.TrimSpace(settings.SOPSCommand) == "" {
+		if bootCmd := strings.TrimSpace(m.bootstrap.SOPSCommand); bootCmd != "" {
+			settings.SOPSCommand = bootCmd
+		}
+	}
+
+	return normalizeSettings(settings)
+}
+
+func (m *Manager) validateSOPSCommand(raw string) (string, error) {
+	if hasControlChars(raw) {
+		return "", policyViolation("sopsCommand", "sopsCommand contains invalid control characters")
+	}
+	trimmed := strings.TrimSpace(raw)
+	bootCmd := strings.TrimSpace(m.bootstrap.SOPSCommand)
+	if trimmed == "" {
+		if bootCmd != "" {
+			return bootCmd, nil
+		}
+		return "sops", nil
+	}
+	if trimmed == "sops" || (bootCmd != "" && trimmed == bootCmd) {
+		return trimmed, nil
+	}
+	return "", policyViolation("sopsCommand", "sopsCommand is locked to the bootstrap SOPS command or default \"sops\"")
+}
+
+func validateSameOriginEndpoint(field string, requested string, bootstrapAddr string, envName string) (string, error) {
+	boot := strings.TrimSpace(bootstrapAddr)
+	if boot == "" {
+		return "", policyViolation(field, fmt.Sprintf("%s must be configured in bootstrap environment before using this backend", envName))
+	}
+	bootOrigin, err := validateEndpointURL(boot)
+	if err != nil {
+		return "", policyViolation(field, fmt.Sprintf("bootstrap %s is invalid: %v", envName, err))
+	}
+	if hasControlChars(requested) {
+		return "", policyViolation(field, fmt.Sprintf("%s contains invalid control characters", field))
+	}
+	req := strings.TrimSpace(requested)
+	if req == "" {
+		return boot, nil
+	}
+	reqOrigin, err := validateEndpointURL(req)
+	if err != nil {
+		return "", policyViolation(field, fmt.Sprintf("%s is not a valid http/https endpoint: %v", field, err))
+	}
+	if reqOrigin != bootOrigin {
+		return "", policyViolation(field, fmt.Sprintf("%s must match the bootstrap %s origin", field, envName))
+	}
+	return req, nil
+}
+
+func validateEndpointURL(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("endpoint URL is required")
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return "", fmt.Errorf("endpoint URL must not contain whitespace or control characters")
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("endpoint URL must not contain query parameters or fragments")
+	}
+	return urlOrigin(parsed)
+}
+
+func validateMetadataField(field string, value string, disallowURLSeparators bool) error {
+	if hasControlChars(value) {
+		return policyViolation(field, fmt.Sprintf("%s contains invalid control characters", field))
+	}
+	if strings.Contains(value, "..") {
+		return policyViolation(field, fmt.Sprintf("%s must not contain path traversal segments", field))
+	}
+	if disallowURLSeparators && strings.ContainsAny(value, "\\?#") {
+		return policyViolation(field, fmt.Sprintf("%s contains disallowed characters", field))
+	}
+	return nil
+}
+
+func validateAllowedSecretFilePath(candidate string, bootstrapFile string, allowedDirsRaw string, field string) (string, error) {
+	if hasControlChars(candidate) {
+		return "", policyViolation(field, fmt.Sprintf("%s contains invalid control characters", field))
+	}
+	trimmed := strings.TrimSpace(candidate)
+	if trimmed == "" {
+		return "", policyViolation(field, fmt.Sprintf("%s is required", field))
+	}
+
+	bootFile := strings.TrimSpace(bootstrapFile)
+	allowedDirs := parseAllowedFileDirs(allowedDirsRaw)
+	if bootFile == "" && len(allowedDirs) == 0 {
+		return "", policyViolation(field, fmt.Sprintf("%s is not allowed without a bootstrap file path or SECRET_ALLOWED_FILE_DIR", field))
+	}
+
+	cleaned := filepath.Clean(trimmed)
+	absCandidate, err := filepath.Abs(cleaned)
+	if err != nil {
+		return "", policyViolation(field, fmt.Sprintf("%s is not a valid file path", field))
+	}
+	resolvedCandidate, err := evalPathWithParent(absCandidate)
+	if err != nil {
+		return "", policyViolation(field, fmt.Sprintf("%s could not be validated against allowed file boundaries", field))
+	}
+	if info, err := os.Stat(resolvedCandidate); err == nil && info.IsDir() {
+		return "", policyViolation(field, fmt.Sprintf("%s must reference a file, not a directory", field))
+	}
+
+	if bootFile != "" {
+		absBoot, err := filepath.Abs(filepath.Clean(bootFile))
+		if err == nil {
+			if resolvedBoot, err := evalPathWithParent(absBoot); err == nil {
+				if sameFilePath(resolvedCandidate, resolvedBoot) {
+					return cleaned, nil
+				}
+				resolvedBootDir := filepath.Dir(resolvedBoot)
+				if isWithinDir(resolvedCandidate, resolvedBootDir) {
+					return cleaned, nil
+				}
+			}
+		}
+	}
+
+	for _, dir := range allowedDirs {
+		absDir, err := filepath.Abs(filepath.Clean(dir))
+		if err != nil {
+			continue
+		}
+		resolvedDir, err := evalPathWithParent(absDir)
+		if err != nil {
+			continue
+		}
+		if isWithinDir(resolvedCandidate, resolvedDir) {
+			return cleaned, nil
+		}
+	}
+
+	return "", policyViolation(field, fmt.Sprintf("%s must reside within the bootstrap secret directory or SECRET_ALLOWED_FILE_DIR", field))
+}
+
+func parseAllowedFileDirs(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := filepath.SplitList(raw)
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}
+
+func evalPathWithParent(absPath string) (string, error) {
+	cleaned := filepath.Clean(absPath)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved), nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if info, lerr := os.Lstat(cleaned); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("dangling symlink is not allowed")
+	}
+	var suffix []string
+	current := cleaned
+	for {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return cleaned, nil
+		}
+		suffix = append([]string{filepath.Base(current)}, suffix...)
+		current = parent
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			parts := append([]string{resolved}, suffix...)
+			return filepath.Clean(filepath.Join(parts...)), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if info, lerr := os.Lstat(current); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("dangling symlink ancestor is not allowed")
+		}
+	}
+}
+
+func isWithinDir(candidate string, dir string) bool {
+	rel, err := filepath.Rel(dir, candidate)
+	if err != nil {
+		return false
+	}
+	rel = filepath.Clean(rel)
+	if rel == "" || rel == "." || rel == ".." {
+		return false
+	}
+	if filepath.IsAbs(rel) {
+		return false
+	}
+	if strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+func sameFilePath(a string, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func policyViolation(field string, message string) error {
+	err := apperr.Validation("SECRET_BACKEND_POLICY_VIOLATION", message)
+	if field != "" {
+		err = err.WithField(field)
+	}
+	return err
 }
 
 func settingsFromConfig(cfg config.Config) domain.SecretBackendSettings {

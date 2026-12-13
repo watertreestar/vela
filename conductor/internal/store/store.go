@@ -47,6 +47,7 @@ type Store interface {
 	PublishProductReleaseAtomic(id string, expectedRevision int, update func(*domain.ProductRelease) error, pointers []domain.ChannelPointer, permanentUploadIDs []string) (domain.ProductRelease, []domain.ChannelPointer, error)
 	ReadChannelPointer(productID string, target string, channel string) (domain.ChannelPointer, error)
 	ListChannelPointers(productID string, channel string) ([]domain.ChannelPointer, error)
+	ListChannelAccessPolicies() ([]domain.ChannelAccessPolicy, error)
 	RollbackChannelPointer(productID string, target string, channel string, update func(*domain.ChannelPointer) error) (domain.ChannelPointer, error)
 	SetUploadRetentionHold(uploadIDs []string, releaseID string, buildID string, hold bool) error
 	SaveUploadRecord(record domain.UploadRecord) error

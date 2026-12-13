@@ -84,10 +84,12 @@ import {
 import {
   API_URL,
   AUTH_REQUIRED_EVENT,
+  PASSWORD_CHANGE_REQUIRED_EVENT,
   approveBuild,
   buildDownloadUrl,
   followBuildLogs,
   getBuild,
+  getCurrentAuthMe,
   LogAccessError,
   cancelBuild,
   changeOwnPassword,
@@ -1381,6 +1383,48 @@ export default function App() {
         setAuth({ ...getAuthState(), role: result.role || "viewer" });
         notice.success("OIDC 登录成功");
       }
+      const storedAuth = getAuthState();
+      if (storedAuth.token && (storedAuth.authType === "local" || storedAuth.source === "local")) {
+        try {
+          const me = await getCurrentAuthMe();
+          if (!active) return;
+          const mustChangePassword = Boolean(me.mustChangePassword);
+          const synced: AuthState = {
+            ...storedAuth,
+            role: me.role || storedAuth.role || "operator",
+            username: me.username || storedAuth.username,
+            displayName: me.displayName || storedAuth.displayName,
+            authType: me.authType || storedAuth.authType || "local",
+            mustChangePassword,
+          };
+          setAuthState(synced);
+          setAuth(synced);
+          if (mustChangePassword) {
+            setAuthChecked(true);
+            setAuthModalError("");
+            setAuthOpen(true);
+            if (window.location.pathname === "/login") {
+              window.history.replaceState({ velaIndex: routeIndex.current }, "", postLoginPathRef.current || "/overview");
+            }
+            setLoading(false);
+            return;
+          }
+        } catch {
+          if (!active) return;
+          if (!getAuthState().token) {
+            setAuthChecked(true);
+            setLoading(false);
+            return;
+          }
+          if (storedAuth.mustChangePassword) {
+            setAuthChecked(true);
+            setAuthModalError("");
+            setAuthOpen(true);
+            setLoading(false);
+            return;
+          }
+        }
+      }
       setAuthChecked(true);
       if (requiresLogin && !getAuthState().token) {
         if (window.location.pathname !== "/login") {
@@ -1409,7 +1453,7 @@ export default function App() {
       const detail = (event as CustomEvent<{ expired?: boolean }>).detail;
       setAuthEnabled(true);
       setAuthChecked(true);
-      setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "" });
+      setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "", mustChangePassword: false });
       setError("");
       setAuthModalError("");
       setAuthOpen(false);
@@ -1436,6 +1480,23 @@ export default function App() {
     window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
   }, [notify]);
+
+  useEffect(() => {
+    const onPasswordChangeRequired = () => {
+      setAuth((current) => {
+        if (!current.token) return current;
+        const next: AuthState = { ...current, mustChangePassword: true };
+        setAuthState(next);
+        return next;
+      });
+      setError("");
+      setAuthModalError("");
+      setAuthOpen(true);
+      setLoading(false);
+    };
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
+    return () => window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
+  }, []);
 
   const detailAuth = useRef(auth);
   useEffect(() => {
@@ -1904,6 +1965,7 @@ export default function App() {
     setAuthModalError("");
     try {
       const result = await loginLocalUser(username, password);
+      const mustChangePassword = Boolean(result.user.mustChangePassword);
       const next: AuthState = {
         token: result.token,
         role: result.user.role,
@@ -1911,15 +1973,21 @@ export default function App() {
         username: result.user.username,
         displayName: result.user.displayName,
         authType: "local",
+        mustChangePassword,
       };
       setAuthState(next);
       setAuth(next);
       setError("");
       setAuthModalError("");
-      setAuthOpen(false);
       if (window.location.pathname === "/login") {
         window.history.replaceState({ velaIndex: routeIndex.current }, "", postLoginPathRef.current || routePath(page));
       }
+      if (mustChangePassword) {
+        setAuthOpen(true);
+        setLoading(false);
+        return;
+      }
+      setAuthOpen(false);
       notice.success(`已登录：${result.user.displayName || result.user.username}`);
       void refresh();
     } catch (cause) {
@@ -1941,6 +2009,7 @@ export default function App() {
     setAuthModalError("");
     try {
       const result = await changeOwnPassword(currentPassword, newPassword);
+      const mustChangePassword = Boolean(result.user.mustChangePassword);
       const next: AuthState = {
         token: result.token,
         role: result.user.role,
@@ -1948,11 +2017,17 @@ export default function App() {
         username: result.user.username,
         displayName: result.user.displayName,
         authType: "local",
+        mustChangePassword,
       };
       setAuthState(next);
       setAuth(next);
-      setAuthOpen(false);
+      setError("");
+      setAuthModalError("");
+      setAuthOpen(mustChangePassword);
       notice.success("密码已更新，旧会话已自动吊销");
+      if (!mustChangePassword) {
+        void refresh();
+      }
     } catch (cause) {
       setAuthModalError(errorText(toErrorValue(cause) as ErrorLike));
     } finally {
@@ -1989,7 +2064,7 @@ export default function App() {
       /* local credentials must still be cleared */
     }
     clearAuthState();
-    setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "" });
+    setAuth({ token: "", role: "operator", source: "", username: "", displayName: "", authType: "", mustChangePassword: false });
     setError("");
     setAuthModalError("");
     setAuthOpen(false);
@@ -2077,6 +2152,7 @@ export default function App() {
   }, [watchedId, watched?.status, detailOpen, watchingGraph]);
 
   const workspace = useRef<HTMLDivElement>(null);
+  const forcePasswordChange = Boolean(auth.token && auth.mustChangePassword);
   const showWorkspace = Boolean(auth.token) || (authChecked && !authEnabled);
   useLayoutEffect(() => {
     const container = workspace.current;
@@ -2210,7 +2286,7 @@ export default function App() {
                 助手
               </Button>
             </Tooltip>
-            <InboxBell auth={auth} enabled={authChecked && (!authEnabled || Boolean(auth.token)) && auth.role !== "runner"} onNavigate={openInboxTarget} />
+            <InboxBell auth={auth} enabled={authChecked && (!authEnabled || Boolean(auth.token)) && auth.role !== "runner" && !forcePasswordChange} onNavigate={openInboxTarget} />
           </Space>
         </Header>
         <Content className="vela-content">
@@ -2223,7 +2299,11 @@ export default function App() {
                 setAuthOpen(true);
               }}
             />
-            {loading ? (
+            {forcePasswordChange ? (
+              <div className="vela-loading" role="status" aria-label="等待修改密码">
+                <Text type="secondary">请先修改初始或重置密码后再继续操作</Text>
+              </div>
+            ) : loading ? (
               <div className="vela-loading" role="status" aria-label="正在加载工作台">
                 <Space direction="vertical" align="center">
                   <Spin />
@@ -2326,12 +2406,19 @@ export default function App() {
         }}
       />
       <Modal
-        title="登录与认证"
-        open={authOpen}
-        onCancel={() => {
-          setAuthModalError("");
-          setAuthOpen(false);
-        }}
+        title={forcePasswordChange ? "强制修改密码" : "登录与认证"}
+        open={authOpen || forcePasswordChange}
+        closable={!forcePasswordChange}
+        maskClosable={!forcePasswordChange}
+        keyboard={!forcePasswordChange}
+        onCancel={
+          forcePasswordChange
+            ? undefined
+            : () => {
+                setAuthModalError("");
+                setAuthOpen(false);
+              }
+        }
         footer={null}
         destroyOnHidden
       >
@@ -2340,6 +2427,38 @@ export default function App() {
             <InlineNotice inline title={authModalError} onClose={() => setAuthModalError("")} />
           </div>
         )}
+        {forcePasswordChange ? (
+          <Form layout="vertical" onFinish={(values) => void submitChangePassword(values)}>
+            <div style={{ marginBottom: 12 }}>
+              <Text type="secondary">请先修改初始或重置密码后再继续操作。</Text>
+            </div>
+            <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, message: "请输入当前密码" }]}>
+              <Input.Password autoComplete="current-password" />
+            </Form.Item>
+            <Form.Item
+              name="newPassword"
+              label="新密码"
+              rules={[
+                { required: true, message: "请输入新密码" },
+                { min: 8, message: "密码长度至少 8 位" },
+                { max: 72, message: "密码长度不超过 72 位" },
+              ]}
+            >
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+            <Form.Item name="confirmPassword" label="确认新密码" rules={[{ required: true, message: "请再次输入新密码" }]}>
+              <Input.Password autoComplete="new-password" />
+            </Form.Item>
+            <Space wrap>
+              <Button type="primary" htmlType="submit" loading={authSubmitting}>
+                确认修改密码
+              </Button>
+              <Button danger disabled={authSubmitting} onClick={() => void clearAuth()}>
+                退出登录
+              </Button>
+            </Space>
+          </Form>
+        ) : (
         <Tabs
           defaultActiveKey="local"
           items={[
@@ -2437,6 +2556,7 @@ export default function App() {
               : []),
           ]}
         />
+        )}
       </Modal>
       <AgentCopilotPanel
         open={agentOpen}

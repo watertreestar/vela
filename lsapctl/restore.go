@@ -46,12 +46,13 @@ type BackupEntry struct {
 }
 
 type RestoreResult struct {
-	SchemaVersion    string `json:"schemaVersion"`
-	OK               bool   `json:"ok"`
-	RestoredFrom     string `json:"restoredFrom"`
-	InstallDir       string `json:"installDir"`
-	PreRestoreBackup string `json:"preRestoreBackup,omitempty"`
-	DryRun           bool   `json:"dryRun"`
+	SchemaVersion    string   `json:"schemaVersion"`
+	OK               bool     `json:"ok"`
+	RestoredFrom     string   `json:"restoredFrom"`
+	InstallDir       string   `json:"installDir"`
+	PreRestoreBackup string   `json:"preRestoreBackup,omitempty"`
+	PreservedPaths   []string `json:"preservedPaths,omitempty"`
+	DryRun           bool     `json:"dryRun"`
 }
 
 // Injectable runtime hooks for deterministic unit testing.
@@ -417,6 +418,13 @@ func executeRestore(installDir string, requestedBackup string, opts Options) (Re
 		DryRun:        opts.DryRun,
 	}
 
+	currentManifest, currentManifestErr := readBackupManifest(installAbs)
+	hasCurrentManifest := currentManifestErr == nil
+	preserved := resolveRestorePreservedPaths(installAbs, sourceAbs, currentManifest, hasCurrentManifest, restoredManifest)
+	if len(preserved) > 0 {
+		result.PreservedPaths = preserved
+	}
+
 	hasExisting, err := dirExistsNotEmpty(installAbs)
 	if err != nil {
 		return RestoreResult{}, err
@@ -429,7 +437,7 @@ func executeRestore(installDir string, requestedBackup string, opts Options) (Re
 	}
 
 	// 1. Stop currently active workloads (best effort so restore proceeds even if already stopped).
-	if currentManifest, readErr := readBackupManifest(installAbs); readErr == nil && len(currentManifest.Workloads) > 0 {
+	if hasCurrentManifest && len(currentManifest.Workloads) > 0 {
 		stopWorkloadBestEffortFn(currentManifest, installAbs, opts)
 	}
 
@@ -440,20 +448,21 @@ func executeRestore(installDir string, requestedBackup string, opts Options) (Re
 		}
 	}
 
-	// 3. Clear target directory entries (keeping the directory itself) and copy backup into place.
+	// Recompute preserved runtime paths after stopping workloads in case shutdown wrote logs or state.
+	preserved = resolveRestorePreservedPaths(installAbs, sourceAbs, currentManifest, hasCurrentManifest, restoredManifest)
+	result.PreservedPaths = preserved
+
+	// 3. Clear target directory entries (keeping the directory itself and preserved runtime paths absent from the backup)
+	// and copy backup into place.
 	if err := os.MkdirAll(installAbs, 0o755); err != nil {
 		return RestoreResult{}, err
 	}
-	existingEntries, err := os.ReadDir(installAbs)
-	if err != nil {
+	if err := cleanDirExcept(installAbs, "", preserved); err != nil {
 		return RestoreResult{}, err
 	}
-	for _, entry := range existingEntries {
-		if err := os.RemoveAll(filepath.Join(installAbs, entry.Name())); err != nil {
-			return RestoreResult{}, fmt.Errorf("failed to clean %s before restore: %w", entry.Name(), err)
-		}
-	}
-	if err := copyDir(sourceAbs, installAbs); err != nil {
+	if err := copyDirFiltered(sourceAbs, installAbs, func(rel string, info os.FileInfo) bool {
+		return isPreservedRelPath(rel, preserved)
+	}); err != nil {
 		return RestoreResult{}, fmt.Errorf("failed to copy backup into %s (pre-restore backup preserved at %s): %w", installAbs, safetyPath, err)
 	}
 
@@ -465,6 +474,91 @@ func executeRestore(installDir string, requestedBackup string, opts Options) (Re
 	}
 
 	return result, nil
+}
+
+func pathPresent(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func mergePreservePaths(manifests ...RuntimeManifest) []string {
+	out := make([]string, 0, len(defaultPreservePaths))
+	seen := map[string]bool{}
+	for _, manifest := range manifests {
+		for _, p := range effectivePreservePaths(manifest) {
+			key := strings.ToLower(p)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func resolveRestorePreservedPaths(installAbs string, sourceAbs string, currentManifest RuntimeManifest, hasCurrentManifest bool, restoredManifest RuntimeManifest) []string {
+	var candidates []string
+	if hasCurrentManifest {
+		candidates = mergePreservePaths(currentManifest, restoredManifest)
+	} else {
+		candidates = mergePreservePaths(restoredManifest)
+	}
+	var preserved []string
+	for _, p := range candidates {
+		if pathPresent(filepath.Join(sourceAbs, filepath.FromSlash(p))) {
+			continue
+		}
+		if !pathPresent(filepath.Join(installAbs, filepath.FromSlash(p))) {
+			continue
+		}
+		preserved = append(preserved, p)
+	}
+	return preserved
+}
+
+func isAncestorOfPreservedRelPath(rel string, preservePaths []string) bool {
+	norm := filepath.ToSlash(filepath.Clean(rel))
+	if norm == "." || norm == "" {
+		return false
+	}
+	prefix := norm + "/"
+	for _, p := range preservePaths {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanDirExcept(rootDir string, relDir string, preservePaths []string) error {
+	targetDir := rootDir
+	if relDir != "" {
+		targetDir = filepath.Join(rootDir, filepath.FromSlash(relDir))
+	}
+	entries, err := os.ReadDir(targetDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		entryRel := entry.Name()
+		if relDir != "" {
+			entryRel = relDir + "/" + entry.Name()
+		}
+		if isPreservedRelPath(entryRel, preservePaths) {
+			continue
+		}
+		if isAncestorOfPreservedRelPath(entryRel, preservePaths) && entry.IsDir() {
+			if err := cleanDirExcept(rootDir, entryRel, preservePaths); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(targetDir, entry.Name())); err != nil {
+			return fmt.Errorf("failed to clean %s before restore: %w", entryRel, err)
+		}
+	}
+	return nil
 }
 
 func stopWorkloadsBestEffort(manifest RuntimeManifest, baseDir string, opts Options) {
@@ -546,10 +640,16 @@ func printRestoreResult(result RestoreResult, asJSON bool) {
 		if result.PreRestoreBackup != "" {
 			fmt.Fprintf(outputWriter, "  would create pre-restore safety backup: %s\n", result.PreRestoreBackup)
 		}
+		if len(result.PreservedPaths) > 0 {
+			fmt.Fprintf(outputWriter, "  would preserve runtime paths: %s\n", strings.Join(result.PreservedPaths, ", "))
+		}
 		return
 	}
 	fmt.Fprintf(outputWriter, "%s restored %s from %s\n", styleOK.Render("OK"), result.InstallDir, result.RestoredFrom)
 	if result.PreRestoreBackup != "" {
 		fmt.Fprintf(outputWriter, "  pre-restore safety backup saved at: %s\n", result.PreRestoreBackup)
+	}
+	if len(result.PreservedPaths) > 0 {
+		fmt.Fprintf(outputWriter, "  preserved runtime paths: %s\n", strings.Join(result.PreservedPaths, ", "))
 	}
 }
