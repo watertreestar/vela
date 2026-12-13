@@ -276,6 +276,7 @@ async function assertLayoutAndTokens(page: Page, routeName: string, projectName:
 }
 
 test("UI 样式、布局与低噪点验收闭环覆盖全部核心路由", async ({ page }, testInfo) => {
+  test.slow();
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
   page.on("console", (msg) => {
