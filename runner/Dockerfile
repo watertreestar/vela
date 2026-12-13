@@ -24,8 +24,8 @@ RUN apt-get update \
     python3 \
   && curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=0.21.3 BIN_DIR=/usr/local/bin sh \
   && rm -rf /var/lib/apt/lists/* \
-  && groupadd --system vela \
-  && useradd --system --gid vela --create-home --home-dir /home/vela --shell /bin/bash vela
+  && groupadd --system --gid 10001 vela \
+  && useradd --system --uid 10001 --gid 10001 --create-home --home-dir /home/vela --shell /bin/bash vela
 
 COPY runner/package.json ./
 RUN bun install --production

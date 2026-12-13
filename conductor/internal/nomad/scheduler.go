@@ -55,6 +55,8 @@ const (
 	JobStateFailed          = "failed"
 	defaultBuildSecretsFile = "vela-build-secrets.json"
 	defaultRunnerTokenFile  = "vela-runner-auth"
+	defaultLinuxRunnerUID   = 10001
+	defaultLinuxRunnerGID   = 10001
 )
 
 type NomadScheduler struct {
@@ -501,6 +503,8 @@ func runnerJobTemplates(authEnabled bool, tokenFile string, hasBuildSecrets bool
 			}
 			if target != "windows" {
 				template.Perms = ptr("0400")
+				template.Uid = ptr(defaultLinuxRunnerUID)
+				template.Gid = ptr(defaultLinuxRunnerGID)
 			}
 			templates = append(templates, template)
 		}
@@ -521,6 +525,8 @@ func buildSecretsTemplate(jobID, target string) *nomadapi.Template {
 	}
 	if target != "windows" {
 		template.Perms = ptr("0400")
+		template.Uid = ptr(defaultLinuxRunnerUID)
+		template.Gid = ptr(defaultLinuxRunnerGID)
 	}
 	return template
 }

@@ -299,8 +299,8 @@ func TestNomadJobInjectsResolvedSecretEnvironment(t *testing.T) {
 	if *tmpl.DestPath != "secrets/"+defaultBuildSecretsFile || *tmpl.Envvars || *tmpl.ChangeMode != "noop" || !*tmpl.ErrMissingKey {
 		t.Fatalf("unexpected build secrets template config: %#v", tmpl)
 	}
-	if tmpl.Perms == nil || *tmpl.Perms != "0400" {
-		t.Fatalf("expected Linux build secrets template perms 0400, got %#v", tmpl.Perms)
+	if tmpl.Perms == nil || *tmpl.Perms != "0400" || tmpl.Uid == nil || *tmpl.Uid != defaultLinuxRunnerUID || tmpl.Gid == nil || *tmpl.Gid != defaultLinuxRunnerGID {
+		t.Fatalf("expected Linux build secrets template perms 0400 and uid/gid %d/%d, got %#v", defaultLinuxRunnerUID, defaultLinuxRunnerGID, tmpl)
 	}
 	if !strings.Contains(*tmpl.EmbeddedTmpl, `nomadVar "`+expectedVariablePath+`"`) || !strings.Contains(*tmpl.EmbeddedTmpl, ".build_secrets_json") {
 		t.Fatalf("unexpected build secrets embedded template: %s", *tmpl.EmbeddedTmpl)
