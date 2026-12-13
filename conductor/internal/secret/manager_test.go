@@ -331,3 +331,73 @@ func TestManagerFilePathTrustBoundary(t *testing.T) {
 		assertPolicyViolation(t, mgr.ApplySettings(domain.SecretBackendSettings{Backend: "file", SecretFile: linkPath}))
 	}
 }
+
+func TestManagerResolveBuildAndSecretEnvPrefixHotReload(t *testing.T) {
+	t.Setenv("PACKAGING_SECRET_DB_PASSWORD", "env-pass")
+	t.Setenv("CUSTOM_SECRET_DB_PASSWORD", "custom-env-pass")
+	allowedDir := t.TempDir()
+	file := filepath.Join(allowedDir, "secrets.json")
+	if err := os.WriteFile(file, []byte(`{"db/password":"file-pass"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := NewManager(config.Config{
+		SecretBackend:        "env",
+		SecretAllowedFileDir: allowedDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mgr.SecretEnvPrefix(); got != "PACKAGING_SECRET_" {
+		t.Fatalf("expected default SecretEnvPrefix PACKAGING_SECRET_, got %q", got)
+	}
+
+	build := domain.Build{
+		ID: "build-secret-mgr",
+		FinalConfig: map[string]any{
+			"database": map[string]any{"password": "secret:db/password"},
+		},
+	}
+	resolved, err := mgr.ResolveBuild(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved["PACKAGING_SECRET_DB_PASSWORD"] != "env-pass" {
+		t.Fatalf("unexpected initial resolved build secrets: %#v", resolved)
+	}
+
+	if err := mgr.ApplySettings(domain.SecretBackendSettings{
+		Backend:   "env",
+		EnvPrefix: "CUSTOM_SECRET_",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgr.SecretEnvPrefix(); got != "CUSTOM_SECRET_" {
+		t.Fatalf("expected updated SecretEnvPrefix CUSTOM_SECRET_, got %q", got)
+	}
+	resolved, err = mgr.ResolveBuild(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved["CUSTOM_SECRET_DB_PASSWORD"] != "custom-env-pass" {
+		t.Fatalf("unexpected resolved build secrets after prefix change: %#v", resolved)
+	}
+
+	if err := mgr.ApplySettings(domain.SecretBackendSettings{
+		Backend:    "file",
+		SecretFile: file,
+		EnvPrefix:  "FILE_SECRET_",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mgr.SecretEnvPrefix(); got != "FILE_SECRET_" {
+		t.Fatalf("expected updated SecretEnvPrefix FILE_SECRET_, got %q", got)
+	}
+	resolved, err = mgr.ResolveBuild(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved["FILE_SECRET_DB_PASSWORD"] != "file-pass" {
+		t.Fatalf("unexpected resolved build secrets after file switch: %#v", resolved)
+	}
+}

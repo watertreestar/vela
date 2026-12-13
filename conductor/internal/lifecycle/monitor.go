@@ -90,6 +90,11 @@ func (m Monitor) reconcileBuild(build domain.Build, now time.Time) error {
 	}
 
 	if build.Status == domain.BuildRunning && m.runTimeout > 0 && (build.LastHeartbeatAt == nil || now.Sub(*build.LastHeartbeatAt) > m.runTimeout) {
+		if build.NomadJobID != "" && m.scheduler != nil {
+			if stopErr := m.scheduler.Stop(build.NomadJobID); stopErr != nil {
+				log.Printf("stop timed-out nomad job %s for build %s: %v", build.NomadJobID, build.ID, stopErr)
+			}
+		}
 		message := fmt.Sprintf("runner heartbeat timeout after %s", m.runTimeout)
 		if err := m.failBuild(build.ID, message); err != nil {
 			return err
@@ -107,10 +112,26 @@ func (m Monitor) reconcileBuild(build domain.Build, now time.Time) error {
 	}
 	switch status.State {
 	case nomad.JobStateFailed:
-		return m.failBuild(build.ID, "nomad allocation failed: "+status.Description)
+		if err := m.failBuild(build.ID, "nomad allocation failed: "+status.Description); err != nil {
+			return err
+		}
+		if m.scheduler != nil {
+			if cleanupErr := m.scheduler.CleanupJobVariable(build.NomadJobID); cleanupErr != nil {
+				log.Printf("cleanup nomad job variable %s for build %s: %v", build.NomadJobID, build.ID, cleanupErr)
+			}
+		}
+		return nil
 	case nomad.JobStateComplete:
 		if build.Status == domain.BuildQueued || build.Status == domain.BuildRunning {
-			return m.failBuild(build.ID, "nomad allocation completed before runner reported success")
+			if err := m.failBuild(build.ID, "nomad allocation completed before runner reported success"); err != nil {
+				return err
+			}
+			if m.scheduler != nil {
+				if cleanupErr := m.scheduler.CleanupJobVariable(build.NomadJobID); cleanupErr != nil {
+					log.Printf("cleanup nomad job variable %s for build %s: %v", build.NomadJobID, build.ID, cleanupErr)
+				}
+			}
+			return nil
 		}
 	}
 	return nil

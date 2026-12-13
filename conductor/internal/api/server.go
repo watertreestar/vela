@@ -53,6 +53,7 @@ type Server struct {
 	loginLimiter             *loginRateLimiter
 	ephemeralSessionKey      string
 	windowsSigningConfigured bool
+	dryRun                   bool
 }
 
 type resolveDependencies struct {
@@ -102,6 +103,7 @@ type ServerOptions struct {
 	GitLabProviderSecretRef  string
 	GitLabWebhookSecretRef   string
 	WindowsSigningConfigured bool
+	DryRun                   bool
 }
 
 func NewServer(store store.Store, scheduler nomad.Scheduler, artifacts artifactStore) Server {
@@ -146,6 +148,7 @@ func NewServerWithOptions(store store.Store, scheduler nomad.Scheduler, artifact
 		gitLabProviderSecretRef:  providerSecretRef,
 		gitLabWebhookSecretRef:   webhookSecretRef,
 		windowsSigningConfigured: options.WindowsSigningConfigured,
+		dryRun:                   options.DryRun,
 	}
 }
 
@@ -1263,6 +1266,11 @@ func (s Server) retryBuild(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
+		if s.scheduler != nil && jobID != "" {
+			if stopErr := s.scheduler.Stop(jobID); stopErr != nil {
+				slog.Warn("rollback nomad job after retry update failure failed", "build_id", id, "nomad_job_id", jobID, "error", stopErr)
+			}
+		}
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
@@ -1883,6 +1891,11 @@ func (s Server) completeRunnerTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
+	}
+	if s.scheduler != nil && updated.NomadJobID != "" && (updated.Status == domain.BuildSucceeded || updated.Status == domain.BuildFailed) {
+		if cleanupErr := s.scheduler.CleanupJobVariable(updated.NomadJobID); cleanupErr != nil {
+			slog.Warn("cleanup nomad job variable failed", "build_id", updated.ID, "nomad_job_id", updated.NomadJobID, "error", cleanupErr)
+		}
 	}
 	if err := s.CompleteProductReleaseRepackage(updated); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err)

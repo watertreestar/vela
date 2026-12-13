@@ -548,6 +548,29 @@ export function apiEnvironmentLabel(url: string): string {
   }
 }
 
+const PERMISSION_ROLE_ORDER: ReadonlyArray<string> = ["viewer", "product", "qa", "operator", "admin"];
+
+const PERMISSION_ROLE_LABELS: Record<string, string> = {
+  admin: "管理员",
+  operator: "操作员",
+  qa: "测试",
+  product: "产品",
+  viewer: "只读",
+};
+
+export function permissionDeniedTip(permission: string): string {
+  const orderedRoles = [
+    ...PERMISSION_ROLE_ORDER.filter((role) => Object.prototype.hasOwnProperty.call(permissions, role)),
+    ...Object.keys(permissions).filter((role) => !PERMISSION_ROLE_ORDER.includes(role)),
+  ];
+  const labels = orderedRoles
+    .filter((role) => permissions[role]?.includes("*") || permissions[role]?.includes(permission))
+    .map((role) => PERMISSION_ROLE_LABELS[role] || role);
+  if (labels.length === 0) return "需要具备相应权限才能执行此操作";
+  if (labels.length === 1) return `需要${labels[0]}才能执行此操作`;
+  return `需要${labels.slice(0, -1).join("、")}或${labels[labels.length - 1]}才能执行此操作`;
+}
+
 function can(auth: AuthState | null | undefined, permission: string): boolean {
   if (!auth?.token) return true;
   return Boolean(permissions[auth.role]?.includes("*") || permissions[auth.role]?.includes(permission));
@@ -2609,14 +2632,14 @@ export default function App() {
   );
 }
 
-interface GuardedButtonProps extends ButtonProps {
+export interface GuardedButtonProps extends ButtonProps {
   auth: AuthState;
   permission: string;
 }
 
-function GuardedButton({ auth, permission, title, children, ...props }: GuardedButtonProps) {
+export function GuardedButton({ auth, permission, title, children, ...props }: GuardedButtonProps) {
   const allowed = can(auth, permission);
-  const tip = allowed ? title : "需要操作员或管理员才能执行此操作";
+  const tip = allowed ? title : permissionDeniedTip(permission);
   return (
     <Button {...props} disabled={!allowed || props.disabled} title={tip}>
       {children}

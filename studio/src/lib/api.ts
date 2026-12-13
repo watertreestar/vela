@@ -1283,13 +1283,38 @@ export async function followBuildLogs(
   onOpen: () => void,
   onLogs: (entries: BuildLogEntry[]) => void,
 ): Promise<void> {
-  const url = `${API_URL}/api/builds/${encodeURIComponent(id)}/logs/stream?follow=true`;
+  const path = `/api/builds/${encodeURIComponent(id)}/logs/stream?follow=true`;
+  const url = `${API_URL}${path}`;
+  const startedToken = getAuthState().token;
+  const startedGeneration = getAuthGeneration();
   const response = await fetchWithNetworkError(url, {
     signal,
     headers: { ...authHeaders(url), Accept: "text/event-stream" },
   });
-  if (response.status === 401) throw new LogAccessError("登录已过期，请重新登录");
-  if (response.status === 403) throw new LogAccessError("当前账号没有查看日志的权限");
+  if (response.status === 401) {
+    if (getAuthState().token === startedToken && getAuthGeneration() === startedGeneration && !signal.aborted) {
+      notifyAuthRequiredIfNeeded(
+        new ApiError({ status: 401, code: "AUTH_REQUIRED", message: "登录已过期，请重新登录" }),
+        path,
+      );
+    }
+    throw new LogAccessError("登录已过期，请重新登录");
+  }
+  if (response.status === 403) {
+    const payload = typeof response.json === "function"
+      ? ((await response.json().catch(() => null)) as RawErrorPayload | null)
+      : null;
+    const apiError = toApiError(payload, 403, "当前账号没有查看日志的权限");
+    if (
+      apiError.code === "AUTH_PASSWORD_CHANGE_REQUIRED" &&
+      getAuthState().token === startedToken &&
+      getAuthGeneration() === startedGeneration &&
+      !signal.aborted
+    ) {
+      notifyAuthRequiredIfNeeded(apiError, path);
+    }
+    throw new LogAccessError("当前账号没有查看日志的权限");
+  }
   if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
     throw new Error("无法打开实时日志，请稍后重试");
   }

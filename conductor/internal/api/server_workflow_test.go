@@ -20,10 +20,13 @@ import (
 )
 
 type fakeScheduler struct {
-	submitted []string
-	stopped   []string
-	submitErr error
-	stopErr   error
+	submitted  []string
+	stopped    []string
+	cleaned    []string
+	submitErr  error
+	stopErr    error
+	cleanupErr error
+	onSubmit   func(build domain.Build, jobID string)
 }
 
 func (s *fakeScheduler) Submit(build domain.Build, _ domain.Product, _ string) (string, string, error) {
@@ -31,7 +34,11 @@ func (s *fakeScheduler) Submit(build domain.Build, _ domain.Product, _ string) (
 	if s.submitErr != nil {
 		return "", "scheduler failed", s.submitErr
 	}
-	return "job-" + build.ID, "submitted " + build.ID, nil
+	jobID := "job-" + build.ID
+	if s.onSubmit != nil {
+		s.onSubmit(build, jobID)
+	}
+	return jobID, "submitted " + build.ID, nil
 }
 
 func (s *fakeScheduler) Inspect(_ string) (nomad.JobStatus, error) {
@@ -42,6 +49,14 @@ func (s *fakeScheduler) Stop(jobID string) error {
 	s.stopped = append(s.stopped, jobID)
 	if s.stopErr != nil {
 		return s.stopErr
+	}
+	return nil
+}
+
+func (s *fakeScheduler) CleanupJobVariable(jobID string) error {
+	s.cleaned = append(s.cleaned, jobID)
+	if s.cleanupErr != nil {
+		return s.cleanupErr
 	}
 	return nil
 }

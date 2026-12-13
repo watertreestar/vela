@@ -202,6 +202,10 @@ func (s Server) decodeAndTestAuthSettings(w http.ResponseWriter, r *http.Request
 		writeAPIErrorWithCause(w, http.StatusConflict, "AUTH_SETTINGS_INVALID", "Authentication settings are not safe to apply", nil, err)
 		return settings, AuthConfig{}, false
 	}
+	if settings.Enabled && !s.dryRun && strings.TrimSpace(config.RunnerToken) == "" {
+		writeAPIError(w, http.StatusBadRequest, "AUTH_SETTINGS_INVALID", "AUTH_RUNNER_TOKEN is required before enabling authentication when DRY_RUN=false", nil)
+		return settings, AuthConfig{}, false
+	}
 	return settings, config, true
 }
 

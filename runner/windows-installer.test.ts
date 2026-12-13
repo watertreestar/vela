@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import {
   buildWindowsInstaller,
+  innoEscapeAppId,
+  innoLanguageLine,
   normalizeVersionInfo,
+  nsisLanguageName,
+  renderNsisUninstallLines,
   resolveWindowsInstallerEngine,
   validateIconFile,
   type WindowsPackagingBuildInput,
@@ -273,12 +277,25 @@ describe("windows-installer", () => {
       expect(invoked[0].args[0]).toBe("/V2");
       const nsi = await readFile(res.scriptPath, "utf8");
       expect(nsi).toContain("Unicode True");
+      expect(nsi).toContain('!include "MUI2.nsh"');
+      expect(nsi).toContain('!define VELA_LANGUAGE "English"');
+      expect(nsi).toContain('!insertmacro MUI_LANGUAGE "English"');
       expect(nsi).toContain('VIProductVersion "3.1.0.0"');
       expect(nsi).toContain('VIAddVersionKey "CompanyName" "Vela Systems"');
       expect(nsi).toContain('Icon "');
       expect(nsi).toContain('UninstallIcon "');
-      expect(nsi).toContain("Page license");
+      expect(nsi).toContain('!insertmacro MUI_PAGE_LICENSE "');
       expect(nsi).toContain("vela-files.nsh");
+      // Safe uninstall: never RMDir /r "$INSTDIR"
+      expect(nsi).not.toContain('RMDir /r "$INSTDIR"');
+      expect(nsi).toContain('Delete "$INSTDIR\\uninstall.exe"');
+      expect(nsi).toContain('Delete "$INSTDIR\\build-lock.json"');
+      expect(nsi).toContain('Delete "$INSTDIR\\conf\\app.yaml"');
+      expect(nsi).toContain('Delete "$INSTDIR\\components\\core.bin"');
+      expect(nsi).toContain('RMDir /r "$INSTDIR\\plugins\\db"');
+      expect(nsi).toContain('RMDir "$INSTDIR\\plugins"');
+      expect(nsi).toContain('RMDir "$INSTDIR\\conf"');
+      expect(nsi).toContain('RMDir "$INSTDIR"');
 
       const nsh = await readFile(path.join(ws, "context", "rendered", "vela-files.nsh"), "utf8");
       expect(nsh).toContain('SetOutPath "$INSTDIR\\conf"');
@@ -322,9 +339,156 @@ describe("windows-installer", () => {
       });
       const nsi = await readFile(res.scriptPath, "utf8");
       expect(nsi).toContain(`OutFile "${outExe.replaceAll("/", "\\")}"`);
+      expect(nsi).toContain('!define VELA_LANGUAGE "English"');
       expect(nsi).not.toContain('OutFile "wrong.exe"');
       expect(nsi).toContain('Section "-VelaManagedFiles"');
       expect(nsi).toContain("vela-files.nsh");
+    } finally {
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  test("escapes GUID AppId braces and emits Inno [Languages] for zh-CN and default English", async () => {
+    expect(innoEscapeAppId("{12345678-1234-1234-1234-1234567890ab}")).toBe(
+      "{{12345678-1234-1234-1234-1234567890ab}",
+    );
+    expect(innoEscapeAppId("{{12345678-1234-1234-1234-1234567890ab}")).toBe(
+      "{{12345678-1234-1234-1234-1234567890ab}",
+    );
+    expect(innoEscapeAppId("com.vela.app")).toBe("com.vela.app");
+    expect(innoLanguageLine("zh-CN")).toContain("compiler:Languages\\ChineseSimplified.isl");
+    expect(innoLanguageLine("zh_CN")).toContain("compiler:Languages\\ChineseSimplified.isl");
+    expect(innoLanguageLine("zh")).toContain("compiler:Languages\\ChineseSimplified.isl");
+    expect(innoLanguageLine("chinese")).toContain("compiler:Languages\\ChineseSimplified.isl");
+    expect(innoLanguageLine("")).toContain("compiler:Default.isl");
+    expect(nsisLanguageName("zh-CN")).toBe("SimpChinese");
+    expect(nsisLanguageName("en-US")).toBe("English");
+
+    const ws = await createSampleWorkspace();
+    try {
+      const outExe = path.join(ws, "output", "guid-zh-setup.exe");
+      const res = await buildWindowsInstaller({
+        build: {
+          id: "b-inno-guid-zh",
+          productId: "guid-app",
+          target: "windows",
+          version: "1.0.0",
+          buildLock: {
+            windowsInstaller: {
+              engine: "inno",
+              metadata: {
+                appName: "Guid App",
+                appId: "{12345678-1234-1234-1234-1234567890ab}",
+                language: "zh-CN",
+              },
+            },
+          },
+        },
+        workspace: ws,
+        outputPath: outExe,
+        allowNonWindowsPlatform: true,
+        runCommand: () => ({ ok: true, output: "ok" }),
+        verifyExecutable: async () => {},
+      });
+      const iss = await readFile(res.scriptPath, "utf8");
+      expect(iss).toContain("AppId={{12345678-1234-1234-1234-1234567890ab}");
+      expect(iss).toContain("[Languages]");
+      expect(iss).toContain('Name: "chinesesimplified"; MessagesFile: "compiler:Languages\\ChineseSimplified.isl"');
+    } finally {
+      await rm(ws, { recursive: true, force: true });
+    }
+  });
+
+  test("wires zh-CN language, RELEASE_NOTES.txt infoBeforeFile, and bottom-up safe uninstall in NSIS", async () => {
+    const ws = await createSampleWorkspace();
+    try {
+      await mkdir(path.join(ws, "context", "release-docs"), { recursive: true });
+      await writeFile(path.join(ws, "context", "release-docs", "RELEASE_NOTES.txt"), "Release 2.0 Notes\n");
+      await mkdir(path.join(ws, "context", "nested", "a", "b"), { recursive: true });
+      await writeFile(path.join(ws, "context", "nested", "a", "b", "deep.conf"), "ok=1\n");
+
+      const outExe = path.join(ws, "output", "repackage-nsis-setup.exe");
+      const res = await buildWindowsInstaller({
+        build: {
+          id: "b-nsis-repackage",
+          kind: "release_repackage",
+          productId: "repack-nsis",
+          target: "windows",
+          version: "2.0.0",
+          buildLock: {
+            configFiles: [{ path: "conf/app.yaml" }, { path: "nested/a/b/deep.conf" }],
+            windowsInstaller: {
+              engine: "nsis",
+              metadata: {
+                appName: "Repack NSIS",
+                appId: "RepackNSIS",
+                language: "zh-CN",
+              },
+            },
+          },
+        },
+        workspace: ws,
+        outputPath: outExe,
+        allowNonWindowsPlatform: true,
+        runCommand: () => ({ ok: true, output: "ok" }),
+        verifyExecutable: async () => {},
+      });
+      const nsi = await readFile(res.scriptPath, "utf8");
+      expect(nsi).toContain('!define VELA_LANGUAGE "SimpChinese"');
+      expect(nsi).toContain('!insertmacro MUI_LANGUAGE "SimpChinese"');
+      expect(nsi).toContain("!define VELA_RELEASE_NOTES_FILE ");
+      expect(nsi).toContain("RELEASE_NOTES.txt");
+      expect(nsi).toContain('!insertmacro MUI_PAGE_LICENSE "');
+      expect(nsi).toContain('Delete "$INSTDIR\\docs\\RELEASE_NOTES.txt"');
+      expect(nsi).toContain('Delete "$INSTDIR\\nested\\a\\b\\deep.conf"');
+      expect(nsi).not.toContain('RMDir /r "$INSTDIR"');
+
+      // Verify bottom-up order: nested\a\b before nested\a before nested before $INSTDIR
+      const idxB = nsi.indexOf('RMDir "$INSTDIR\\nested\\a\\b"');
+      const idxA = nsi.indexOf('RMDir "$INSTDIR\\nested\\a"');
+      const idxRootNested = nsi.indexOf('RMDir "$INSTDIR\\nested"');
+      const idxInstDir = nsi.indexOf('RMDir "$INSTDIR"');
+      expect(idxB).toBeGreaterThan(-1);
+      expect(idxA).toBeGreaterThan(idxB);
+      expect(idxRootNested).toBeGreaterThan(idxA);
+      expect(idxInstDir).toBeGreaterThan(idxRootNested);
+
+      // Verify custom setup.nsi also gets VELA_LANGUAGE and VELA_RELEASE_NOTES_FILE
+      await writeFile(
+        path.join(ws, "context", "setup.nsi"),
+        ['Name "CustomRepack"', 'OutFile "ignored.exe"', 'Section "Main"', "SectionEnd"].join("\n"),
+      );
+      const customRes = await buildWindowsInstaller({
+        build: {
+          id: "b-nsis-repackage-custom",
+          kind: "release_repackage",
+          productId: "repack-nsis",
+          target: "windows",
+          version: "2.0.0",
+          buildLock: {
+            windowsInstaller: {
+              engine: "nsis",
+              metadata: { language: "zh-CN" },
+            },
+          },
+        },
+        workspace: ws,
+        outputPath: outExe,
+        allowNonWindowsPlatform: true,
+        runCommand: () => ({ ok: true, output: "ok" }),
+        verifyExecutable: async () => {},
+      });
+      const customNsi = await readFile(customRes.scriptPath, "utf8");
+      expect(customNsi).toContain('!define VELA_LANGUAGE "SimpChinese"');
+      expect(customNsi).toContain("!define VELA_RELEASE_NOTES_FILE ");
+      expect(customNsi).toContain("RELEASE_NOTES.txt");
+
+      // Direct unit check: extracted entry with empty destSubdir never emits RMDir /r "$INSTDIR"
+      const uninstallLines = renderNsisUninstallLines([
+        { relPath: ".", sourceAbs: ws, destSubdir: "", isDir: true, extracted: true },
+      ]);
+      expect(uninstallLines).not.toContain('  RMDir /r "$INSTDIR"');
+      expect(uninstallLines).toContain('  RMDir "$INSTDIR"');
     } finally {
       await rm(ws, { recursive: true, force: true });
     }

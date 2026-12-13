@@ -45,8 +45,8 @@ def fake_which(command):
         "iscc.exe": r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         "signtool": r"C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe",
         "signtool.exe": r"C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe",
-        "wix": r"C:\Program Files\WiX Toolset\wix.exe",
-        "wix.exe": r"C:\Program Files\WiX Toolset\wix.exe",
+        "makensis": r"C:\Program Files (x86)\NSIS\makensis.exe",
+        "makensis.exe": r"C:\Program Files (x86)\NSIS\makensis.exe",
     }
     return known.get(executable)
 
@@ -161,9 +161,47 @@ class WindowsRunnerCheckCliTest(unittest.TestCase):
         self.assertEqual(result.status, "fail")
         self.assertNotIn("nomad-token-sentinel", result.detail)
 
-    def test_wix_detection_checks_wix_toolchain(self):
-        results = windows_runner_check_cli.toolchain_checks(r"wix build C:\setup.wxs", "", "wix", fake_which)
-        self.assertTrue(any(item.name == "WiX toolchain" and item.status == "ok" for item in results))
+    def test_nsis_and_inno_detection_and_toolchain_checks(self):
+        self.assertEqual(windows_runner_check_cli.detect_packager_kind(r"iscc C:\setup.iss"), "inno")
+        self.assertEqual(windows_runner_check_cli.detect_packager_kind(r'"C:\Program Files\Inno Setup 7\ISCC.exe" setup.iss'), "inno")
+        self.assertEqual(windows_runner_check_cli.detect_packager_kind(r"makensis /V2 C:\setup.nsi"), "nsis")
+        self.assertEqual(windows_runner_check_cli.detect_packager_kind(r'"C:\Program Files (x86)\NSIS\makensis.exe" setup.nsi'), "nsis")
+        self.assertEqual(windows_runner_check_cli.detect_packager_kind(r"wix build C:\setup.wxs"), "custom")
+
+        results = windows_runner_check_cli.toolchain_checks(r"makensis /V2 C:\setup.nsi", "", "nsis", fake_which)
+        self.assertTrue(any(item.name == "NSIS compiler" and item.status == "ok" for item in results))
+
+        missing_results = windows_runner_check_cli.toolchain_checks(
+            r"makensis /V2 C:\setup.nsi", "", "nsis", which=lambda _: None, path_exists=lambda _: False
+        )
+        self.assertTrue(any(item.name == "NSIS compiler" and item.status == "fail" for item in missing_results))
+
+    def test_resolve_executable_probes_standard_windows_install_paths(self):
+        inno7 = r"C:\Program Files\Inno Setup 7\ISCC.exe"
+        nsis86 = r"C:\Program Files (x86)\NSIS\makensis.exe"
+        self.assertEqual(
+            windows_runner_check_cli.resolve_executable(
+                "iscc",
+                which=lambda _: None,
+                path_exists=lambda p: str(p) == inno7,
+            ),
+            inno7,
+        )
+        self.assertEqual(
+            windows_runner_check_cli.resolve_executable(
+                "makensis.exe",
+                which=lambda _: None,
+                path_exists=lambda p: str(p) == nsis86,
+            ),
+            nsis86,
+        )
+
+    def test_parser_accepts_nsis_and_rejects_wix_packager_kind(self):
+        parser = windows_runner_check_cli.build_parser()
+        parsed = parser.parse_args(["check", "--packager-kind", "nsis"])
+        self.assertEqual(parsed.packager_kind, "nsis")
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["check", "--packager-kind", "wix"])
 
 
 if __name__ == "__main__":

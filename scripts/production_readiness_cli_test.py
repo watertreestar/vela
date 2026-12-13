@@ -376,6 +376,14 @@ class ProductionReadinessCliTest(unittest.TestCase):
         self.assertNotIn("flag-token", text)
         self.assertIn("<redacted>", text)
 
+    def test_windows_packager_kind_accepts_nsis_and_rejects_wix(self):
+        args = parse_args("--windows-live", "--windows-packager-kind", "nsis")
+        command = production_readiness_cli.windows_command(args, pathlib.Path("."))
+        self.assertIn("--packager-kind", command)
+        self.assertIn("nsis", command)
+        with self.assertRaises(SystemExit):
+            parse_args("--windows-packager-kind", "wix")
+
 
 if __name__ == "__main__":
     unittest.main()

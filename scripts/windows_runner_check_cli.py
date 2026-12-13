@@ -69,38 +69,81 @@ def is_fixture_command(command: str) -> bool:
     return any(marker.lower() in lowered for marker in WINDOWS_FIXTURE_MARKERS)
 
 
+DEFAULT_WINDOWS_TOOL_PATHS: dict[str, tuple[str, ...]] = {
+    "iscc": (
+        r"C:\Program Files\Inno Setup 7\ISCC.exe",
+        r"C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
+        r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        r"C:\Program Files\Inno Setup 6\ISCC.exe",
+    ),
+    "makensis": (
+        r"C:\Program Files (x86)\NSIS\makensis.exe",
+        r"C:\Program Files\NSIS\makensis.exe",
+    ),
+}
+
+
 def detect_packager_kind(command: str, explicit: str = "auto") -> str:
     if explicit and explicit != "auto":
         return explicit
     lowered = command.lower()
-    executable = Path(command_executable(command)).name.lower()
-    if executable in {"iscc", "iscc.exe"} or "iscc " in lowered:
+    executable = PureWindowsPath(command_executable(command)).name.lower()
+    if executable in {"iscc", "iscc.exe", "inno"} or "iscc " in lowered or "iscc.exe" in lowered:
         return "inno"
-    if executable in {"wix", "wix.exe", "candle", "candle.exe", "light", "light.exe"} or "wix build" in lowered or "candle " in lowered or "light " in lowered:
-        return "wix"
+    if executable in {"makensis", "makensis.exe", "nsis"} or "makensis " in lowered or "makensis.exe" in lowered:
+        return "nsis"
     return "custom"
 
 
-def resolve_executable(name: str, which: Callable[[str], str | None] = shutil.which) -> str:
-    return which(name) or ""
+def resolve_executable(
+    name: str,
+    which: Callable[[str], str | None] = shutil.which,
+    path_exists: Callable[[Path], bool] | None = None,
+) -> str:
+    if not name:
+        return ""
+    found = which(name)
+    if found:
+        return found
+    exists = path_exists or Path.is_file
+    candidate_path = Path(name)
+    if (candidate_path.is_absolute() or "/" in name or "\\" in name) and exists(candidate_path):
+        return str(candidate_path)
+    base = PureWindowsPath(name).name.lower()
+    if base.endswith(".exe"):
+        base = base[:-4]
+    for candidate in DEFAULT_WINDOWS_TOOL_PATHS.get(base, ()):
+        if exists(Path(candidate)):
+            return candidate
+    return ""
 
 
-def toolchain_checks(packager_command: str, signing_command: str, packager_kind: str, which: Callable[[str], str | None] = shutil.which) -> list[CheckResult]:
+def toolchain_checks(
+    packager_command: str,
+    signing_command: str,
+    packager_kind: str,
+    which: Callable[[str], str | None] = shutil.which,
+    path_exists: Callable[[Path], bool] | None = None,
+) -> list[CheckResult]:
     results: list[CheckResult] = []
     if packager_kind == "inno":
-        path = resolve_executable(command_executable(packager_command) or "iscc", which)
-        results.append(CheckResult("Inno Setup compiler", "ok" if path else "fail", path or "iscc not found in PATH"))
-    elif packager_kind == "wix":
-        executable = Path(command_executable(packager_command)).name.lower()
-        candidates = [command_executable(packager_command)] if executable in {"wix.exe", "wix", "candle.exe", "candle", "light.exe", "light"} else ["wix", "candle", "light"]
-        found = [candidate for candidate in candidates if resolve_executable(candidate, which)]
-        results.append(CheckResult("WiX toolchain", "ok" if found else "fail", ",".join(found) if found else "wix/candle/light not found in PATH"))
+        executable = command_executable(packager_command)
+        exe_name = PureWindowsPath(executable).name.lower() if executable else ""
+        target = executable if exe_name in {"iscc", "iscc.exe"} else "iscc"
+        path = resolve_executable(target, which, path_exists)
+        results.append(CheckResult("Inno Setup compiler", "ok" if path else "fail", path or "iscc not found in PATH or default install paths"))
+    elif packager_kind == "nsis":
+        executable = command_executable(packager_command)
+        exe_name = PureWindowsPath(executable).name.lower() if executable else ""
+        target = executable if exe_name in {"makensis", "makensis.exe"} else "makensis"
+        path = resolve_executable(target, which, path_exists)
+        results.append(CheckResult("NSIS compiler", "ok" if path else "fail", path or "makensis not found in PATH or default install paths"))
     else:
         executable = command_executable(packager_command)
-        path = resolve_executable(executable, which) if executable else ""
-        results.append(CheckResult("Custom packager executable", "ok" if path or Path(executable).exists() else "warn", path or executable or "custom command not detected in PATH; verify on host"))
-    if signing_command and (Path(command_executable(signing_command)).name.lower() in {"signtool", "signtool.exe"} or "signtool " in signing_command.lower()):
-        path = resolve_executable(command_executable(signing_command) or "signtool", which)
+        path = resolve_executable(executable, which, path_exists) if executable else ""
+        results.append(CheckResult("Custom packager executable", "ok" if path or (executable and Path(executable).exists()) else "warn", path or executable or "custom command not detected in PATH; verify on host"))
+    if signing_command and (PureWindowsPath(command_executable(signing_command)).name.lower() in {"signtool", "signtool.exe"} or "signtool " in signing_command.lower()):
+        path = resolve_executable(command_executable(signing_command) or "signtool", which, path_exists)
         results.append(CheckResult("SignTool", "ok" if path else "fail", path or "signtool not found in PATH"))
     return results
 
@@ -420,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--build-id", default="", help="completed build ID required in --live mode")
     check.add_argument("--nomad-job-id", default="", help="completed Nomad job ID required in --live mode")
     check.add_argument("--task-sid", default="", help="Windows task SID for allocation secrets ACL allowlist; defaults to NOMAD_TASK_SID")
-    check.add_argument("--packager-kind", choices=["auto", "inno", "wix", "custom"], default="auto")
+    check.add_argument("--packager-kind", choices=["auto", "inno", "nsis", "custom"], default="auto")
     check.add_argument("--require-signing", action=argparse.BooleanOptionalAction, default=True)
     check.add_argument("--allow-non-windows", action="store_true", help="non-live preflight only: warn instead of fail away from Windows")
     check.add_argument("--json", action="store_true", help="print machine-readable JSON")

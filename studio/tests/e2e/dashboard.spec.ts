@@ -975,13 +975,19 @@ test("实时日志留在当前页，带认证重连并按序号去重", async ({
   await page.route("**/logs/stream?follow=true", async route => {
     expect(route.request().headers().authorization).toBe("Bearer stream-test");
     expect(route.request().url()).not.toContain("stream-test");
-    if (denied) return route.fulfill({status:401, body:"{}"});
+    if (denied) {
+      return route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { code: "FORBIDDEN", message: "forbidden" } }),
+      });
+    }
     attempts++;
     const frame = 'event: log\ndata: {"sequence":2,"message":"新增日志"}\n\n';
     await route.fulfill({contentType:"text/event-stream", body:frame + frame});
   });
   await nav(page, "日志与锁定", testInfo.project.name);
-  await expect(page.getByText("登录已过期，请重新登录")).toBeVisible();
+  await expect(page.getByText("当前账号没有查看日志的权限")).toBeVisible();
   await expect(page.getByText("logs for build-pending")).toBeVisible();
   denied = false;
   await page.getByRole("button", {name:"重新连接"}).click();
@@ -998,6 +1004,30 @@ test("实时日志留在当前页，带认证重连并按序号去重", async ({
   await expect(page.getByText("收尾日志", {exact:false})).toBeVisible({timeout:11000});
   await expect(page.getByText("暂停", {exact:true})).toHaveCount(0);
   await expect(page.getByText("正在重连")).toHaveCount(0);
+});
+
+test("实时日志遇到 401 时清理本地凭据并跳转登录工作台", async ({page}, testInfo) => {
+  const state = await mockApi(page);
+  state.builds[0].status = "running";
+  await page.goto("/overview");
+  await page.evaluate(() => localStorage.setItem("packaging.auth", JSON.stringify({token:"stream-expired", role:"operator"})));
+  await page.route("**/api/builds/build-pending", route => route.fulfill({json:{
+    ...state.builds[0], status:"running",
+    logs:[{sequence:1,message:"logs for build-pending"}],
+  }}));
+  await page.route("**/logs/stream?follow=true", async route => {
+    expect(route.request().headers().authorization).toBe("Bearer stream-expired");
+    expect(route.request().url()).not.toContain("stream-expired");
+    await route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: { code: "AUTH_REQUIRED", message: "auth required" } }),
+    });
+  });
+  await nav(page, "日志与锁定", testInfo.project.name);
+  await expect(page.getByRole("heading", { name: "登录工作台" })).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("packaging.auth"))).toBeNull();
 });
 
 test("历史构建使用快照，重试次数与服务端一致", async ({page}, testInfo) => {

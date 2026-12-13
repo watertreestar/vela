@@ -1,5 +1,5 @@
 import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, readdirSync } from "node:fs";
 import path from "node:path";
 import { validateSafePackagePath } from "./archive-extract.ts";
 
@@ -57,6 +57,7 @@ export interface ManagedInstallEntry {
   sourceAbs: string;
   destSubdir: string;
   isDir: boolean;
+  extracted?: boolean;
 }
 
 export interface PreparedWindowsMetadata {
@@ -230,7 +231,7 @@ export async function collectManagedInstallEntries(
   const entries: ManagedInstallEntry[] = [];
   const seen = new Set<string>();
 
-  const addEntry = async (relRaw: string, isDir: boolean, destSubdirOverride?: string) => {
+  const addEntry = async (relRaw: string, isDir: boolean, destSubdirOverride?: string, extracted = false) => {
     const rel = normalizeRelPosix(relRaw);
     if (!rel) return;
     if (SKIPPED_INSTALL_ROOT_FILES.has(rel.toLowerCase())) return;
@@ -248,7 +249,13 @@ export async function collectManagedInstallEntries(
         : isDir
           ? rel
           : normalizeRelPosix(path.posix.dirname(rel) === "." ? "" : path.posix.dirname(rel));
-    entries.push({ relPath: rel, sourceAbs: abs, destSubdir, isDir });
+    entries.push({
+      relPath: rel,
+      sourceAbs: abs,
+      destSubdir,
+      isDir,
+      ...(extracted ? { extracted: true } : {}),
+    });
   };
 
   // Core directories
@@ -269,7 +276,7 @@ export async function collectManagedInstallEntries(
         if (comp.extracted && comp.extractedDir) {
           const relDir = normalizeRelPosix(comp.extractedDir);
           if (relDir && relDir !== "components" && !relDir.startsWith("components/")) {
-            await addEntry(relDir, true, relDir);
+            await addEntry(relDir, true, relDir, true);
           }
         } else if (comp.file) {
           const relFile = normalizeRelPosix(comp.file);
@@ -307,6 +314,26 @@ function innoEscapeValue(value: string): string {
   return value.replaceAll("\r", "").replaceAll("\n", "");
 }
 
+export function innoEscapeAppId(value: string): string {
+  return innoEscapeValue(value).replace(/\{\{|\{/g, "{{");
+}
+
+function isSimplifiedChineseLanguage(language: string | undefined): boolean {
+  const normalized = (language || "").trim().toLowerCase();
+  return ["zh-cn", "zh_cn", "zh", "chinese", "chinesesimplified", "simpchinese"].includes(normalized);
+}
+
+export function innoLanguageLine(language: string | undefined): string {
+  if (isSimplifiedChineseLanguage(language)) {
+    return 'Name: "chinesesimplified"; MessagesFile: "compiler:Languages\\ChineseSimplified.isl"';
+  }
+  return 'Name: "english"; MessagesFile: "compiler:Default.isl"';
+}
+
+export function nsisLanguageName(language: string | undefined): "SimpChinese" | "English" {
+  return isSimplifiedChineseLanguage(language) ? "SimpChinese" : "English";
+}
+
 function innoEntryLine(entry: ManagedInstallEntry): string {
   const dest = entry.destSubdir ? `{app}\\${entry.destSubdir.replaceAll("/", "\\")}` : "{app}";
   if (entry.isDir) {
@@ -326,7 +353,7 @@ export function generateDefaultInnoScript(
 ): string {
   const setupLines: string[] = [
     "[Setup]",
-    `AppId=${innoEscapeValue(meta.appId)}`,
+    `AppId=${innoEscapeAppId(meta.appId)}`,
     `AppName=${innoEscapeValue(meta.appName)}`,
     `AppVersion=${innoEscapeValue(meta.version)}`,
     `DefaultDirName=${innoEscapeValue(meta.installDir)}`,
@@ -362,8 +389,9 @@ export function generateDefaultInnoScript(
     setupLines.push(`InfoBeforeFile=${innoEscapePath(infoBeforeFile)}`);
   }
 
+  const languageLines = ["", "[Languages]", innoLanguageLine(meta.language)];
   const fileLines = ["", "[Files]", ...entries.map(innoEntryLine)];
-  return [...setupLines, ...fileLines, ""].join("\n");
+  return [...setupLines, ...languageLines, ...fileLines, ""].join("\n");
 }
 
 export function augmentCustomInnoScript(
@@ -417,6 +445,9 @@ export function augmentCustomInnoScript(
     if (lowerSource.includes(`"${winRel}"`) || lowerSource.includes(`"${winRel}\\*"`)) continue;
     extraFileLines.push(innoEntryLine(entry));
   }
+  if (meta.language && !/^\s*\[Languages\]\s*$/im.test(source)) {
+    source += `\n[Languages]\n${innoLanguageLine(meta.language)}\n`;
+  }
   if (extraFileLines.length > 0) {
     source += `\n[Files]\n${extraFileLines.join("\n")}\n`;
   }
@@ -453,20 +484,161 @@ export function renderNsisManagedFilesInclude(entries: ManagedInstallEntry[]): s
   return lines.join("\n") + "\n";
 }
 
+function nsisEscapeRelPath(relPosix: string): string {
+  return relPosix
+    .replaceAll("/", "\\")
+    .replaceAll("$", "$$")
+    .replaceAll('"', '$\\"');
+}
+
+function addParentDirs(relDirPosix: string, target: Set<string>): void {
+  const parts = normalizeRelPosix(relDirPosix).split("/").filter(Boolean);
+  for (let i = 1; i <= parts.length; i += 1) {
+    const candidate = parts.slice(0, i).join("/");
+    if (candidate && candidate !== "." && candidate !== "..") {
+      target.add(candidate);
+    }
+  }
+}
+
+function walkManagedDirectory(
+  sourceDir: string,
+  destBasePosix: string,
+  skipRootFiles: Set<string>,
+  deleteFiles: Set<string>,
+  dirsToRmdir: Set<string>,
+  relPrefix = "",
+): void {
+  let dirEntries;
+  try {
+    dirEntries = readdirSync(sourceDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const item of dirEntries) {
+    if (item.isSymbolicLink()) continue;
+    if (!relPrefix && skipRootFiles.has(item.name.toLowerCase())) continue;
+    const childRel = relPrefix ? `${relPrefix}/${item.name}` : item.name;
+    const fullDest = destBasePosix ? `${destBasePosix}/${childRel}` : childRel;
+    if (item.isDirectory()) {
+      addParentDirs(fullDest, dirsToRmdir);
+      walkManagedDirectory(
+        path.join(sourceDir, item.name),
+        destBasePosix,
+        skipRootFiles,
+        deleteFiles,
+        dirsToRmdir,
+        childRel,
+      );
+    } else if (item.isFile()) {
+      deleteFiles.add(fullDest);
+      const parentDir = path.posix.dirname(fullDest);
+      if (parentDir && parentDir !== ".") {
+        addParentDirs(parentDir, dirsToRmdir);
+      }
+    }
+  }
+}
+
+export function renderNsisUninstallLines(
+  entries: ManagedInstallEntry[],
+  infoBeforeFile?: string,
+): string[] {
+  const deleteFiles = new Set<string>(["uninstall.exe"]);
+  const extractedSubdirs = new Set<string>();
+  const dirsToRmdir = new Set<string>();
+  const hasReleaseDocsDir = entries.some((entry) => entry.isDir && entry.relPath === "release-docs");
+
+  for (const entry of entries) {
+    const destSubdir = normalizeRelPosix(entry.destSubdir);
+    if (!entry.isDir) {
+      const fileName = path.posix.basename(normalizeRelPosix(entry.relPath));
+      if (!fileName) continue;
+      const targetRel = destSubdir ? `${destSubdir}/${fileName}` : fileName;
+      deleteFiles.add(targetRel);
+      if (destSubdir) addParentDirs(destSubdir, dirsToRmdir);
+      continue;
+    }
+
+    if (entry.extracted) {
+      if (
+        destSubdir &&
+        destSubdir !== "." &&
+        destSubdir !== ".." &&
+        !destSubdir.split("/").includes("..")
+      ) {
+        extractedSubdirs.add(destSubdir);
+        const parent = path.posix.dirname(destSubdir);
+        if (parent && parent !== ".") {
+          addParentDirs(parent, dirsToRmdir);
+        }
+      }
+      continue;
+    }
+
+    if (destSubdir) {
+      addParentDirs(destSubdir, dirsToRmdir);
+    }
+    const skipFiles =
+      entry.relPath === "rendered"
+        ? new Set(["installer-icon.ico", "vela-files.nsh"])
+        : new Set<string>();
+    walkManagedDirectory(entry.sourceAbs, destSubdir, skipFiles, deleteFiles, dirsToRmdir);
+  }
+
+  if (infoBeforeFile && !hasReleaseDocsDir) {
+    const notesName = path.basename(infoBeforeFile);
+    if (notesName) {
+      deleteFiles.add(`docs/${notesName}`);
+      addParentDirs("docs", dirsToRmdir);
+    }
+  }
+
+  const lines: string[] = [];
+  for (const fileRel of [...deleteFiles].sort()) {
+    lines.push(`  Delete "$INSTDIR\\${nsisEscapeRelPath(fileRel)}"`);
+  }
+  for (const extractedRel of [...extractedSubdirs].sort()) {
+    lines.push(`  RMDir /r "$INSTDIR\\${nsisEscapeRelPath(extractedRel)}"`);
+  }
+  const sortedDirs = [...dirsToRmdir]
+    .filter((dir) => !extractedSubdirs.has(dir))
+    .sort((a, b) => {
+      const depthDiff = b.split("/").length - a.split("/").length;
+      return depthDiff !== 0 ? depthDiff : a.localeCompare(b);
+    });
+  for (const dirRel of sortedDirs) {
+    lines.push(`  RMDir "$INSTDIR\\${nsisEscapeRelPath(dirRel)}"`);
+  }
+  lines.push('  RMDir "$INSTDIR"');
+  return lines;
+}
+
 export function generateDefaultNsisScript(
   meta: PreparedWindowsMetadata,
   outputExePath: string,
   managedIncludePath: string,
+  entries: ManagedInstallEntry[] = [],
+  infoBeforeFile?: string,
 ): string {
   const uninstallRegKey = `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${meta.appId.replaceAll("\\", "_")}`;
+  const nsisLang = nsisLanguageName(meta.language);
+  const hasReleaseDocsDir = entries.some((entry) => entry.isDir && entry.relPath === "release-docs");
   const lines: string[] = [
     "Unicode True",
+    '!include "MUI2.nsh"',
+    `!define VELA_LANGUAGE "${nsisLang}"`,
+  ];
+  if (infoBeforeFile) {
+    lines.push(`!define VELA_RELEASE_NOTES_FILE "${nsisEscapePath(infoBeforeFile)}"`);
+  }
+  lines.push(
     `Name "${nsisEscapeString(`${meta.appName} ${meta.version}`)}"`,
     `OutFile "${nsisEscapePath(outputExePath)}"`,
     `InstallDir "${nsisEscapePath(meta.installDir)}"`,
     "RequestExecutionLevel admin",
     "SetCompressor /SOLID lzma",
-  ];
+  );
   if (meta.iconAbsPath) {
     lines.push(`Icon "${nsisEscapePath(meta.iconAbsPath)}"`);
     lines.push(`UninstallIcon "${nsisEscapePath(meta.iconAbsPath)}"`);
@@ -488,17 +660,35 @@ export function generateDefaultNsisScript(
   }
   lines.push("");
   if (meta.licenseAbsPath) {
-    lines.push(`LicenseData "${nsisEscapePath(meta.licenseAbsPath)}"`);
-    lines.push("Page license");
+    lines.push(`!insertmacro MUI_PAGE_LICENSE "${nsisEscapePath(meta.licenseAbsPath)}"`);
+  }
+  if (infoBeforeFile) {
+    lines.push(
+      '!define MUI_PAGE_HEADER_TEXT "Release Notes"',
+      '!define MUI_PAGE_HEADER_SUBTEXT "Review release notes before installation."',
+      '!define MUI_LICENSEPAGE_TEXT_TOP "Release Notes"',
+      '!define MUI_LICENSEPAGE_TEXT_BOTTOM "Click Next to continue."',
+      '!define MUI_LICENSEPAGE_BUTTON "$(^NextBtn)"',
+      `!insertmacro MUI_PAGE_LICENSE "${nsisEscapePath(infoBeforeFile)}"`,
+    );
   }
   lines.push(
-    "Page directory",
-    "Page instfiles",
-    "UninstPage uninstConfirm",
-    "UninstPage instfiles",
+    "!insertmacro MUI_PAGE_DIRECTORY",
+    "!insertmacro MUI_PAGE_INSTFILES",
+    "!insertmacro MUI_UNPAGE_CONFIRM",
+    "!insertmacro MUI_UNPAGE_INSTFILES",
+    `!insertmacro MUI_LANGUAGE "${nsisLang}"`,
     "",
     'Section "Install"',
     `  !include "${nsisEscapePath(managedIncludePath)}"`,
+  );
+  if (infoBeforeFile && !hasReleaseDocsDir) {
+    lines.push(
+      '  SetOutPath "$INSTDIR\\docs"',
+      `  File "${nsisEscapePath(infoBeforeFile)}"`,
+    );
+  }
+  lines.push(
     '  WriteUninstaller "$INSTDIR\\uninstall.exe"',
     `  WriteRegStr HKLM "${nsisEscapeString(uninstallRegKey)}" "DisplayName" "${nsisEscapeString(meta.appName)}"`,
     `  WriteRegStr HKLM "${nsisEscapeString(uninstallRegKey)}" "DisplayVersion" "${nsisEscapeString(meta.version)}"`,
@@ -517,8 +707,7 @@ export function generateDefaultNsisScript(
     "SectionEnd",
     "",
     'Section "Uninstall"',
-    '  Delete "$INSTDIR\\uninstall.exe"',
-    '  RMDir /r "$INSTDIR"',
+    ...renderNsisUninstallLines(entries, infoBeforeFile),
     `  DeleteRegKey HKLM "${nsisEscapeString(uninstallRegKey)}"`,
     "SectionEnd",
     "",
@@ -531,9 +720,16 @@ export function augmentCustomNsisScript(
   meta: PreparedWindowsMetadata,
   outputExePath: string,
   managedIncludePath: string,
+  infoBeforeFile?: string,
 ): string {
   let source = rawSource.replace(/^\s*OutFile\s+.*$/gim, "");
   const header: string[] = [`OutFile "${nsisEscapePath(outputExePath)}"`];
+  if (!/^\s*!define\s+VELA_LANGUAGE\b/im.test(source)) {
+    header.push(`!define VELA_LANGUAGE "${nsisLanguageName(meta.language)}"`);
+  }
+  if (infoBeforeFile && !/^\s*!define\s+VELA_RELEASE_NOTES_FILE\b/im.test(source)) {
+    header.push(`!define VELA_RELEASE_NOTES_FILE "${nsisEscapePath(infoBeforeFile)}"`);
+  }
   if (meta.iconAbsPath && !/^\s*Icon\s+/im.test(source)) {
     header.push(`Icon "${nsisEscapePath(meta.iconAbsPath)}"`);
   }
@@ -618,8 +814,8 @@ export async function buildWindowsInstaller(options: {
 
   const customPath = path.join(contextDir, "setup.nsi");
   const scriptContent = (await existsFile(customPath))
-    ? augmentCustomNsisScript(await readFile(customPath, "utf8"), meta, outputPath, managedIncludePath)
-    : generateDefaultNsisScript(meta, outputPath, managedIncludePath);
+    ? augmentCustomNsisScript(await readFile(customPath, "utf8"), meta, outputPath, managedIncludePath, infoBeforeFile)
+    : generateDefaultNsisScript(meta, outputPath, managedIncludePath, entries, infoBeforeFile);
   const controlledScript = path.join(contextDir, "setup.controlled.nsi");
   await writeFile(controlledScript, scriptContent, "utf8");
   const compiler = await discoverWindowsCompiler("nsis");

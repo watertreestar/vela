@@ -198,23 +198,76 @@ export async function renderWorkloadFiles(currentPlan: PipelinePlan, rootContext
   );
 }
 
-function renderCompose(currentPlan: PipelinePlan, workloads: PipelineWorkload[]): string {
+const SAFE_PLAIN_YAML_SCALAR = /^[A-Za-z0-9][A-Za-z0-9._/@+-]*$/;
+const YAML_RESERVED_SCALAR = /^(?:true|false|yes|no|on|off|null|~|\.nan|[+-]?\.inf)$/i;
+const YAML_NUMERIC_SCALAR = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const SAFE_YAML_KEY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+export function yamlQuote(value: string): string {
+  if (!value) return '""';
+  if (
+    SAFE_PLAIN_YAML_SCALAR.test(value) &&
+    !YAML_RESERVED_SCALAR.test(value) &&
+    !YAML_NUMERIC_SCALAR.test(value)
+  ) {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
+function yamlKey(key: string): string {
+  const text = String(key);
+  if (SAFE_YAML_KEY.test(text) && !YAML_RESERVED_SCALAR.test(text) && !YAML_NUMERIC_SCALAR.test(text)) {
+    return text;
+  }
+  return JSON.stringify(text);
+}
+
+export function renderCompose(currentPlan: PipelinePlan, workloads: PipelineWorkload[]): string {
   const lines = ["services:"];
   for (const workload of workloads) {
     const docker = workload.docker || {};
-    lines.push(`  ${workload.id}:`);
-    lines.push(`    image: ${templateValue(currentPlan, docker.image || workload.component || workload.id)}`);
-    if (docker.platform) lines.push(`    platform: ${docker.platform}`);
-    if (docker.containerName) lines.push(`    container_name: ${templateValue(currentPlan, docker.containerName)}`);
-    if (docker.restart) lines.push(`    restart: ${docker.restart}`);
+    lines.push(`  ${yamlKey(workload.id)}:`);
+    const imageVal = templateValue(currentPlan, docker.image || workload.component || workload.id);
+    lines.push(`    image: ${yamlQuote(imageVal === undefined || imageVal === null ? "" : String(imageVal))}`);
+    if (docker.platform !== undefined && docker.platform !== null && docker.platform !== "") {
+      const rendered = templateValue(currentPlan, docker.platform);
+      if (rendered !== undefined && rendered !== null) {
+        lines.push(`    platform: ${yamlQuote(String(rendered))}`);
+      }
+    }
+    if (docker.containerName !== undefined && docker.containerName !== null && docker.containerName !== "") {
+      const rendered = templateValue(currentPlan, docker.containerName);
+      if (rendered !== undefined && rendered !== null) {
+        lines.push(`    container_name: ${yamlQuote(String(rendered))}`);
+      }
+    }
+    if (docker.restart !== undefined && docker.restart !== null && docker.restart !== "") {
+      const rendered = templateValue(currentPlan, docker.restart);
+      if (rendered !== undefined && rendered !== null) {
+        lines.push(`    restart: ${yamlQuote(String(rendered))}`);
+      }
+    }
     appendList(lines, "ports", docker.ports, 4, currentPlan);
     appendList(lines, "volumes", docker.volumes, 4, currentPlan);
     appendList(lines, "depends_on", docker.dependsOn, 4, currentPlan);
-    if (docker.command) lines.push(`    command: ${templateValue(currentPlan, docker.command)}`);
+    if (docker.command !== undefined && docker.command !== null && docker.command !== "") {
+      const rendered = templateValue(currentPlan, docker.command);
+      if (rendered !== undefined && rendered !== null) {
+        lines.push(`    command: ${yamlQuote(String(rendered))}`);
+      }
+    }
     if (docker.environment && Object.keys(docker.environment).length > 0) {
-      lines.push("    environment:");
+      const envLines: string[] = [];
       for (const [key, value] of Object.entries(docker.environment)) {
-        lines.push(`      ${key}: ${JSON.stringify(templateValue(currentPlan, value))}`);
+        if (value === undefined) continue;
+        const rendered = templateValue(currentPlan, value);
+        if (rendered === undefined) continue;
+        const scalar = rendered === null ? "" : String(rendered);
+        envLines.push(`      ${yamlKey(key)}: ${yamlQuote(scalar)}`);
+      }
+      if (envLines.length > 0) {
+        lines.push("    environment:", ...envLines);
       }
     }
   }
@@ -313,12 +366,20 @@ function renderLsapctlRuntime(
   };
 }
 
-function appendList(lines: string[], key: string, values: string[] | undefined, indent: number, currentPlan: PipelinePlan): void {
+function appendList(lines: string[], key: string, values: unknown[] | undefined, indent: number, currentPlan: PipelinePlan): void {
   if (!Array.isArray(values) || values.length === 0) return;
+  const renderedItems: string[] = [];
+  for (const value of values) {
+    if (value === undefined || value === null) continue;
+    const rendered = templateValue(currentPlan, value);
+    if (rendered === undefined || rendered === null) continue;
+    renderedItems.push(yamlQuote(String(rendered)));
+  }
+  if (renderedItems.length === 0) return;
   const pad = " ".repeat(indent);
   lines.push(`${pad}${key}:`);
-  for (const value of values) {
-    lines.push(`${pad}  - ${JSON.stringify(templateValue(currentPlan, value))}`);
+  for (const item of renderedItems) {
+    lines.push(`${pad}  - ${item}`);
   }
 }
 

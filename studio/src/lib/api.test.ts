@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AUTH_REQUIRED_EVENT,
+  LogAccessError,
   PASSWORD_CHANGE_REQUIRED_EVENT,
   changeOwnPassword,
   clearAuthState,
@@ -737,4 +738,91 @@ it("reads split UTF-8 log frames and reports server errors without exposing the 
   } finally {
     globalThis.fetch = original;
   }
+});
+
+describe("followBuildLogs auth propagation", () => {
+  afterEach(() => {
+    clearAuthState();
+    vi.restoreAllMocks();
+  });
+
+  it("clears auth and emits AUTH_REQUIRED_EVENT before throwing LogAccessError on 401", async () => {
+    setAuthState({ role: "operator", token: "expired-token", source: "local", username: "alice" });
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
+    const receivedEvents: Array<CustomEvent<{ expired?: boolean }>> = [];
+    const onAuthRequired = (event: Event) => {
+      receivedEvents.push(event as CustomEvent<{ expired?: boolean }>);
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    try {
+      await expect(
+        followBuildLogs("build-401", new AbortController().signal, vi.fn(), vi.fn()),
+      ).rejects.toThrow(LogAccessError);
+      expect(getAuthState().token).toBe("");
+      expect(receivedEvents).toHaveLength(1);
+      expect(receivedEvents[0]?.detail).toEqual({ expired: true });
+    } finally {
+      window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+      globalThis.fetch = original;
+    }
+  });
+
+  it("emits PASSWORD_CHANGE_REQUIRED_EVENT and marks mustChangePassword on 403 AUTH_PASSWORD_CHANGE_REQUIRED", async () => {
+    setAuthState({ role: "operator", token: "session-token", source: "local", username: "alice" });
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "AUTH_PASSWORD_CHANGE_REQUIRED",
+            message: "password change required",
+          },
+        }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const onPasswordRequired = vi.fn();
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
+    try {
+      await expect(
+        followBuildLogs("build-403-pwd", new AbortController().signal, vi.fn(), vi.fn()),
+      ).rejects.toThrow(LogAccessError);
+      expect(getAuthState().token).toBe("session-token");
+      expect(getAuthState().mustChangePassword).toBe(true);
+      expect(onPasswordRequired).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
+      globalThis.fetch = original;
+    }
+  });
+
+  it("throws LogAccessError without emitting password change event on regular 403", async () => {
+    setAuthState({ role: "viewer", token: "viewer-token", source: "local", username: "bob" });
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "FORBIDDEN",
+            message: "forbidden",
+          },
+        }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const onPasswordRequired = vi.fn();
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
+    try {
+      await expect(
+        followBuildLogs("build-403-rbac", new AbortController().signal, vi.fn(), vi.fn()),
+      ).rejects.toThrow(LogAccessError);
+      expect(getAuthState().token).toBe("viewer-token");
+      expect(getAuthState().mustChangePassword).toBe(false);
+      expect(onPasswordRequired).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordRequired);
+      globalThis.fetch = original;
+    }
+  });
 });

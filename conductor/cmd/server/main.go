@@ -60,54 +60,6 @@ func main() {
 		gitLabWebhookSecret = ""
 	}
 
-	scheduler, err := nomad.NewScheduler(cfg)
-	if err != nil {
-		log.Fatalf("init scheduler: %v", err)
-	}
-	secretReferenceResolver := secretManager.ResolveRef
-	artifacts, err := artifact.NewManager(cfg, secretReferenceResolver)
-	if err != nil {
-		log.Fatalf("init artifact store: %v", err)
-	}
-	if managedStorage, found, err := st.ReadArtifactStorageSettings(); err != nil {
-		log.Fatalf("read managed artifact storage settings: %v", err)
-	} else if found {
-		if err := artifacts.ApplyStorageSettings(managedStorage); err != nil {
-			log.Fatalf("apply managed artifact storage settings: %v", err)
-		}
-	}
-	if input, found, err := st.ReadComponentInputStorageSettings(); err != nil {
-		log.Fatalf("read managed component storage: %v", err)
-	} else if found {
-		if err := artifacts.CommitInputStorageSettings(input, nil); err != nil {
-			log.Fatalf("apply managed component storage: %v", err)
-		}
-	}
-	if providers, err := st.ReadStorageProviders(); err != nil {
-		log.Fatalf("read historical storage providers: %v", err)
-	} else if err := artifacts.RestoreStorageProviders(providers); err != nil {
-		log.Fatalf("restore historical storage providers: %v", err)
-	}
-	if err := st.WriteStorageProviders(artifacts.StorageProviders()); err != nil {
-		log.Fatalf("persist storage provider inventory: %v", err)
-	}
-	if managedGitLab, found, err := st.ReadGitLabProviderSettings(); err != nil {
-		log.Fatalf("read managed GitLab provider settings: %v", err)
-	} else if found {
-		if err := artifacts.ApplyGitLabProviderSettings(managedGitLab); err != nil {
-			log.Fatalf("apply managed GitLab provider settings: %v", err)
-		}
-	}
-	if cfg.GitLabRequireSecretRefs && len(gitLabRules) > 0 {
-		effective := artifacts.GitLabProviderSettings()
-		if strings.TrimSpace(effective.WebhookSecretRef) == "" {
-			log.Fatal("GitLab automation rules require a governed webhook secret reference")
-		}
-		if _, err := artifacts.ResolveGitLabWebhookSecret(); err != nil {
-			log.Fatalf("resolve managed GitLab webhook secret: %v", err)
-		}
-	}
-
 	authBootstrap := api.AuthConfig{
 		Enabled:              cfg.AuthEnabled,
 		AdminToken:           cfg.AuthAdminToken,
@@ -164,9 +116,64 @@ func main() {
 			log.Fatalf("apply managed authentication settings: %v", err)
 		}
 	}
-	if authManager.Snapshot().Enabled && cfg.RunnerExecutionHMACKey == "" {
+	if authManager.Snapshot().Enabled && strings.TrimSpace(cfg.RunnerExecutionHMACKey) == "" {
 		log.Fatal("RUNNER_EXECUTION_HMAC_KEY is required when authentication is enabled")
 	}
+	if authManager.Snapshot().Enabled && !cfg.DryRun && strings.TrimSpace(authManager.Snapshot().RunnerToken) == "" {
+		log.Fatal("AUTH_RUNNER_TOKEN is required when authentication is enabled and DRY_RUN=false")
+	}
+
+	scheduler, err := nomad.NewSchedulerWithDeps(cfg, nomad.SchedulerDeps{
+		SecretResolver: secretManager,
+		AuthProvider:   authStateProvider{manager: authManager},
+	})
+	if err != nil {
+		log.Fatalf("init scheduler: %v", err)
+	}
+	secretReferenceResolver := secretManager.ResolveRef
+	artifacts, err := artifact.NewManager(cfg, secretReferenceResolver)
+	if err != nil {
+		log.Fatalf("init artifact store: %v", err)
+	}
+	if managedStorage, found, err := st.ReadArtifactStorageSettings(); err != nil {
+		log.Fatalf("read managed artifact storage settings: %v", err)
+	} else if found {
+		if err := artifacts.ApplyStorageSettings(managedStorage); err != nil {
+			log.Fatalf("apply managed artifact storage settings: %v", err)
+		}
+	}
+	if input, found, err := st.ReadComponentInputStorageSettings(); err != nil {
+		log.Fatalf("read managed component storage: %v", err)
+	} else if found {
+		if err := artifacts.CommitInputStorageSettings(input, nil); err != nil {
+			log.Fatalf("apply managed component storage: %v", err)
+		}
+	}
+	if providers, err := st.ReadStorageProviders(); err != nil {
+		log.Fatalf("read historical storage providers: %v", err)
+	} else if err := artifacts.RestoreStorageProviders(providers); err != nil {
+		log.Fatalf("restore historical storage providers: %v", err)
+	}
+	if err := st.WriteStorageProviders(artifacts.StorageProviders()); err != nil {
+		log.Fatalf("persist storage provider inventory: %v", err)
+	}
+	if managedGitLab, found, err := st.ReadGitLabProviderSettings(); err != nil {
+		log.Fatalf("read managed GitLab provider settings: %v", err)
+	} else if found {
+		if err := artifacts.ApplyGitLabProviderSettings(managedGitLab); err != nil {
+			log.Fatalf("apply managed GitLab provider settings: %v", err)
+		}
+	}
+	if cfg.GitLabRequireSecretRefs && len(gitLabRules) > 0 {
+		effective := artifacts.GitLabProviderSettings()
+		if strings.TrimSpace(effective.WebhookSecretRef) == "" {
+			log.Fatal("GitLab automation rules require a governed webhook secret reference")
+		}
+		if _, err := artifacts.ResolveGitLabWebhookSecret(); err != nil {
+			log.Fatalf("resolve managed GitLab webhook secret: %v", err)
+		}
+	}
+
 	go lifecycle.NewMonitor(st, scheduler, cfg.ReconcileInterval, cfg.RunnerTimeout).
 		WithNotificationRetention(cfg.NotificationRetention).
 		Run(context.Background())
@@ -174,6 +181,7 @@ func main() {
 	server := api.NewServerWithOptions(st, scheduler, artifacts, api.ServerOptions{
 		Auth:                   authBootstrap,
 		AuthManager:            authManager,
+		DryRun:                 cfg.DryRun,
 		AuditArchiveHMACKey:    cfg.AuditArchiveHMACKey,
 		AuditArchiveHMACKeyID:  cfg.AuditArchiveHMACKeyID,
 		RunnerExecutionHMACKey: cfg.RunnerExecutionHMACKey,
@@ -220,4 +228,16 @@ func main() {
 	if err := http.ListenAndServe(addr, server.Routes()); err != nil {
 		log.Fatal(err)
 	}
+}
+
+type authStateProvider struct {
+	manager *api.AuthManager
+}
+
+func (p authStateProvider) AuthEnabled() bool {
+	return p.manager.Snapshot().Enabled
+}
+
+func (p authStateProvider) AuthRunnerToken() string {
+	return p.manager.Snapshot().RunnerToken
 }

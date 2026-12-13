@@ -598,7 +598,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--windows-nomad-job-id")
     check.add_argument("--windows-task-sid", help="Windows allocation task SID; normally sourced from protected deployment metadata")
     check.add_argument("--windows-operator-token", help="human operator/admin bearer; passed to the child only through PACKAGING_OPERATOR_TOKEN")
-    check.add_argument("--windows-packager-kind", choices=["auto", "inno", "wix", "custom"], default="auto")
+    check.add_argument("--windows-packager-kind", choices=["auto", "inno", "nsis", "custom"], default="auto")
     check.add_argument("--require-windows-signing", action=argparse.BooleanOptionalAction, default=True)
 
     check.add_argument("--nomad-live", action="store_true", help="run live Nomad cluster leader/node readiness")

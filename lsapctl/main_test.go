@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -688,5 +689,572 @@ func TestRestoreBackupContainingDataOverwritesAndRestoresData(t *testing.T) {
 	gotExtra2, err := os.ReadFile(filepath.Join(installDir, "data", "v2-only.db"))
 	if err != nil || string(gotExtra2) != "should-be-cleaned-by-data-restore" {
 		t.Fatalf("expected data/v2-only.db restored from pre-restore backup, got %q err=%v", string(gotExtra2), err)
+	}
+}
+
+func stubDoctorHooks(t *testing.T) {
+	t.Helper()
+	origGOOS := currentGOOS
+	origIsRoot := isRootFn
+	origOSRelease := readOSReleaseFn
+	origLookPath := lookPathFn
+	origWritable := isWritableFn
+	origDockerInfo := dockerInfoFn
+	origCompose := composeCommandFn
+	origCmdOut := commandOutputFn
+	origOut := outputWriter
+	origExit := exitFn
+	origOpts := opts
+	t.Cleanup(func() {
+		currentGOOS = origGOOS
+		isRootFn = origIsRoot
+		readOSReleaseFn = origOSRelease
+		lookPathFn = origLookPath
+		isWritableFn = origWritable
+		dockerInfoFn = origDockerInfo
+		composeCommandFn = origCompose
+		commandOutputFn = origCmdOut
+		outputWriter = origOut
+		exitFn = origExit
+		opts = origOpts
+	})
+}
+
+func findCheck(checks []Check, id string) (Check, bool) {
+	for _, c := range checks {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return Check{}, false
+}
+
+func TestSelectWorkloads(t *testing.T) {
+	manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		Workloads: []RuntimeWorkload{
+			{ID: "worker", Runtime: "systemd", UnitName: "lsap-worker.service"},
+			{ID: "web", Runtime: "docker", ComposeService: "web-svc"},
+		},
+	}
+
+	all, err := selectWorkloads(manifest, "")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("expected all 2 workloads, got %+v err=%v", all, err)
+	}
+
+	byID, err := selectWorkloads(manifest, "web")
+	if err != nil || len(byID) != 1 || byID[0].ID != "web" {
+		t.Fatalf("expected match by ID, got %+v err=%v", byID, err)
+	}
+
+	byUnit, err := selectWorkloads(manifest, "lsap-worker.service")
+	if err != nil || len(byUnit) != 1 || byUnit[0].ID != "worker" {
+		t.Fatalf("expected match by UnitName, got %+v err=%v", byUnit, err)
+	}
+
+	byCompose, err := selectWorkloads(manifest, "web-svc")
+	if err != nil || len(byCompose) != 1 || byCompose[0].ID != "web" {
+		t.Fatalf("expected match by ComposeService, got %+v err=%v", byCompose, err)
+	}
+
+	if _, err := selectWorkloads(manifest, "nonexistent"); err == nil || !strings.Contains(err.Error(), "nonexistent") {
+		t.Fatalf("expected error for unknown workload, got err=%v", err)
+	}
+}
+
+func TestShouldElevateBySelectedWorkloads(t *testing.T) {
+	stubDoctorHooks(t)
+	currentGOOS = func() string { return "linux" }
+	isRootFn = func() bool { return false }
+
+	dockerOnly := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		Workloads: []RuntimeWorkload{
+			{ID: "web", Runtime: "docker", ComposeService: "web"},
+		},
+	}
+	mixed := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		Workloads: []RuntimeWorkload{
+			{ID: "web", Runtime: "docker", ComposeService: "web-svc"},
+			{ID: "worker", Runtime: "systemd", UnitName: "lsap-worker.service"},
+		},
+	}
+
+	// install/uninstall/restore always elevate on Linux non-root.
+	for _, cmd := range []string{"install", "uninstall", "restore"} {
+		if !shouldElevate(cmd, dockerOnly, Options{}) {
+			t.Fatalf("expected %s to require elevation on Linux non-root", cmd)
+		}
+	}
+
+	// Pure Docker start/stop/restart must NOT elevate.
+	for _, cmd := range []string{"start", "stop", "restart"} {
+		if shouldElevate(cmd, dockerOnly, Options{}) {
+			t.Fatalf("pure docker %s must not elevate", cmd)
+		}
+	}
+
+	// Mixed manifest: full start elevates, docker workload does NOT elevate, systemd workload DOES elevate.
+	for _, cmd := range []string{"start", "stop", "restart"} {
+		if !shouldElevate(cmd, mixed, Options{}) {
+			t.Fatalf("mixed manifest full %s must elevate", cmd)
+		}
+		if shouldElevate(cmd, mixed, Options{Workload: "web"}) {
+			t.Fatalf("mixed manifest %s --workload web (docker) must not elevate", cmd)
+		}
+		if shouldElevate(cmd, mixed, Options{Workload: "web-svc"}) {
+			t.Fatalf("mixed manifest %s --workload web-svc (docker composeService) must not elevate", cmd)
+		}
+		if !shouldElevate(cmd, mixed, Options{Workload: "worker"}) {
+			t.Fatalf("mixed manifest %s --workload worker (systemd) must elevate", cmd)
+		}
+		if !shouldElevate(cmd, mixed, Options{Workload: "lsap-worker.service"}) {
+			t.Fatalf("mixed manifest %s --workload lsap-worker.service (systemd unitName) must elevate", cmd)
+		}
+		if shouldElevate(cmd, mixed, Options{Workload: "missing"}) {
+			t.Fatalf("unknown workload must not trigger elevation for %s", cmd)
+		}
+	}
+
+	// Read-only commands never elevate.
+	for _, cmd := range []string{"doctor", "status"} {
+		if shouldElevate(cmd, mixed, Options{}) {
+			t.Fatalf("%s must not elevate", cmd)
+		}
+	}
+
+	// Guards: --no-elevate, root, non-linux never elevate.
+	if shouldElevate("install", mixed, Options{NoElevate: true}) {
+		t.Fatal("--no-elevate must suppress elevation")
+	}
+	isRootFn = func() bool { return true }
+	if shouldElevate("install", mixed, Options{}) {
+		t.Fatal("root must not elevate")
+	}
+	isRootFn = func() bool { return false }
+	currentGOOS = func() string { return "windows" }
+	if shouldElevate("install", mixed, Options{}) {
+		t.Fatal("non-linux must not elevate")
+	}
+}
+
+func TestRunDoctorSelectedWorkloadsAndSystemdWritability(t *testing.T) {
+	stubDoctorHooks(t)
+	currentGOOS = func() string { return "linux" }
+	isRootFn = func() bool { return false }
+	readOSReleaseFn = func() ([]byte, error) { return []byte("ID=\"rocky\"\nVERSION_ID=\"9.3\"\n"), nil }
+	dockerInfoFn = func() error { return nil }
+	composeCommandFn = func() []string { return []string{"docker", "compose"} }
+
+	baseDir := t.TempDir()
+	writeTestFiles(t, baseDir, map[string]string{
+		"rendered/docker-compose.yml": "services:\n  web:\n    image: nginx\n",
+		"systemd/lsap-worker.service": "[Unit]\nDescription=worker\n",
+	})
+
+	dockerOnly := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		InstallDir:    baseDir,
+		Files:         RuntimeFiles{Compose: "rendered/docker-compose.yml"},
+		Workloads: []RuntimeWorkload{
+			{ID: "web", Runtime: "docker", ComposeService: "web"},
+		},
+	}
+	mixed := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		InstallDir:    baseDir,
+		Files: RuntimeFiles{
+			Compose:    "rendered/docker-compose.yml",
+			SystemdDir: "systemd",
+		},
+		Components: []RuntimeComponent{
+			{ID: "img", Type: "docker-image", File: "components/app.tar"},
+		},
+		Workloads: []RuntimeWorkload{
+			{ID: "web", Runtime: "docker", ComposeService: "web"},
+			{ID: "worker", Runtime: "systemd", UnitName: "lsap-worker.service"},
+		},
+	}
+
+	writableCalls := 0
+	isWritableFn = func(path string) bool {
+		writableCalls++
+		return false
+	}
+	lookPathFn = func(file string) (string, error) {
+		switch file {
+		case "docker", "systemctl":
+			return "/usr/bin/" + file, nil
+		default:
+			return "", errors.New("not found")
+		}
+	}
+
+	// 1. Pure Docker non-root start/stop/restart with strict=true must pass with OK=true.
+	for _, cmd := range []string{"start", "stop", "restart"} {
+		res := runDoctor(dockerOnly, baseDir, Options{}, true, cmd)
+		if !res.OK {
+			t.Fatalf("pure docker non-root %s should pass doctor, got checks=%+v", cmd, res.Checks)
+		}
+		if _, found := findCheck(res.Checks, "permission.root"); found {
+			t.Fatalf("pure docker non-root %s must not emit permission.root", cmd)
+		}
+	}
+
+	// 2. Pure Docker non-root install/uninstall/restore with strict=true must require root.
+	for _, cmd := range []string{"install", "uninstall", "restore"} {
+		res := runDoctor(dockerOnly, baseDir, Options{}, true, cmd)
+		if res.OK {
+			t.Fatalf("non-root %s must fail doctor", cmd)
+		}
+		if c, found := findCheck(res.Checks, "permission.root"); !found || c.Severity != "error" {
+			t.Fatalf("non-root %s must emit permission.root error, got checks=%+v", cmd, res.Checks)
+		}
+	}
+
+	// 3. Mixed manifest non-root start --workload web ignores systemd entirely (even if systemctl is absent).
+	lookPathFn = func(file string) (string, error) {
+		if file == "docker" {
+			return "/usr/bin/docker", nil
+		}
+		return "", errors.New("not found")
+	}
+	writableCalls = 0
+	resDockerSlice := runDoctor(mixed, baseDir, Options{Workload: "web"}, true, "start")
+	if !resDockerSlice.OK {
+		t.Fatalf("mixed manifest --workload web non-root start must pass without systemctl/root, got %+v", resDockerSlice.Checks)
+	}
+	if writableCalls != 0 {
+		t.Fatalf("docker workload selection must not probe /etc/systemd/system writability, calls=%d", writableCalls)
+	}
+
+	// 4. Mixed manifest root start/stop/restart --workload worker checks systemctl, NOT /etc/systemd/system writability or docker.
+	isRootFn = func() bool { return true }
+	lookPathFn = func(file string) (string, error) {
+		if file == "systemctl" {
+			return "/usr/bin/systemctl", nil
+		}
+		return "", errors.New("not found")
+	}
+	dockerInfoFn = func() error { return errors.New("docker down") }
+	composeCommandFn = func() []string { return nil }
+	for _, cmd := range []string{"start", "stop", "restart"} {
+		writableCalls = 0
+		res := runDoctor(mixed, baseDir, Options{Workload: "worker"}, true, cmd)
+		if !res.OK {
+			t.Fatalf("systemd %s must not require /etc/systemd/system writability or docker, got %+v", cmd, res.Checks)
+		}
+		if writableCalls != 0 {
+			t.Fatalf("systemd %s must not check /etc/systemd/system writability, calls=%d", cmd, writableCalls)
+		}
+		if _, found := findCheck(res.Checks, "systemd.permission"); found {
+			t.Fatalf("systemd %s must not emit systemd.permission", cmd)
+		}
+	}
+
+	// 5. install/uninstall/restore DO check /etc/systemd/system writability and emit error when not writable.
+	for _, cmd := range []string{"install", "uninstall", "restore"} {
+		writableCalls = 0
+		res := runDoctor(mixed, baseDir, Options{Workload: "worker", SkipDockerLoad: true}, true, cmd)
+		if res.OK {
+			t.Fatalf("systemd %s with read-only /etc/systemd/system must fail", cmd)
+		}
+		if writableCalls == 0 {
+			t.Fatalf("systemd %s must check /etc/systemd/system writability", cmd)
+		}
+		if c, found := findCheck(res.Checks, "systemd.permission"); !found || c.Severity != "error" {
+			t.Fatalf("systemd %s must emit systemd.permission error, got %+v", cmd, res.Checks)
+		}
+	}
+
+	// 6. Explicit doctor checks /etc/systemd/system writability (warning when !strict, error when strict).
+	writableCalls = 0
+	resDoctorNonStrict := runDoctor(mixed, baseDir, Options{Workload: "worker", SkipDockerLoad: true}, false, "doctor")
+	if writableCalls == 0 {
+		t.Fatal("explicit doctor must check /etc/systemd/system writability")
+	}
+	if c, found := findCheck(resDoctorNonStrict.Checks, "systemd.permission"); !found || c.Severity != "warning" {
+		t.Fatalf("non-strict doctor should report systemd.permission warning, got %+v", resDoctorNonStrict.Checks)
+	}
+
+	writableCalls = 0
+	resDoctorStrict := runDoctor(mixed, baseDir, Options{Workload: "worker", SkipDockerLoad: true}, true, "doctor")
+	if resDoctorStrict.OK || writableCalls == 0 {
+		t.Fatalf("strict doctor with read-only /etc/systemd/system must fail, res=%+v calls=%d", resDoctorStrict, writableCalls)
+	}
+	if c, found := findCheck(resDoctorStrict.Checks, "systemd.permission"); !found || c.Severity != "error" {
+		t.Fatalf("strict doctor should report systemd.permission error, got %+v", resDoctorStrict.Checks)
+	}
+
+	// 7. Unknown workload records workload.select error without exiting.
+	resUnknown := runDoctor(mixed, baseDir, Options{Workload: "does-not-exist"}, true, "start")
+	if resUnknown.OK {
+		t.Fatal("unknown workload must fail doctor")
+	}
+	if c, found := findCheck(resUnknown.Checks, "workload.select"); !found || c.Severity != "error" {
+		t.Fatalf("expected workload.select error, got %+v", resUnknown.Checks)
+	}
+}
+
+func TestParseOSReleaseIDAndDoctorDetection(t *testing.T) {
+	cases := []struct {
+		name      string
+		content   string
+		wantID    string
+		certified bool
+	}{
+		{
+			name:      "quoted rhel",
+			content:   "NAME=\"Red Hat Enterprise Linux\"\nID=\"rhel\"\nVERSION_ID=\"9.2\"\n",
+			wantID:    "rhel",
+			certified: true,
+		},
+		{
+			name:      "quoted rocky with CRLF",
+			content:   "# comment\r\nID=\"rocky\"\r\nID_LIKE=\"rhel centos fedora\"\r\n",
+			wantID:    "rocky",
+			certified: true,
+		},
+		{
+			name:      "quoted almalinux mixed case",
+			content:   "PRETTY_NAME=\"AlmaLinux 9\"\nID=\"AlmaLinux\"\n",
+			wantID:    "almalinux",
+			certified: true,
+		},
+		{
+			name:      "single-quoted centos",
+			content:   "ID='centos'\n",
+			wantID:    "centos",
+			certified: true,
+		},
+		{
+			name:      "unquoted ubuntu",
+			content:   "NAME=\"Ubuntu\"\nID=ubuntu\n",
+			wantID:    "ubuntu",
+			certified: true,
+		},
+		{
+			name:      "unquoted debian",
+			content:   "ID=debian\n",
+			wantID:    "debian",
+			certified: true,
+		},
+		{
+			name:      "reject BUILD_ID false positive",
+			content:   "NAME=\"Custom Linux\"\nBUILD_ID=ubuntu\nVERSION_ID=\"1.0\"\n",
+			wantID:    "",
+			certified: false,
+		},
+		{
+			name:      "reject ubuntu-core prefix false positive",
+			content:   "NAME=\"Ubuntu Core\"\nID=ubuntu-core\n",
+			wantID:    "ubuntu-core",
+			certified: false,
+		},
+		{
+			name:      "reject quoted ubuntu-core",
+			content:   "ID=\"ubuntu-core\"\n",
+			wantID:    "ubuntu-core",
+			certified: false,
+		},
+		{
+			name:      "ignore commented ID line",
+			content:   "# ID=ubuntu\nID=alpine\n",
+			wantID:    "alpine",
+			certified: false,
+		},
+		{
+			name:      "ignore ID_LIKE when ID is uncertified",
+			content:   "ID_LIKE=debian\nID=kali\n",
+			wantID:    "kali",
+			certified: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseOSReleaseID(tc.content)
+			if got != tc.wantID {
+				t.Fatalf("parseOSReleaseID() = %q, want %q", got, tc.wantID)
+			}
+			if isCertifiedOSReleaseID(got) != tc.certified {
+				t.Fatalf("isCertifiedOSReleaseID(%q) = %v, want %v", got, isCertifiedOSReleaseID(got), tc.certified)
+			}
+		})
+	}
+
+	// Verify runDoctor reflects os.family info vs warning accurately.
+	stubDoctorHooks(t)
+	currentGOOS = func() string { return "linux" }
+	isRootFn = func() bool { return false }
+	lookPathFn = func(file string) (string, error) { return "", errors.New("not found") }
+
+	readOSReleaseFn = func() ([]byte, error) { return []byte("ID=\"rocky\"\n"), nil }
+	resOK := runDoctor(RuntimeManifest{SchemaVersion: "lsapctl.runtime/v1"}, t.TempDir(), Options{}, false, "doctor")
+	if c, found := findCheck(resOK.Checks, "os.family"); !found || c.Severity != "info" {
+		t.Fatalf("expected os.family info for ID=\"rocky\", got %+v", resOK.Checks)
+	}
+
+	readOSReleaseFn = func() ([]byte, error) { return []byte("BUILD_ID=ubuntu\nID=ubuntu-core\n"), nil }
+	resWarn := runDoctor(RuntimeManifest{SchemaVersion: "lsapctl.runtime/v1"}, t.TempDir(), Options{}, false, "doctor")
+	if c, found := findCheck(resWarn.Checks, "os.family"); !found || c.Severity != "warning" {
+		t.Fatalf("expected os.family warning for BUILD_ID=ubuntu + ID=ubuntu-core, got %+v", resWarn.Checks)
+	}
+}
+
+func TestLoadManifestBaseDirResolution(t *testing.T) {
+	manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		ProductID:     "lsap",
+		Version:       "1.0.0",
+		Files:         RuntimeFiles{Compose: "docker-compose.yml"},
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: rendered/lsapctl-runtime.json -> baseDir is package root (parent of rendered/).
+	pkgRendered := t.TempDir()
+	renderedPath := filepath.Join(pkgRendered, "rendered", "lsapctl-runtime.json")
+	if err := os.MkdirAll(filepath.Dir(renderedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(renderedPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, gotRenderedBase, err := loadManifest(renderedPath)
+	if err != nil {
+		t.Fatalf("loadManifest(rendered) failed: %v", err)
+	}
+	if gotRenderedBase != pkgRendered {
+		t.Fatalf("rendered manifest baseDir = %q, want %q", gotRenderedBase, pkgRendered)
+	}
+
+	// Case 2: ./lsapctl-runtime.json (not under rendered/) -> baseDir is manifest's own directory, NOT its parent.
+	pkgFlat := t.TempDir()
+	flatPath := filepath.Join(pkgFlat, "lsapctl-runtime.json")
+	if err := os.WriteFile(flatPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, gotFlatBase, err := loadManifest(flatPath)
+	if err != nil {
+		t.Fatalf("loadManifest(flat) failed: %v", err)
+	}
+	if gotFlatBase != pkgFlat {
+		t.Fatalf("flat manifest baseDir = %q, want %q (must not climb to parent dir)", gotFlatBase, pkgFlat)
+	}
+
+	// Case 3: default candidate discovery in cwd for ./lsapctl-runtime.json.
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	if err := os.Chdir(pkgFlat); err != nil {
+		t.Fatal(err)
+	}
+	_, gotCWDBase, err := loadManifest("")
+	if err != nil {
+		t.Fatalf("loadManifest(\"\") in flat dir failed: %v", err)
+	}
+	wantFlatAbs, _ := filepath.Abs(pkgFlat)
+	gotCWDAbs, _ := filepath.Abs(gotCWDBase)
+	if !strings.EqualFold(gotCWDAbs, wantFlatAbs) {
+		t.Fatalf("cwd flat manifest baseDir = %q, want %q", gotCWDAbs, wantFlatAbs)
+	}
+}
+
+func TestStatusCommandExitCodeAndSingleJSONDocument(t *testing.T) {
+	stubDoctorHooks(t)
+	currentGOOS = func() string { return "linux" }
+	isRootFn = func() bool { return false }
+	readOSReleaseFn = func() ([]byte, error) { return []byte("ID=ubuntu\n"), nil }
+	lookPathFn = func(file string) (string, error) {
+		if file == "docker" {
+			return "/usr/bin/docker", nil
+		}
+		return "", errors.New("not found")
+	}
+	dockerInfoFn = func() error { return nil }
+	composeCommandFn = func() []string { return []string{"docker", "compose"} }
+
+	baseDir := t.TempDir()
+	writeTestFiles(t, baseDir, map[string]string{
+		"rendered/docker-compose.yml": "services:\n  web:\n    image: nginx\n",
+	})
+	manifest := RuntimeManifest{
+		SchemaVersion: "lsapctl.runtime/v1",
+		BuildID:       "build-99",
+		ProductID:     "lsap",
+		Version:       "2.1.0",
+		InstallDir:    baseDir,
+		Files:         RuntimeFiles{Compose: "rendered/docker-compose.yml"},
+		Workloads: []RuntimeWorkload{
+			{ID: "web", Runtime: "docker", ComposeService: "web"},
+		},
+	}
+	writeTestRuntimeManifest(t, baseDir, manifest)
+	manifestPath := filepath.Join(baseDir, "rendered", "lsapctl-runtime.json")
+
+	// Case 1: unhealthy status (!result.OK) prints single valid JSON document and exits with code 2.
+	commandOutputFn = func(name string, args ...string) ([]byte, error) {
+		return []byte("compose daemon error"), errors.New("exit status 1")
+	}
+	var unhealthyBuf bytes.Buffer
+	outputWriter = &unhealthyBuf
+	exitCode := 0
+	exitFn = func(code int) { exitCode = code }
+	opts = Options{}
+
+	root := newRootCommand()
+	root.SetArgs([]string{"status", "--manifest", manifestPath, "--json"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("status command returned unexpected error: %v", err)
+	}
+	if exitCode != 2 {
+		t.Fatalf("expected status exit code 2 when !result.OK, got %d", exitCode)
+	}
+	var unhealthy StatusResult
+	dec := json.NewDecoder(bytes.NewReader(unhealthyBuf.Bytes()))
+	if err := dec.Decode(&unhealthy); err != nil {
+		t.Fatalf("unhealthy status --json is not valid JSON: %v\nraw:\n%s", err, unhealthyBuf.String())
+	}
+	if dec.More() {
+		t.Fatalf("unhealthy status --json emitted trailing content:\n%s", unhealthyBuf.String())
+	}
+	if unhealthy.OK {
+		t.Fatalf("expected unhealthy.OK == false, got %+v", unhealthy)
+	}
+
+	// Case 2: healthy status (result.OK) prints single valid JSON document and exits 0 (exitFn not called).
+	commandOutputFn = func(name string, args ...string) ([]byte, error) {
+		return []byte(`[{"Service":"web","State":"running","Status":"Up 10m"}]`), nil
+	}
+	var healthyBuf bytes.Buffer
+	outputWriter = &healthyBuf
+	exitCode = 0
+	opts = Options{}
+
+	rootOK := newRootCommand()
+	rootOK.SetArgs([]string{"status", "--manifest", manifestPath, "--json"})
+	if err := rootOK.Execute(); err != nil {
+		t.Fatalf("healthy status command returned unexpected error: %v", err)
+	}
+	if exitCode != 0 {
+		t.Fatalf("expected healthy status exit code 0, got %d", exitCode)
+	}
+	var healthy StatusResult
+	decOK := json.NewDecoder(bytes.NewReader(healthyBuf.Bytes()))
+	if err := decOK.Decode(&healthy); err != nil {
+		t.Fatalf("healthy status --json is not valid JSON: %v\nraw:\n%s", err, healthyBuf.String())
+	}
+	if decOK.More() {
+		t.Fatalf("healthy status --json emitted trailing content:\n%s", healthyBuf.String())
+	}
+	if !healthy.OK || len(healthy.Workloads) != 1 || healthy.Workloads[0].State != "running" {
+		t.Fatalf("unexpected healthy status result: %+v", healthy)
 	}
 }

@@ -67,7 +67,7 @@ var (
 )
 
 func buildStatusResult(manifest RuntimeManifest, baseDir string, opts Options) StatusResult {
-	doctor := runDoctor(manifest, baseDir, opts, false)
+	doctor := runDoctor(manifest, baseDir, opts, false, "status")
 	workloads := filterWorkloads(manifest, opts.Workload)
 	statuses := make([]WorkloadStatus, 0, len(workloads))
 	allHealthy := doctor.OK
@@ -125,7 +125,7 @@ func inspectWorkloadStatus(manifest RuntimeManifest, baseDir string, workload Ru
 			}
 		}
 	case "docker":
-		base := composeCommand()
+		base := composeCommandFn()
 		if base == nil {
 			ws.State = "error"
 			ws.Detail = "docker compose is not available"
@@ -568,7 +568,7 @@ func stopWorkloadsBestEffort(manifest RuntimeManifest, baseDir string, opts Opti
 		}
 	}
 	if hasRuntime(manifest, "docker") {
-		if base := composeCommand(); base != nil {
+		if base := composeCommandFn(); base != nil {
 			composeFile := resolvePath(baseDir, manifest.Files.Compose)
 			if pathExists(composeFile) {
 				args := append(append([]string{}, base[1:]...), "-f", composeFile, "down")

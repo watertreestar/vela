@@ -90,6 +90,16 @@ type DoctorResult struct {
 
 var opts Options
 var (
+	currentGOOS      = func() string { return runtime.GOOS }
+	isRootFn         = isRoot
+	readOSReleaseFn  = func() ([]byte, error) { return os.ReadFile("/etc/os-release") }
+	lookPathFn       = exec.LookPath
+	isWritableFn     = isWritable
+	dockerInfoFn     = func() error { return execCommand("docker", "info").Run() }
+	composeCommandFn = composeCommand
+	exitFn           = os.Exit
+)
+var (
 	styleOK      = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
 	styleWarn    = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
 	styleError   = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
@@ -135,37 +145,40 @@ func newRootCommand() *cobra.Command {
 	root.PersistentFlags().BoolVar(&opts.Interactive, "interactive", false, "prompt for install options")
 
 	root.AddCommand(command("doctor", "Check OS, permissions, systemd, Docker, files, and conflicts", func(manifest RuntimeManifest, baseDir string) {
-		result := runDoctor(manifest, baseDir, opts, false)
+		result := runDoctor(manifest, baseDir, opts, false, "doctor")
 		printDoctor(result, opts.JSON)
 		if !result.OK {
-			os.Exit(2)
+			exitFn(2)
 		}
 	}))
 	root.AddCommand(command("install", "Install systemd units and prepare Docker workloads", func(manifest RuntimeManifest, baseDir string) {
 		manifest = resolveInstallOptions(manifest, opts)
-		requireDoctor(manifest, baseDir, opts, true)
+		requireDoctor(manifest, baseDir, opts, true, "install")
 		runInstall(manifest, baseDir, opts)
 	}))
 	root.AddCommand(command("start", "Start Docker and systemd workloads", func(manifest RuntimeManifest, baseDir string) {
-		requireDoctor(manifest, baseDir, opts, true)
+		requireDoctor(manifest, baseDir, opts, true, "start")
 		runStart(manifest, baseDir, opts)
 	}))
 	root.AddCommand(command("stop", "Stop Docker and systemd workloads", func(manifest RuntimeManifest, baseDir string) {
-		requireDoctor(manifest, baseDir, opts, true)
+		requireDoctor(manifest, baseDir, opts, true, "stop")
 		runStop(manifest, baseDir, opts)
 	}))
 	root.AddCommand(command("restart", "Restart Docker and systemd workloads", func(manifest RuntimeManifest, baseDir string) {
-		requireDoctor(manifest, baseDir, opts, true)
+		requireDoctor(manifest, baseDir, opts, true, "restart")
 		runStop(manifest, baseDir, opts)
 		runStart(manifest, baseDir, opts)
 	}))
 	root.AddCommand(command("status", "Show workload status", func(manifest RuntimeManifest, baseDir string) {
 		result := buildStatusResult(manifest, baseDir, opts)
 		printStatus(result, opts.JSON)
+		if !result.OK {
+			exitFn(2)
+		}
 	}))
 	root.AddCommand(newRestoreCommand())
 	root.AddCommand(command("uninstall", "Stop and remove installed systemd units", func(manifest RuntimeManifest, baseDir string) {
-		requireDoctor(manifest, baseDir, opts, true)
+		requireDoctor(manifest, baseDir, opts, true, "uninstall")
 		runUninstall(manifest, baseDir, opts)
 	}))
 
@@ -218,30 +231,57 @@ func loadManifest(path string) (RuntimeManifest, string, error) {
 		if manifest.SchemaVersion != "lsapctl.runtime/v1" {
 			return RuntimeManifest{}, "", fmt.Errorf("unsupported runtime manifest schema %q", manifest.SchemaVersion)
 		}
-		abs, _ := filepath.Abs(candidate)
-		return manifest, filepath.Dir(filepath.Dir(abs)), nil
+		abs, err := filepath.Abs(candidate)
+		if err != nil {
+			return RuntimeManifest{}, "", err
+		}
+		manifestDir := filepath.Dir(abs)
+		if filepath.Base(manifestDir) == "rendered" {
+			return manifest, filepath.Dir(manifestDir), nil
+		}
+		return manifest, manifestDir, nil
 	}
 	return RuntimeManifest{}, "", fmt.Errorf("runtime manifest not found: %w", lastErr)
 }
 
-func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bool) DoctorResult {
+func parseOSReleaseID(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, "ID=") {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimPrefix(line, "ID="))
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		return strings.ToLower(strings.TrimSpace(val))
+	}
+	return ""
+}
+
+func isCertifiedOSReleaseID(id string) bool {
+	switch id {
+	case "centos", "rhel", "rocky", "almalinux", "ubuntu", "debian":
+		return true
+	default:
+		return false
+	}
+}
+
+func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bool, commandName string) DoctorResult {
 	checks := []Check{}
 	add := func(id, severity, message string) {
 		checks = append(checks, Check{ID: id, Severity: severity, Message: message})
 	}
 
-	if runtime.GOOS != "linux" {
+	if currentGOOS() != "linux" {
 		add("os.linux", "error", "lsapctl currently supports Linux runtime management")
 	}
-	if content, err := os.ReadFile("/etc/os-release"); err == nil {
-		osRelease := string(content)
-		if !strings.Contains(osRelease, "ID=centos") &&
-			!strings.Contains(osRelease, "ID=\"centos\"") &&
-			!strings.Contains(osRelease, "ID=rhel") &&
-			!strings.Contains(osRelease, "ID=rocky") &&
-			!strings.Contains(osRelease, "ID=almalinux") &&
-			!strings.Contains(osRelease, "ID=ubuntu") &&
-			!strings.Contains(osRelease, "ID=debian") {
+	if content, err := readOSReleaseFn(); err == nil {
+		if !isCertifiedOSReleaseID(parseOSReleaseID(string(content))) {
 			add("os.family", "warning", "Linux distribution is not explicitly certified")
 		} else {
 			add("os.family", "info", "Linux distribution detected")
@@ -250,13 +290,13 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 		add("os.release", "warning", "/etc/os-release is not readable")
 	}
 
-	if strict && !isRoot() {
+	if strict && needsRootForCommand(commandName, manifest, opts) && !isRootFn() {
 		add("permission.root", "error", "this command requires root privileges")
 	}
 	if manifest.InstallDir != "" {
 		parent := filepath.Dir(manifest.InstallDir)
 		if !pathExists(parent) {
-			if strict && isRoot() {
+			if strict && isRootFn() {
 				add("path.install_parent", "info", "install directory parent will be created: "+parent)
 			} else {
 				add("path.install_parent", "error", "install directory parent does not exist: "+parent)
@@ -264,12 +304,21 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 		}
 	}
 
-	if hasRuntime(manifest, "systemd") {
-		if _, err := exec.LookPath("systemctl"); err != nil {
+	selectedWorkloads, selectErr := selectWorkloads(manifest, opts.Workload)
+	if selectErr != nil {
+		add("workload.select", "error", selectErr.Error())
+	}
+
+	if hasWorkloadRuntime(selectedWorkloads, "systemd") {
+		if _, err := lookPathFn("systemctl"); err != nil {
 			add("systemd.systemctl", "error", "systemctl is required for systemd workloads")
 		}
-		if strict && !isWritable("/etc/systemd/system") {
-			add("systemd.permission", "error", "/etc/systemd/system is not writable")
+		if checksSystemdWritability(commandName) && !isWritableFn("/etc/systemd/system") {
+			severity := "error"
+			if !strict {
+				severity = "warning"
+			}
+			add("systemd.permission", severity, "/etc/systemd/system is not writable")
 		}
 		systemdDir := resolvePath(baseDir, manifest.Files.SystemdDir)
 		if systemdDir == "" || !pathExists(systemdDir) {
@@ -277,39 +326,39 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 		}
 	}
 
-	if hasRuntime(manifest, "docker") {
-		if _, err := exec.LookPath("docker"); err != nil {
+	if hasWorkloadRuntime(selectedWorkloads, "docker") {
+		if _, err := lookPathFn("docker"); err != nil {
 			add("docker.cli", "error", "docker CLI is required for docker workloads")
 		}
-		if composeCommand() == nil {
+		if composeCommandFn() == nil {
 			add("docker.compose", "error", "docker compose plugin or docker-compose is required")
 		}
-		if err := execCommand("docker", "info").Run(); err != nil {
+		if err := dockerInfoFn(); err != nil {
 			add("docker.daemon", "error", "Docker daemon is not reachable; if this is a permission error, run with sudo or add the user to the docker group")
 		}
 		compose := resolvePath(baseDir, manifest.Files.Compose)
 		if compose == "" || !pathExists(compose) {
 			add("docker.compose_file", "error", "docker compose file is missing")
 		}
-	} else if !opts.SkipDockerLoad && len(offlineDockerImageComponents(manifest)) > 0 {
-		if _, err := exec.LookPath("docker"); err != nil {
+	} else if !opts.SkipDockerLoad && len(offlineDockerImageComponents(manifest)) > 0 && (commandName == "install" || commandName == "doctor" || commandName == "") {
+		if _, err := lookPathFn("docker"); err != nil {
 			add("docker.cli", "error", "docker CLI is required to load offline image tarballs (or pass --skip-docker-load)")
-		} else if err := execCommand("docker", "info").Run(); err != nil {
+		} else if err := dockerInfoFn(); err != nil {
 			add("docker.daemon", "error", "Docker daemon is not reachable for offline image load")
 		}
 	}
 
-	if _, err := exec.LookPath("getenforce"); err == nil {
+	if _, err := lookPathFn("getenforce"); err == nil {
 		output, _ := exec.Command("getenforce").Output()
 		if strings.TrimSpace(string(output)) == "Enforcing" {
 			add("selinux.mode", "warning", "SELinux is enforcing; verify bind mount labels")
 		}
 	}
-	if _, err := exec.LookPath("firewall-cmd"); err == nil {
+	if _, err := lookPathFn("firewall-cmd"); err == nil {
 		add("firewalld.present", "info", "firewalld is installed; verify required ports")
 	}
 
-	for _, workload := range filterWorkloads(manifest, opts.Workload) {
+	for _, workload := range selectedWorkloads {
 		if workload.Runtime == "systemd" && workload.UnitName != "" && pathExists(filepath.Join("/etc/systemd/system", workload.UnitName)) && strict {
 			add("systemd.conflict."+workload.ID, "warning", "systemd unit already exists: "+workload.UnitName)
 		}
@@ -325,13 +374,13 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 	return DoctorResult{OK: ok, Checks: checks}
 }
 
-func requireDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bool) {
-	result := runDoctor(manifest, baseDir, opts, strict)
+func requireDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bool, commandName string) {
+	result := runDoctor(manifest, baseDir, opts, strict, commandName)
 	if opts.Verbose || !result.OK {
 		printDoctor(result, opts.JSON)
 	}
 	if !result.OK {
-		os.Exit(2)
+		exitFn(2)
 	}
 }
 
@@ -632,18 +681,35 @@ func (p *progress) Step(message string) {
 	fmt.Printf("%s %s\n", styleInfo.Render(fmt.Sprintf("[%d/%d]", p.done, p.total)), message)
 }
 
-func shouldElevate(commandName string, manifest RuntimeManifest, opts Options) bool {
-	if opts.NoElevate || isRoot() || runtime.GOOS != "linux" {
-		return false
-	}
+func needsRootForCommand(commandName string, manifest RuntimeManifest, opts Options) bool {
 	switch commandName {
 	case "install", "uninstall", "restore":
 		return true
 	case "start", "stop", "restart":
-		return hasRuntime(manifest, "systemd")
+		selected, err := selectWorkloads(manifest, opts.Workload)
+		if err != nil {
+			return false
+		}
+		return hasWorkloadRuntime(selected, "systemd")
 	default:
 		return false
 	}
+}
+
+func checksSystemdWritability(commandName string) bool {
+	switch commandName {
+	case "install", "uninstall", "restore", "doctor":
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldElevate(commandName string, manifest RuntimeManifest, opts Options) bool {
+	if opts.NoElevate || isRootFn() || currentGOOS() != "linux" {
+		return false
+	}
+	return needsRootForCommand(commandName, manifest, opts)
 }
 
 func elevate(commandName string, opts Options) error {
@@ -670,17 +736,25 @@ func elevate(commandName string, opts Options) error {
 	return cmd.Run()
 }
 
-func filterWorkloads(manifest RuntimeManifest, id string) []RuntimeWorkload {
-	if id == "" {
-		return manifest.Workloads
+func selectWorkloads(manifest RuntimeManifest, workloadID string) ([]RuntimeWorkload, error) {
+	if workloadID == "" {
+		return manifest.Workloads, nil
 	}
 	for _, workload := range manifest.Workloads {
-		if workload.ID == id || workload.UnitName == id || workload.ComposeService == id {
-			return []RuntimeWorkload{workload}
+		if workload.ID == workloadID || workload.UnitName == workloadID || workload.ComposeService == workloadID {
+			return []RuntimeWorkload{workload}, nil
 		}
 	}
-	exitError(fmt.Errorf("workload %q not found", id))
-	return nil
+	return nil, fmt.Errorf("workload %q not found", workloadID)
+}
+
+func filterWorkloads(manifest RuntimeManifest, id string) []RuntimeWorkload {
+	workloads, err := selectWorkloads(manifest, id)
+	if err != nil {
+		exitError(err)
+		return nil
+	}
+	return workloads
 }
 
 func hasRuntime(manifest RuntimeManifest, runtimeName string) bool {

@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App, { apiEnvironmentLabel } from "./App";
+import App, { GuardedButton, apiEnvironmentLabel, permissionDeniedTip } from "./App";
 import type { BuildRecord, Product, RunnerStatus } from "./types/vela";
 
 type UserEventInstance = ReturnType<typeof userEvent.setup>;
@@ -1123,5 +1123,52 @@ describe("AntD 控制台业务合约", () => {
     expect(within(dialog).getByRole("button", { name: "确认修改密码" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "退出登录" })).toBeInTheDocument();
     expect(state.calls.some((call) => call.path === "/api/products")).toBe(false);
+  });
+});
+
+describe("GuardedButton dynamic role tooltips", () => {
+  it("formats role-accurate disabled tooltips from permissions", () => {
+    expect(permissionDeniedTip("build.create")).toBe("需要测试、操作员或管理员才能执行此操作");
+    expect(permissionDeniedTip("manifest.write")).toBe("需要操作员或管理员才能执行此操作");
+    expect(permissionDeniedTip("users.manage")).toBe("需要管理员才能执行此操作");
+    expect(permissionDeniedTip("audit.read")).toBe("需要只读、产品、测试、操作员或管理员才能执行此操作");
+  });
+
+  it("applies dynamic tooltip when disabled and preserves title when allowed", () => {
+    const { rerender } = render(
+      <GuardedButton auth={{ token: "viewer-token", role: "viewer" }} permission="build.create" title="发起候选构建">
+        发起构建
+      </GuardedButton>,
+    );
+
+    const buildButton = screen.getByRole("button", { name: "发起构建" });
+    expect(buildButton).toBeDisabled();
+    expect(buildButton).toHaveAttribute("title", "需要测试、操作员或管理员才能执行此操作");
+
+    rerender(
+      <GuardedButton auth={{ token: "qa-token", role: "qa" }} permission="build.create" title="发起候选构建">
+        发起构建
+      </GuardedButton>,
+    );
+    expect(screen.getByRole("button", { name: "发起构建" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "发起构建" })).toHaveAttribute("title", "发起候选构建");
+
+    rerender(
+      <GuardedButton auth={{ token: "qa-token", role: "qa" }} permission="manifest.write" title="保存产品配置">
+        保存产品配置
+      </GuardedButton>,
+    );
+    const manifestButton = screen.getByRole("button", { name: "保存产品配置" });
+    expect(manifestButton).toBeDisabled();
+    expect(manifestButton).toHaveAttribute("title", "需要操作员或管理员才能执行此操作");
+
+    rerender(
+      <GuardedButton auth={{ token: "op-token", role: "operator" }} permission="users.manage" title="管理用户">
+        管理用户
+      </GuardedButton>,
+    );
+    const adminButton = screen.getByRole("button", { name: "管理用户" });
+    expect(adminButton).toBeDisabled();
+    expect(adminButton).toHaveAttribute("title", "需要管理员才能执行此操作");
   });
 });

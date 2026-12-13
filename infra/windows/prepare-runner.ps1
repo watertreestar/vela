@@ -9,9 +9,37 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$SourceRunnerDir = Resolve-Path "$PSScriptRoot\..\..\runner"
+$RequiredFiles = @(
+  "package-runner.ts",
+  "repackage.ts",
+  "archive-extract.ts",
+  "windows-installer.ts",
+  "package.json",
+  "bun-env.d.ts",
+  "tsconfig.json",
+  "dagger\linux-package.ts",
+  "fixtures\linux_package_packager.py"
+)
+
 New-Item -ItemType Directory -Force -Path $RunnerDir | Out-Null
-Copy-Item -Force -Path "$PSScriptRoot\..\..\runner\package-runner.ts" -Destination "$RunnerDir\package-runner.ts"
-Copy-Item -Force -Path "$PSScriptRoot\..\..\runner\package.json" -Destination "$RunnerDir\package.json"
+foreach ($relPath in $RequiredFiles) {
+  $srcPath = Join-Path $SourceRunnerDir $relPath
+  if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
+    throw "Required runner runtime file not found: $srcPath"
+  }
+  $dstPath = Join-Path $RunnerDir $relPath
+  $dstDir = Split-Path -Parent $dstPath
+  New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+  Copy-Item -Force -LiteralPath $srcPath -Destination $dstPath
+}
+
+foreach ($relPath in $RequiredFiles) {
+  $dstPath = Join-Path $RunnerDir $relPath
+  if (-not (Test-Path -LiteralPath $dstPath -PathType Leaf)) {
+    throw "Prepared runner directory is missing required file: $relPath"
+  }
+}
 
 @"
 PACKAGING_API_URL=$ApiUrl
@@ -35,6 +63,6 @@ Get-Content `$envFile | ForEach-Object {
 bun "$RunnerDir\package-runner.ts"
 "@ | Set-Content -Encoding ASCII -Path "$RunnerDir\run-once.ps1"
 
-Write-Host "Windows runner prepared at $RunnerDir"
-Write-Host "Install Bun, Nomad, Inno Setup/WiX, then run:"
+Write-Host "Windows runner prepared at $RunnerDir ($($RequiredFiles.Count) runtime files verified)"
+Write-Host "Install Bun, Nomad, Inno Setup/NSIS, then run:"
 Write-Host "  powershell -ExecutionPolicy Bypass -File $RunnerDir\run-once.ps1"

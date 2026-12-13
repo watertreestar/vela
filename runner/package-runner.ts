@@ -5,6 +5,7 @@ import {
   cp,
   chmod,
   copyFile,
+  lstat,
   mkdir,
   open,
   readFile,
@@ -134,6 +135,11 @@ interface SecretLoadOptions {
   required?: boolean;
 }
 
+interface BuildSecretsLoadOptions {
+  secretsDir?: string;
+  secretsFile?: string;
+}
+
 interface CommandResult {
   ok: boolean;
   output: string;
@@ -177,12 +183,53 @@ function errorMessageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function resolveRunnerTokenPath(secretsDir: string, tokenFile: string): string {
-  const name = String(tokenFile || "").trim();
+function resolveSafeSecretFilePath(secretsDir: string, fileName: string, envVarName: string): string {
+  const name = String(fileName || "").trim();
   if (!name || path.isAbsolute(name) || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
-    throw new Error("PACKAGING_API_TOKEN_FILE must be a safe relative file name");
+    throw new Error(`${envVarName} must be a safe relative file name`);
   }
   return path.resolve(secretsDir, name);
+}
+
+export function resolveRunnerTokenPath(secretsDir: string, tokenFile: string): string {
+  return resolveSafeSecretFilePath(secretsDir, tokenFile, "PACKAGING_API_TOKEN_FILE");
+}
+
+export async function loadBuildSecretsFromFile({
+  secretsDir = process.env.NOMAD_SECRETS_DIR || "",
+  secretsFile = process.env.PACKAGING_BUILD_SECRETS_FILE || "vela-build-secrets.json",
+}: BuildSecretsLoadOptions = {}): Promise<Record<string, string>> {
+  if (!secretsDir) {
+    return {};
+  }
+  const secretsPath = resolveSafeSecretFilePath(secretsDir, secretsFile, "PACKAGING_BUILD_SECRETS_FILE");
+  let raw: string;
+  try {
+    raw = await readFile(secretsPath, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") {
+      return {};
+    }
+    throw new Error(`failed to read build secrets file: ${errorMessageOf(err)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`invalid build secrets JSON: ${errorMessageOf(err)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("build secrets file must contain a JSON object");
+  }
+  const secrets: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof value !== "string") {
+      throw new Error(`build secret value for ${key} must be a string`);
+    }
+    secrets[key] = value;
+  }
+  return secrets;
 }
 
 export async function loadRunnerBearer({
@@ -286,6 +333,7 @@ export async function upload(filePath: string, buildID = "", kind = ""): Promise
     method: "POST",
     body: form,
     headers: runnerHeaders(),
+    redirect: "error",
   });
   const payload = (await response.json().catch(() => null)) as (UploadResponse & APIErrorPayload) | null;
   if (!response.ok || !payload) {
@@ -386,49 +434,67 @@ function parseSecretRef(value: string): string {
   return "";
 }
 
-function resolveSecretRefs(value: unknown, stats: { count: number } = { count: 0 }): unknown {
+function lookupSecretValue(envName: string, fileSecrets: Record<string, string>): string {
+  if (Object.hasOwn(fileSecrets, envName)) {
+    return fileSecrets[envName];
+  }
+  if (envName in process.env) {
+    return process.env[envName] || "";
+  }
+  throw new Error(`missing secret environment ${envName}`);
+}
+
+export function resolveSecretRefs(
+  value: unknown,
+  stats: { count: number } = { count: 0 },
+  fileSecrets: Record<string, string> = {},
+): unknown {
   if (typeof value === "string") {
     const name = parseSecretRef(value);
     if (!name) return value;
     const envName = secretEnvName(name);
-    if (!(envName in process.env)) {
-      throw new Error(`missing secret environment ${envName}`);
-    }
+    const secretValue = lookupSecretValue(envName, fileSecrets);
     stats.count += 1;
-    return process.env[envName];
+    return secretValue;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => resolveSecretRefs(item, stats));
+    return value.map((item) => resolveSecretRefs(item, stats, fileSecrets));
   }
   if (value && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, child]) => [key, resolveSecretRefs(child, stats)]),
+      Object.entries(value as Record<string, unknown>).map(([key, child]) => [key, resolveSecretRefs(child, stats, fileSecrets)]),
     );
   }
   return value;
 }
 
-function resolveInlineSecretRefs(text: string, stats: { count: number } = { count: 0 }): string {
+export function resolveInlineSecretRefs(
+  text: string,
+  stats: { count: number } = { count: 0 },
+  fileSecrets: Record<string, string> = {},
+): string {
   if (!text.includes("secret:")) return text;
   return text.replace(/secret:(?:\/\/)?([A-Za-z0-9._/-]+)/g, (_match, rawName: string) => {
     const name = String(rawName || "").trim();
     if (!name) return _match;
     const envName = secretEnvName(name);
-    if (!(envName in process.env)) {
-      throw new Error(`missing secret environment ${envName}`);
-    }
+    const secretValue = lookupSecretValue(envName, fileSecrets);
     stats.count += 1;
-    return process.env[envName] || "";
+    return secretValue;
   });
 }
 
-async function resolveBuildSecrets(build: RunnerBuild): Promise<RunnerBuild> {
+async function resolveBuildSecrets(
+  build: RunnerBuild,
+  fileSecrets?: Record<string, string>,
+): Promise<RunnerBuild> {
+  const loadedSecrets = fileSecrets ?? (await loadBuildSecretsFromFile());
   const stats = { count: 0 };
   const resolved: RunnerBuild = {
     ...build,
-    finalConfig: resolveSecretRefs(build.finalConfig || {}, stats) as Record<string, unknown>,
-    variables: resolveSecretRefs(build.variables || {}, stats) as Record<string, unknown>,
-    workloads: resolveSecretRefs(build.workloads || build.buildLock?.workloads || [], stats) as unknown[],
+    finalConfig: resolveSecretRefs(build.finalConfig || {}, stats, loadedSecrets) as Record<string, unknown>,
+    variables: resolveSecretRefs(build.variables || {}, stats, loadedSecrets) as Record<string, unknown>,
+    workloads: resolveSecretRefs(build.workloads || build.buildLock?.workloads || [], stats, loadedSecrets) as unknown[],
   };
   await log(build, `secrets resolved: ${stats.count} reference(s)`);
   return resolved;
@@ -545,9 +611,38 @@ async function sha256(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+async function restoreWritablePermissions(targetPath: string): Promise<void> {
+  const info = await lstat(targetPath).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!info || info.isSymbolicLink()) return;
+  if (info.isDirectory()) {
+    await chmod(targetPath, 0o700).catch(() => {});
+    const entries = await readdir(targetPath);
+    for (const entry of entries) {
+      await restoreWritablePermissions(path.join(targetPath, entry));
+    }
+    return;
+  }
+  if (info.isFile()) {
+    await chmod(targetPath, 0o600).catch(() => {});
+  }
+}
+
+export async function removeWorkspaceSafely(dir: string): Promise<void> {
+  const info = await lstat(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!info) return;
+  await restoreWritablePermissions(dir);
+  await rm(dir, { recursive: true, force: true });
+}
+
 async function prepareWorkspace(build: RunnerBuild): Promise<string> {
   const dir = path.join(os.tmpdir(), `packaging-${build.id}`);
-  await rm(dir, { recursive: true, force: true });
+  await removeWorkspaceSafely(dir);
   await mkdir(path.join(dir, "context"), { recursive: true });
   await mkdir(path.join(dir, "context", "components"), { recursive: true });
   await mkdir(path.join(dir, "context", "rendered"), { recursive: true });
@@ -843,7 +938,12 @@ export async function downloadComponents(build: RunnerBuild, workspace: string):
   await writeJSON(path.join(workspace, "context", "rendered", "components.json"), manifest);
 }
 
-export async function renderConfigs(build: RunnerBuild, workspace: string): Promise<void> {
+export async function renderConfigs(
+  build: RunnerBuild,
+  workspace: string,
+  fileSecrets?: Record<string, string>,
+): Promise<void> {
+  const loadedSecrets = fileSecrets ?? (await loadBuildSecretsFromFile());
   const renderedDir = path.join(workspace, "context", "rendered");
   await writeJSON(path.join(renderedDir, "install-config.json"), build.finalConfig || {});
   await writeJSON(path.join(renderedDir, "build-lock.json"), build.buildLock || {});
@@ -865,7 +965,7 @@ export async function renderConfigs(build: RunnerBuild, workspace: string): Prom
   const secretStats = { count: 0 };
   for (const item of build.buildLock?.configFiles || []) {
     const safePath = validateSafePackagePath(safeTemplatePath(item.path), false);
-    const resolvedContent = resolveInlineSecretRefs(item.content || "", secretStats);
+    const resolvedContent = resolveInlineSecretRefs(item.content || "", secretStats, loadedSecrets);
     const destination = path.join(workspace, "context", ...safePath.split("/"));
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, resolvedContent, "utf8");
@@ -1039,7 +1139,12 @@ export async function packageWindows(build: RunnerBuild, workspace: string): Pro
   return built.outputPath;
 }
 
-export async function signWindowsArtifact(build: RunnerBuild, workspace: string, output: string): Promise<boolean> {
+export async function signWindowsArtifact(
+  build: RunnerBuild,
+  workspace: string,
+  output: string,
+  runCommand: (command: string, args: string[], cwd: string) => CommandResult = run,
+): Promise<boolean> {
   const explicitlyDisabled =
     (build.windowsSigningRequested === false && build.windowsSigningStatus === "skipped") ||
     process.env.VELA_WINDOWS_SIGNING_ENABLED === "false";
@@ -1051,8 +1156,10 @@ export async function signWindowsArtifact(build: RunnerBuild, workspace: string,
     return false;
   }
   const command = process.env.WINDOWS_SIGNING_CMD;
-  if (build.kind === "release_repackage" && command &&
-      (!/\bsigntool(?:\.exe)?(?:["']|\s)+sign\b/i.test(command) || /fixture/i.test(command))) {
+  const isRealSigntool = Boolean(
+    command && /\bsigntool(?:\.exe)?(?:["']|\s)+sign\b/i.test(command) && !/fixture/i.test(command),
+  );
+  if (build.kind === "release_repackage" && command && !isRealSigntool) {
     throw new Error("release repackage signing must execute signtool sign");
   }
   if (!command?.trim()) {
@@ -1073,8 +1180,8 @@ export async function signWindowsArtifact(build: RunnerBuild, workspace: string,
   if (!result.ok) {
     throw new Error(result.output || "windows signing failed");
   }
-  if (build.kind === "release_repackage") {
-    const verified = run(process.env.WINDOWS_SIGNTOOL || "signtool.exe", ["verify", "/pa", output], workspace);
+  if (build.kind === "release_repackage" || (build.windowsSigningRequested === true && isRealSigntool)) {
+    const verified = runCommand(process.env.WINDOWS_SIGNTOOL || "signtool.exe", ["verify", "/pa", output], workspace);
     if (!verified.ok) throw new Error(verified.output || "signtool verify failed");
   }
   await log(build, "windows artifact signed");
@@ -1100,58 +1207,65 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
     docsFiles = releaseDocumentFiles(build.releaseDocs, build.parentBuildId, buildLockHash, build.releaseDocsSha256);
   }
   const pinnedBuild = repackage ? { ...build, finalConfig: build.buildLock?.config, components: build.buildLock?.components, workloads: build.buildLock?.workloads } : build;
-  const runtimeBuild = await resolveBuildSecrets(pinnedBuild);
+  const fileSecrets = await loadBuildSecretsFromFile();
+  const runtimeBuild = await resolveBuildSecrets(pinnedBuild, fileSecrets);
   const workspace = await prepareWorkspace(runtimeBuild);
-  await heartbeat(runtimeBuild, "workspace prepared");
-  await log(runtimeBuild, `workspace prepared at ${workspace}`);
-  await reportCacheSnapshot(runtimeBuild, workspace, "before");
-  await downloadComponents(runtimeBuild, workspace);
-  await reportCacheSnapshot(runtimeBuild, workspace, "components");
-  await renderConfigs(runtimeBuild, workspace);
-  let installerDigest = "";
-  if (repackage && runtimeBuild.target === "linux") {
-    // Formal packaging must not execute a source build or a user-provided template.
-    const source = process.env.LSAPCTL_BINARY_PATH || "/opt/vela/bin/lsapctl";
-    const installer = path.join(workspace, "context", "lsapctl");
-    await copyFile(source, installer, constants.COPYFILE_EXCL);
-    await chmod(installer, 0o755);
-    installerDigest = await sha256(installer);
-  }
-  if (docsFiles) await writeReleaseDocuments(path.join(workspace, "context"), docsFiles);
+  try {
+    await heartbeat(runtimeBuild, "workspace prepared");
+    await log(runtimeBuild, `workspace prepared at ${workspace}`);
+    await reportCacheSnapshot(runtimeBuild, workspace, "before");
+    await downloadComponents(runtimeBuild, workspace);
+    await reportCacheSnapshot(runtimeBuild, workspace, "components");
+    await renderConfigs(runtimeBuild, workspace, fileSecrets);
+    let installerDigest = "";
+    if (repackage && runtimeBuild.target === "linux") {
+      // Formal packaging must not execute a source build or a user-provided template.
+      const source = process.env.LSAPCTL_BINARY_PATH || "/opt/vela/bin/lsapctl";
+      const installer = path.join(workspace, "context", "lsapctl");
+      await copyFile(source, installer, constants.COPYFILE_EXCL);
+      await chmod(installer, 0o755);
+      installerDigest = await sha256(installer);
+    }
+    if (docsFiles) await writeReleaseDocuments(path.join(workspace, "context"), docsFiles);
 
-  const { plan, planPath } = await writeDaggerPlan(runtimeBuild, workspace);
-  if (runtimeBuild.target === "linux") await renderWorkloadFiles(plan, path.join(workspace, "context"));
-  const useDagger = process.env.USE_DAGGER_FOR_LINUX !== "false";
-  let output: string;
-  let windowsSigned = false;
-  if (runtimeBuild.target === "windows") {
-    if (!repackage) await compileLsapctl(runtimeBuild, workspace);
-    output = await packageWindows(runtimeBuild, workspace);
-    windowsSigned = await signWindowsArtifact(runtimeBuild, workspace, output);
-  } else {
-    output = useDagger
-      ? await packageLinuxWithDagger(runtimeBuild, workspace, planPath)
-      : await packageLinuxWithoutDagger(runtimeBuild, workspace);
-  }
-  if (docsFiles) {
-    if (runtimeBuild.target === "linux") await verifyLinuxReleaseArchive(output, docsFiles, installerDigest);
-    else await verifyWindowsExecutable(output);
-  }
-  const digest = await sha256(output);
-  const checksumFile = `${output}.sha256`;
-  await writeFile(checksumFile, `${digest}  ${path.basename(output)}\n`);
-  await log(runtimeBuild, `package created: ${output}`);
-  await reportCacheSnapshot(runtimeBuild, workspace, "after");
+    const { plan, planPath } = await writeDaggerPlan(runtimeBuild, workspace);
+    if (runtimeBuild.target === "linux") await renderWorkloadFiles(plan, path.join(workspace, "context"));
+    const useDagger = process.env.USE_DAGGER_FOR_LINUX !== "false";
+    let output: string;
+    let windowsSigned = false;
+    if (runtimeBuild.target === "windows") {
+      if (!repackage) await compileLsapctl(runtimeBuild, workspace);
+      output = await packageWindows(runtimeBuild, workspace);
+      windowsSigned = await signWindowsArtifact(runtimeBuild, workspace, output);
+    } else {
+      output = useDagger
+        ? await packageLinuxWithDagger(runtimeBuild, workspace, planPath)
+        : await packageLinuxWithoutDagger(runtimeBuild, workspace);
+    }
+    if (docsFiles) {
+      if (runtimeBuild.target === "linux") await verifyLinuxReleaseArchive(output, docsFiles, installerDigest);
+      else await verifyWindowsExecutable(output);
+    }
+    const digest = await sha256(output);
+    const checksumFile = `${output}.sha256`;
+    await writeFile(checksumFile, `${digest}  ${path.basename(output)}\n`);
+    await log(runtimeBuild, `package created: ${output}`);
+    await reportCacheSnapshot(runtimeBuild, workspace, "after");
 
-  const uploaded = await upload(output, runtimeBuild.id, "final");
-  const checksum = await upload(checksumFile, runtimeBuild.id, "checksum");
-  await log(runtimeBuild, `uploaded checksum: ${checksum.uri}`);
-  await log(runtimeBuild, `uploaded artifact: ${uploaded.uri}`);
-  return {
-    status: "succeeded",
-    ...(runtimeBuild.target === "windows" ? { windowsSigned } : {}),
-    ...(repackage ? { buildLockHash, releaseDocsSha256: build.releaseDocsSha256, smokeVerified: true } : {}),
-  };
+    const uploaded = await upload(output, runtimeBuild.id, "final");
+    const checksum = await upload(checksumFile, runtimeBuild.id, "checksum");
+    await log(runtimeBuild, `uploaded checksum: ${checksum.uri}`);
+    await log(runtimeBuild, `uploaded artifact: ${uploaded.uri}`);
+    return {
+      status: "succeeded",
+      ...(runtimeBuild.target === "windows" ? { windowsSigned } : {}),
+      ...(repackage ? { buildLockHash, releaseDocsSha256: build.releaseDocsSha256, smokeVerified: true } : {}),
+    };
+  } finally {
+    if (process.env.RUNNER_KEEP_WORKSPACE !== "true") {
+      await removeWorkspaceSafely(workspace);
+    }
+  }
 }
 
 async function packageLinuxWithoutDagger(build: RunnerBuild, workspace: string): Promise<string> {

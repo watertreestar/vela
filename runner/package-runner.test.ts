@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -9,11 +9,16 @@ import {
   safeTemplatePath, renderTemplate, verifyLinuxReleaseArchive, verifyWindowsExecutable,
   type ReleaseDocsSnapshot,
 } from "./repackage.ts";
-import { renderWorkloadFiles } from "./dagger/linux-package.ts";
+import { renderCompose, renderWorkloadFiles, yamlQuote } from "./dagger/linux-package.ts";
 import {
+  loadBuildSecretsFromFile,
   loadRunnerBearer,
   loadExecutionCapability,
+  removeWorkspaceSafely,
+  renderConfigs,
   request,
+  resolveInlineSecretRefs,
+  resolveSecretRefs,
   runnerTaskRequest,
   resolveRunnerTokenPath,
   downloadToFile,
@@ -486,6 +491,7 @@ describe("controlled repackage", () => {
         // Windows bsdtar drops the POSIX execute bit. The Linux archive must fail closed.
         await expect(runPackaging(scopedBuild)).rejects.toThrow("non-executable lsapctl");
         expect(uploads).toHaveLength(0);
+        await expect(access(path.join(os.tmpdir(), `packaging-${id}`))).rejects.toThrow();
         return;
       }
       const result = await runPackaging(scopedBuild);
@@ -493,16 +499,12 @@ describe("controlled repackage", () => {
         releaseDocsSha256: scopedBuild.releaseDocsSha256, smokeVerified: true });
       expect(uploads).toHaveLength(2);
       expect(uploads.every((url) => url.includes(`/api/runner/tasks/${id}/artifacts/`))).toBe(true);
+      await expect(access(path.join(os.tmpdir(), `packaging-${id}`))).rejects.toThrow();
     } finally {
       const directory = path.join(os.tmpdir(), `packaging-${id}`);
       if (previousBinary === undefined) delete process.env.LSAPCTL_BINARY_PATH;
       else process.env.LSAPCTL_BINARY_PATH = previousBinary;
-      // Restore write permission on immutable input docs before removing the test workspace.
-      await chmod(path.join(directory, "context", "release-docs"), 0o755);
-      for (const name of ["RELEASE_NOTES.md", "RELEASE_NOTES.txt", "MIGRATION_GUIDE.md", "BREAKING_CHANGES.md", "release-info.json"]) {
-        await chmod(path.join(directory, "context", "release-docs", name), 0o644);
-      }
-      await rm(directory, { recursive: true, force: true });
+      await removeWorkspaceSafely(directory);
       if (previousDagger === undefined) delete process.env.USE_DAGGER_FOR_LINUX;
       else process.env.USE_DAGGER_FOR_LINUX = previousDagger;
       if (previousPackager === undefined) delete process.env.LINUX_PACKAGER_CMD;
@@ -566,5 +568,285 @@ describe("controlled repackage", () => {
       else process.env.VELA_WINDOWS_SIGNING_ENABLED = prevEnabled;
       await rm(directory, { recursive: true, force: true });
     }
+  });
+
+  test("verifies real signtool sign on candidate builds when signing is requested and skips verify for fixture scripts", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "runner-win-sign-verify-"));
+    const output = path.join(directory, "setup.exe");
+    const prevCmd = process.env.WINDOWS_SIGNING_CMD;
+    const prevEnabled = process.env.VELA_WINDOWS_SIGNING_ENABLED;
+    const prevSigntool = process.env.WINDOWS_SIGNTOOL;
+    setMockFetch(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    try {
+      await writeFile(output, "MZstub");
+      process.env.VELA_WINDOWS_SIGNING_ENABLED = "true";
+      process.env.WINDOWS_SIGNING_CMD = "echo signtool.exe sign /fd SHA256 %OUTPUT%";
+      process.env.WINDOWS_SIGNTOOL = "custom-signtool.exe";
+
+      const verifyCalls: Array<{ cmd: string; args: string[] }> = [];
+      const signed = await signWindowsArtifact(
+        { id: "win-cand-ok", kind: "candidate", target: "windows", windowsSigningRequested: true },
+        directory,
+        output,
+        (cmd, args) => {
+          verifyCalls.push({ cmd, args });
+          return { ok: true, output: "verified" };
+        },
+      );
+      expect(signed).toBe(true);
+      expect(verifyCalls).toEqual([{ cmd: "custom-signtool.exe", args: ["verify", "/pa", output] }]);
+
+      await expect(
+        signWindowsArtifact(
+          { id: "win-cand-fail", kind: "candidate", target: "windows", windowsSigningRequested: true },
+          directory,
+          output,
+          () => ({ ok: false, output: "SignTool Error: No signature found" }),
+        ),
+      ).rejects.toThrow("No signature found");
+
+      // Fixture signing command on candidate build must not invoke signtool verify
+      process.env.WINDOWS_SIGNING_CMD = "echo windows_signing_fixture.py";
+      const fixtureVerifyCalls: Array<{ cmd: string; args: string[] }> = [];
+      const fixtureSigned = await signWindowsArtifact(
+        { id: "win-cand-fixture", kind: "candidate", target: "windows", windowsSigningRequested: true },
+        directory,
+        output,
+        (cmd, args) => {
+          fixtureVerifyCalls.push({ cmd, args });
+          return { ok: true, output: "" };
+        },
+      );
+      expect(fixtureSigned).toBe(true);
+      expect(fixtureVerifyCalls).toHaveLength(0);
+    } finally {
+      if (prevCmd === undefined) delete process.env.WINDOWS_SIGNING_CMD;
+      else process.env.WINDOWS_SIGNING_CMD = prevCmd;
+      if (prevEnabled === undefined) delete process.env.VELA_WINDOWS_SIGNING_ENABLED;
+      else process.env.VELA_WINDOWS_SIGNING_ENABLED = prevEnabled;
+      if (prevSigntool === undefined) delete process.env.WINDOWS_SIGNTOOL;
+      else process.env.WINDOWS_SIGNTOOL = prevSigntool;
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runner security hardening", () => {
+  test("loads file-backed build secrets, prioritizes file over env, and fails closed on invalid files", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "runner-build-secrets-"));
+    const prevSecretsDir = process.env.NOMAD_SECRETS_DIR;
+    const prevSecretsFile = process.env.PACKAGING_BUILD_SECRETS_FILE;
+    const prevEnvSecret = process.env.PACKAGING_SECRET_DB_PASS;
+    const prevFallbackSecret = process.env.PACKAGING_SECRET_ENV_ONLY;
+    try {
+      expect(await loadBuildSecretsFromFile({ secretsDir: "" })).toEqual({});
+      expect(await loadBuildSecretsFromFile({ secretsDir: dir })).toEqual({});
+
+      await expect(
+        loadBuildSecretsFromFile({ secretsDir: dir, secretsFile: "../escape.json" }),
+      ).rejects.toThrow("safe relative");
+      await expect(
+        loadBuildSecretsFromFile({ secretsDir: dir, secretsFile: "sub/secrets.json" }),
+      ).rejects.toThrow("safe relative");
+      await expect(
+        loadBuildSecretsFromFile({ secretsDir: dir, secretsFile: "sub\\secrets.json" }),
+      ).rejects.toThrow("safe relative");
+
+      await writeFile(path.join(dir, "bad.json"), "{not-valid-json");
+      await expect(
+        loadBuildSecretsFromFile({ secretsDir: dir, secretsFile: "bad.json" }),
+      ).rejects.toThrow("invalid build secrets JSON");
+
+      await writeFile(path.join(dir, "array.json"), '["a"]');
+      await expect(
+        loadBuildSecretsFromFile({ secretsDir: dir, secretsFile: "array.json" }),
+      ).rejects.toThrow("JSON object");
+
+      await writeFile(path.join(dir, "nonstring.json"), JSON.stringify({ PACKAGING_SECRET_NUM: 123 }));
+      await expect(
+        loadBuildSecretsFromFile({ secretsDir: dir, secretsFile: "nonstring.json" }),
+      ).rejects.toThrow("must be a string");
+
+      await writeFile(
+        path.join(dir, "vela-build-secrets.json"),
+        JSON.stringify({ PACKAGING_SECRET_DB_PASS: "from-file" }),
+      );
+      process.env.NOMAD_SECRETS_DIR = dir;
+      delete process.env.PACKAGING_BUILD_SECRETS_FILE;
+      process.env.PACKAGING_SECRET_DB_PASS = "from-env";
+      process.env.PACKAGING_SECRET_ENV_ONLY = "env-fallback";
+
+      const loaded = await loadBuildSecretsFromFile();
+      expect(loaded).toEqual({ PACKAGING_SECRET_DB_PASS: "from-file" });
+
+      const stats = { count: 0 };
+      const resolved = resolveSecretRefs(
+        { db: "secret://db_pass", extra: "secret:env_only", plain: "hello" },
+        stats,
+        loaded,
+      );
+      expect(resolved).toEqual({ db: "from-file", extra: "env-fallback", plain: "hello" });
+      expect(stats.count).toBe(2);
+
+      const inlineStats = { count: 0 };
+      expect(resolveInlineSecretRefs("pw=secret://db_pass&e=secret:env_only", inlineStats, loaded)).toBe(
+        "pw=from-file&e=env-fallback",
+      );
+      expect(inlineStats.count).toBe(2);
+
+      expect(() => resolveSecretRefs("secret://missing_key", { count: 0 }, loaded)).toThrow(
+        "missing secret environment PACKAGING_SECRET_MISSING_KEY",
+      );
+      expect(() => resolveInlineSecretRefs("x=secret://missing_key", { count: 0 }, loaded)).toThrow(
+        "missing secret environment PACKAGING_SECRET_MISSING_KEY",
+      );
+
+      // Verify renderConfigs reads from file-backed secrets when called standalone
+      const ws = await mkdtemp(path.join(os.tmpdir(), "runner-render-secrets-"));
+      try {
+        await mkdir(path.join(ws, "context", "rendered"), { recursive: true });
+        await renderConfigs(
+          {
+            id: "b-sec",
+            buildLock: {
+              configFiles: [{ path: "conf/db.ini", content: "password=secret://db_pass\n" }],
+            },
+          },
+          ws,
+        );
+        expect(await readFile(path.join(ws, "context", "conf", "db.ini"), "utf8")).toBe("password=from-file\n");
+      } finally {
+        await rm(ws, { recursive: true, force: true });
+      }
+    } finally {
+      if (prevSecretsDir === undefined) delete process.env.NOMAD_SECRETS_DIR;
+      else process.env.NOMAD_SECRETS_DIR = prevSecretsDir;
+      if (prevSecretsFile === undefined) delete process.env.PACKAGING_BUILD_SECRETS_FILE;
+      else process.env.PACKAGING_BUILD_SECRETS_FILE = prevSecretsFile;
+      if (prevEnvSecret === undefined) delete process.env.PACKAGING_SECRET_DB_PASS;
+      else process.env.PACKAGING_SECRET_DB_PASS = prevEnvSecret;
+      if (prevFallbackSecret === undefined) delete process.env.PACKAGING_SECRET_ENV_ONLY;
+      else process.env.PACKAGING_SECRET_ENV_ONLY = prevFallbackSecret;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("upload enforces redirect: error", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "runner-upload-redirect-"));
+    let capturedOptions: RequestInit | undefined;
+    setMockFetch(async (_url, options) => {
+      capturedOptions = options;
+      return Response.json({ uri: "local-upload://artifact/1" });
+    });
+    try {
+      const file = path.join(dir, "pkg.tar.gz");
+      await writeFile(file, "payload");
+      await upload(file, "build-redir", "final");
+      expect(capturedOptions?.redirect).toBe("error");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("removeWorkspaceSafely cleans read-only files/dirs and RUNNER_KEEP_WORKSPACE preserves workspace", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "runner-ro-cleanup-"));
+    const roDir = path.join(dir, "context", "release-docs");
+    await mkdir(roDir, { recursive: true });
+    const roFile = path.join(roDir, "RELEASE_NOTES.txt");
+    await writeFile(roFile, "immutable notes");
+    await chmod(roFile, 0o444);
+    await chmod(roDir, 0o555);
+    await removeWorkspaceSafely(dir);
+    await expect(access(dir)).rejects.toThrow();
+    // Safe no-op when directory does not exist
+    await removeWorkspaceSafely(dir);
+
+    // Verify RUNNER_KEEP_WORKSPACE=true retains workspace on runPackaging
+    const prevKeep = process.env.RUNNER_KEEP_WORKSPACE;
+    const prevDagger = process.env.USE_DAGGER_FOR_LINUX;
+    const prevPackager = process.env.LINUX_PACKAGER_CMD;
+    const id = `runner-keep-${Date.now()}`;
+    const workspaceDir = path.join(os.tmpdir(), `packaging-${id}`);
+    setMockFetch(async () => Response.json({}));
+    try {
+      process.env.RUNNER_KEEP_WORKSPACE = "true";
+      process.env.USE_DAGGER_FOR_LINUX = "false";
+      process.env.LINUX_PACKAGER_CMD = "exit 1";
+      await expect(
+        runPackaging({
+          id,
+          kind: "candidate",
+          productId: "p",
+          target: "linux",
+          version: "1.0.0",
+          components: [],
+        }),
+      ).rejects.toThrow();
+      // Workspace must still exist because RUNNER_KEEP_WORKSPACE=true
+      await access(workspaceDir);
+    } finally {
+      if (prevKeep === undefined) delete process.env.RUNNER_KEEP_WORKSPACE;
+      else process.env.RUNNER_KEEP_WORKSPACE = prevKeep;
+      if (prevDagger === undefined) delete process.env.USE_DAGGER_FOR_LINUX;
+      else process.env.USE_DAGGER_FOR_LINUX = prevDagger;
+      if (prevPackager === undefined) delete process.env.LINUX_PACKAGER_CMD;
+      else process.env.LINUX_PACKAGER_CMD = prevPackager;
+      await removeWorkspaceSafely(workspaceDir);
+    }
+  });
+
+  test("renderCompose safely quotes YAML scalars/keys and omits undefined values", () => {
+    expect(yamlQuote("plain-value")).toBe("plain-value");
+    expect(yamlQuote("nginx:1.25")).toBe('"nginx:1.25"');
+    expect(yamlQuote("a # comment")).toBe('"a # comment"');
+    expect(yamlQuote('say "hi"')).toBe('"say \\"hi\\""');
+    expect(yamlQuote("line1\nprivileged: true")).toBe('"line1\\nprivileged: true"');
+    expect(yamlQuote("")).toBe('""');
+    expect(yamlQuote("true")).toBe('"true"');
+
+    const yaml = renderCompose(
+      {
+        schemaVersion: "packaging.dagger/v1",
+        buildId: "b1",
+        productId: "p",
+        target: "linux",
+        version: "1.0.0",
+        config: {
+          note: "foo: bar # baz\nprivileged: true",
+        },
+      },
+      [
+        {
+          id: "api:svc\ninjected",
+          runtime: "docker",
+          docker: {
+            image: "registry.test/app:1.0\nprivileged: true",
+            containerName: 'app "main" #1',
+            restart: "unless-stopped",
+            ports: ["8080:80", undefined as unknown as string],
+            command: "sh -c 'echo {{note}}'",
+            environment: {
+              NORMAL: "hello",
+              SPECIAL: "a: b # c\nd",
+              EMPTY_NULL: null,
+              OMITTED_UNDEF: undefined,
+              "BAD:KEY\nINJECT": "val",
+            },
+          },
+        },
+      ],
+    );
+
+    expect(yaml).toContain('  "api:svc\\ninjected":');
+    expect(yaml).toContain('    image: "registry.test/app:1.0\\nprivileged: true"');
+    expect(yaml).toContain('    container_name: "app \\"main\\" #1"');
+    expect(yaml).toContain('      - "8080:80"');
+    expect(yaml).toContain('      SPECIAL: "a: b # c\\nd"');
+    expect(yaml).toContain('      EMPTY_NULL: ""');
+    expect(yaml).toContain('      "BAD:KEY\\nINJECT": val');
+    expect(yaml.includes("OMITTED_UNDEF")).toBe(false);
+    expect(yaml.includes("undefined")).toBe(false);
+    // No injected top-level or service-level `privileged: true` line
+    expect(yaml.split("\n").some((line) => /^\s*privileged:/.test(line))).toBe(false);
   });
 });

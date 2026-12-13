@@ -262,7 +262,7 @@ func TestNomadJobInjectsResolvedSecretEnvironment(t *testing.T) {
 		SecretEnvPrefix: "PACKAGING_SECRET_",
 	}}
 
-	job, err := scheduler.buildJobWithSecrets(domain.Build{
+	job, resolvedSecrets, err := scheduler.buildJobSpecWithAuth(domain.Build{
 		ID:        "build-secret",
 		ProductID: "lsap",
 		Target:    "linux",
@@ -273,17 +273,47 @@ func TestNomadJobInjectsResolvedSecretEnvironment(t *testing.T) {
 				"rootPassword": "secret:db/root-password",
 			},
 		},
-	}, domain.Product{ID: "lsap", Name: "LSAP"})
+	}, domain.Product{ID: "lsap", Name: "LSAP"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	task := job.TaskGroups[0].Tasks[0]
-	if task.Env["PACKAGING_SECRET_DB_ROOT_PASSWORD"] != "secret-value" {
-		t.Fatalf("secret env missing: %#v", task.Env)
+	if _, exists := task.Env["PACKAGING_SECRET_DB_ROOT_PASSWORD"]; exists {
+		t.Fatalf("plaintext build secret must not be placed in task.Env: %#v", task.Env)
 	}
 	if task.Env["VAR_ROOTPASSWORD"] == "secret-value" {
 		t.Fatalf("secret value should not be copied into build variables: %#v", task.Env)
+	}
+	if task.Env["PACKAGING_BUILD_SECRETS_FILE"] != defaultBuildSecretsFile {
+		t.Fatalf("expected PACKAGING_BUILD_SECRETS_FILE=%q, got %#v", defaultBuildSecretsFile, task.Env)
+	}
+	if resolvedSecrets["PACKAGING_SECRET_DB_ROOT_PASSWORD"] != "secret-value" {
+		t.Fatalf("expected resolved secret for Nomad variable, got %#v", resolvedSecrets)
+	}
+	if len(task.Templates) != 1 {
+		t.Fatalf("expected 1 build secrets template, got %#v", task.Templates)
+	}
+	tmpl := task.Templates[0]
+	expectedVariablePath := "nomad/jobs/" + *job.ID + "/" + *job.TaskGroups[0].Name + "/" + task.Name
+	if *tmpl.DestPath != "secrets/"+defaultBuildSecretsFile || *tmpl.Envvars || *tmpl.ChangeMode != "noop" || !*tmpl.ErrMissingKey {
+		t.Fatalf("unexpected build secrets template config: %#v", tmpl)
+	}
+	if tmpl.Perms == nil || *tmpl.Perms != "0400" {
+		t.Fatalf("expected Linux build secrets template perms 0400, got %#v", tmpl.Perms)
+	}
+	if !strings.Contains(*tmpl.EmbeddedTmpl, `nomadVar "`+expectedVariablePath+`"`) || !strings.Contains(*tmpl.EmbeddedTmpl, ".build_secrets_json") {
+		t.Fatalf("unexpected build secrets embedded template: %s", *tmpl.EmbeddedTmpl)
+	}
+	if len(task.Identities) != 1 || !task.Identities[0].File || task.Identities[0].Env {
+		t.Fatalf("expected workload identity for build secrets when auth is disabled, got %#v", task.Identities)
+	}
+	serialized, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serialized), "secret-value") {
+		t.Fatal("plaintext build secret must not appear in serialized Nomad job")
 	}
 }
 
@@ -352,10 +382,10 @@ func TestNomadJobInjectsCustomSecretPrefixForRunner(t *testing.T) {
 		SecretEnvPrefix: "CUSTOM_SECRET_",
 	}}
 
-	job, err := scheduler.buildJobWithSecrets(domain.Build{
+	job, resolvedSecrets, err := scheduler.buildJobSpecWithAuth(domain.Build{
 		ID:        "build-secret-prefix",
 		ProductID: "lsap",
-		Target:    "linux",
+		Target:    "windows",
 		Profile:   "qa",
 		Version:   "1.0.0",
 		FinalConfig: map[string]any{
@@ -363,7 +393,7 @@ func TestNomadJobInjectsCustomSecretPrefixForRunner(t *testing.T) {
 				"rootPassword": "secret:db/root-password",
 			},
 		},
-	}, domain.Product{ID: "lsap", Name: "LSAP"})
+	}, domain.Product{ID: "lsap", Name: "LSAP"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +402,26 @@ func TestNomadJobInjectsCustomSecretPrefixForRunner(t *testing.T) {
 	if task.Env["SECRET_ENV_PREFIX"] != "CUSTOM_SECRET_" {
 		t.Fatalf("secret prefix missing: %#v", task.Env)
 	}
-	if task.Env["CUSTOM_SECRET_DB_ROOT_PASSWORD"] != "custom-secret" {
-		t.Fatalf("custom secret env missing: %#v", task.Env)
+	if _, exists := task.Env["CUSTOM_SECRET_DB_ROOT_PASSWORD"]; exists {
+		t.Fatalf("plaintext custom secret must not be placed in task.Env: %#v", task.Env)
+	}
+	if task.Env["PACKAGING_BUILD_SECRETS_FILE"] != defaultBuildSecretsFile {
+		t.Fatalf("expected PACKAGING_BUILD_SECRETS_FILE=%q, got %#v", defaultBuildSecretsFile, task.Env)
+	}
+	if resolvedSecrets["CUSTOM_SECRET_DB_ROOT_PASSWORD"] != "custom-secret" {
+		t.Fatalf("custom secret missing from resolved map: %#v", resolvedSecrets)
+	}
+	if len(task.Templates) != 1 || *task.Templates[0].DestPath != "secrets/"+defaultBuildSecretsFile {
+		t.Fatalf("expected Windows build secrets template, got %#v", task.Templates)
+	}
+	if task.Templates[0].Perms != nil {
+		t.Fatalf("Windows build secrets template must not set POSIX perms: %#v", task.Templates[0].Perms)
+	}
+	serialized, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serialized), "custom-secret") {
+		t.Fatal("plaintext custom secret must not appear in serialized Nomad job")
 	}
 }

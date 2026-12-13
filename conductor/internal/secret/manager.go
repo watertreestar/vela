@@ -49,6 +49,27 @@ func (m *Manager) ResolveRef(ref string) (string, error) {
 	return resolver.ResolveRef(ref)
 }
 
+func (m *Manager) ResolveBuild(build domain.Build) (map[string]string, error) {
+	m.mu.RLock()
+	cfg := configForSettings(m.bootstrap, m.settings)
+	m.mu.RUnlock()
+	resolver, err := NewResolver(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return resolver.ResolveBuild(build)
+}
+
+func (m *Manager) SecretEnvPrefix() string {
+	m.mu.RLock()
+	prefix := m.settings.EnvPrefix
+	m.mu.RUnlock()
+	if prefix == "" {
+		return "PACKAGING_SECRET_"
+	}
+	return prefix
+}
+
 func (m *Manager) TestSettings(settings domain.SecretBackendSettings, testRef string) error {
 	normalized, err := m.prepareManagedSettings(settings)
 	if err != nil {

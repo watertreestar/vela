@@ -14,15 +14,19 @@ import (
 )
 
 type fakeScheduler struct {
-	statuses map[string]nomad.JobStatus
-	err      error
+	statuses   map[string]nomad.JobStatus
+	err        error
+	stopErr    error
+	cleanupErr error
+	stopped    []string
+	cleaned    []string
 }
 
-func (s fakeScheduler) Submit(domain.Build, domain.Product, string) (string, string, error) {
+func (s *fakeScheduler) Submit(domain.Build, domain.Product, string) (string, string, error) {
 	return "", "", nil
 }
 
-func (s fakeScheduler) Inspect(jobID string) (nomad.JobStatus, error) {
+func (s *fakeScheduler) Inspect(jobID string) (nomad.JobStatus, error) {
 	if s.err != nil {
 		return nomad.JobStatus{}, s.err
 	}
@@ -32,8 +36,14 @@ func (s fakeScheduler) Inspect(jobID string) (nomad.JobStatus, error) {
 	return nomad.JobStatus{State: nomad.JobStateRunning}, nil
 }
 
-func (s fakeScheduler) Stop(string) error {
-	return nil
+func (s *fakeScheduler) Stop(jobID string) error {
+	s.stopped = append(s.stopped, jobID)
+	return s.stopErr
+}
+
+func (s *fakeScheduler) CleanupJobVariable(jobID string) error {
+	s.cleaned = append(s.cleaned, jobID)
+	return s.cleanupErr
 }
 
 func TestReconcileMarksNomadFailedAllocationFailed(t *testing.T) {
@@ -43,9 +53,10 @@ func TestReconcileMarksNomadFailedAllocationFailed(t *testing.T) {
 	build.LastHeartbeatAt = &heartbeat
 	saveLifecycleBuild(t, st, build)
 
-	monitor := NewMonitor(st, fakeScheduler{statuses: map[string]nomad.JobStatus{
+	sched := &fakeScheduler{statuses: map[string]nomad.JobStatus{
 		"job-failed": {State: nomad.JobStateFailed, Description: "alloc lost"},
-	}}, time.Second, time.Hour)
+	}}
+	monitor := NewMonitor(st, sched, time.Second, time.Hour)
 
 	if err := monitor.ReconcileOnce(); err != nil {
 		t.Fatal(err)
@@ -57,6 +68,9 @@ func TestReconcileMarksNomadFailedAllocationFailed(t *testing.T) {
 	if !strings.Contains(updated.Error, "alloc lost") || !hasLifecycleLog(updated, "nomad allocation failed") {
 		t.Fatalf("expected nomad failure evidence, got %#v", updated)
 	}
+	if len(sched.cleaned) != 1 || sched.cleaned[0] != "job-failed" {
+		t.Fatalf("expected CleanupJobVariable(job-failed), got %#v", sched.cleaned)
+	}
 }
 
 func TestReconcileMarksPrematureNomadCompleteFailed(t *testing.T) {
@@ -64,9 +78,10 @@ func TestReconcileMarksPrematureNomadCompleteFailed(t *testing.T) {
 	build := lifecycleBuild("nomad-complete", domain.BuildQueued, "job-complete")
 	saveLifecycleBuild(t, st, build)
 
-	monitor := NewMonitor(st, fakeScheduler{statuses: map[string]nomad.JobStatus{
+	sched := &fakeScheduler{statuses: map[string]nomad.JobStatus{
 		"job-complete": {State: nomad.JobStateComplete, Description: "all allocations completed"},
-	}}, time.Second, time.Hour)
+	}}
+	monitor := NewMonitor(st, sched, time.Second, time.Hour)
 
 	if err := monitor.ReconcileOnce(); err != nil {
 		t.Fatal(err)
@@ -77,6 +92,9 @@ func TestReconcileMarksPrematureNomadCompleteFailed(t *testing.T) {
 	}
 	if !strings.Contains(updated.Error, "completed before runner reported success") {
 		t.Fatalf("expected premature complete error, got %#v", updated)
+	}
+	if len(sched.cleaned) != 1 || sched.cleaned[0] != "job-complete" {
+		t.Fatalf("expected CleanupJobVariable(job-complete), got %#v", sched.cleaned)
 	}
 }
 
@@ -89,9 +107,10 @@ func TestReconcileMarksHeartbeatTimeoutFailed(t *testing.T) {
 	build.LastHeartbeatAt = &lastHeartbeat
 	saveLifecycleBuild(t, st, build)
 
-	monitor := NewMonitor(st, fakeScheduler{statuses: map[string]nomad.JobStatus{
+	sched := &fakeScheduler{statuses: map[string]nomad.JobStatus{
 		"job-running": {State: nomad.JobStateRunning, Description: "running"},
-	}}, time.Second, time.Minute)
+	}}
+	monitor := NewMonitor(st, sched, time.Second, time.Minute)
 
 	if err := monitor.ReconcileOnce(); err != nil {
 		t.Fatal(err)
@@ -102,6 +121,9 @@ func TestReconcileMarksHeartbeatTimeoutFailed(t *testing.T) {
 	}
 	if !strings.Contains(updated.Error, "runner heartbeat timeout") {
 		t.Fatalf("expected heartbeat timeout error, got %#v", updated)
+	}
+	if len(sched.stopped) != 1 || sched.stopped[0] != "job-running" {
+		t.Fatalf("expected Stop(job-running) on heartbeat timeout, got %#v", sched.stopped)
 	}
 	notifications, err := st.ListNotifications(domain.NotificationFilter{Type: "runner.offline", RunnerID: "runner-timeout-01"})
 	if err != nil {
@@ -128,7 +150,7 @@ func TestReconcileLeavesHealthyAndTerminalBuildsUnchanged(t *testing.T) {
 	saveLifecycleBuild(t, st, healthy)
 	saveLifecycleBuild(t, st, terminal)
 
-	monitor := NewMonitor(st, fakeScheduler{statuses: map[string]nomad.JobStatus{
+	monitor := NewMonitor(st, &fakeScheduler{statuses: map[string]nomad.JobStatus{
 		"job-running": {State: nomad.JobStateRunning, Description: "running"},
 		"job-failed":  {State: nomad.JobStateFailed, Description: "should be ignored"},
 	}}, time.Second, time.Hour)
@@ -183,7 +205,7 @@ func TestReconcileRetainsLegacyBaselineAndUnreadNotifications(t *testing.T) {
 		}
 	}
 
-	monitor := NewMonitor(st, fakeScheduler{}, time.Second, time.Hour).
+	monitor := NewMonitor(st, &fakeScheduler{}, time.Second, time.Hour).
 		WithNotificationRetention(48 * time.Hour)
 	if err := monitor.ReconcileOnce(); err != nil {
 		t.Fatal(err)
@@ -208,7 +230,7 @@ func TestReconcileReturnsInspectErrorsAfterProcessingBuilds(t *testing.T) {
 	build.LastHeartbeatAt = &heartbeat
 	saveLifecycleBuild(t, st, build)
 
-	monitor := NewMonitor(st, fakeScheduler{err: errors.New("nomad unavailable")}, time.Second, time.Hour)
+	monitor := NewMonitor(st, &fakeScheduler{err: errors.New("nomad unavailable")}, time.Second, time.Hour)
 
 	err := monitor.ReconcileOnce()
 	if err == nil || !strings.Contains(err.Error(), "nomad unavailable") {
@@ -217,6 +239,43 @@ func TestReconcileReturnsInspectErrorsAfterProcessingBuilds(t *testing.T) {
 	updated := readLifecycleBuild(t, st, "inspect-error")
 	if updated.Status != domain.BuildRunning {
 		t.Fatalf("inspect error should not fail build directly: %#v", updated)
+	}
+}
+
+func TestReconcileCleanupAndStopAreBestEffort(t *testing.T) {
+	st := newLifecycleStore(t)
+	timedOut := lifecycleBuild("timeout-best-effort", domain.BuildRunning, "job-timeout")
+	old := time.Now().UTC().Add(-10 * time.Minute)
+	timedOut.LastHeartbeatAt = &old
+	saveLifecycleBuild(t, st, timedOut)
+
+	failedAlloc := lifecycleBuild("failed-best-effort", domain.BuildRunning, "job-failed-alloc")
+	fresh := time.Now().UTC()
+	failedAlloc.LastHeartbeatAt = &fresh
+	saveLifecycleBuild(t, st, failedAlloc)
+
+	sched := &fakeScheduler{
+		statuses: map[string]nomad.JobStatus{
+			"job-failed-alloc": {State: nomad.JobStateFailed, Description: "boom"},
+		},
+		stopErr:    errors.New("nomad stop unavailable"),
+		cleanupErr: errors.New("nomad var delete unavailable"),
+	}
+	monitor := NewMonitor(st, sched, time.Second, time.Minute)
+	if err := monitor.ReconcileOnce(); err != nil {
+		t.Fatalf("expected best-effort stop/cleanup not to fail reconcile, got %v", err)
+	}
+	if updated := readLifecycleBuild(t, st, timedOut.ID); updated.Status != domain.BuildFailed {
+		t.Fatalf("expected timed-out build to still transition to failed, got %#v", updated)
+	}
+	if updated := readLifecycleBuild(t, st, failedAlloc.ID); updated.Status != domain.BuildFailed {
+		t.Fatalf("expected failed-alloc build to still transition to failed, got %#v", updated)
+	}
+	if len(sched.stopped) != 1 || sched.stopped[0] != "job-timeout" {
+		t.Fatalf("expected Stop(job-timeout), got %#v", sched.stopped)
+	}
+	if len(sched.cleaned) != 1 || sched.cleaned[0] != "job-failed-alloc" {
+		t.Fatalf("expected CleanupJobVariable(job-failed-alloc), got %#v", sched.cleaned)
 	}
 }
 
