@@ -292,7 +292,7 @@ async function action(user: UserEventInstance, buildId: string, label: string): 
 
 async function continueBuild(user: UserEventInstance, count = 1): Promise<void> {
   for (let index = 0; index < count; index += 1) {
-    await user.click(screen.getByRole("button", { name: "下一步" }));
+    await user.click(await screen.findByRole("button", { name: "下一步" }));
   }
 }
 

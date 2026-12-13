@@ -124,7 +124,10 @@ describe("GitLabProjectHubPage", () => {
   });
 
   it("ignores a late response from an old project selection", async () => {
-    const { promise: oldRuns, resolve: resolveOld } = Promise.withResolvers<PipelineRun[]>();
+    let resolveOld!: (value: PipelineRun[]) => void;
+    const oldRuns = new Promise<PipelineRun[]>((resolve) => {
+      resolveOld = resolve;
+    });
     vi.mocked(gitlabHubApi.list).mockResolvedValue([project, { ...project, id: "second", name: "Second" }]);
     vi.mocked(gitlabHubApi.pipelines).mockImplementation(id => id === project.id ? oldRuns : Promise.resolve([]));
     render(<GitLabProjectHubPage canManage={false} canTrigger={false} />);
