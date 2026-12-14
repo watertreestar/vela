@@ -11,7 +11,7 @@
 ## 核心能力
 
 - **双端离线安装包交付**：
-  - **Linux（`.tar.gz`）**：内置统一生命周期 CLI `lsapctl`，支持离线 Docker 镜像自动导入（`docker load`）、受保护目录保留（`preservePaths`，默认 `data` / `logs`）、备份恢复（`restore`）与声明式原地升级及故障自动回滚（`upgrade`）。
+  - **Linux（`.tar.gz`）**：内置统一生命周期 CLI `velactl`，支持离线 Docker 镜像自动导入（`docker load`）、受保护目录保留（`preservePaths`，默认 `data` / `logs`）、备份恢复（`restore`）与声明式原地升级及故障自动回滚（`upgrade`）。
   - **Windows（`.exe`）**：内置 **Inno Setup / NSIS** 双安装器引擎，支持应用元数据与 `.ico` 图标自定义、零手写脚本自动生成安装脚本，以及构建/发布时**可选代码签名**（Fail-Closed，明确审计「已签名 / 未签名」）。
 - **自助式产品建模与在线分层配置**：
   - **4 步引导式产品编辑**（基础信息 → 单平台全宽打包配置 → 组件来源 → 工作负载与默认运行时），支持平台启用/暂存恢复、实时必填校验与一键定位。
@@ -48,7 +48,7 @@ flowchart LR
 更多架构与执行细节：
 - [系统架构与状态机](docs/architecture.md)
 - [Nomad 与 Dagger 架构专题](docs/nomad-and-dagger-architecture.md)
-- [lsapctl 运行时与升级契约](docs/lsapctl-runtime.md)
+- [velactl 运行时与升级契约](docs/velactl-runtime.md)
 
 ---
 
@@ -59,7 +59,7 @@ flowchart LR
 | `conductor/` | Go 控制面 API 服务（产品定义、构建锁解析、发布治理、RBAC/OIDC、Nomad 调度、S3/Astrum/GitLab 集成） |
 | `studio/` | 严格 TypeScript 的 React 18 + Ant Design 5 Web 控制台 |
 | `runner/` | TypeScript / Bun 轻量执行器（任务认领、组件校验下载、配置渲染、Linux `.tar.gz` 与 Windows `.exe` 打包） |
-| `lsapctl/` | Go 编写的 Linux 安装包内唯一生命周期管理工具（`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`） |
+| `velactl/` | Go 编写的 Linux 安装包内唯一生命周期管理工具（`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`） |
 | `products/` | 示例产品定义与默认模板（如 `products/lsap/product.json`） |
 | `infra/` | 基础设施编排与运维资产：`deploy/`（生产 Compose 与定时备份单元）、`postgres/`（初始化 DDL）、`nomad/`、`dagger/`、`prometheus/`、`grafana/` |
 | `scripts/` | Python 3 统一验证门禁（`verify_cli.py`）、UI 质量门禁（`ui_quality_gate.py`）、Git Hooks（`git_hooks_cli.py`）、PG 备份（`pg_backup_cli.py`）与专项验收工具 |
@@ -120,7 +120,7 @@ npm ci
 npm run dev
 ```
 
-#### 运行或构建 Runner（Bun）与 `lsapctl`
+#### 运行或构建 Runner（Bun）与 `velactl`
 
 ```bash
 # 本地单次执行 Runner（调试排队中的构建任务）
@@ -131,10 +131,10 @@ bun package-runner.ts
 # 构建 Linux Runner 容器镜像（从仓库根目录执行）
 docker build -f runner/Dockerfile -t packaging-runner:local .
 
-# 构建 lsapctl
-cd lsapctl
-go build -o ../dist/lsapctl .
-./../dist/lsapctl --help
+# 构建 velactl
+cd velactl
+go build -o ../dist/velactl .
+./../dist/velactl --help
 ```
 
 ---
@@ -165,7 +165,7 @@ npm run test:e2e
 
 CI 流水线（`.github/workflows/vela-ci.yml` 与 `.gitlab-ci.yml`）均以 `scripts/verify_cli.py` 与 `scripts/git_hooks_cli.py check` 作为唯一权威门禁来源：
 - **static**：`git diff --check`、TypeScript 棘轮（零新增非 TS 业务文件）、Go `go vet`、Studio `tsc --noEmit`、`ui_quality_gate.py`、Runner 类型/打包检查、Prometheus & Alertmanager 规则校验。
-- **unit**：Conductor 全量与核心包 `-race`、`lsapctl -race`、Studio Vitest、Runner `bun test`、Python `unittest`、Fixture Golden。
+- **unit**：Conductor 全量与核心包 `-race`、`velactl -race`、Studio Vitest、Runner `bun test`、Python `unittest`、Fixture Golden。
 - **e2e**：Studio 生产构建、Playwright 桌面 + 移动端 E2E、Nomad 生命周期与 Runner Auth 协议夹具。
 - **live**：受控隔离环境中的真实 PostgreSQL、S3/RustFS Object Lock、GitLab、Nomad Linux/Windows Runner、Inno Setup + SignTool、OIDC 与通知路由验收（详见 [生产就绪验收指南](docs/production-readiness.md)）。
 
@@ -176,7 +176,7 @@ CI 流水线（`.github/workflows/vela-ci.yml` 与 `.gitlab-ci.yml`）均以 `sc
 ### 架构与运行时
 - [系统架构、数据流与状态机](docs/architecture.md)
 - [Nomad 与 Dagger 架构专题](docs/nomad-and-dagger-architecture.md)
-- [lsapctl 运行时、离线镜像加载与原地升级契约](docs/lsapctl-runtime.md)
+- [velactl 运行时、离线镜像加载与原地升级契约](docs/velactl-runtime.md)
 - [Nomad Runner 生命周期](docs/nomad-runner-lifecycle.md)
 - [构建运行图说明](docs/build-execution-graph.md)
 - [开发总览](docs/development-summary.md)

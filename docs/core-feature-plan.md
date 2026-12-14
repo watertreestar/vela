@@ -213,7 +213,7 @@ flowchart TD
   Claim[Runner claims linux task] --> Resolve[Resolve components]
   Resolve --> Download[Download Docker images and archives]
   Download --> Render[Render compose, manifest, config]
-  Render --> Compile[Compile lsapctl]
+  Render --> Compile[Compile velactl]
   Compile --> Package[tar.gz package]
   Package --> Checksum[sha256 + build-info]
   Checksum --> Upload[Upload to MinIO]
@@ -279,10 +279,10 @@ Deliverables:
 
 - Runner downloads selected components.
 - Renderer writes Linux compose/config/manifest.
-- Runner compiles `lsapctl`.
+- Runner compiles `velactl`.
 - Runner creates Linux `tar.gz`.
 - Runner uploads final package, checksum, build-info.
-- Status: runner downloads selected components, writes rendered config files, generates `pipeline-plan.json`, and runs the Linux package build through Dagger. Dagger renders Docker Compose, systemd unit files, and `lsapctl-runtime.json`; all install/start/stop/uninstall/status operations are delegated to `lsapctl`. Dagger optionally executes `LSAPCTL_BUILD_CMD`, then creates or delegates the `tar.gz` package. Runner uploads the package and checksum.
+- Status: runner downloads selected components, writes rendered config files, generates `pipeline-plan.json`, and runs the Linux package build through Dagger. Dagger renders Docker Compose, systemd unit files, and `velactl-runtime.json`; all install/start/stop/uninstall/status operations are delegated to `velactl`. Dagger optionally executes `VELACTL_BUILD_CMD`, then creates or delegates the `tar.gz` package. Runner uploads the package and checksum.
 
 Acceptance:
 

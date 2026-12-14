@@ -494,7 +494,7 @@ describe("windows-installer", () => {
     }
   });
 
-  test("linux renderWorkloadFiles emits preservePaths and component file paths into lsapctl-runtime.json", async () => {
+  test("linux renderWorkloadFiles emits preservePaths and component file paths into velactl-runtime.json", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "vela-linux-rt-"));
     try {
       await renderWorkloadFiles(
@@ -514,7 +514,7 @@ describe("windows-installer", () => {
         },
         dir,
       );
-      const rt = JSON.parse(await readFile(path.join(dir, "rendered", "lsapctl-runtime.json"), "utf8")) as {
+      const rt = JSON.parse(await readFile(path.join(dir, "rendered", "velactl-runtime.json"), "utf8")) as {
         preservePaths?: string[];
         components?: Array<{ id: string; type: string; file: string; extracted: boolean; extractedDir: string }>;
       };

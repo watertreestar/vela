@@ -204,16 +204,16 @@ export async function verifyLinuxReleaseArchive(file: string, expectedFiles: Rec
         const entrySize = Number.parseInt(rawSize || "0", 8);
         const bodyOffset = offset + 512;
         if (!Number.isSafeInteger(entrySize) || bodyOffset + entrySize > size) throw new Error("truncated release archive entry");
-        if (name === "lsapctl") {
+        if (name === "velactl") {
           const mode = Number.parseInt(text(100, 8), 8);
           if (seen.has(name) || ![0, 48].includes(header[156]) || !(mode & 0o100) || !entrySize) {
-            throw new Error("duplicate or non-executable lsapctl in release archive");
+            throw new Error("duplicate or non-executable velactl in release archive");
           }
           const hash = createHash("sha256");
           for await (const chunk of createReadStream(tarPath, { start: bodyOffset, end: bodyOffset + entrySize - 1 })) {
             hash.update(chunk);
           }
-          if (hash.digest("hex") !== installerDigest) throw new Error("release lsapctl digest mismatch");
+          if (hash.digest("hex") !== installerDigest) throw new Error("release velactl digest mismatch");
           seen.add(name);
         }
         if (required.has(name) || name === "docker-compose.yml") {
@@ -228,7 +228,7 @@ export async function verifyLinuxReleaseArchive(file: string, expectedFiles: Rec
         offset = bodyOffset + Math.ceil(entrySize / 512) * 512;
       }
       if (!composeFound || [...required.keys()].some((name) => !seen.has(name))) throw new Error("release archive is missing compose or release documents");
-      if (!seen.has("lsapctl")) throw new Error("release archive is missing lsapctl");
+      if (!seen.has("velactl")) throw new Error("release archive is missing velactl");
     } finally { await archive.close(); }
   } finally { await rm(tarPath, { force: true }); }
 }

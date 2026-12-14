@@ -36,7 +36,7 @@ Scope:
 Deliverables:
 
 - Nomad job template per target (Docker for Linux, `raw_exec` for Windows).
-- Linux runner image with Bun, Docker CLI, precompiled `lsapctl`, and optional Dagger.
+- Linux runner image with Bun, Docker CLI, precompiled `velactl`, and optional Dagger.
 - Windows runner (`raw_exec`) with Bun, Inno Setup, and optional SignTool signing tools.
 - Build log collection.
 - Artifact upload metadata.

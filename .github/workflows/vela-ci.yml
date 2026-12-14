@@ -24,7 +24,7 @@ jobs:
           go-version: "1.26.x"
           cache-dependency-path: |
             conductor/go.sum
-            lsapctl/go.sum
+            velactl/go.sum
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -43,8 +43,8 @@ jobs:
       - name: Run Vela static verification gate
         run: python scripts/verify_cli.py check --suite static --json
 
-  conductor-and-lsapctl-unit:
-    name: Layer 2 - Conductor & lsapctl Go Tests (-race)
+  conductor-and-velactl-unit:
+    name: Layer 2 - Conductor & velactl Go Tests (-race)
     needs: fast-gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -55,7 +55,7 @@ jobs:
           go-version: "1.26.x"
           cache-dependency-path: |
             conductor/go.sum
-            lsapctl/go.sum
+            velactl/go.sum
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -64,8 +64,8 @@ jobs:
         run: |
           go test ./... -count=1
           go test -race ./internal/domain ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1
-      - name: lsapctl race tests
-        working-directory: lsapctl
+      - name: velactl race tests
+        working-directory: velactl
         run: go test -race ./... -count=1
       - name: Lifecycle reconciliation check
         run: python3 scripts/lifecycle_cli.py check

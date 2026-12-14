@@ -116,16 +116,16 @@ func main() {
 
 func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:   "lsapctl",
+		Use:   "velactl",
 		Short: "Manage LSAP package workloads",
-		Long:  "lsapctl installs, starts, stops, restarts, checks, and uninstalls Docker and systemd workloads from lsapctl-runtime.json.",
+		Long:  "velactl installs, starts, stops, restarts, checks, and uninstalls Docker and systemd workloads from velactl-runtime.json.",
 		Example: strings.TrimSpace(`
-./lsapctl doctor
-./lsapctl install --interactive
-./lsapctl restart --workload location-worker
-./lsapctl status --json
-./lsapctl install --yes
-./lsapctl completion bash | sudo tee /etc/bash_completion.d/lsapctl >/dev/null
+./velactl doctor
+./velactl install --interactive
+./velactl restart --workload location-worker
+./velactl status --json
+./velactl install --yes
+./velactl completion bash | sudo tee /etc/bash_completion.d/velactl >/dev/null
 `),
 		SilenceUsage: true,
 	}
@@ -213,9 +213,9 @@ func loadManifest(path string) (RuntimeManifest, string, error) {
 		candidates = append(candidates, path)
 	} else {
 		candidates = append(candidates,
-			"rendered/lsapctl-runtime.json",
-			"lsapctl-runtime.json",
-			"/opt/lsap/rendered/lsapctl-runtime.json",
+			"rendered/velactl-runtime.json",
+			"velactl-runtime.json",
+			"/opt/lsap/rendered/velactl-runtime.json",
 		)
 	}
 	var lastErr error
@@ -229,7 +229,7 @@ func loadManifest(path string) (RuntimeManifest, string, error) {
 		if err := json.Unmarshal(content, &manifest); err != nil {
 			return RuntimeManifest{}, "", err
 		}
-		if manifest.SchemaVersion != "lsapctl.runtime/v1" {
+		if manifest.SchemaVersion != "velactl.runtime/v1" {
 			return RuntimeManifest{}, "", fmt.Errorf("unsupported runtime manifest schema %q", manifest.SchemaVersion)
 		}
 		abs, err := filepath.Abs(candidate)
@@ -279,7 +279,7 @@ func runDoctor(manifest RuntimeManifest, baseDir string, opts Options, strict bo
 	}
 
 	if currentGOOS() != "linux" {
-		add("os.linux", "error", "lsapctl currently supports Linux runtime management")
+		add("os.linux", "error", "velactl currently supports Linux runtime management")
 	}
 	if content, err := readOSReleaseFn(); err == nil {
 		if !isCertifiedOSReleaseID(parseOSReleaseID(string(content))) {
@@ -870,7 +870,7 @@ func backupInstall(manifest RuntimeManifest, opts Options) {
 	}
 	root := opts.BackupDir
 	if root == "" {
-		root = filepath.Join(filepath.Dir(manifest.InstallDir), ".lsapctl-backups")
+		root = filepath.Join(filepath.Dir(manifest.InstallDir), ".velactl-backups")
 	}
 	target := filepath.Join(root, filepath.Base(manifest.InstallDir)+"-"+time.Now().Format("20060102-150405"))
 	preserved := effectivePreservePaths(manifest)
@@ -1027,7 +1027,7 @@ func dirExistsNotEmpty(path string) (bool, error) {
 }
 
 func isWritable(path string) bool {
-	test := filepath.Join(path, ".lsapctl-write-test-"+strconv.Itoa(os.Getpid()))
+	test := filepath.Join(path, ".velactl-write-test-"+strconv.Itoa(os.Getpid()))
 	if err := os.WriteFile(test, []byte("test"), 0o600); err != nil {
 		return false
 	}

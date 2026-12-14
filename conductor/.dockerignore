@@ -14,7 +14,7 @@ studio/dist
 studio/test-results
 runner
 runner/node_modules
-lsapctl
+velactl
 docs
 infra
 scripts

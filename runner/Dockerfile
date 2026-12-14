@@ -1,12 +1,12 @@
-FROM golang:1.25-bookworm AS lsapctl-builder
+FROM golang:1.25-bookworm AS velactl-builder
 
-WORKDIR /src/lsapctl
+WORKDIR /src/velactl
 ARG GOPROXY
 ARG GOSUMDB
-COPY lsapctl/go.mod lsapctl/go.sum ./
+COPY velactl/go.mod velactl/go.sum ./
 RUN go mod download
-COPY lsapctl/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/lsapctl .
+COPY velactl/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/velactl .
 
 FROM oven/bun:1-debian
 
@@ -34,11 +34,11 @@ COPY runner/package-runner.ts runner/repackage.ts runner/archive-extract.ts runn
 COPY runner/dagger ./dagger
 COPY runner/fixtures/linux_package_packager.py ./fixtures/linux_package_packager.py
 
-COPY --from=lsapctl-builder /out/lsapctl /opt/vela/bin/lsapctl
-RUN chmod 0755 /opt/vela/bin/lsapctl \
+COPY --from=velactl-builder /out/velactl /opt/vela/bin/velactl
+RUN chmod 0755 /opt/vela/bin/velactl \
   && chown -R vela:vela /app
 
-ENV LSAPCTL_BINARY_PATH=/opt/vela/bin/lsapctl \
+ENV VELACTL_BINARY_PATH=/opt/vela/bin/velactl \
     PACKAGING_API_URL=http://host.docker.internal:8080
 
 # Run as non-root user `vela` by default.

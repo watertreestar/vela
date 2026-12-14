@@ -23,7 +23,7 @@
           "templates": { "type": "object", "description": "Safe output-relative paths mapped to product-relative UTF-8 template source files; contents are snapshotted into BuildLock.", "additionalProperties": { "type": "string", "minLength": 1 } },
           "preservePaths": {
             "type": "array",
-            "description": "Linux installDir-relative paths preserved during lsapctl install and skipped from default pre-install backups (defaults to data and logs).",
+            "description": "Linux installDir-relative paths preserved during velactl install and skipped from default pre-install backups (defaults to data and logs).",
             "items": { "type": "string", "minLength": 1 }
           },
           "installerMetadata": {

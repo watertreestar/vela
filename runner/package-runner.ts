@@ -668,8 +668,8 @@ async function prepareWorkspace(build: RunnerBuild): Promise<string> {
     runnerId: RUNNER_ID,
     createdAt: new Date().toISOString(),
   });
-  if (build.kind !== "release_repackage" && process.env.LSAPCTL_SOURCE_DIR) {
-    await cp(process.env.LSAPCTL_SOURCE_DIR, path.join(dir, "context", "lsapctl-src"), {
+  if (build.kind !== "release_repackage" && process.env.VELACTL_SOURCE_DIR) {
+    await cp(process.env.VELACTL_SOURCE_DIR, path.join(dir, "context", "velactl-src"), {
       recursive: true,
       force: true,
       filter: (source) => !source.includes(`${path.sep}.git${path.sep}`),
@@ -1020,8 +1020,8 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
     installToolsCommand:
       process.env.DAGGER_LINUX_INSTALL_TOOLS ||
       "apk add --no-cache tar gzip coreutils bash",
-    lsapctlBuildCommand: build.kind === "release_repackage" ? "" : process.env.LSAPCTL_BUILD_CMD || "",
-    lsapctlSourceDir: build.kind !== "release_repackage" && process.env.LSAPCTL_SOURCE_DIR ? "lsapctl-src" : "",
+    velactlBuildCommand: build.kind === "release_repackage" ? "" : process.env.VELACTL_BUILD_CMD || "",
+    velactlSourceDir: build.kind !== "release_repackage" && process.env.VELACTL_SOURCE_DIR ? "velactl-src" : "",
     packageCommand: process.env.DAGGER_LINUX_PACKAGE_CMD || process.env.LINUX_PACKAGER_CMD || "",
     preservePaths: build.buildLock?.linuxRuntime?.preservePaths,
     components: (build.buildLock?.components || build.components || []).map((item) => {
@@ -1052,7 +1052,7 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
       "components/",
       "rendered/",
       ...(build.kind === "release_repackage" ? ["release-docs/", "docker-compose.yml"] : []),
-      ...(build.kind === "release_repackage" && build.target === "linux" ? ["lsapctl"] : []),
+      ...(build.kind === "release_repackage" && build.target === "linux" ? ["velactl"] : []),
     ],
     workloads: build.workloads as PipelinePlan["workloads"] || build.buildLock?.workloads as PipelinePlan["workloads"] || [],
     config: build.finalConfig || {},
@@ -1062,10 +1062,10 @@ async function writeDaggerPlan(build: RunnerBuild, workspace: string): Promise<{
   return { plan, planPath };
 }
 
-async function compileLsapctl(build: RunnerBuild, workspace: string): Promise<void> {
-  const command = process.env.LSAPCTL_BUILD_CMD;
+async function compileVelactl(build: RunnerBuild, workspace: string): Promise<void> {
+  const command = process.env.VELACTL_BUILD_CMD;
   if (!command) {
-    await log(build, "lsapctl compile skipped: LSAPCTL_BUILD_CMD is not set");
+    await log(build, "velactl compile skipped: VELACTL_BUILD_CMD is not set");
     return;
   }
   const result = runShell(command, workspace, {
@@ -1075,9 +1075,9 @@ async function compileLsapctl(build: RunnerBuild, workspace: string): Promise<vo
     OUTPUT_DIR: path.join(workspace, "context"),
   });
   if (!result.ok) {
-    throw new Error(result.output || "lsapctl compile failed");
+    throw new Error(result.output || "velactl compile failed");
   }
-  await log(build, "lsapctl compiled");
+  await log(build, "velactl compiled");
 }
 
 function daggerPipelinePath(): string {
@@ -1220,8 +1220,8 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
     let installerDigest = "";
     if (repackage && runtimeBuild.target === "linux") {
       // Formal packaging must not execute a source build or a user-provided template.
-      const source = process.env.LSAPCTL_BINARY_PATH || "/opt/vela/bin/lsapctl";
-      const installer = path.join(workspace, "context", "lsapctl");
+      const source = process.env.VELACTL_BINARY_PATH || "/opt/vela/bin/velactl";
+      const installer = path.join(workspace, "context", "velactl");
       await copyFile(source, installer, constants.COPYFILE_EXCL);
       await chmod(installer, 0o755);
       installerDigest = await sha256(installer);
@@ -1234,7 +1234,7 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
     let output: string;
     let windowsSigned = false;
     if (runtimeBuild.target === "windows") {
-      if (!repackage) await compileLsapctl(runtimeBuild, workspace);
+      if (!repackage) await compileVelactl(runtimeBuild, workspace);
       output = await packageWindows(runtimeBuild, workspace);
       windowsSigned = await signWindowsArtifact(runtimeBuild, workspace, output);
     } else {
@@ -1269,7 +1269,7 @@ export async function runPackaging(build: RunnerBuild): Promise<Record<string, u
 }
 
 async function packageLinuxWithoutDagger(build: RunnerBuild, workspace: string): Promise<string> {
-  if (build.kind !== "release_repackage") await compileLsapctl(build, workspace);
+  if (build.kind !== "release_repackage") await compileVelactl(build, workspace);
   return packageLinux(build, workspace);
 }
 

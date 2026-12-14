@@ -49,7 +49,7 @@ sequenceDiagram
 
   Runner->>API: POST /api/runner/tasks/{id}/heartbeat
   Runner->>API: download locked private components through build-scoped proxy
-  Runner->>Runner: render config, templates & lsapctl-runtime.json
+  Runner->>Runner: render config, templates & velactl-runtime.json
   Runner->>Runner: Linux Dagger/tar (.tar.gz) or Windows Inno Setup / NSIS + optional SignTool (.exe)
   Runner->>API: POST /api/runner/tasks/{id}/artifacts/final & checksum
   API->>S3: store package + checksum
@@ -144,14 +144,14 @@ flowchart TD
   Lock --> Plan[pipeline-plan.json]
   Plan --> Docker[Render docker-compose.yml]
   Plan --> Systemd[Render systemd/*.service]
-  Plan --> Runtime[Render lsapctl-runtime.json]
+  Plan --> Runtime[Render velactl-runtime.json]
   Docker --> Package[Linux tar.gz]
   Systemd --> Package
   Runtime --> Package
 ```
 
 Components define where artifacts come from. Workloads define how artifacts run after installation. Docker and systemd are both first-class workload runtimes.
-`lsapctl` is the only package lifecycle manager; generated runtime files are inputs to `lsapctl`, not competing operational scripts.
+`velactl` is the only package lifecycle manager; generated runtime files are inputs to `velactl`, not competing operational scripts.
 
 ## Current Platform Coverage
 
@@ -166,7 +166,7 @@ Components define where artifacts come from. Workloads define how artifacts run 
 | Download address | Implemented | `artifactUri`, `downloadUrl`, governed build/upload/release download endpoints |
 | Logs | Implemented | Runner/system logs, SSE streaming (`follow=true`), and heartbeat observability |
 | Runner claims task | Implemented | Build-scoped `POST /api/runner/tasks/{id}/claim` with `X-Runner-Execution` HMAC capability (`POST /api/runner/tasks/claim` retained for auth-disabled local compatibility only) |
-| Linux packaging | Implemented | Bun runner with Dagger (default) or local fallback, precompiled/built `lsapctl` (with offline `docker load`, `preservePaths`, `restore`, and `upgrade` auto-rollback), outputs verified `.tar.gz` + `.sha256` |
+| Linux packaging | Implemented | Bun runner with Dagger (default) or local fallback, precompiled/built `velactl` (with offline `docker load`, `preservePaths`, `restore`, and `upgrade` auto-rollback), outputs verified `.tar.gz` + `.sha256` |
 | Windows packaging | Implemented | Nomad `raw_exec` Bun runner with built-in Inno Setup & NSIS dual engines (`windows-installer.ts`), custom metadata/`.ico` icon, zero-script auto-generation, and optional SignTool signing |
 | Component repo selection | Implemented | UI and API support GitLab, OCI registry, component-version catalog, S3/Astrum, manual upload, fixed sources, custom `targetPath` and safe `extract` |
 | Manual upload & artifact storage | Implemented | Upload endpoints, PostgreSQL metadata, local / S3-compatible (RustFS) / Astrum storage adapters |

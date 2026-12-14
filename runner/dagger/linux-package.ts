@@ -56,8 +56,8 @@ export interface PipelinePlan {
   baseImageTar?: string;
   baseImageTarTag?: string;
   installToolsCommand?: string;
-  lsapctlBuildCommand?: string;
-  lsapctlSourceDir?: string;
+  velactlBuildCommand?: string;
+  velactlSourceDir?: string;
   packageCommand?: string;
   components?: Array<{
     id?: string;
@@ -152,8 +152,8 @@ function renderLinuxScript(currentPlan: PipelinePlan, targetPackageName: string)
     `export OUTPUT=/workspace/output/${shellQuote(targetPackageName)}`,
   ];
 
-  if (currentPlan.lsapctlBuildCommand) {
-    commands.push(`cd /workspace && ${currentPlan.lsapctlBuildCommand}`);
+  if (currentPlan.velactlBuildCommand) {
+    commands.push(`cd /workspace && ${currentPlan.velactlBuildCommand}`);
   }
 
   if (currentPlan.packageCommand) {
@@ -193,8 +193,8 @@ export async function renderWorkloadFiles(currentPlan: PipelinePlan, rootContext
   }
 
   await writeFile(
-    path.join(renderedDir, "lsapctl-runtime.json"),
-    JSON.stringify(renderLsapctlRuntime(currentPlan, dockerWorkloads, systemdWorkloads), null, 2),
+    path.join(renderedDir, "velactl-runtime.json"),
+    JSON.stringify(renderVelactlRuntime(currentPlan, dockerWorkloads, systemdWorkloads), null, 2),
   );
 }
 
@@ -296,13 +296,13 @@ function renderSystemdUnit(currentPlan: PipelinePlan, workload: PipelineWorkload
   return lines.join("\n") + "\n";
 }
 
-function renderLsapctlRuntime(
+function renderVelactlRuntime(
   currentPlan: PipelinePlan,
   dockerWorkloads: PipelineWorkload[],
   systemdWorkloads: PipelineWorkload[],
 ): Record<string, unknown> {
   return {
-    schemaVersion: "lsapctl.runtime/v1",
+    schemaVersion: "velactl.runtime/v1",
     buildId: currentPlan.buildId,
     productId: currentPlan.productId,
     version: currentPlan.version,
@@ -357,11 +357,11 @@ function renderLsapctlRuntime(
       })),
     ],
     commands: {
-      install: "lsapctl install",
-      start: "lsapctl start",
-      stop: "lsapctl stop",
-      uninstall: "lsapctl uninstall",
-      status: "lsapctl status",
+      install: "velactl install",
+      start: "velactl start",
+      stop: "velactl stop",
+      uninstall: "velactl uninstall",
+      status: "velactl status",
     },
   };
 }

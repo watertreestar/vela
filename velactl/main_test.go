@@ -21,7 +21,7 @@ func writeTestRuntimeManifest(t *testing.T, dir string, manifest RuntimeManifest
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(rendered, "lsapctl-runtime.json"), data, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(rendered, "velactl-runtime.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -36,7 +36,7 @@ func TestStatusJSONEmitsSingleValidJSONDocument(t *testing.T) {
 
 	baseDir := t.TempDir()
 	manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		BuildID:       "build-42",
 		ProductID:     "lsap",
 		Version:       "1.2.3",
@@ -73,7 +73,7 @@ func TestStatusJSONEmitsSingleValidJSONDocument(t *testing.T) {
 	if dec.More() {
 		t.Fatalf("status --json output contained trailing content:\n%s", buf.String())
 	}
-	if decoded.SchemaVersion != "lsapctl.status/v1" || decoded.ProductID != "lsap" || len(decoded.Workloads) != 2 {
+	if decoded.SchemaVersion != "velactl.status/v1" || decoded.ProductID != "lsap" || len(decoded.Workloads) != 2 {
 		t.Fatalf("unexpected decoded status result: %+v", decoded)
 	}
 	if decoded.Workloads[0].State != "running" {
@@ -118,11 +118,11 @@ func TestRestoreListAutoStopSafetyBackupAndFileRecovery(t *testing.T) {
 
 	root := t.TempDir()
 	installDir := filepath.Join(root, "lsap")
-	backupRoot := filepath.Join(root, ".lsapctl-backups")
+	backupRoot := filepath.Join(root, ".velactl-backups")
 
 	// Current installed v2.0.0
 	currentManifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "2.0.0",
 		InstallDir:    installDir,
@@ -136,7 +136,7 @@ func TestRestoreListAutoStopSafetyBackupAndFileRecovery(t *testing.T) {
 	// Backup v1.0.0 (valid) + an invalid dir that should be ignored by listBackups
 	backupV1 := filepath.Join(backupRoot, "lsap-20261207-120000")
 	backupManifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "1.0.0",
 		InstallDir:    installDir,
@@ -210,7 +210,7 @@ func TestRestoreRejectsInvalidAndOverlappingPaths(t *testing.T) {
 	}
 	// Overlapping path (backup inside installDir)
 	nested := filepath.Join(installDir, "nested-backup")
-	writeTestRuntimeManifest(t, nested, RuntimeManifest{SchemaVersion: "lsapctl.runtime/v1", ProductID: "lsap", Version: "1.0.0"})
+	writeTestRuntimeManifest(t, nested, RuntimeManifest{SchemaVersion: "velactl.runtime/v1", ProductID: "lsap", Version: "1.0.0"})
 	if _, err := executeRestore(installDir, nested, Options{Yes: true}); err == nil {
 		t.Fatal("expected error for overlapping backup and installDir")
 	}
@@ -243,7 +243,7 @@ func TestSyncInstallDirPreservesExistingDataAndBackupSkipsPreservedByDefault(t *
 	}
 
 	manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "2.0.0",
 		InstallDir:    installDir,
@@ -328,7 +328,7 @@ func TestLoadOfflineDockerImagesRunsLoadSkipsAndBlocksTraversal(t *testing.T) {
 	}
 
 	manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		Components: []RuntimeComponent{
 			{ID: "engine", Type: "docker-image", File: "components/engine-v1.tar"},
 			{ID: "ui", Type: "archive", File: "components/ui.tar.gz"},
@@ -355,7 +355,7 @@ func TestLoadOfflineDockerImagesRunsLoadSkipsAndBlocksTraversal(t *testing.T) {
 
 	// Path traversal rejected
 	badManifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		Components: []RuntimeComponent{
 			{ID: "evil", Type: "docker-image", File: "../escape.tar"},
 		},
@@ -398,10 +398,10 @@ func TestRestoreDefaultBackupPreservesRuntimeDataAndLogs(t *testing.T) {
 
 	root := t.TempDir()
 	installDir := filepath.Join(root, "lsap")
-	backupRoot := filepath.Join(root, ".lsapctl-backups")
+	backupRoot := filepath.Join(root, ".velactl-backups")
 
 	v1Manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "1.0.0",
 		InstallDir:    installDir,
@@ -426,7 +426,7 @@ func TestRestoreDefaultBackupPreservesRuntimeDataAndLogs(t *testing.T) {
 
 	// Simulate upgrade to v2 and runtime mutations in data/ and logs/.
 	v2Manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "2.0.0",
 		InstallDir:    installDir,
@@ -513,13 +513,13 @@ func TestRestoreNestedPreservedPathsKeepDataAndCleanSiblings(t *testing.T) {
 
 	root := t.TempDir()
 	installDir := filepath.Join(root, "lsap")
-	backupRoot := filepath.Join(root, ".lsapctl-backups")
+	backupRoot := filepath.Join(root, ".velactl-backups")
 	backupDir := filepath.Join(backupRoot, "lsap-20261212-090000")
 
 	// Current v2 declares var/data and state/runtime; restored v1 declares var/data.
 	// Merging both manifests must protect both var/data and state/runtime.
 	currentManifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "2.0.0",
 		InstallDir:    installDir,
@@ -538,7 +538,7 @@ func TestRestoreNestedPreservedPathsKeepDataAndCleanSiblings(t *testing.T) {
 	})
 
 	restoredManifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "1.0.0",
 		InstallDir:    installDir,
@@ -613,10 +613,10 @@ func TestRestoreBackupContainingDataOverwritesAndRestoresData(t *testing.T) {
 
 	root := t.TempDir()
 	installDir := filepath.Join(root, "lsap")
-	backupRoot := filepath.Join(root, ".lsapctl-backups")
+	backupRoot := filepath.Join(root, ".velactl-backups")
 
 	v1Manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "1.0.0",
 		InstallDir:    installDir,
@@ -641,7 +641,7 @@ func TestRestoreBackupContainingDataOverwritesAndRestoresData(t *testing.T) {
 
 	// Mutate installDir data/ and logs/ to simulate v2 state.
 	v2Manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "2.0.0",
 		InstallDir:    installDir,
@@ -731,7 +731,7 @@ func findCheck(checks []Check, id string) (Check, bool) {
 
 func TestSelectWorkloads(t *testing.T) {
 	manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		Workloads: []RuntimeWorkload{
 			{ID: "worker", Runtime: "systemd", UnitName: "lsap-worker.service"},
 			{ID: "web", Runtime: "docker", ComposeService: "web-svc"},
@@ -769,13 +769,13 @@ func TestShouldElevateBySelectedWorkloads(t *testing.T) {
 	isRootFn = func() bool { return false }
 
 	dockerOnly := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		Workloads: []RuntimeWorkload{
 			{ID: "web", Runtime: "docker", ComposeService: "web"},
 		},
 	}
 	mixed := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		Workloads: []RuntimeWorkload{
 			{ID: "web", Runtime: "docker", ComposeService: "web-svc"},
 			{ID: "worker", Runtime: "systemd", UnitName: "lsap-worker.service"},
@@ -855,7 +855,7 @@ func TestRunDoctorSelectedWorkloadsAndSystemdWritability(t *testing.T) {
 	})
 
 	dockerOnly := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		InstallDir:    baseDir,
 		Files:         RuntimeFiles{Compose: "rendered/docker-compose.yml"},
 		Workloads: []RuntimeWorkload{
@@ -863,7 +863,7 @@ func TestRunDoctorSelectedWorkloadsAndSystemdWritability(t *testing.T) {
 		},
 	}
 	mixed := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		InstallDir:    baseDir,
 		Files: RuntimeFiles{
 			Compose:    "rendered/docker-compose.yml",
@@ -1092,13 +1092,13 @@ func TestParseOSReleaseIDAndDoctorDetection(t *testing.T) {
 	lookPathFn = func(file string) (string, error) { return "", errors.New("not found") }
 
 	readOSReleaseFn = func() ([]byte, error) { return []byte("ID=\"rocky\"\n"), nil }
-	resOK := runDoctor(RuntimeManifest{SchemaVersion: "lsapctl.runtime/v1"}, t.TempDir(), Options{}, false, "doctor")
+	resOK := runDoctor(RuntimeManifest{SchemaVersion: "velactl.runtime/v1"}, t.TempDir(), Options{}, false, "doctor")
 	if c, found := findCheck(resOK.Checks, "os.family"); !found || c.Severity != "info" {
 		t.Fatalf("expected os.family info for ID=\"rocky\", got %+v", resOK.Checks)
 	}
 
 	readOSReleaseFn = func() ([]byte, error) { return []byte("BUILD_ID=ubuntu\nID=ubuntu-core\n"), nil }
-	resWarn := runDoctor(RuntimeManifest{SchemaVersion: "lsapctl.runtime/v1"}, t.TempDir(), Options{}, false, "doctor")
+	resWarn := runDoctor(RuntimeManifest{SchemaVersion: "velactl.runtime/v1"}, t.TempDir(), Options{}, false, "doctor")
 	if c, found := findCheck(resWarn.Checks, "os.family"); !found || c.Severity != "warning" {
 		t.Fatalf("expected os.family warning for BUILD_ID=ubuntu + ID=ubuntu-core, got %+v", resWarn.Checks)
 	}
@@ -1106,7 +1106,7 @@ func TestParseOSReleaseIDAndDoctorDetection(t *testing.T) {
 
 func TestLoadManifestBaseDirResolution(t *testing.T) {
 	manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "1.0.0",
 		Files:         RuntimeFiles{Compose: "docker-compose.yml"},
@@ -1116,9 +1116,9 @@ func TestLoadManifestBaseDirResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Case 1: rendered/lsapctl-runtime.json -> baseDir is package root (parent of rendered/).
+	// Case 1: rendered/velactl-runtime.json -> baseDir is package root (parent of rendered/).
 	pkgRendered := t.TempDir()
-	renderedPath := filepath.Join(pkgRendered, "rendered", "lsapctl-runtime.json")
+	renderedPath := filepath.Join(pkgRendered, "rendered", "velactl-runtime.json")
 	if err := os.MkdirAll(filepath.Dir(renderedPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1133,9 +1133,9 @@ func TestLoadManifestBaseDirResolution(t *testing.T) {
 		t.Fatalf("rendered manifest baseDir = %q, want %q", gotRenderedBase, pkgRendered)
 	}
 
-	// Case 2: ./lsapctl-runtime.json (not under rendered/) -> baseDir is manifest's own directory, NOT its parent.
+	// Case 2: ./velactl-runtime.json (not under rendered/) -> baseDir is manifest's own directory, NOT its parent.
 	pkgFlat := t.TempDir()
-	flatPath := filepath.Join(pkgFlat, "lsapctl-runtime.json")
+	flatPath := filepath.Join(pkgFlat, "velactl-runtime.json")
 	if err := os.WriteFile(flatPath, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1147,7 +1147,7 @@ func TestLoadManifestBaseDirResolution(t *testing.T) {
 		t.Fatalf("flat manifest baseDir = %q, want %q (must not climb to parent dir)", gotFlatBase, pkgFlat)
 	}
 
-	// Case 3: default candidate discovery in cwd for ./lsapctl-runtime.json.
+	// Case 3: default candidate discovery in cwd for ./velactl-runtime.json.
 	origWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -1186,7 +1186,7 @@ func TestStatusCommandExitCodeAndSingleJSONDocument(t *testing.T) {
 		"rendered/docker-compose.yml": "services:\n  web:\n    image: nginx\n",
 	})
 	manifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		BuildID:       "build-99",
 		ProductID:     "lsap",
 		Version:       "2.1.0",
@@ -1197,7 +1197,7 @@ func TestStatusCommandExitCodeAndSingleJSONDocument(t *testing.T) {
 		},
 	}
 	writeTestRuntimeManifest(t, baseDir, manifest)
-	manifestPath := filepath.Join(baseDir, "rendered", "lsapctl-runtime.json")
+	manifestPath := filepath.Join(baseDir, "rendered", "velactl-runtime.json")
 
 	// Case 1: unhealthy status (!result.OK) prints single valid JSON document and exits with code 2.
 	commandOutputFn = func(name string, args ...string) ([]byte, error) {

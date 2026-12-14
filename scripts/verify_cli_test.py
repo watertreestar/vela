@@ -74,7 +74,7 @@ class VerifyCLITest(unittest.TestCase):
             self.assertEqual(failed["exitCode"], 1)
             self.assertEqual(failed["summary"]["fail"], 1)
 
-    def test_unit_suite_includes_lsapctl_race_and_conductor_lifecycle_race(self) -> None:
+    def test_unit_suite_includes_velactl_race_and_conductor_lifecycle_race(self) -> None:
         recorded: list[tuple[list[str], str]] = []
 
         def recording_runner(
@@ -87,7 +87,7 @@ class VerifyCLITest(unittest.TestCase):
             root = Path(tmp)
             report = cli.execute_suites(root, "unit", only_suite=True, runner_exec=recording_runner)
             gate_ids = [gate["id"] for gate in report["gates"]]
-            self.assertIn("unit.lsapctl-unit", gate_ids)
+            self.assertIn("unit.velactl-unit", gate_ids)
             self.assertIn("unit.conductor-race", gate_ids)
             self.assertIn(
                 (
@@ -106,7 +106,7 @@ class VerifyCLITest(unittest.TestCase):
                 ),
                 recorded,
             )
-            self.assertIn((["go", "test", "-race", "./...", "-count=1"], "lsapctl"), recorded)
+            self.assertIn((["go", "test", "-race", "./...", "-count=1"], "velactl"), recorded)
 
     def test_parse_args_accepts_ts_ratchet_action(self) -> None:
         args = cli.parse_args(["ts-ratchet"])

@@ -46,7 +46,7 @@ runner/               Bun Runner，负责领取任务和执行打包
 infra/nomad/          Nomad Linux/Windows 节点配置
 infra/windows/        Windows Runner 准备和启动脚本
 docs/                 架构、API、Runner 生命周期和本文档
-lsapctl/              Linux 包生命周期管理工具
+velactl/              Linux 包生命周期管理工具
 ```
 
 运行时组件：
@@ -943,11 +943,11 @@ RUNNER_DOCKER_PRIVILEGED=false
 
 默认策略会在 Nomad job 上设置 resources、ephemeral disk、allocation log rotation、kill timeout、max run duration、restart 和 reschedule。`RUNNER_RESTART_ATTEMPTS=0` 与 `RUNNER_RESCHEDULE_ATTEMPTS=0` 表示失败由平台记录并通过 UI/API retry，不让 Nomad 隐式反复执行同一个打包任务。
 
-如果 Linux 包需要包含 `lsapctl`：
+如果 Linux 包需要包含 `velactl`：
 
 ```bash
-LSAPCTL_SOURCE_DIR=/opt/vela/lsapctl
-LSAPCTL_BUILD_CMD='cd /workspace/context/lsapctl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/lsapctl" .'
+VELACTL_SOURCE_DIR=/opt/vela/velactl
+VELACTL_BUILD_CMD='cd /workspace/context/velactl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/velactl" .'
 ```
 
 验证步骤：
@@ -2048,5 +2048,5 @@ ssh ubuntu-a 'cd /home/airocov/vela-gitlab-acceptance && docker compose up -d'
 - [Local Acceptance](local-acceptance.md)
 - [Nomad Runner Lifecycle](nomad-runner-lifecycle.md)
 - [Runner README](../runner/README.md)
-- [lsapctl Runtime Contract](lsapctl-runtime.md)
+- [velactl Runtime Contract](velactl-runtime.md)
 - [Product Manifest Schema](product-manifest.schema.json)

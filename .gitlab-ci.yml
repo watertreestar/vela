@@ -36,7 +36,7 @@ fast-gate:go-vet:
   image: $GO_IMAGE
   script:
     - (cd conductor && go vet ./...)
-    - (cd lsapctl && go vet ./...)
+    - (cd velactl && go vet ./...)
 
 verify:conductor-race:
   stage: verify
@@ -44,16 +44,16 @@ verify:conductor-race:
   image: $GO_IMAGE
   script:
     - (cd conductor && go vet ./...)
-    - (cd lsapctl && go vet ./...)
+    - (cd velactl && go vet ./...)
     - (cd conductor && go test ./... -count=1)
     - (cd conductor && go test -race ./internal/domain ./internal/store ./internal/resolver ./internal/manifest ./internal/lifecycle -count=1)
 
-verify:lsapctl-race:
+verify:velactl-race:
   stage: verify
   needs: ["fast-gate:go-vet"]
   image: $GO_IMAGE
   script:
-    - (cd lsapctl && go test -race ./... -count=1)
+    - (cd velactl && go test -race ./... -count=1)
 
 verify:studio-e2e:
   stage: verify

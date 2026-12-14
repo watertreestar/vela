@@ -1,11 +1,11 @@
-# lsapctl Runtime Contract
+# velactl Runtime Contract
 
-`lsapctl` is the only lifecycle manager inside generated Linux packages.
+`velactl` is the only lifecycle manager inside generated Linux packages.
 
 Dagger generates runtime inputs only:
 
 ```text
-rendered/lsapctl-runtime.json
+rendered/velactl-runtime.json
 rendered/docker-compose.yml
 rendered/install-config.json
 rendered/build-lock.json
@@ -28,15 +28,15 @@ uninstall.sh
 Recommended command surface:
 
 ```bash
-lsapctl doctor --manifest rendered/lsapctl-runtime.json
-lsapctl install --manifest rendered/lsapctl-runtime.json [--skip-docker-load] [--backup-data]
-lsapctl start --manifest rendered/lsapctl-runtime.json
-lsapctl stop --manifest rendered/lsapctl-runtime.json
-lsapctl restart --manifest rendered/lsapctl-runtime.json
-lsapctl status --manifest rendered/lsapctl-runtime.json [--json]
-lsapctl restore --manifest rendered/lsapctl-runtime.json [--list | --backup <path>]
-lsapctl upgrade --package <archive.tar.gz|dir> [--sha256 <hex>] [--install-dir <dir>] [--backup-data] [--skip-docker-load] [--force] [--no-rollback] [--yes] [--json]
-lsapctl uninstall --manifest rendered/lsapctl-runtime.json
+velactl doctor --manifest rendered/velactl-runtime.json
+velactl install --manifest rendered/velactl-runtime.json [--skip-docker-load] [--backup-data]
+velactl start --manifest rendered/velactl-runtime.json
+velactl stop --manifest rendered/velactl-runtime.json
+velactl restart --manifest rendered/velactl-runtime.json
+velactl status --manifest rendered/velactl-runtime.json [--json]
+velactl restore --manifest rendered/velactl-runtime.json [--list | --backup <path>]
+velactl upgrade --package <archive.tar.gz|dir> [--sha256 <hex>] [--install-dir <dir>] [--backup-data] [--skip-docker-load] [--force] [--no-rollback] [--yes] [--json]
+velactl uninstall --manifest rendered/velactl-runtime.json
 ```
 
 `install`, `start`, `stop`, `restart`, `status`, `upgrade`, and `uninstall` run environment checks first. `doctor` runs checks only.
@@ -56,46 +56,46 @@ Implemented CLI features:
 Shell completion:
 
 ```bash
-./lsapctl completion bash | sudo tee /etc/bash_completion.d/lsapctl >/dev/null
-./lsapctl completion zsh > "${fpath[1]}/_lsapctl"
-./lsapctl completion fish > ~/.config/fish/completions/lsapctl.fish
+./velactl completion bash | sudo tee /etc/bash_completion.d/velactl >/dev/null
+./velactl completion zsh > "${fpath[1]}/_velactl"
+./velactl completion fish > ~/.config/fish/completions/velactl.fish
 ```
 
 Interactive install:
 
 ```bash
-./lsapctl install --interactive
+./velactl install --interactive
 ```
 
-If `--install-dir` is not provided, `lsapctl install` uses this default order:
+If `--install-dir` is not provided, `velactl install` uses this default order:
 
 ```text
 runtime manifest installDir -> /opt/lsap
 ```
 
-Before installing, `lsapctl` shows the default install directory and asks the user to confirm or edit it. Use `--yes` for non-interactive installs.
+Before installing, `velactl` shows the default install directory and asks the user to confirm or edit it. Use `--yes` for non-interactive installs.
 
 Override target directory:
 
 ```bash
-./lsapctl install --install-dir /opt/customer-lsap
+./velactl install --install-dir /opt/customer-lsap
 ```
 
-During `install`, `lsapctl` syncs the extracted package directory into `installDir` before installing systemd units. Later lifecycle commands should be run from the installed directory or with `--manifest <installDir>/rendered/lsapctl-runtime.json`.
+During `install`, `velactl` syncs the extracted package directory into `installDir` before installing systemd units. Later lifecycle commands should be run from the installed directory or with `--manifest <installDir>/rendered/velactl-runtime.json`.
 
-If the target install directory already exists and is not empty, `lsapctl install` warns and asks for confirmation before continuing. With `--yes`, it continues and still performs the configured backup unless `--no-backup` is set.
+If the target install directory already exists and is not empty, `velactl install` warns and asks for confirmation before continuing. With `--yes`, it continues and still performs the configured backup unless `--no-backup` is set.
 
 Backup behavior:
 
 ```bash
-./lsapctl install --backup-dir /data/package-backups
-./lsapctl install --no-backup
+./velactl install --backup-dir /data/package-backups
+./velactl install --no-backup
 ```
 
-By default, if `installDir` already exists, `lsapctl install` copies it to:
+By default, if `installDir` already exists, `velactl install` copies it to:
 
 ```text
-<parent>/.lsapctl-backups/<installDirName>-YYYYMMDD-HHMMSS
+<parent>/.velactl-backups/<installDirName>-YYYYMMDD-HHMMSS
 ```
 
 ### Restore and Structured Status
@@ -103,18 +103,18 @@ By default, if `installDir` already exists, `lsapctl install` copies it to:
 List available backups or restore a previous install snapshot:
 
 ```bash
-./lsapctl restore --list [--backup-dir /data/package-backups] [--json]
-./lsapctl restore [--backup /opt/.lsapctl-backups/lsap-20261207-120000] --yes
-./lsapctl restore --dry-run --json
+./velactl restore --list [--backup-dir /data/package-backups] [--json]
+./velactl restore [--backup /opt/.velactl-backups/lsap-20261207-120000] --yes
+./velactl restore --dry-run --json
 ```
 
-`lsapctl restore` validates that the selected backup contains a valid `rendered/lsapctl-runtime.json`, stops active workloads in the current installation, creates a safety snapshot `<installDirName>-pre-restore-YYYYMMDD-HHMMSS` before replacing files, restores the target directory, and re-installs any systemd units from the restored snapshot.
+`velactl restore` validates that the selected backup contains a valid `rendered/velactl-runtime.json`, stops active workloads in the current installation, creates a safety snapshot `<installDirName>-pre-restore-YYYYMMDD-HHMMSS` before replacing files, restores the target directory, and re-installs any systemd units from the restored snapshot.
 
-`lsapctl status --json` emits a single valid JSON object (`schemaVersion: "lsapctl.status/v1"`) containing `ok`, `doctor`, and per-workload structured status (`id`, `runtime`, `target`, `state`, `detail`) with no mixed plain text on stdout. When `ok` is `false` (any doctor check or workload is unhealthy), `lsapctl status` exits with code `2`.
+`velactl status --json` emits a single valid JSON object (`schemaVersion: "velactl.status/v1"`) containing `ok`, `doctor`, and per-workload structured status (`id`, `runtime`, `target`, `state`, `detail`) with no mixed plain text on stdout. When `ok` is `false` (any doctor check or workload is unhealthy), `velactl status` exits with code `2`.
 
 ### Offline Docker Image Loading & Protected Paths
 
-- **`preservePaths`** (from `rendered/lsapctl-runtime.json`, defaulting to `["data", "logs"]`):
+- **`preservePaths`** (from `rendered/velactl-runtime.json`, defaulting to `["data", "logs"]`):
   - Re-installing or upgrading into an existing `installDir` preserves existing files and directories under `preservePaths` without overwriting them.
   - Pre-install and pre-upgrade backups skip `preservePaths` by default to prevent large databases or logs from exhausting disk space; pass `--backup-data` to include them.
 - **Offline Docker images**:
@@ -123,47 +123,47 @@ List available backups or restore a previous install snapshot:
 ### Declarative In-Place Upgrade & Auto-Rollback
 
 ```bash
-./lsapctl upgrade --package /path/to/product-1.1.0.tar.gz --sha256 <expected-sha256> --yes
-./lsapctl upgrade --package /path/to/product-1.1.0.tar.gz --dry-run --json
+./velactl upgrade --package /path/to/product-1.1.0.tar.gz --sha256 <expected-sha256> --yes
+./velactl upgrade --package /path/to/product-1.1.0.tar.gz --dry-run --json
 ```
 
-`lsapctl upgrade` validates archive integrity (optional `--sha256`), rejects cross-product overwrites and accidental downgrades/same-version runs (unless `--force`), snapshots the current installation, syncs new files while preserving `preservePaths`, loads offline Docker images, restarts workloads, and runs post-upgrade health checks. If switching, starting, or health verification fails (and `--no-rollback` is not set), `lsapctl` automatically restores the pre-upgrade snapshot and restarts the previous version, emitting a single `lsapctl.upgrade/v1` JSON object under `--json`.
+`velactl upgrade` validates archive integrity (optional `--sha256`), rejects cross-product overwrites and accidental downgrades/same-version runs (unless `--force`), snapshots the current installation, syncs new files while preserving `preservePaths`, loads offline Docker images, restarts workloads, and runs post-upgrade health checks. If switching, starting, or health verification fails (and `--no-rollback` is not set), `velactl` automatically restores the pre-upgrade snapshot and restarts the previous version, emitting a single `velactl.upgrade/v1` JSON object under `--json`.
 
 The current implementation lives in:
 
 ```text
-lsapctl/
+velactl/
 ```
 
 Build for Linux:
 
 ```bash
-cd lsapctl
-GOOS=linux GOARCH=amd64 go build -o ../dist/lsapctl .
+cd velactl
+GOOS=linux GOARCH=amd64 go build -o ../dist/velactl .
 ```
 
-During packaging, `LSAPCTL_BUILD_CMD` should place the binary at the package context root:
+During packaging, `VELACTL_BUILD_CMD` should place the binary at the package context root:
 
 ```bash
-LSAPCTL_SOURCE_DIR=/path/to/vela/lsapctl
+VELACTL_SOURCE_DIR=/path/to/vela/velactl
 DAGGER_LINUX_BASE_IMAGE=golang:1.25-alpine
-LSAPCTL_BUILD_CMD='cd /workspace/context/lsapctl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/lsapctl" .'
+VELACTL_BUILD_CMD='cd /workspace/context/velactl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/velactl" .'
 ```
 
 The generated package should contain:
 
 ```text
-lsapctl
-rendered/lsapctl-runtime.json
+velactl
+rendered/velactl-runtime.json
 ```
 
 ## Runtime Manifest
 
-`rendered/lsapctl-runtime.json` is generated by Dagger.
+`rendered/velactl-runtime.json` is generated by Dagger.
 
 ```json
 {
-  "schemaVersion": "lsapctl.runtime/v1",
+  "schemaVersion": "velactl.runtime/v1",
   "productId": "lsap",
   "version": "latest",
   "installDir": "/opt/lsap",
@@ -191,7 +191,7 @@ rendered/lsapctl-runtime.json
 
 ## Docker Workloads
 
-`lsapctl` should manage Docker workloads through Docker Compose.
+`velactl` should manage Docker workloads through Docker Compose.
 
 Required behavior:
 
@@ -203,7 +203,7 @@ Required behavior:
 
 ## systemd Workloads
 
-`lsapctl` should manage systemd workloads from `systemd/*.service`.
+`velactl` should manage systemd workloads from `systemd/*.service`.
 
 Required behavior:
 
@@ -222,7 +222,7 @@ CentOS is supported with these assumptions:
 - Docker Engine or a compatible Docker CLI is installed when Docker workloads are enabled
 - `docker compose` plugin is preferred; legacy `docker-compose` is accepted
 
-`lsapctl doctor` should detect OS details from:
+`velactl doctor` should detect OS details from:
 
 ```text
 /etc/os-release
@@ -239,12 +239,12 @@ Minimum checks for CentOS-like distributions:
 CentOS-specific notes:
 
 - CentOS 7 often has older Docker Compose packaging. Prefer bundling/declaring the Compose plugin requirement.
-- If SELinux is enforcing, `lsapctl doctor` should warn when install paths or bind mounts need labels.
-- If services need privileged ports or firewall openings, `lsapctl doctor` should report required changes before install.
+- If SELinux is enforcing, `velactl doctor` should warn when install paths or bind mounts need labels.
+- If services need privileged ports or firewall openings, `velactl doctor` should report required changes before install.
 
 ## Privilege and Permission Model
 
-`lsapctl` does not require every command to be started with `sudo`.
+`velactl` does not require every command to be started with `sudo`.
 
 Commands that can usually run without root:
 
@@ -270,16 +270,16 @@ Root is detected with:
 effective uid == 0
 ```
 
-The CLI supports dynamic privilege elevation on Linux. For commands that require root, if the current process is not root and `sudo` exists, `lsapctl` asks whether it should re-execute itself through `sudo`.
+The CLI supports dynamic privilege elevation on Linux. For commands that require root, if the current process is not root and `sudo` exists, `velactl` asks whether it should re-execute itself through `sudo`.
 
 Examples:
 
 ```bash
-./lsapctl install
-./lsapctl restart --workload location-worker
+./velactl install
+./velactl restart --workload location-worker
 ```
 
-If either command needs root, `lsapctl` prompts:
+If either command needs root, `velactl` prompts:
 
 ```text
 install requires root privileges. Re-run with sudo?
@@ -288,13 +288,13 @@ install requires root privileges. Re-run with sudo?
 For unattended installs, `--yes` allows automatic sudo re-exec without the confirmation prompt:
 
 ```bash
-./lsapctl install --yes
+./velactl install --yes
 ```
 
-For environments where auto-elevation is not allowed, use `--no-elevate`. In that mode, `lsapctl` exits with a clear error and the caller can decide whether to run `sudo ./lsapctl ...`.
+For environments where auto-elevation is not allowed, use `--no-elevate`. In that mode, `velactl` exits with a clear error and the caller can decide whether to run `sudo ./velactl ...`.
 
 ```bash
-./lsapctl install --no-elevate
+./velactl install --no-elevate
 ```
 
 Before lifecycle commands:
@@ -368,13 +368,13 @@ Example:
 
 ## Packaging Contract
 
-The package must include `lsapctl` at the package root or in a documented bin path.
+The package must include `velactl` at the package root or in a documented bin path.
 
 Recommended layout:
 
 ```text
-lsapctl
-rendered/lsapctl-runtime.json
+velactl
+rendered/velactl-runtime.json
 rendered/docker-compose.yml
 rendered/install-config.json
 systemd/*.service
@@ -384,16 +384,16 @@ components/*
 Users should run:
 
 ```bash
-./lsapctl doctor --manifest rendered/lsapctl-runtime.json
-./lsapctl install --manifest rendered/lsapctl-runtime.json
-./lsapctl start --manifest rendered/lsapctl-runtime.json
+./velactl doctor --manifest rendered/velactl-runtime.json
+./velactl install --manifest rendered/velactl-runtime.json
+./velactl start --manifest rendered/velactl-runtime.json
 ```
 
 For non-interactive provisioning:
 
 ```bash
-./lsapctl install --yes --manifest rendered/lsapctl-runtime.json
-./lsapctl start --yes --manifest rendered/lsapctl-runtime.json
+./velactl install --yes --manifest rendered/velactl-runtime.json
+./velactl start --yes --manifest rendered/velactl-runtime.json
 ```
 
 ## CLI Libraries

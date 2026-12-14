@@ -19,14 +19,14 @@ Dagger owns the Linux build sandbox:
 - validate the generated plan
 - render Docker Compose from `docker` workloads
 - render systemd unit files from `systemd` workloads
-- render `lsapctl-runtime.json` as the single runtime management manifest
+- render `velactl-runtime.json` as the single runtime management manifest
 - install packaging tools in the Dagger container
-- run optional `LSAPCTL_BUILD_CMD`
+- run optional `VELACTL_BUILD_CMD`
 - run optional product package command
 - default to `tar.gz` packaging when no product command is provided
 - export the generated package back to the runner output directory
 
-`lsapctl` is the only supported lifecycle manager inside the package. Dagger must not generate independent `install.sh`, `start.sh`, `stop.sh`, or `uninstall.sh` scripts because those would bypass `lsapctl` and split operational behavior.
+`velactl` is the only supported lifecycle manager inside the package. Dagger must not generate independent `install.sh`, `start.sh`, `stop.sh`, or `uninstall.sh` scripts because those would bypass `velactl` and split operational behavior.
 
 ## Generated Plan
 
@@ -56,7 +56,7 @@ Plan fields:
   "packageName": "lsap-linux-latest-abc123.tar.gz",
   "baseImage": "alpine:3.20",
   "installToolsCommand": "apk add --no-cache tar gzip coreutils bash",
-  "lsapctlBuildCommand": "",
+  "velactlBuildCommand": "",
   "packageCommand": "",
   "components": [],
   "workloads": [],
@@ -81,7 +81,7 @@ Configuration:
 - `DAGGER_LINUX_BASE_IMAGE` changes the pipeline image.
 - `DAGGER_LINUX_INSTALL_TOOLS` changes tool installation.
 - `DAGGER_LINUX_PACKAGE_CMD` overrides the default `tar.gz` step.
-- `LSAPCTL_BUILD_CMD` runs inside the Dagger container before packaging.
+- `VELACTL_BUILD_CMD` runs inside the Dagger container before packaging.
 
 The Linux Nomad runner container needs access to a Dagger engine. The default deployment mounts Docker socket:
 

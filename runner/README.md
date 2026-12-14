@@ -6,7 +6,7 @@ Responsibilities:
 
 - claim queued build tasks
 - download service artifacts
-- compile `lsapctl`
+- compile `velactl`
 - package Linux `tar.gz`
 - package Windows `setup.exe`
 - upload final artifacts
@@ -100,11 +100,11 @@ export ARTIFACT_ROOT=/var/cache/packaging/artifacts
 export DAGGER_DOCKER_SOCKET=/var/run/docker.sock
 ```
 
-For production Linux packages, the runner image ships a precompiled `lsapctl` binary at `LSAPCTL_BINARY_PATH` (default `/opt/vela/bin/lsapctl`). You can also override compilation by setting `LSAPCTL_SOURCE_DIR` and `LSAPCTL_BUILD_CMD` so the final tarball includes `lsapctl` at the package root:
+For production Linux packages, the runner image ships a precompiled `velactl` binary at `VELACTL_BINARY_PATH` (default `/opt/vela/bin/velactl`). You can also override compilation by setting `VELACTL_SOURCE_DIR` and `VELACTL_BUILD_CMD` so the final tarball includes `velactl` at the package root:
 
 ```bash
-export LSAPCTL_SOURCE_DIR=/opt/vela/lsapctl
-export LSAPCTL_BUILD_CMD='cd /workspace/context/lsapctl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/lsapctl" .'
+export VELACTL_SOURCE_DIR=/opt/vela/velactl
+export VELACTL_BUILD_CMD='cd /workspace/context/velactl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/velactl" .'
 ```
 
 ### 3. Windows Runner Through Nomad
@@ -256,8 +256,8 @@ Core:
 
 Auth-enabled Nomad allocations receive the bearer through a task-owned Nomad Variable, workload identity, and a `template` rendered under the allocation secrets directory. Linux uses template mode `0400`; Windows relies on Nomad's allocation secrets-directory ACL. Do not add `AUTH_RUNNER_TOKEN` to `runner.env`, host environment variables, logs, or workspace files.
 
-- `LSAPCTL_BUILD_CMD` - optional `lsapctl` compile command. Linux runs it inside the Dagger container; Windows runs it on the Windows runner host before `WINDOWS_PACKAGER_CMD`.
-- `LSAPCTL_SOURCE_DIR` - optional local source directory copied into the build context as `lsapctl-src`.
+- `VELACTL_BUILD_CMD` - optional `velactl` compile command. Linux runs it inside the Dagger container; Windows runs it on the Windows runner host before `WINDOWS_PACKAGER_CMD`.
+- `VELACTL_SOURCE_DIR` - optional local source directory copied into the build context as `velactl-src`.
 
 Linux Dagger:
 
@@ -352,7 +352,7 @@ Cleanup refuses paths that do not look like cache or packaging paths, to reduce 
 
 Default behavior:
 
-- Linux creates a `tar.gz` from the generated build context (via Dagger by default, or local `tar` when `USE_DAGGER_FOR_LINUX=false`) and embeds `lsapctl` from `LSAPCTL_BINARY_PATH` (default `/opt/vela/bin/lsapctl`) or `LSAPCTL_SOURCE_DIR` + `LSAPCTL_BUILD_CMD`.
+- Linux creates a `tar.gz` from the generated build context (via Dagger by default, or local `tar` when `USE_DAGGER_FOR_LINUX=false`) and embeds `velactl` from `VELACTL_BINARY_PATH` (default `/opt/vela/bin/velactl`) or `VELACTL_SOURCE_DIR` + `VELACTL_BUILD_CMD`.
 - Windows compiles `setup.exe` via the built-in Inno Setup integration (`runner/windows-installer.ts`), or runs `WINDOWS_PACKAGER_CMD` when configured for candidate builds.
 - Local/CI Windows acceptance can set `WINDOWS_PACKAGER_CMD='python3 runner/fixtures/windows_setup_packager.py'` and `WINDOWS_SIGNING_CMD='python3 runner/fixtures/windows_signing_fixture.py'` to generate a deterministic signed fixture without host Inno Setup/SignTool.
 - Both targets upload the final artifact and SHA-256 checksum through Conductor's build-scoped endpoints (`/api/runner/tasks/{id}/artifacts/final` and `/checksum`).

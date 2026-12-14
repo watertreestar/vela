@@ -13,7 +13,7 @@
 - 通过 manifest/config 描述产品、组件、版本、运行方式和客户化配置。
 - 用户可以改端口、服务版本、默认安装目录、客户名称、许可证、数据库密码策略、模块开关和组件来源，不需要改构建脚本。
 - 构建任务由 Packaging 系统管理，Runner 只负责执行构建。
-- Linux 安装包内只保留 `lsapctl` 作为生命周期管理入口，不再生成 `install.sh`、`start.sh`、`stop.sh`、`uninstall.sh`。
+- Linux 安装包内只保留 `velactl` 作为生命周期管理入口，不再生成 `install.sh`、`start.sh`、`stop.sh`、`uninstall.sh`。
 
 ## 当前架构
 
@@ -33,7 +33,7 @@ React 18 + Ant Design 5 (Strict TypeScript) web console
 - `studio/`：严格 TypeScript 的 React 18 + Ant Design 5 控制台，采用紧凑中性管理后台风格与引导式 4 步产品编辑。
 - `products/`：产品 manifest 和默认配置。
 - `runner/`：TypeScript / Bun 编写的任务执行器（`package-runner.ts`），负责领取任务、下载组件、渲染上下文、调用 Dagger / Inno Setup / NSIS 打包并上传结果。
-- `lsapctl/`：Go 编写的 Linux 包内 CLI，负责 `doctor`、安装、离线镜像加载、受保护目录保留、启停、状态、备份恢复（`restore`）、原地升级与自动回滚（`upgrade`）及卸载。
+- `velactl/`：Go 编写的 Linux 包内 CLI，负责 `doctor`、安装、离线镜像加载、受保护目录保留、启停、状态、备份恢复（`restore`）、原地升级与自动回滚（`upgrade`）及卸载。
 - `infra/`：生产 Compose 部署（`deploy/`）、PG DDL（`postgres/`）、Nomad、Dagger、Prometheus 与 Grafana 配置。
 
 详细架构见：
@@ -41,7 +41,7 @@ React 18 + Ant Design 5 (Strict TypeScript) web console
 - [Architecture](architecture.md)
 - [Core Feature Plan](core-feature-plan.md)
 - [Nomad Runner Lifecycle](nomad-runner-lifecycle.md)
-- [lsapctl Runtime Contract](lsapctl-runtime.md)
+- [velactl Runtime Contract](velactl-runtime.md)
 
 ## 数据流
 
@@ -98,7 +98,7 @@ Runner 职责：
 
 - 拉取构建任务。
 - 下载组件制品。
-- 编译 `lsapctl`。
+- 编译 `velactl`。
 - 打包 Linux `tar.gz`。
 - 打包 Windows `setup.exe`。
 - 上传结果。
@@ -158,13 +158,13 @@ UI overrides > build variables > customer overlay > profile overlay > target def
 
 ## Linux 安装包设计
 
-Linux 包的生命周期全部委托给 `lsapctl`。
+Linux 包的生命周期全部委托给 `velactl`。
 
 包内推荐结构：
 
 ```text
-lsapctl
-rendered/lsapctl-runtime.json
+velactl
+rendered/velactl-runtime.json
 rendered/docker-compose.yml
 rendered/install-config.json
 rendered/build-lock.json
@@ -182,9 +182,9 @@ stop.sh
 uninstall.sh
 ```
 
-`lsapctl` 当前能力：
+`velactl` 当前能力：
 
-- 默认读取 `rendered/lsapctl-runtime.json`。
+- 默认读取 `rendered/velactl-runtime.json`。
 - 支持 `doctor`、`install`、`start`、`stop`、`restart`、`status`、`uninstall`、`completion`。
 - 支持 Docker Compose workload。
 - 支持 systemd workload。
@@ -202,7 +202,7 @@ uninstall.sh
 - `install`、`uninstall` 需要 root。
 - `start`、`stop`、`restart` 如果包含 systemd workload，需要 root。
 - Docker-only 操作不强制 root，但当前用户必须能访问 Docker daemon。
-- 需要 root 且当前不是 root 时，`lsapctl` 会提示是否通过 `sudo` 重新执行。
+- 需要 root 且当前不是 root 时，`velactl` 会提示是否通过 `sudo` 重新执行。
 - `--yes` 会允许自动 sudo 重新执行。
 - `--no-elevate` 会禁用自动提权并返回明确错误。
 
@@ -215,7 +215,7 @@ Linux Runner：
 - 通过 Nomad Docker driver 启动。
 - Runner 容器内执行 Bun 脚本。
 - Linux packaging pipeline 通过 Dagger 定义和运行。
-- Dagger pipeline 负责编译 `lsapctl`、渲染 Linux runtime 文件、输出 `tar.gz`。
+- Dagger pipeline 负责编译 `velactl`、渲染 Linux runtime 文件、输出 `tar.gz`。
 
 Windows Runner：
 
@@ -254,7 +254,7 @@ Windows Runner：
 | Nomad 调度 | 已接入 | 支持 Linux Docker driver、Windows raw_exec、资源/日志/重启/重调度策略 |
 | PostgreSQL | 已接入 | JSON store 仅保留本地 fallback |
 | MinIO/RustFS | 已接入 MVP | 支持源制品解析、最终制品上传、审计归档和可选 object-lock 验收 |
-| `lsapctl` | 已实现 MVP | Docker/systemd 生命周期、权限、安装目录、备份、状态 |
+| `velactl` | 已实现 MVP | Docker/systemd 生命周期、权限、安装目录、备份、状态 |
 | 前端体验 | 已重做 MVP | PC dashboard 风格、中文 UI、结构化 Manifest/Build/Upload/Runner/Notification/Reproducibility 主要流程已覆盖 |
 
 ## 主要欠缺项
@@ -290,7 +290,7 @@ Nomad 和宿主环境：
 - Windows runner host 需要服务化启动、权限、签名证书和工具链文档。
 - 需要验证 allocation failed、lost、cancel、retry 的完整闭环。
 
-`lsapctl`：
+`velactl`：
 
 - `status --json` 目前还不够完整，需要输出所有 workload 的结构化状态。
 - Docker 权限不足时目前由 doctor 报错，后续可以增加更精确的提权建议。
@@ -314,7 +314,7 @@ Nomad 和宿主环境：
 - Go conductor tests、Python script tests、studio unit tests、Playwright E2E、runner entry build check 已作为当前验证门。
 - Runner 已有 fixture 路径和 acceptance CLI；仍需更多真实文件/产品矩阵。
 - Dagger pipeline 已有 fixture-based testing 和 fixture golden CLI；仍可增加更多 base image/golden archive。
-- `lsapctl` 需要 Linux 容器/VM 集成测试。
+- `velactl` 需要 Linux 容器/VM 集成测试。
 - Nomad lifecycle 需要本地 docker-compose 或脚本化验证。
 - Windows setup.exe 需要专门的 Windows runner 验证。
 
@@ -349,12 +349,12 @@ Nomad 和宿主环境：
 
 - 用真实组件 fixture 构建 Linux `tar.gz`。
 - 验证 Dagger pipeline。
-- 验证 `lsapctl doctor/install/start/status/stop/uninstall`。
+- 验证 `velactl doctor/install/start/status/stop/uninstall`。
 - 增加 Linux 集成测试脚本。
 
 验收：
 
-- 在一台干净 Linux 主机上可以下载包、执行 `./lsapctl install`、启动 Docker/systemd workload、查看状态、卸载。
+- 在一台干净 Linux 主机上可以下载包、执行 `./velactl install`、启动 Docker/systemd workload、查看状态、卸载。
 
 ### Phase 3: 完善 Nomad 生产生命周期
 

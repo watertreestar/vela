@@ -408,12 +408,12 @@ describe("controlled repackage", () => {
     const entries = Object.entries(files).map(([name, content]) => tarEntry(`./release-docs/${name}`, content));
     try {
       await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
-      await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow("missing lsapctl");
+      await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow("missing velactl");
       for (const [content, executable, reason] of [["installer", false, "non-executable"], ["changed", true, "digest mismatch"]] as const) {
-        await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./lsapctl", content, executable), Buffer.alloc(1024)])));
+        await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./velactl", content, executable), Buffer.alloc(1024)])));
         await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow(reason);
       }
-      await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./lsapctl", "installer", true), tarEntry("./docker-compose.yml", "services: {}"), Buffer.alloc(1024)])));
+      await writeFile(file, gzipSync(Buffer.concat([...entries, tarEntry("./velactl", "installer", true), tarEntry("./docker-compose.yml", "services: {}"), Buffer.alloc(1024)])));
       await verifyLinuxReleaseArchive(file, files, digest);
       await writeFile(file, gzipSync(Buffer.concat([...entries.slice(1), tarEntry("./docker-compose.yml", "services: {}\n"), Buffer.alloc(1024)])));
       await expect(verifyLinuxReleaseArchive(file, files, digest)).rejects.toThrow("missing compose or release documents");
@@ -469,8 +469,8 @@ describe("controlled repackage", () => {
     process.env.USE_DAGGER_FOR_LINUX = "false";
     delete process.env.LINUX_PACKAGER_CMD;
     delete process.env.DAGGER_LINUX_PACKAGE_CMD;
-    const previousBinary = process.env.LSAPCTL_BINARY_PATH;
-    process.env.LSAPCTL_BINARY_PATH = path.resolve("package-runner.test.ts");
+    const previousBinary = process.env.VELACTL_BINARY_PATH;
+    process.env.VELACTL_BINARY_PATH = path.resolve("package-runner.test.ts");
     const id = `runner-release-${Date.now()}`;
     const lock = { productId: "p", target: "linux", version: "2.0", config: {}, components: [], workloads: [], templates: {} };
     const uploads: string[] = [];
@@ -489,7 +489,7 @@ describe("controlled repackage", () => {
     try {
       if (process.platform === "win32") {
         // Windows bsdtar drops the POSIX execute bit. The Linux archive must fail closed.
-        await expect(runPackaging(scopedBuild)).rejects.toThrow("non-executable lsapctl");
+        await expect(runPackaging(scopedBuild)).rejects.toThrow("non-executable velactl");
         expect(uploads).toHaveLength(0);
         await expect(access(path.join(os.tmpdir(), `packaging-${id}`))).rejects.toThrow();
         return;
@@ -502,8 +502,8 @@ describe("controlled repackage", () => {
       await expect(access(path.join(os.tmpdir(), `packaging-${id}`))).rejects.toThrow();
     } finally {
       const directory = path.join(os.tmpdir(), `packaging-${id}`);
-      if (previousBinary === undefined) delete process.env.LSAPCTL_BINARY_PATH;
-      else process.env.LSAPCTL_BINARY_PATH = previousBinary;
+      if (previousBinary === undefined) delete process.env.VELACTL_BINARY_PATH;
+      else process.env.VELACTL_BINARY_PATH = previousBinary;
       await removeWorkspaceSafely(directory);
       if (previousDagger === undefined) delete process.env.USE_DAGGER_FOR_LINUX;
       else process.env.USE_DAGGER_FOR_LINUX = previousDagger;

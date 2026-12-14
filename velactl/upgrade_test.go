@@ -138,7 +138,7 @@ func writeTestTarGz(t *testing.T, archivePath string, entries []tarEntrySpec) st
 
 func makeDockerManifest(productID, version, installDir string, preserve []string) RuntimeManifest {
 	return RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		BuildID:       "build-" + version,
 		ProductID:     productID,
 		Version:       version,
@@ -213,7 +213,7 @@ func TestUpgradeDirectoryPreservesDataAndNestedPaths(t *testing.T) {
 		"data/state.db":               "customer-live-db-bytes",
 		"var/data/nested.bin":         "nested-live-state",
 		"var/cache/old.tmp":           "stale-cache",
-		"lsapctl":                     "binary-v1.0.0",
+		"velactl":                     "binary-v1.0.0",
 	})
 
 	// New v1.1.0 directory package with seed files inside preserved paths + offline image.
@@ -230,7 +230,7 @@ func TestUpgradeDirectoryPreservesDataAndNestedPaths(t *testing.T) {
 		"var/data/nested.bin":         "pkg-nested-seed-must-not-overwrite",
 		"var/cache/fresh.tmp":         "fresh-cache-v1.1.0",
 		"components/web-1.1.0.tar":    "fake-docker-image-tar",
-		"lsapctl":                     "binary-v1.1.0",
+		"velactl":                     "binary-v1.1.0",
 	})
 
 	res, err := executeUpgrade(UpgradeOptions{
@@ -264,9 +264,9 @@ func TestUpgradeDirectoryPreservesDataAndNestedPaths(t *testing.T) {
 	if string(gotNew) != "added-in-v1.1.0" {
 		t.Fatalf("expected new-only.txt copied, got %q", string(gotNew))
 	}
-	gotBin, _ := os.ReadFile(filepath.Join(installDir, "lsapctl"))
+	gotBin, _ := os.ReadFile(filepath.Join(installDir, "velactl"))
 	if string(gotBin) != "binary-v1.1.0" {
-		t.Fatalf("expected lsapctl binary updated, got %q", string(gotBin))
+		t.Fatalf("expected velactl binary updated, got %q", string(gotBin))
 	}
 
 	// Verify preserved data/ and nested var/data/ untouched.
@@ -349,10 +349,10 @@ func TestUpgradeArchiveTarGzAndSHA256Verification(t *testing.T) {
 	archivePath := filepath.Join(root, "lsap-1.1.0.tar.gz")
 	goodSHA := writeTestTarGz(t, archivePath, []tarEntrySpec{
 		{Name: "lsap-1.1.0/", Typeflag: tar.TypeDir},
-		{Name: "lsap-1.1.0/rendered/lsapctl-runtime.json", Body: string(manifestJSON)},
+		{Name: "lsap-1.1.0/rendered/velactl-runtime.json", Body: string(manifestJSON)},
 		{Name: "lsap-1.1.0/rendered/docker-compose.yml", Body: "services:\n  web:\n    image: app:1.1.0\n"},
 		{Name: "lsap-1.1.0/conf/app.yaml", Body: "version: 1.1.0\n"},
-		{Name: "lsap-1.1.0/lsapctl", Body: "bin-1.1.0", Mode: 0o755},
+		{Name: "lsap-1.1.0/velactl", Body: "bin-1.1.0", Mode: 0o755},
 	})
 
 	// 1. Wrong SHA-256 must fail before extraction and make zero changes to disk.
@@ -579,18 +579,18 @@ func TestUpgradeRejectsCrossProductAndMissingInstall(t *testing.T) {
 		t.Fatalf("cross-product rejection must not modify installDir, got %q", string(marker))
 	}
 
-	// 2. Missing installDir rejected with guidance to use lsapctl install.
+	// 2. Missing installDir rejected with guidance to use velactl install.
 	missingDir := filepath.Join(root, "does-not-exist")
 	_, err = executeUpgrade(UpgradeOptions{
 		PackagePath: pkgB,
 		InstallDir:  missingDir,
 		Yes:         true,
 	})
-	if err == nil || !strings.Contains(err.Error(), "lsapctl install") {
-		t.Fatalf("expected error instructing lsapctl install for missing dir, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "velactl install") {
+		t.Fatalf("expected error instructing velactl install for missing dir, got %v", err)
 	}
 
-	// 3. Existing directory without runtime manifest rejected with guidance to use lsapctl install.
+	// 3. Existing directory without runtime manifest rejected with guidance to use velactl install.
 	emptyDir := filepath.Join(root, "empty-dir")
 	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -600,8 +600,8 @@ func TestUpgradeRejectsCrossProductAndMissingInstall(t *testing.T) {
 		InstallDir:  emptyDir,
 		Yes:         true,
 	})
-	if err == nil || !strings.Contains(err.Error(), "lsapctl install") {
-		t.Fatalf("expected error instructing lsapctl install for dir without manifest, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "velactl install") {
+		t.Fatalf("expected error instructing velactl install for dir without manifest, got %v", err)
 	}
 }
 
@@ -829,7 +829,7 @@ func TestUpgradeFailureTriggersAutomaticRollbackAndNoRollbackFlag(t *testing.T) 
 
 		upgradeHealthCheckFn = func(manifest RuntimeManifest, baseDir string, opts Options) StatusResult {
 			return StatusResult{
-				SchemaVersion: "lsapctl.status/v1",
+				SchemaVersion: "velactl.status/v1",
 				OK:            false,
 				Version:       manifest.Version,
 				Workloads: []WorkloadStatus{
@@ -956,7 +956,7 @@ func TestUpgradeCLIJSONOutputOnSuccessAndRolledBackFailure(t *testing.T) {
 		"conf/app.yaml":               "version: 1.2.0\n",
 	})
 
-	// 1. Success via CLI emits single valid lsapctl.upgrade/v1 JSON document.
+	// 1. Success via CLI emits single valid velactl.upgrade/v1 JSON document.
 	var okBuf bytes.Buffer
 	outputWriter = &okBuf
 	opts = Options{}
@@ -982,11 +982,11 @@ func TestUpgradeCLIJSONOutputOnSuccessAndRolledBackFailure(t *testing.T) {
 	if decOK.More() {
 		t.Fatalf("success JSON had trailing content:\n%s", okBuf.String())
 	}
-	if decodedOK.SchemaVersion != "lsapctl.upgrade/v1" || !decodedOK.OK || decodedOK.RolledBack || decodedOK.FromVersion != "1.0.0" || decodedOK.ToVersion != "1.1.0" {
+	if decodedOK.SchemaVersion != "velactl.upgrade/v1" || !decodedOK.OK || decodedOK.RolledBack || decodedOK.FromVersion != "1.0.0" || decodedOK.ToVersion != "1.1.0" {
 		t.Fatalf("unexpected decoded success UpgradeResult: %+v", decodedOK)
 	}
 
-	// 2. Rolled-back failure via CLI returns non-nil error AND emits single valid lsapctl.upgrade/v1 JSON document.
+	// 2. Rolled-back failure via CLI returns non-nil error AND emits single valid velactl.upgrade/v1 JSON document.
 	upgradeStartWorkloadsFn = func(manifest RuntimeManifest, baseDir string, opts Options) error {
 		if manifest.Version == "1.2.0" {
 			return errors.New("boom on 1.2.0 start")
@@ -1019,7 +1019,7 @@ func TestUpgradeCLIJSONOutputOnSuccessAndRolledBackFailure(t *testing.T) {
 	if decFail.More() {
 		t.Fatalf("failure JSON had trailing content:\n%s", failBuf.String())
 	}
-	if decodedFail.SchemaVersion != "lsapctl.upgrade/v1" || decodedFail.OK || !decodedFail.RolledBack || decodedFail.Error == "" {
+	if decodedFail.SchemaVersion != "velactl.upgrade/v1" || decodedFail.OK || !decodedFail.RolledBack || decodedFail.Error == "" {
 		t.Fatalf("unexpected decoded failure UpgradeResult: %+v", decodedFail)
 	}
 	if decodedFail.FromVersion != "1.1.0" || decodedFail.ToVersion != "1.2.0" {
@@ -1040,7 +1040,7 @@ func TestUpgradeRootPrivilegeAndDoctorConsistency(t *testing.T) {
 
 	dockerOnly := makeDockerManifest("lsap", "1.1.0", baseDir, nil)
 	systemdManifest := RuntimeManifest{
-		SchemaVersion: "lsapctl.runtime/v1",
+		SchemaVersion: "velactl.runtime/v1",
 		ProductID:     "lsap",
 		Version:       "1.1.0",
 		InstallDir:    baseDir,

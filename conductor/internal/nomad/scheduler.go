@@ -290,7 +290,7 @@ func (s NomadScheduler) buildJobSpecWithAuth(build domain.Build, product domain.
 	addEnv(env, "http_proxy", envValue("http_proxy"))
 	addEnv(env, "https_proxy", envValue("https_proxy"))
 	addEnv(env, "no_proxy", envValue("no_proxy"))
-	addEnv(env, "LSAPCTL_BUILD_CMD", s.cfg.LSAPCTLBuildCmd)
+	addEnv(env, "VELACTL_BUILD_CMD", s.cfg.VelactlBuildCmd)
 	addEnv(env, "LINUX_PACKAGER_CMD", s.cfg.LinuxPackagerCmd)
 	addEnv(env, "WINDOWS_PACKAGER_CMD", s.cfg.WindowsPackagerCmd)
 	if build.Target == "windows" {

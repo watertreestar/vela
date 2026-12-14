@@ -152,8 +152,8 @@ RUNNER_BUN_CACHE_DIR=/var/cache/packaging/bun
 RUNNER_DAGGER_CACHE_DIR=/var/cache/packaging/dagger
 ARTIFACT_ROOT=/var/cache/packaging/artifacts
 DAGGER_DOCKER_SOCKET=/var/run/docker.sock
-LSAPCTL_SOURCE_DIR=/opt/vela/lsapctl
-LSAPCTL_BUILD_CMD='cd /workspace/context/lsapctl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/lsapctl" .'
+VELACTL_SOURCE_DIR=/opt/vela/velactl
+VELACTL_BUILD_CMD='cd /workspace/context/velactl-src && GOOS=linux GOARCH=amd64 go build -o "$OUTPUT_DIR/velactl" .'
 ```
 
 ## Windows Runner Host

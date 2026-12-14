@@ -84,7 +84,7 @@ type Config struct {
 	ArtifactRoot              string
 	GitLabPackageBaseURL      string
 	GitLabPackageToken        string
-	LSAPCTLBuildCmd           string
+	VelactlBuildCmd           string
 	LinuxPackagerCmd          string
 	WindowsPackagerCmd        string
 	WindowsSigningCmd         string
@@ -266,7 +266,7 @@ func Load() Config {
 		ArtifactRoot:              os.Getenv("ARTIFACT_ROOT"),
 		GitLabPackageBaseURL:      os.Getenv("GITLAB_PACKAGE_BASE_URL"),
 		GitLabPackageToken:        os.Getenv("GITLAB_PACKAGE_TOKEN"),
-		LSAPCTLBuildCmd:           os.Getenv("LSAPCTL_BUILD_CMD"),
+		VelactlBuildCmd:           os.Getenv("VELACTL_BUILD_CMD"),
 		LinuxPackagerCmd:          os.Getenv("LINUX_PACKAGER_CMD"),
 		WindowsPackagerCmd:        os.Getenv("WINDOWS_PACKAGER_CMD"),
 		WindowsSigningCmd:         os.Getenv("WINDOWS_SIGNING_CMD"),

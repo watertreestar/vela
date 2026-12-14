@@ -11,7 +11,7 @@ Define products declaratively, layer configuration files online, lock every arti
 ## Key Capabilities
 
 - **Dual-Target Offline Installer Delivery**:
-  - **Linux (`.tar.gz`)**: Ships with `lsapctl` as the sole package lifecycle CLI, supporting automatic offline Docker image loading (`docker load`), protected data directories (`preservePaths`, defaulting to `data` and `logs`), backup/restore (`restore`), and declarative in-place `upgrade` with automatic rollback on failure.
+  - **Linux (`.tar.gz`)**: Ships with `velactl` as the sole package lifecycle CLI, supporting automatic offline Docker image loading (`docker load`), protected data directories (`preservePaths`, defaulting to `data` and `logs`), backup/restore (`restore`), and declarative in-place `upgrade` with automatic rollback on failure.
   - **Windows (`.exe`)**: Built-in **Inno Setup & NSIS** dual installer engines, customizable installer metadata and `.ico` icon upload, zero-script auto-generation when no custom script is supplied, and **optional per-build/release code signing** (fail-closed when requested without a configured signing command, with explicit signed/unsigned audit records).
 - **Self-Service Product Modeling & Layered Config Files**:
   - **Guided 4-Step Product Editor** (Basics → Single-Platform Packaging → Component Sources → Workloads & Runtime Defaults) with platform enable/stash-on-disable, live required-field validation, and jump-to-field navigation.
@@ -48,7 +48,7 @@ flowchart LR
 Further architecture & runtime reading:
 - [Architecture, Data Flow & State Machines](docs/architecture.md)
 - [Nomad & Dagger Architecture Deep Dive (ZH)](docs/nomad-and-dagger-architecture.md)
-- [lsapctl Runtime & Upgrade Contract](docs/lsapctl-runtime.md)
+- [velactl Runtime & Upgrade Contract](docs/velactl-runtime.md)
 
 ---
 
@@ -59,7 +59,7 @@ Further architecture & runtime reading:
 | `conductor/` | Go control-plane API service (manifests, BuildLock resolver, release governance, RBAC/OIDC, Nomad scheduling, S3/Astrum/GitLab integrations) |
 | `studio/` | Strict TypeScript React 18 + Ant Design 5 web console |
 | `runner/` | TypeScript / Bun thin task runner (build-scoped task claim, digest-verified downloads, config rendering, Linux `.tar.gz` & Windows `.exe` packaging) |
-| `lsapctl/` | Go lifecycle CLI embedded in Linux packages (`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`) |
+| `velactl/` | Go lifecycle CLI embedded in Linux packages (`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`) |
 | `products/` | Sample product manifests and default templates (e.g., `products/lsap/product.json`) |
 | `infra/` | Infrastructure & operations assets: `deploy/` (production Compose & backup units), `postgres/` (initial DDL), `nomad/`, `dagger/`, `prometheus/`, `grafana/` |
 | `scripts/` | Python 3 unified verification CLI (`verify_cli.py`), UI quality gate (`ui_quality_gate.py`), Git hooks (`git_hooks_cli.py`), PG backup CLI (`pg_backup_cli.py`), and live checks |
@@ -120,7 +120,7 @@ npm ci
 npm run dev
 ```
 
-#### Run / Build Runner (Bun) and `lsapctl`
+#### Run / Build Runner (Bun) and `velactl`
 
 ```bash
 # Run the runner once locally against a queued build
@@ -131,10 +131,10 @@ bun package-runner.ts
 # Build the Linux runner container image (from repo root)
 docker build -f runner/Dockerfile -t packaging-runner:local .
 
-# Build lsapctl
-cd lsapctl
-go build -o ../dist/lsapctl .
-./../dist/lsapctl --help
+# Build velactl
+cd velactl
+go build -o ../dist/velactl .
+./../dist/velactl --help
 ```
 
 ---
@@ -165,7 +165,7 @@ npm run test:e2e
 
 Both CI pipelines (`.github/workflows/vela-ci.yml` and `.gitlab-ci.yml`) treat `scripts/verify_cli.py` and `scripts/git_hooks_cli.py check` as the single source of truth:
 - **static**: `git diff --check`, TypeScript ratchet (zero new non-TS business files), Go `go vet`, Studio `tsc --noEmit`, `ui_quality_gate.py`, Runner typecheck/bundle, Prometheus & Alertmanager config validation.
-- **unit**: Conductor unit & core `-race` suites, `lsapctl -race`, Studio Vitest, Runner `bun test`, Python `unittest`, Fixture Golden.
+- **unit**: Conductor unit & core `-race` suites, `velactl -race`, Studio Vitest, Runner `bun test`, Python `unittest`, Fixture Golden.
 - **e2e**: Studio production build, Playwright Desktop + Mobile Chrome E2E, Nomad lifecycle & Runner Auth protocol fixtures.
 - **live**: Controlled isolated verification against real PostgreSQL, S3/RustFS Object Lock, GitLab, Nomad Linux/Windows runners, Inno Setup + SignTool, OIDC, and notification routing (see [Production Readiness Acceptance](docs/production-readiness.md)).
 
@@ -176,7 +176,7 @@ Both CI pipelines (`.github/workflows/vela-ci.yml` and `.gitlab-ci.yml`) treat `
 ### Architecture & Runtime
 - [Architecture, Data Flow & State Machines](docs/architecture.md)
 - [Nomad & Dagger Architecture Deep Dive (ZH)](docs/nomad-and-dagger-architecture.md)
-- [lsapctl Runtime, Offline Image Loading & Upgrade Contract](docs/lsapctl-runtime.md)
+- [velactl Runtime, Offline Image Loading & Upgrade Contract](docs/velactl-runtime.md)
 - [Nomad Runner Lifecycle](docs/nomad-runner-lifecycle.md)
 - [Build Execution Graph](docs/build-execution-graph.md)
 - [Development Summary (ZH)](docs/development-summary.md)

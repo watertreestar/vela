@@ -113,7 +113,7 @@ def cmd_pre_commit() -> int:
         return 1
 
     touched_conductor = any(p.startswith("conductor/") for p in staged_files)
-    touched_lsapctl = any(p.startswith("lsapctl/") for p in staged_files)
+    touched_velactl = any(p.startswith("velactl/") for p in staged_files)
     touched_studio = any(p.startswith("studio/") for p in staged_files)
     touched_runner = any(p.startswith("runner/") for p in staged_files)
 
@@ -122,10 +122,10 @@ def cmd_pre_commit() -> int:
         if r.returncode != 0:
             print(f"conductor go vet failed:\n{r.stderr or r.stdout}", file=sys.stderr)
             return r.returncode
-    if touched_lsapctl:
-        r = run_cmd(["go", "vet", "./..."], cwd=REPO_ROOT / "lsapctl")
+    if touched_velactl:
+        r = run_cmd(["go", "vet", "./..."], cwd=REPO_ROOT / "velactl")
         if r.returncode != 0:
-            print(f"lsapctl go vet failed:\n{r.stderr or r.stdout}", file=sys.stderr)
+            print(f"velactl go vet failed:\n{r.stderr or r.stdout}", file=sys.stderr)
             return r.returncode
     if touched_studio:
         r = run_cmd([sys.executable, str(REPO_ROOT / "scripts" / "ui_quality_gate.py")])

@@ -79,7 +79,7 @@ func buildStatusResult(manifest RuntimeManifest, baseDir string, opts Options) S
 		}
 	}
 	return StatusResult{
-		SchemaVersion: "lsapctl.status/v1",
+		SchemaVersion: "velactl.status/v1",
 		OK:            allHealthy,
 		ProductID:     manifest.ProductID,
 		Version:       manifest.Version,
@@ -237,7 +237,7 @@ func newRestoreCommand() *cobra.Command {
 	var listOnly bool
 	cmd := &cobra.Command{
 		Use:   "restore",
-		Short: "Restore an installation from a previous lsapctl backup",
+		Short: "Restore an installation from a previous velactl backup",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var manifest RuntimeManifest
 			var err error
@@ -281,7 +281,7 @@ func defaultBackupRoot(installDir string, override string) string {
 	if strings.TrimSpace(override) != "" {
 		return override
 	}
-	return filepath.Join(filepath.Dir(filepath.Clean(installDir)), ".lsapctl-backups")
+	return filepath.Join(filepath.Dir(filepath.Clean(installDir)), ".velactl-backups")
 }
 
 func validateSafeInstallDir(installDir string) (string, error) {
@@ -301,8 +301,8 @@ func validateSafeInstallDir(installDir string) (string, error) {
 
 func readBackupManifest(backupDir string) (RuntimeManifest, error) {
 	candidates := []string{
-		filepath.Join(backupDir, "rendered", "lsapctl-runtime.json"),
-		filepath.Join(backupDir, "lsapctl-runtime.json"),
+		filepath.Join(backupDir, "rendered", "velactl-runtime.json"),
+		filepath.Join(backupDir, "velactl-runtime.json"),
 	}
 	var content []byte
 	var err error
@@ -313,13 +313,13 @@ func readBackupManifest(backupDir string) (RuntimeManifest, error) {
 		}
 	}
 	if err != nil {
-		return RuntimeManifest{}, fmt.Errorf("backup %q is missing rendered/lsapctl-runtime.json: %w", backupDir, err)
+		return RuntimeManifest{}, fmt.Errorf("backup %q is missing rendered/velactl-runtime.json: %w", backupDir, err)
 	}
 	var manifest RuntimeManifest
 	if err := json.Unmarshal(content, &manifest); err != nil {
 		return RuntimeManifest{}, fmt.Errorf("backup %q has invalid runtime manifest: %w", backupDir, err)
 	}
-	if manifest.SchemaVersion != "lsapctl.runtime/v1" {
+	if manifest.SchemaVersion != "velactl.runtime/v1" {
 		return RuntimeManifest{}, fmt.Errorf("backup %q has unsupported schemaVersion %q", backupDir, manifest.SchemaVersion)
 	}
 	return manifest, nil
@@ -421,7 +421,7 @@ func executeRestore(installDir string, requestedBackup string, opts Options) (Re
 	root := defaultBackupRoot(installAbs, opts.BackupDir)
 	safetyPath := filepath.Join(root, filepath.Base(installAbs)+"-pre-restore-"+nowFn().Format("20060102-150405"))
 	result := RestoreResult{
-		SchemaVersion: "lsapctl.restore/v1",
+		SchemaVersion: "velactl.restore/v1",
 		OK:            true,
 		RestoredFrom:  sourceAbs,
 		InstallDir:    installAbs,

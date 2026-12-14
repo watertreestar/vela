@@ -20,9 +20,9 @@ const RESERVED_EXACT = new Set([
   "build-lock.json",
   "build-info.json",
   "final-config.json",
-  "lsapctl",
-  "lsapctl.exe",
-  "lsapctl-src",
+  "velactl",
+  "velactl.exe",
+  "velactl-src",
   "release-docs",
   "rendered",
 ]);
@@ -52,7 +52,7 @@ export function validateSafePackagePath(rawPath: string, allowTrailingSlash = fa
   const lower = normalizedInput.toLowerCase();
   if (
     RESERVED_EXACT.has(lower) ||
-    lower.startsWith("lsapctl-src/") ||
+    lower.startsWith("velactl-src/") ||
     lower.startsWith("release-docs/") ||
     lower.startsWith("rendered/")
   ) {

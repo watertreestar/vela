@@ -20,7 +20,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const upgradeSchemaVersion = "lsapctl.upgrade/v1"
+const upgradeSchemaVersion = "velactl.upgrade/v1"
 
 var (
 	maxArchiveEntries         = 50000
@@ -231,7 +231,7 @@ func executeUpgradeWithSource(uopts UpgradeOptions, stagingDir string, target Ru
 	installInfo, err := os.Stat(installAbs)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fail(fmt.Errorf("install directory %s does not exist; use 'lsapctl install' for a fresh installation", installAbs))
+			return fail(fmt.Errorf("install directory %s does not exist; use 'velactl install' for a fresh installation", installAbs))
 		}
 		return fail(err)
 	}
@@ -241,7 +241,7 @@ func executeUpgradeWithSource(uopts UpgradeOptions, stagingDir string, target Ru
 
 	current, err := readRuntimeManifestFromDir(installAbs)
 	if err != nil {
-		return fail(fmt.Errorf("no valid existing installation found in %s; use 'lsapctl install' for a fresh installation (%w)", installAbs, err))
+		return fail(fmt.Errorf("no valid existing installation found in %s; use 'velactl install' for a fresh installation (%w)", installAbs, err))
 	}
 	result.FromVersion = current.Version
 
@@ -426,15 +426,15 @@ func defaultUpgradeSwitchAndStart(
 		return fmt.Errorf("failed to copy upgrade package files: %w", err)
 	}
 
-	// Explicitly copy lsapctl binary if present in stagingDir, preserving executable bits atomically.
-	stagingBin := filepath.Join(stagingDir, "lsapctl")
+	// Explicitly copy velactl binary if present in stagingDir, preserving executable bits atomically.
+	stagingBin := filepath.Join(stagingDir, "velactl")
 	if binInfo, err := os.Stat(stagingBin); err == nil && binInfo.Mode().IsRegular() {
 		mode := binInfo.Mode().Perm()
 		if mode&0o111 == 0 {
 			mode |= 0o755
 		}
-		if err := copyFileAtomic(stagingBin, filepath.Join(installAbs, "lsapctl"), mode); err != nil {
-			return fmt.Errorf("failed to update lsapctl binary: %w", err)
+		if err := copyFileAtomic(stagingBin, filepath.Join(installAbs, "velactl"), mode); err != nil {
+			return fmt.Errorf("failed to update velactl binary: %w", err)
 		}
 	}
 
@@ -543,7 +543,7 @@ func resolveUpgradeSource(packagePath string, expectedSHA256 string) (string, fu
 		}
 	}
 
-	tmpDir, err := os.MkdirTemp("", "lsapctl-upgrade-*")
+	tmpDir, err := os.MkdirTemp("", "velactl-upgrade-*")
 	if err != nil {
 		return "", func() {}, RuntimeManifest{}, fmt.Errorf("failed to create temporary extraction directory: %w", err)
 	}
@@ -912,13 +912,13 @@ func resolveExtractedPackageRoot(destDir string) (string, error) {
 			return child, nil
 		}
 	}
-	return "", fmt.Errorf("package directory %q does not contain rendered/lsapctl-runtime.json or lsapctl-runtime.json", destAbs)
+	return "", fmt.Errorf("package directory %q does not contain rendered/velactl-runtime.json or velactl-runtime.json", destAbs)
 }
 
 func hasRuntimeManifestFile(dir string) bool {
 	for _, candidate := range []string{
-		filepath.Join(dir, "rendered", "lsapctl-runtime.json"),
-		filepath.Join(dir, "lsapctl-runtime.json"),
+		filepath.Join(dir, "rendered", "velactl-runtime.json"),
+		filepath.Join(dir, "velactl-runtime.json"),
 	} {
 		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
 			return true
@@ -929,8 +929,8 @@ func hasRuntimeManifestFile(dir string) bool {
 
 func readRuntimeManifestFromDir(dir string) (RuntimeManifest, error) {
 	candidates := []string{
-		filepath.Join(dir, "rendered", "lsapctl-runtime.json"),
-		filepath.Join(dir, "lsapctl-runtime.json"),
+		filepath.Join(dir, "rendered", "velactl-runtime.json"),
+		filepath.Join(dir, "velactl-runtime.json"),
 	}
 	var lastErr error
 	for _, candidate := range candidates {
@@ -943,7 +943,7 @@ func readRuntimeManifestFromDir(dir string) (RuntimeManifest, error) {
 		if err := json.Unmarshal(content, &manifest); err != nil {
 			return RuntimeManifest{}, fmt.Errorf("invalid runtime manifest %s: %w", candidate, err)
 		}
-		if manifest.SchemaVersion != "lsapctl.runtime/v1" {
+		if manifest.SchemaVersion != "velactl.runtime/v1" {
 			return RuntimeManifest{}, fmt.Errorf("unsupported runtime manifest schemaVersion %q in %s", manifest.SchemaVersion, candidate)
 		}
 		return manifest, nil
@@ -1160,7 +1160,7 @@ func copyFileAtomic(source string, target string, mode os.FileMode) error {
 	}
 	defer in.Close()
 
-	tmpFile, err := os.CreateTemp(filepath.Dir(target), ".lsapctl-bin-*")
+	tmpFile, err := os.CreateTemp(filepath.Dir(target), ".velactl-bin-*")
 	if err != nil {
 		return err
 	}

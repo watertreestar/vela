@@ -284,10 +284,10 @@ func isReservedSystemPath(lower string) bool {
 	if lower == "build-lock.json" ||
 		lower == "build-info.json" ||
 		lower == "final-config.json" ||
-		lower == "lsapctl" ||
-		lower == "lsapctl.exe" ||
-		lower == "lsapctl-src" ||
-		strings.HasPrefix(lower, "lsapctl-src/") ||
+		lower == "velactl" ||
+		lower == "velactl.exe" ||
+		lower == "velactl-src" ||
+		strings.HasPrefix(lower, "velactl-src/") ||
 		lower == "release-docs" ||
 		strings.HasPrefix(lower, "release-docs/") ||
 		lower == "rendered/install-config.json" ||
@@ -296,7 +296,7 @@ func isReservedSystemPath(lower string) bool {
 		lower == "rendered/components.json" ||
 		lower == "rendered/config-files.json" ||
 		lower == "rendered/release.env" ||
-		lower == "rendered/lsapctl-runtime.json" ||
+		lower == "rendered/velactl-runtime.json" ||
 		lower == "rendered/linux_package_packager.py" ||
 		strings.HasPrefix(lower, "rendered/runner-cache-") {
 		return true
@@ -398,7 +398,7 @@ func ValidateConfigFileContent(path string, content string) error {
 	return nil
 }
 
-// ValidPreservePath validates a Linux installDir-relative path preserved during lsapctl install.
+// ValidPreservePath validates a Linux installDir-relative path preserved during velactl install.
 func ValidPreservePath(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "\\") || strings.Contains(trimmed, "\\") {
