@@ -29,16 +29,17 @@ Recommended command surface:
 
 ```bash
 lsapctl doctor --manifest rendered/lsapctl-runtime.json
-lsapctl install --manifest rendered/lsapctl-runtime.json
+lsapctl install --manifest rendered/lsapctl-runtime.json [--skip-docker-load] [--backup-data]
 lsapctl start --manifest rendered/lsapctl-runtime.json
 lsapctl stop --manifest rendered/lsapctl-runtime.json
 lsapctl restart --manifest rendered/lsapctl-runtime.json
 lsapctl status --manifest rendered/lsapctl-runtime.json [--json]
 lsapctl restore --manifest rendered/lsapctl-runtime.json [--list | --backup <path>]
+lsapctl upgrade --package <archive.tar.gz|dir> [--sha256 <hex>] [--install-dir <dir>] [--backup-data] [--skip-docker-load] [--force] [--no-rollback] [--yes] [--json]
 lsapctl uninstall --manifest rendered/lsapctl-runtime.json
 ```
 
-`install`, `start`, `stop`, `restart`, `status`, and `uninstall` should run environment checks first. `doctor` runs checks only.
+`install`, `start`, `stop`, `restart`, `status`, `upgrade`, and `uninstall` run environment checks first. `doctor` runs checks only.
 
 Implemented CLI features:
 
@@ -46,8 +47,11 @@ Implemented CLI features:
 - colored and aligned check/status output
 - progress spinner for external commands
 - interactive install directory prompt
-- automatic backup before install
-- dynamic sudo re-exec for privileged operations
+- automatic backup before install and upgrade (skipping `preservePaths` by default unless `--backup-data` is passed)
+- automatic offline Docker image import (`docker load -i`, skippable with `--skip-docker-load`)
+- protected runtime paths (`preservePaths`, default `["data", "logs"]`) preserved across reinstalls and upgrades
+- declarative in-place `upgrade` with SHA-256 verification and automatic rollback on failure
+- dynamic sudo re-exec only when systemd/root privileges are actually required (pure Docker deployments run non-root without elevation)
 
 Shell completion:
 
@@ -106,7 +110,24 @@ List available backups or restore a previous install snapshot:
 
 `lsapctl restore` validates that the selected backup contains a valid `rendered/lsapctl-runtime.json`, stops active workloads in the current installation, creates a safety snapshot `<installDirName>-pre-restore-YYYYMMDD-HHMMSS` before replacing files, restores the target directory, and re-installs any systemd units from the restored snapshot.
 
-`lsapctl status --json` emits a single valid JSON object (`schemaVersion: "lsapctl.status/v1"`) containing `ok`, `doctor`, and per-workload structured status (`id`, `runtime`, `target`, `state`, `detail`) with no mixed plain text on stdout.
+`lsapctl status --json` emits a single valid JSON object (`schemaVersion: "lsapctl.status/v1"`) containing `ok`, `doctor`, and per-workload structured status (`id`, `runtime`, `target`, `state`, `detail`) with no mixed plain text on stdout. When `ok` is `false` (any doctor check or workload is unhealthy), `lsapctl status` exits with code `2`.
+
+### Offline Docker Image Loading & Protected Paths
+
+- **`preservePaths`** (from `rendered/lsapctl-runtime.json`, defaulting to `["data", "logs"]`):
+  - Re-installing or upgrading into an existing `installDir` preserves existing files and directories under `preservePaths` without overwriting them.
+  - Pre-install and pre-upgrade backups skip `preservePaths` by default to prevent large databases or logs from exhausting disk space; pass `--backup-data` to include them.
+- **Offline Docker images**:
+  - Components with `type == "docker-image"` and `!extract` are imported automatically via `docker load -i` during `install` and `upgrade`. Pass `--skip-docker-load` to skip importing images.
+
+### Declarative In-Place Upgrade & Auto-Rollback
+
+```bash
+./lsapctl upgrade --package /path/to/product-1.1.0.tar.gz --sha256 <expected-sha256> --yes
+./lsapctl upgrade --package /path/to/product-1.1.0.tar.gz --dry-run --json
+```
+
+`lsapctl upgrade` validates archive integrity (optional `--sha256`), rejects cross-product overwrites and accidental downgrades/same-version runs (unless `--force`), snapshots the current installation, syncs new files while preserving `preservePaths`, loads offline Docker images, restarts workloads, and runs post-upgrade health checks. If switching, starting, or health verification fails (and `--no-rollback` is not set), `lsapctl` automatically restores the pre-upgrade snapshot and restarts the previous version, emitting a single `lsapctl.upgrade/v1` JSON object under `--json`.
 
 The current implementation lives in:
 

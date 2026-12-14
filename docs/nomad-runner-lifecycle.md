@@ -146,7 +146,7 @@ Recommended production Linux runner variables:
 
 ```bash
 PACKAGING_RUNNER_IMAGE=packaging-runner:<version>
-PACKAGING_RUNNER_COMMAND='bun /app/package-runner.js'
+PACKAGING_RUNNER_COMMAND='bun /app/package-runner.ts'
 NOMAD_LINUX_NODE_CLASS=linux-packager
 RUNNER_BUN_CACHE_DIR=/var/cache/packaging/bun
 RUNNER_DAGGER_CACHE_DIR=/var/cache/packaging/dagger
@@ -270,13 +270,13 @@ sequenceDiagram
   API->>Nomad: register batch job
   API->>DB: queued + nomadJobId
   Nomad->>Host: start docker/raw_exec task
-  Host->>Runner: bun package-runner.js
+  Host->>Runner: bun package-runner.ts
   Runner->>API: claim task
   API->>DB: running + runnerId
   Runner->>API: heartbeat/logs
   Runner->>API: download locked private components through scoped proxy
   Runner->>Runner: generate pipeline-plan.json
-  Runner->>Host: dagger run linux-package.mjs
+  Runner->>Host: dagger run linux-package.ts
   Host->>Runner: export package artifact
   Runner->>API: upload artifact
   API->>S3: store artifact when ARTIFACT_STORE=s3
@@ -378,7 +378,7 @@ RUNNER_RESCHEDULE_ATTEMPTS=0
 RUNNER_DOCKER_PRIVILEGED=false
 NOMAD_LINUX_NODE_CLASS=linux-packager
 NOMAD_WINDOWS_NODE_CLASS=windows-packager
-WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.js'
+WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.ts'
 RUNNER_BUN_CACHE_DIR=/var/cache/packaging/bun
 RUNNER_DAGGER_CACHE_DIR=/var/cache/packaging/dagger
 DAGGER_DOCKER_SOCKET=/var/run/docker.sock

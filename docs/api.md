@@ -1,5 +1,7 @@
 # Vela API
 
+> Complete machine-readable contract: [OpenAPI 3.1 Specification](openapi.yaml)
+
 Base URL:
 
 ```text
@@ -10,10 +12,11 @@ http://localhost:8080
 
 Local development can keep `AUTH_ENABLED=false`. When `AUTH_ENABLED=true`, protected APIs require `Authorization: Bearer <token>`.
 
-Supported token types:
+Supported authentication & token types:
 
-- Static platform tokens: `AUTH_ADMIN_TOKEN`, `AUTH_OPERATOR_TOKEN`, `AUTH_QA_TOKEN`, `AUTH_PRODUCT_TOKEN`, `AUTH_VIEWER_TOKEN`, and the system-only `AUTH_RUNNER_TOKEN`.
-- OIDC/JWKS bearer JWT for human users when `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL` are configured.
+- **Built-in local accounts** (`POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/change-password`, and admin user CRUD under `/api/users`): issues signed platform session tokens (`pps_...`) backed by the session store when `AUTH_SESSION_STORE_ENABLED=true`, with support for initial bootstrap admin and mandatory first-login password rotation (`mustChangePassword`).
+- **Static platform tokens**: `AUTH_ADMIN_TOKEN`, `AUTH_OPERATOR_TOKEN`, `AUTH_QA_TOKEN`, `AUTH_PRODUCT_TOKEN`, `AUTH_VIEWER_TOKEN`, and the system-only `AUTH_RUNNER_TOKEN`.
+- **OIDC/JWKS bearer JWT** for human users when `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL` are configured.
 
 OIDC tokens require RS256 and JWKS signature, issuer, audience, `exp`, and optional `nbf` validation. The role claim defaults to `roles`; mapping uses `OIDC_ADMIN_ROLE`, `OIDC_OPERATOR_ROLE`, `OIDC_QA_ROLE`, `OIDC_PRODUCT_ROLE`, and `OIDC_VIEWER_ROLE`, with precedence `admin > operator > qa > product > viewer`. These are action-specific roles, not permission inheritance: operator cannot qualify QA or edit product notes. The audit actor id is `oidc:<subject>` (default claim `sub`). Runner APIs use `AUTH_RUNNER_TOKEN` plus the per-dispatch `X-Runner-Execution` capability, both from Nomad-secrets files only. `runner_e2e_cli.py` accepts its human operator/admin bearer only through `PACKAGING_OPERATOR_TOKEN` and its Nomad read token only through `NOMAD_TOKEN`; reports redact secrets.
 

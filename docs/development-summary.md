@@ -18,23 +18,23 @@
 ## 当前架构
 
 ```text
-React admin console with local shadcn/Radix-style primitives
-  -> Go Packaging API
-  -> PostgreSQL by default, JSON store for local fallback
+React 18 + Ant Design 5 (Strict TypeScript) web console
+  -> Go Packaging API (Conductor)
+  -> PostgreSQL 18 by default, JSON store for local fallback
   -> Nomad
-  -> Runner
-  -> Dagger for Linux pipeline
-  -> local or MinIO/RustFS-compatible artifact store
+  -> Bun / TypeScript Runner (package-runner.ts)
+  -> Dagger (or direct tar/Inno Setup/NSIS) packaging
+  -> local or S3-compatible (RustFS) / Astrum artifact store
 ```
 
 主要组件：
 
-- `conductor/`：Go API，负责产品、manifest、build、upload、approval、publish、runner task、Nomad 调度。
-- `studio/`：React 控制台，使用本地 shadcn/Radix-style primitives 和紧凑 dashboard 风格。
+- `conductor/`：Go API，负责产品、manifest、在线配置文件、build、upload、approval、publish、runner task、Nomad 调度。
+- `studio/`：严格 TypeScript 的 React 18 + Ant Design 5 控制台，采用紧凑中性管理后台风格与引导式 4 步产品编辑。
 - `products/`：产品 manifest 和默认配置。
-- `runner/`：Bun 编写的任务执行器，负责领取任务、下载组件、渲染上下文、调用 Dagger 或宿主打包命令、上传结果。
-- `lsapctl/`：Go 编写的 Linux 包内 CLI，负责安装、启动、停止、重启、状态、卸载、环境检查。
-- `infra/`：Nomad、MinIO、Windows runner 启动脚本等基础设施配置。
+- `runner/`：TypeScript / Bun 编写的任务执行器（`package-runner.ts`），负责领取任务、下载组件、渲染上下文、调用 Dagger / Inno Setup / NSIS 打包并上传结果。
+- `lsapctl/`：Go 编写的 Linux 包内 CLI，负责 `doctor`、安装、离线镜像加载、受保护目录保留、启停、状态、备份恢复（`restore`）、原地升级与自动回滚（`upgrade`）及卸载。
+- `infra/`：生产 Compose 部署（`deploy/`）、PG DDL（`postgres/`）、Nomad、Dagger、Prometheus 与 Grafana 配置。
 
 详细架构见：
 
@@ -400,10 +400,10 @@ Nomad 和宿主环境：
 
 目标：
 
-- 已完成产品列表、构建创建、配置编辑、构建详情、日志、审批发布、上传、Runner、通知和可复现报告的 dashboard 化。
-- 使用本地 shadcn/Radix-style primitives 建立统一布局和组件规范。
-- 用结构化表单承载大部分配置，保留高级 JSON 编辑。
-- 后续补 visual regression 和更多大表单拆分。
+- 已完成产品列表、引导式 4 步产品编辑、构建创建、在线分层配置编辑、构建详情、日志、审批发布、上传、Runner、多账号站内信通知和可复现报告的 dashboard 化。
+- 使用 React 18 + Ant Design 5 + 严格 TypeScript 及统一语义设计令牌（由 `scripts/ui_quality_gate.py` 强制门禁）建立布局与组件规范。
+- 用结构化表单承载大部分配置，保留高级 JSON 源码抽屉作为逃生舱。
+- 已覆盖 Vitest 单测、Playwright 桌面/移动端 E2E 与静态 UI 质量门禁。
 
 验收：
 

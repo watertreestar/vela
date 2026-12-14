@@ -15,7 +15,7 @@ flowchart LR
   API --> S3[(S3 / RustFS / Astrum<br/>inputs + installers + evidence)]
 
   Nomad --> LinuxRunner[Linux Runner<br/>Docker + Bun + optional Dagger]
-  Nomad --> WindowsRunner[Windows Runner<br/>raw_exec + Bun + Inno Setup + optional SignTool]
+  Nomad --> WindowsRunner[Windows Runner<br/>raw_exec + Bun + Inno Setup / NSIS + optional SignTool]
 
   LinuxRunner --> API
   WindowsRunner --> API
@@ -50,7 +50,7 @@ sequenceDiagram
   Runner->>API: POST /api/runner/tasks/{id}/heartbeat
   Runner->>API: download locked private components through build-scoped proxy
   Runner->>Runner: render config, templates & lsapctl-runtime.json
-  Runner->>Runner: Linux Dagger/tar (.tar.gz) or Windows Inno Setup + optional SignTool (.exe)
+  Runner->>Runner: Linux Dagger/tar (.tar.gz) or Windows Inno Setup / NSIS + optional SignTool (.exe)
   Runner->>API: POST /api/runner/tasks/{id}/artifacts/final & checksum
   API->>S3: store package + checksum
   Runner->>API: POST /api/runner/tasks/{id}/complete
@@ -106,7 +106,7 @@ flowchart TD
 
   Merge --> Final[Final Build Manifest]
   Final --> Linux[Render Linux manifest<br/>compose.yml, config files]
-  Final --> Windows[Render Windows setup<br/>Inno Setup setup.iss, config files]
+  Final --> Windows[Render Windows setup<br/>Inno Setup setup.iss / NSIS setup.nsi, metadata & config files]
   Final --> Runner[Runner Execution Context]
 ```
 
@@ -157,20 +157,21 @@ Components define where artifacts come from. Workloads define how artifacts run 
 
 | Requirement | Current status | Notes |
 |---|---:|---|
-| Product management | Implemented | `GET/POST /api/products`, Studio product list & creation/cloning |
-| Manifest & online config management | Implemented | JSON editor, schema validation, dry-run resolver preview, revisions/restore, online scoped config files (`default`/`profile`/`customer`) |
+| Product management | Implemented | `GET/POST /api/products`, Studio guided 4-step product editor, single-platform packaging view, creation/cloning |
+| Manifest & online config management | Implemented | Structured 4-step editor + JSON drawer, schema validation, dry-run resolver preview, revisions/restore, 4-layer online config files (`default`/`profile`/`customer`/`build`) |
 | Version selection | Implemented | Product manifest `versions`, component version catalog, GitLab/OCI resolution |
-| Build parameters | Implemented | target/profile/customer/channel/version/config/modules/component sources/Windows signing option |
-| Build records | Implemented | PostgreSQL default storage, JSON fallback available |
+| Build parameters | Implemented | target/profile/customer/channel/version/config/modules/component sources/per-build config overrides/Windows signing option |
+| Build records | Implemented | PostgreSQL 18 default storage, JSON fallback available |
 | QA qualification & Release governance | Implemented | Build release checks, QA qualification (`release_eligible`/`rejected`), `ProductRelease` dual-track docs + BuildLock Repackage, atomic `ChannelPointer` (`beta`/`rc`/`stable`) |
 | Download address | Implemented | `artifactUri`, `downloadUrl`, governed build/upload/release download endpoints |
 | Logs | Implemented | Runner/system logs, SSE streaming (`follow=true`), and heartbeat observability |
 | Runner claims task | Implemented | Build-scoped `POST /api/runner/tasks/{id}/claim` with `X-Runner-Execution` HMAC capability (`POST /api/runner/tasks/claim` retained for auth-disabled local compatibility only) |
-| Linux packaging | Implemented | Bun runner with Dagger (default) or local fallback, precompiled/built `lsapctl`, outputs verified `.tar.gz` + `.sha256` |
-| Windows packaging | Implemented | Nomad `raw_exec` Bun runner with built-in Inno Setup (`windows-installer.ts`) + optional SignTool signing (or custom `WINDOWS_PACKAGER_CMD` for candidate builds) |
-| Component repo selection | Implemented | UI and API support GitLab, OCI registry, component-version catalog, S3/Astrum, manual upload, and fixed sources |
+| Linux packaging | Implemented | Bun runner with Dagger (default) or local fallback, precompiled/built `lsapctl` (with offline `docker load`, `preservePaths`, `restore`, and `upgrade` auto-rollback), outputs verified `.tar.gz` + `.sha256` |
+| Windows packaging | Implemented | Nomad `raw_exec` Bun runner with built-in Inno Setup & NSIS dual engines (`windows-installer.ts`), custom metadata/`.ico` icon, zero-script auto-generation, and optional SignTool signing |
+| Component repo selection | Implemented | UI and API support GitLab, OCI registry, component-version catalog, S3/Astrum, manual upload, fixed sources, custom `targetPath` and safe `extract` |
 | Manual upload & artifact storage | Implemented | Upload endpoints, PostgreSQL metadata, local / S3-compatible (RustFS) / Astrum storage adapters |
 | Config override without script changes | Implemented | Resolver merges target/profile/customer/build overrides and online config files into immutable Build Lock |
+| Production deployment & security | Implemented | `infra/deploy/docker-compose.prod.yml`, PostgreSQL backup/restore CLI, same-origin CORS, security headers, SSRF webhook egress guard |
 
 Release gate enforcement is centralized through the build release-check API (`GET /api/builds/{id}/release-check`), QA qualification (`POST /api/builds/{id}/qa-qualification`), and `ProductRelease` governance endpoints, so Vela Studio can show exactly why a candidate Build or release channel transition is blocked before Conductor rejects the action. Candidate verification checks verified final + checksum artifact binding, Build Lock presence and target/profile/version consistency, and required component locks. Controlled release publication adds QA qualification for the target channel, fixed build and component versions, exact immutable component URIs/digests, controlled BuildLock Repackage verification, dual-track release document sign-off, Separation of Duties (for `stable`), and atomic `ChannelPointer` updates.
 

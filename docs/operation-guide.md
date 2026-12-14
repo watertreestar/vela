@@ -40,7 +40,7 @@ Vela 是一个内部安装包构建控制台，用来集中管理产品打包配
 
 ```text
 conductor/              Go API 服务
-studio/             React + Radix 管理后台
+studio/             React 18 + Ant Design 5 + Strict TypeScript 管理后台
 products/             产品 Manifest、Profile 覆盖、客户覆盖
 runner/               Bun Runner，负责领取任务和执行打包
 infra/nomad/          Nomad Linux/Windows 节点配置
@@ -852,7 +852,7 @@ cd runner
 PACKAGING_API_URL=http://localhost:8080 \
 TARGET=linux \
 S3_PUBLIC_URL=http://localhost:9000 \
-bun package-runner.js
+bun package-runner.ts
 ```
 
 Windows PowerShell 示例：
@@ -862,7 +862,7 @@ cd runner
 $env:PACKAGING_API_URL="http://localhost:8080"
 $env:TARGET="windows"
 $env:S3_PUBLIC_URL="http://localhost:9000"
-bun package-runner.js
+bun package-runner.ts
 ```
 
 本地调试流程：
@@ -917,7 +917,7 @@ DRY_RUN=false
 NOMAD_ADDR=http://<nomad-server>:4646
 PACKAGING_API_URL=http://<api-host>:8080
 PACKAGING_RUNNER_IMAGE=packaging-runner:local
-PACKAGING_RUNNER_COMMAND='bun /app/package-runner.js'
+PACKAGING_RUNNER_COMMAND='bun /app/package-runner.ts'
 NOMAD_LINUX_NODE_CLASS=linux-packager
 RUNNER_BUN_CACHE_DIR=/var/cache/packaging/bun
 RUNNER_DAGGER_CACHE_DIR=/var/cache/packaging/dagger
@@ -1012,7 +1012,7 @@ DRY_RUN=false
 NOMAD_ADDR=http://<nomad-server>:4646
 PACKAGING_API_URL=http://<api-host>:8080
 NOMAD_WINDOWS_NODE_CLASS=windows-packager
-WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.js'
+WINDOWS_RUNNER_COMMAND='bun C:\packaging-runner\package-runner.ts'
 ```
 
 真实 Windows 安装包命令示例：
