@@ -1,245 +1,137 @@
+<div align="center">
+
+<img src="docs/assets/vela-hero-en.png" alt="Vela — Enterprise Offline Packaging & Release Control Plane for Linux and Windows" width="100%" />
+
+<br />
+
 # Vela
 
-[简体中文](./README.md) | **English**
+**Enterprise Offline Packaging & Release Control Plane for Linux and Windows Delivery**
 
-Enterprise packaging and release control plane for Linux and Windows offline installer builds.
+[简体中文](./README.md) · **English**
 
-Define products declaratively, layer configuration files online, lock every artifact and variable into an immutable `BuildLock`, and dispatch audited packaging builds without maintaining scattered per-product build scripts.
+<p>
+  <a href="https://github.com/watertreestar/vela/actions/workflows/vela-ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/watertreestar/vela/vela-ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" />
+  </a>
+  <img src="https://img.shields.io/badge/Targets-Linux%20.tar.gz%20%7C%20Windows%20.exe-2458d5?style=flat-square" alt="Targets" />
+  <img src="https://img.shields.io/badge/Installers-velactl%20%7C%20Inno%20Setup%20%7C%20NSIS-0e7490?style=flat-square" alt="Installers" />
+  <img src="https://img.shields.io/badge/Control%20Plane-Go%201.25+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go" />
+  <img src="https://img.shields.io/badge/Studio-React%2018%20%2B%20Ant%20Design%205-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Studio" />
+  <img src="https://img.shields.io/badge/Database-PostgreSQL%2018-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" />
+</p>
+
+<p>
+  <a href="#why-vela">Why Vela</a> ·
+  <a href="#feature-matrix">Feature Matrix</a> ·
+  <a href="#end-to-end-delivery-flow">Delivery Flow</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#technical-documentation">Documentation</a>
+</p>
+
+</div>
 
 ---
 
-## Key Capabilities
+## Why Vela
 
-- **Dual-Target Offline Installer Delivery**:
-  - **Linux (`.tar.gz`)**: Ships with `velactl` as the sole package lifecycle CLI, supporting automatic offline Docker image loading (`docker load`), protected data directories (`preservePaths`, defaulting to `data` and `logs`), backup/restore (`restore`), and declarative in-place `upgrade` with automatic rollback on failure.
-  - **Windows (`.exe`)**: Built-in **Inno Setup & NSIS** dual installer engines, customizable installer metadata and `.ico` icon upload, zero-script auto-generation when no custom script is supplied, and **optional per-build/release code signing** (fail-closed when requested without a configured signing command, with explicit signed/unsigned audit records).
-- **Self-Service Product Modeling & Layered Config Files**:
-  - **Guided 4-Step Product Editor** (Basics → Single-Platform Packaging → Component Sources → Workloads & Runtime Defaults) with platform enable/stash-on-disable, live required-field validation, and jump-to-field navigation.
-  - **Self-Service Component Management**: Supports OCI images, component catalog versions, GitLab Generic Packages / Job Artifacts / Container Registry, S3 / Astrum, fixed URLs, and manual uploads, with explicit in-package placement (`targetPath`) and safe archive extraction (`extract`).
-  - **4-Layer Online Config File Overrides**: `Product Default → Profile (QA/Prod) → Customer → Per-Build Override`, with `{{variable}}` template rendering, `secret:<name>` reference scanning, and read-only fallback for legacy on-disk templates.
-- **Immutable BuildLock & Release Governance**:
-  - Every build locks exact component digests (SHA-256 / OCI Digest), placement paths, rendered config files, and runtime parameters into an immutable `BuildLock`.
-  - End-to-end release governance: Candidate Build → QA Qualification (`beta` / `rc` / `stable` gates) → `ProductRelease` (dual-track product & engineering notes + controlled `release_repackage`) → atomic `ChannelPointer` promotion and signed release evidence archival.
-- **Enterprise Security, Identity & Observability**:
-  - Built-in local user accounts + standard OIDC/PKCE Token Broker + fine-grained RBAC (`admin` / `operator` / `qa` / `product` / `viewer`) + multi-reader per-user Inbox notifications.
-  - Governed Secret References (`env` / `file` / `sops` / `vault` / `nomad` backends; secret values are never stored in Vela's database, sent to the browser, or written to logs).
-  - Security baseline (same-origin CORS lockdown, security headers, webhook SSRF protection, HMAC-signed audit archives with S3 Object Lock WORM retention) + Prometheus, Grafana, and Alertmanager rules.
+On-premises and air-gapped software teams often struggle with the same operational drag: fragile per-product packaging scripts, code edits just to tweak a customer port or config file, blurred boundaries between test builds and official releases, and risky Linux field upgrades with no rollback safety net.
+
+**Vela turns packaging and release governance into one unified control plane**:
+
+| Traditional Scripted Packaging | Vela Productized Delivery |
+|---|---|
+| Per-product Shell / Inno scripts that require code changes for config tweaks | **Declarative product modeling & 4-layer online config files** — self-service packaging without editing build scripts |
+| Unverified inputs and drifting artifact versions make field issues hard to reproduce | **Immutable `BuildLock`** pinning every component SHA-256 / OCI Digest, target path, and rendered configuration |
+| Ad-hoc `install.sh` / `upgrade.sh` scripts risk wiping customer data on upgrade | **Embedded `velactl` CLI** with offline `docker load`, `data`/`logs` protection, and automatic rollback on failed upgrades |
+| Tightly coupled Windows scripts and mandatory signing block internal test builds | **Inno Setup & NSIS dual engines + optional code signing** with zero-script auto-generation and fail-closed auditing |
+| Test artifacts leak into production without clear QA sign-off or audit trails | **Multi-channel QA gates, `ProductRelease` governance, and atomic channel promotion** with signed evidence archives |
 
 ---
 
-## Architecture Overview
+## Feature Matrix
+
+### 1. Product Modeling & Layered Configuration
+
+| Feature | Status | Product Value |
+|---|:---:|---|
+| **Guided 4-Step Product Editor** | ✅ | Basics → Single-Platform Packaging → Component Sources → Workloads & Defaults, with live validation, jump-to-field fixes, and draft stashing when toggling platforms |
+| **Multi-Source Component Management** | ✅ | Supports OCI images, component catalog versions, GitLab Packages / Job Artifacts / Registry, S3 / Astrum, fixed URLs, and manual uploads |
+| **Custom Placement & Safe Extraction** | ✅ | Declare exact in-package paths (`targetPath`) and optional `.tar.gz`/`.tgz`/`.zip` extraction with traversal and symlink-escape protection |
+| **4-Layer Online Config Files** | ✅ | `Product Default → Profile (QA/Prod) → Customer → Per-Build Override`, with `{{variable}}` rendering, live preview, and read-only on-disk template fallback |
+
+### 2. Dual-Target Offline Installer Delivery
+
+| Feature | Status | Product Value |
+|---|:---:|---|
+| **Linux Offline Packages (`.tar.gz`)** | ✅ | Ships with **`velactl`** as the sole lifecycle CLI (`doctor`, `install`, `start`, `stop`, `restart`, `status`, `restore`, `upgrade`, `uninstall`) |
+| **Automatic Offline Docker Load** | ✅ | `velactl install` and `upgrade` automatically import bundled offline image tarballs via `docker load -i` for air-gapped hosts |
+| **Protected Runtime Data Paths** | ✅ | Preserves `data` and `logs` (customizable via `preservePaths`) across reinstalls/upgrades and skips them during default backups to prevent disk exhaustion |
+| **In-Place Upgrade & Auto-Rollback** | ✅ | `velactl upgrade` enforces SHA-256 checks, downgrade/cross-product guards, and automatically rolls back to the pre-upgrade snapshot on any failure |
+| **Windows Dual-Engine Installers (`.exe`)** | ✅ | Built-in **Inno Setup** and **NSIS** engines with zero-script auto-generation that packages every locked component and config file |
+| **Windows Branding & Optional Signing** | ✅ | Customize App Name, App ID, Publisher, Copyright, License, and `.ico` upload; enable or skip code signing per build or release with explicit audit status |
+
+### 3. Release Governance & Collaboration
+
+| Feature | Status | Product Value |
+|---|:---:|---|
+| **Immutable `BuildLock` & Live Logs** | ✅ | Locks exact digests, configs, and runtime settings per build, paired with live SSE log streaming and visual execution graphs |
+| **Multi-Channel QA Qualification** | ✅ | Guided gate checks across `beta`, `rc`, and `stable` channels, enforcing fixed versions and separation of duties for `stable` |
+| **Product Releases (`ProductRelease`)** | ✅ | Dual-track Product & Engineering release notes, controlled `release_repackage`, and atomic channel pointer updates |
+| **Multi-Reader Inbox Notifications** | ✅ | Per-account read tracking for build, approval, and release events with deep links directly to the target resource |
+
+### 4. Security, Identity & Operations
+
+| Feature | Status | Product Value |
+|---|:---:|---|
+| **Built-in Local Accounts + OIDC / PKCE** | ✅ | Local user management, mandatory first-login password rotation, enterprise OIDC discovery/broker, and revocable server-side sessions |
+| **Fine-Grained RBAC** | ✅ | Dedicated roles (`admin`, `operator`, `qa`, `product`, `viewer`) plus build-scoped `runner` execution capabilities |
+| **Zero-Storage Secret References** | ✅ | Govern `secret:<name>` metadata and rotation across `env`, `file`, `sops`, `vault`, and `nomad` backends — secret values never enter Vela's DB or browser |
+| **Production Security & Observability** | ✅ | Same-origin CORS lockdown, security headers, webhook SSRF guard, signed WORM audit archives, plus Prometheus, Grafana, and Alertmanager rules |
+
+---
+
+## End-to-End Delivery Flow
 
 ```mermaid
 flowchart LR
-  User[Product / Eng / QA / Ops] --> Studio[Vela Studio<br/>React 18 + Ant Design 5 + Strict TS]
-  Studio --> Conductor[Conductor API<br/>Go Control Plane]
-
-  Conductor --> PG[(PostgreSQL 18<br/>Default Store / JSON Fallback)]
-  Conductor --> Nomad[Nomad Scheduler<br/>ACL + Task Variables]
-  Conductor --> Store[(S3 / RustFS / Astrum<br/>Inputs / Installers / Evidence)]
-
-  Nomad --> LinuxRunner[Linux Runner<br/>Docker + Bun + Optional Dagger]
-  Nomad --> WinRunner[Windows Runner<br/>raw_exec + Bun + Inno / NSIS + Optional SignTool]
-
-  LinuxRunner --> Conductor
-  WinRunner --> Conductor
+  A["1. Model Product<br/>4-step guided platform, component<br/>& 4-layer config setup"] --> B["2. Build & Lock<br/>Immutable BuildLock<br/>Linux .tar.gz & Windows .exe"]
+  B --> C["3. QA Gate & Release<br/>Channel checks, dual-track notes<br/>Atomic beta / rc / stable"]
+  C --> D["4. Field Delivery<br/>Linux velactl install & rollback upgrade<br/>Windows wizard & optional signing"]
 ```
-
-Further architecture & runtime reading:
-- [Architecture, Data Flow & State Machines](docs/architecture.md)
-- [Nomad & Dagger Architecture Deep Dive (ZH)](docs/nomad-and-dagger-architecture.md)
-- [velactl Runtime & Upgrade Contract](docs/velactl-runtime.md)
-
----
-
-## Repository Structure
-
-| Directory | Description |
-|---|---|
-| `conductor/` | Go control-plane API service (manifests, BuildLock resolver, release governance, RBAC/OIDC, Nomad scheduling, S3/Astrum/GitLab integrations) |
-| `studio/` | Strict TypeScript React 18 + Ant Design 5 web console |
-| `runner/` | TypeScript / Bun thin task runner (build-scoped task claim, digest-verified downloads, config rendering, Linux `.tar.gz` & Windows `.exe` packaging) |
-| `velactl/` | Go lifecycle CLI embedded in Linux packages (`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`) |
-| `products/` | Sample product manifests and default templates (e.g., `products/lsap/product.json`) |
-| `infra/` | Infrastructure & operations assets: `deploy/` (production Compose & backup units), `postgres/` (initial DDL), `nomad/`, `dagger/`, `prometheus/`, `grafana/` |
-| `scripts/` | Python 3 unified verification CLI (`verify_cli.py`), UI quality gate (`ui_quality_gate.py`), Git hooks (`git_hooks_cli.py`), PG backup CLI (`pg_backup_cli.py`), and live checks |
-| `docs/` | Architecture docs, API & OpenAPI 3.1 spec, production runbook, and dual requirement specs (`docs/requirements/`) |
 
 ---
 
 ## Quick Start
 
-### 1. Production / Staging Deployment (Docker Compose)
-
-The official production stack lives in `infra/deploy/docker-compose.prod.yml` (PostgreSQL 18 + Conductor + same-origin Nginx-hosted Studio):
+Launch the complete production-ready stack (PostgreSQL 18 + Conductor + same-origin Nginx-hosted Studio) with Docker Compose:
 
 ```bash
-# 1. Copy and populate private environment file (replace every CHANGE_ME; never commit to Git)
+# 1. Create a private environment file (replace all CHANGE_ME placeholders)
 cp infra/deploy/.env.production.example /etc/vela/prod.env
 chmod 600 /etc/vela/prod.env
 
-# 2. Validate compose configuration and start services
-docker compose -f infra/deploy/docker-compose.prod.yml --env-file /etc/vela/prod.env config --quiet
+# 2. Start Vela
 docker compose -f infra/deploy/docker-compose.prod.yml --env-file /etc/vela/prod.env up -d --build
 
 # 3. Verify health
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-See [Production Deployment, Backup & Rollback Runbook (ZH)](docs/production-deployment-runbook.md) for the pre-flight checklist, Nginx/Caddy TLS termination, scheduled PostgreSQL backup/restore drills, and rollback procedures.
-
-### 2. Local Development
-
-#### Backing Services (PostgreSQL / RustFS / Optional Nomad)
-
-```bash
-# Start local PostgreSQL (or connect to an existing PG 16+/18 instance)
-docker compose up -d postgres
-
-# Local S3-compatible artifact testing uses RustFS
-docker compose up -d rustfs
-
-# Optional: local Linux Nomad node (mounts Docker socket, sets meta.node_class=linux-packager)
-docker compose --profile nomad-container up -d nomad
-```
-
-#### Start Conductor API (Go)
-
-```bash
-cd conductor
-go run ./cmd/server
-```
-
-Listens on `:8080` by default with PostgreSQL storage and `DRY_RUN=true`. Set `DRY_RUN=false`, `NOMAD_ADDR`, and `PACKAGING_RUNNER_IMAGE` to submit real Nomad jobs.
-
-#### Start Studio Console (Node.js 22+)
-
-```bash
-cd studio
-npm ci
-npm run dev
-```
-
-#### Run / Build Runner (Bun) and `velactl`
-
-```bash
-# Run the runner once locally against a queued build
-cd runner
-bun install --frozen-lockfile
-bun package-runner.ts
-
-# Build the Linux runner container image (from repo root)
-docker build -f runner/Dockerfile -t packaging-runner:local .
-
-# Build velactl
-cd velactl
-go build -o ../dist/velactl .
-./../dist/velactl --help
-```
+> For TLS reverse-proxy setup, scheduled PostgreSQL backups, and local developer setup, see the technical documentation links below.
 
 ---
 
-## Verification & CI Trust Chain
+## Technical Documentation
 
-Vela enforces tiered cumulative verification through `scripts/verify_cli.py` (local and fixture checks never substitute for live environment acceptance):
+All architectural deep dives, environment references, CLI contracts, and operational runbooks live under `docs/`:
 
-```bash
-# Install cross-platform local Git hooks (pre-commit / pre-push)
-python scripts/git_hooks_cli.py install
-
-# Tiered verification: static -> unit -> e2e -> live (cumulative by default)
-python scripts/verify_cli.py check --suite static --json
-python scripts/verify_cli.py check --suite unit --json
-python scripts/verify_cli.py check --suite e2e --json
-
-# Run a single suite only (does not imply other suites passed)
-python scripts/verify_cli.py check --suite static --only-suite --json
-
-# Studio checks
-cd studio
-npm run typecheck
-npm test -- --run
-npm run build
-npm run test:e2e
-```
-
-Both CI pipelines (`.github/workflows/vela-ci.yml` and `.gitlab-ci.yml`) treat `scripts/verify_cli.py` and `scripts/git_hooks_cli.py check` as the single source of truth:
-- **static**: `git diff --check`, TypeScript ratchet (zero new non-TS business files), Go `go vet`, Studio `tsc --noEmit`, `ui_quality_gate.py`, Runner typecheck/bundle, Prometheus & Alertmanager config validation.
-- **unit**: Conductor unit & core `-race` suites, `velactl -race`, Studio Vitest, Runner `bun test`, Python `unittest`, Fixture Golden.
-- **e2e**: Studio production build, Playwright Desktop + Mobile Chrome E2E, Nomad lifecycle & Runner Auth protocol fixtures.
-- **live**: Controlled isolated verification against real PostgreSQL, S3/RustFS Object Lock, GitLab, Nomad Linux/Windows runners, Inno Setup + SignTool, OIDC, and notification routing (see [Production Readiness Acceptance](docs/production-readiness.md)).
-
----
-
-## Documentation Index
-
-### Architecture & Runtime
-- [Architecture, Data Flow & State Machines](docs/architecture.md)
-- [Nomad & Dagger Architecture Deep Dive (ZH)](docs/nomad-and-dagger-architecture.md)
-- [velactl Runtime, Offline Image Loading & Upgrade Contract](docs/velactl-runtime.md)
-- [Nomad Runner Lifecycle](docs/nomad-runner-lifecycle.md)
-- [Build Execution Graph](docs/build-execution-graph.md)
-- [Development Summary (ZH)](docs/development-summary.md)
-
-### Deployment, Security & Operations
-- [Production Deployment, Backup & Rollback Runbook (ZH)](docs/production-deployment-runbook.md)
-- [Production Readiness & Live Acceptance](docs/production-readiness.md)
-- [Operation Guide (ZH)](docs/operation-guide.md)
-- [Local Acceptance Guide](docs/local-acceptance.md)
-- [Secret Reference Management](docs/secret-reference-management.md)
-- [Auth-Enabled Runner E2E Contract](docs/runner-auth-e2e.md)
-
-### API & Schema Contracts
-- [API Overview & Authentication](docs/api.md)
-- [OpenAPI 3.1 Specification](docs/openapi.yaml)
-- [Product Manifest JSON Schema](docs/product-manifest.schema.json)
-- [Component Output Manifest Contract](docs/component-output-manifest.md)
-- [GitLab Component Integration](docs/gitlab-component-integration.md)
-- [Error Handling & Error Codes](docs/error-handling.md)
-
-### Plans & Requirement Specifications
-- [Milestone / Phase Status Board](plans.md)
-- [Guided Product Editor UX](docs/requirements/product-editor-guided-ux.human.md) ([AI Spec](docs/requirements/product-editor-guided-ux.ai-spec.md))
-- [P0 Dual-Target Packaging Delivery](docs/requirements/p0-dual-target-packaging-delivery.human.md) ([AI Spec](docs/requirements/p0-dual-target-packaging-delivery.ai-spec.md))
-- [Custom Components, Online Config Files & Upgrade Locking](docs/requirements/product-components-config-files-and-packaging.human.md) ([AI Spec](docs/requirements/product-components-config-files-and-packaging.ai-spec.md))
-- [Optional Windows Signing, Manifest UX & CI Trust Chain](docs/requirements/optional-signing-manifest-ux-and-ci-trust.human.md) ([AI Spec](docs/requirements/optional-signing-manifest-ux-and-ci-trust.ai-spec.md))
-- [Product Releases & GitLab Hub](docs/requirements/release-and-gitlab-hub.human.md) ([AI Spec](docs/requirements/release-and-gitlab-hub.ai-spec.md))
-
----
-
-## Key Environment Variables
-
-See [`infra/deploy/.env.production.example`](infra/deploy/.env.production.example) for the complete production environment template. Core settings:
-
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `8080` | Conductor API listen port |
-| `STORE_DRIVER` | `postgres` | Storage driver (`postgres` default; `json` for local fallback only) |
-| `DATABASE_URL` | `postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable` | PostgreSQL connection URI |
-| `DRY_RUN` | `true` | Set `false` to submit real Nomad packaging jobs |
-| `AUTH_ENABLED` | `false` | Must be `true` in production to enforce sessions, OIDC, and RBAC |
-| `AUTH_SESSION_STORE_ENABLED` | `false` | Persists issued platform sessions in the store to enable server-side revocation |
-| `AUTH_SESSION_HMAC_KEY` | — | Session signing key (required in production, >= 32 random bytes) |
-| `AUTH_RUNNER_TOKEN` | — | Runner bearer token (delivered strictly via Nomad Task Variables, never env/logs) |
-| `RUNNER_EXECUTION_HMAC_KEY` | — | Per-dispatch runner execution capability signing key (Conductor-only) |
-| `CORS_ALLOWED_ORIGINS` | empty | Same-origin only by default when `DRY_RUN=false` |
-| `NOTIFICATION_ALLOW_PRIVATE_NETWORKS` | `false` | Blocks webhook egress to loopback/RFC1918/metadata IPs by default (SSRF protection) |
-| `ARTIFACT_STORE` | `local` / `s3` | Bootstrap fallback; day-two changes are hot-applied via Studio Settings |
-| `SECRET_BACKEND` | `env` | `env`, `file`, `sops`, `vault`, or `nomad`; hot-verified and switched via Studio |
-| `PACKAGING_RUNNER_COMMAND` | `bun /app/package-runner.ts` | Linux Nomad runner command |
-| `WINDOWS_RUNNER_COMMAND` | `bun C:\packaging-runner\package-runner.ts` | Windows Nomad runner command |
-| `WINDOWS_SIGNING_CMD` | — | Optional Windows signing command; fail-closed if signing is requested without it |
-
----
-
-## Development Conventions
-
-- **Automation Scripts**: Use Python 3 across platforms; do not add generic PowerShell automation scripts.
-- **Strict TypeScript**: All new or refactored modules in `studio/` and `runner/` must use `.ts` / `.tsx` with `strict` enabled (enforced by the zero-new-JS ratchet gate).
-- **Naming Style**:
-  - Go identifiers: `MixedCaps` (e.g., `RequestID`, `BuildLock`);
-  - API JSON fields: `camelCase` (e.g., `productId`, `correlationId`);
-  - Structured logs & Prometheus metrics: `snake_case` (e.g., `request_id`, `duration_ms`);
-  - Error codes: `SCREAMING_SNAKE_CASE` (e.g., `BUILD_STATE_CONFLICT`);
-  - Gate & validation IDs: dotted `kebab-case` (e.g., `release.fixed-version`).
-- Full repository guidelines and acceptance gates are documented in [`AGENTS.md`](AGENTS.md).
+| Category | Links |
+|---|---|
+| **Architecture & Runners** | [Architecture & State Machines](docs/architecture.md) · [Nomad & Dagger Deep Dive (ZH)](docs/nomad-and-dagger-architecture.md) · [Nomad Runner Lifecycle](docs/nomad-runner-lifecycle.md) · [Runner Guide](runner/README.md) |
+| **Embedded Linux CLI** | [`velactl` Runtime, Offline Image Loading & Upgrade Contract](docs/velactl-runtime.md) |
+| **Deployment & Operations** | [Production Deployment, Backup & Rollback Runbook (ZH)](docs/production-deployment-runbook.md) · [Production Readiness & Live Gates](docs/production-readiness.md) · [Operations & Local Dev Guide (ZH)](docs/operation-guide.md) · [Local Acceptance](docs/local-acceptance.md) · [Production Env Template](infra/deploy/.env.production.example) |
+| **Security & Governance** | [Secret Reference Management](docs/secret-reference-management.md) · [Auth-Enabled Runner E2E Contract](docs/runner-auth-e2e.md) |
+| **API & Contracts** | [API Overview & Auth](docs/api.md) · [OpenAPI 3.1 Spec](docs/openapi.yaml) · [Product Manifest Schema](docs/product-manifest.schema.json) · [GitLab Integration](docs/gitlab-component-integration.md) · [Error Handling](docs/error-handling.md) |
+| **Roadmap & Guidelines** | [Milestone / Phase Status Board](plans.md) · [Requirement Specifications](docs/requirements/) · [Repository Rules & Gates](AGENTS.md) |

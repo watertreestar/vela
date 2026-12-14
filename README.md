@@ -1,245 +1,137 @@
+<div align="center">
+
+<img src="docs/assets/vela-hero-zh.png" alt="Vela — 企业级 Linux 与 Windows 离线安装包构建与发布控制面" width="100%" />
+
+<br />
+
 # Vela
 
-**简体中文** | [English](./README.en.md)
+**面向 Linux 与 Windows 交付场景的企业级离线安装包构建与发布控制面**
 
-面向 Linux 与 Windows 交付场景的企业级安装包构建与发布控制面。
+**简体中文** · [English](./README.en.md)
 
-通过声明式产品定义、分层在线配置、不可变构建锁（`BuildLock`）与受控执行器，让团队无需维护分散的打包脚本即可稳定产出可审计、可回滚的离线安装包。
+<p>
+  <a href="https://github.com/watertreestar/vela/actions/workflows/vela-ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/watertreestar/vela/vela-ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status" />
+  </a>
+  <img src="https://img.shields.io/badge/Targets-Linux%20.tar.gz%20%7C%20Windows%20.exe-2458d5?style=flat-square" alt="Targets" />
+  <img src="https://img.shields.io/badge/Installers-velactl%20%7C%20Inno%20Setup%20%7C%20NSIS-0e7490?style=flat-square" alt="Installers" />
+  <img src="https://img.shields.io/badge/Control%20Plane-Go%201.25+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go" />
+  <img src="https://img.shields.io/badge/Studio-React%2018%20%2B%20Ant%20Design%205-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Studio" />
+  <img src="https://img.shields.io/badge/Database-PostgreSQL%2018-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" />
+</p>
+
+<p>
+  <a href="#为什么选择-vela">为什么选择 Vela</a> ·
+  <a href="#功能特性矩阵">功能特性矩阵</a> ·
+  <a href="#端到端交付流程">交付流程</a> ·
+  <a href="#快速部署体验">快速体验</a> ·
+  <a href="#技术文档与参考">技术文档</a>
+</p>
+
+</div>
 
 ---
 
-## 核心能力
+## 为什么选择 Vela
 
-- **双端离线安装包交付**：
-  - **Linux（`.tar.gz`）**：内置统一生命周期 CLI `velactl`，支持离线 Docker 镜像自动导入（`docker load`）、受保护目录保留（`preservePaths`，默认 `data` / `logs`）、备份恢复（`restore`）与声明式原地升级及故障自动回滚（`upgrade`）。
-  - **Windows（`.exe`）**：内置 **Inno Setup / NSIS** 双安装器引擎，支持应用元数据与 `.ico` 图标自定义、零手写脚本自动生成安装脚本，以及构建/发布时**可选代码签名**（Fail-Closed，明确审计「已签名 / 未签名」）。
-- **自助式产品建模与在线分层配置**：
-  - **4 步引导式产品编辑**（基础信息 → 单平台全宽打包配置 → 组件来源 → 工作负载与默认运行时），支持平台启用/暂存恢复、实时必填校验与一键定位。
-  - **组件自助管理**：支持 OCI 镜像、组件目录版本、GitLab Package / Job Artifact / Registry、S3 / Astrum、固定链接与手动上传，支持自定义包内落盘路径（`targetPath`）与安全自动解压（`extract`）。
-  - **四层在线配置文件覆盖**：`产品默认 → 环境覆盖（QA/Prod）→ 客户覆盖 → 单次构建临时覆盖`，支持 `{{变量}}` 模板渲染与 `secret:<name>` 引用扫描，并兼容存量磁盘模板兜底。
-- **不可变构建锁与发布治理**：
-  - 每次构建固化组件摘要（SHA-256 / OCI Digest）、落盘路径、配置文件与运行时参数为不可变 `BuildLock`。
-  - 完整发布治理闭环：候选构建 → QA 验收（`beta` / `rc` / `stable` 门禁）→ 正式发布单（`ProductRelease`，产品/研发双轨说明 + 受控 `release_repackage`）→ 原子切换发布通道指针（`ChannelPointer`）与发布证据归档。
-- **企业级安全、身份与可观测性**：
-  - 内置本地账号体系 + 标准 OIDC / PKCE Token Broker + 细粒度 RBAC（`admin` / `operator` / `qa` / `product` / `viewer`）+ 多账号独立已读站内信。
-  - 密钥引用治理（支持 `env` / `file` / `sops` / `vault` / `nomad` 后端，密钥值绝不落库、不进浏览器、不入日志）。
-  - 安全基线（同源 CORS 收口、安全响应头、Webhook SSRF 防护、可签名审计归档与 S3 Object Lock WORM 保留）+ Prometheus / Grafana / Alertmanager 观测规则。
+私有化与离线交付团队通常面临同样的困境：每个产品维护一套脆弱的打包脚本，改一个客户端口或配置文件就要改仓库重打，测试包和正式包边界模糊，Linux 现场升级怕误删数据、失败难回滚。
+
+**Vela 将“打包”和“发布”产品化为一个统一控制面**：
+
+| 传统脚本打包痛点 | Vela 产品化解决方案 |
+|---|---|
+| 每个产品维护独立 Shell / Inno 脚本，换配置就要改代码 | **声明式产品建模 + 四层在线配置覆盖**，控制台自助调整组件与配置文件，零手写脚本出包 |
+| 构建物与来源版本脱节，现场出问题无法复现包内组成 | **不可变构建锁（`BuildLock`）**，固化每个组件 SHA-256 / OCI Digest、落盘路径与渲染配置 |
+| Linux 客户现场靠手写 `install.sh` / `upgrade.sh`，升级风险高 | **统一包内 CLI `velactl`**，自动离线 `docker load`、保留 `data`/`logs`，原地升级失败自动回滚 |
+| Windows 打包与代码签名强耦合，缺证书无法出内部测试包 | **Inno Setup / NSIS 双引擎 + 可选代码签名**，支持自定义图标与元数据，Fail-Closed 安全审计 |
+| 测试候选与正式发版混用，缺少跨角色门禁与证据留痕 | **QA 多通道门禁 + 正式发布单 + 原子通道切换**，全流程审计事件与可验证发布证据归档 |
 
 ---
 
-## 架构总览
+## 功能特性矩阵
+
+### 1. 产品建模与在线配置
+
+| 能力 | 状态 | 产品价值说明 |
+|---|:---:|---|
+| **引导式 4 步产品编辑** | ✅ | 基础信息 → 单平台全宽打包 → 组件来源 → 工作负载与默认配置，内置必填校验、缺项一键定位与平台停用草稿暂存 |
+| **多源组件自助管理** | ✅ | 支持 OCI 镜像、组件目录版本、GitLab Package / Job Artifact / Registry、S3 / Astrum、固定链接与手动上传 |
+| **自定义包内落盘与安全解压** | ✅ | 声明任意组件包内目标路径（`targetPath`）与可选自动解压（`.tar.gz`/`.tgz`/`.zip`），内置防目录穿越与软链逃逸校验 |
+| **四层在线配置文件覆盖** | ✅ | `产品默认 → 环境覆盖（QA/Prod）→ 客户覆盖 → 单次构建临时覆盖`，支持 `{{变量}}` 渲染、生效预览与存量磁盘模板兜底 |
+
+### 2. 双端离线安装包交付
+
+| 能力 | 状态 | 产品价值说明 |
+|---|:---:|---|
+| **Linux 离线安装包（`.tar.gz`）** | ✅ | 产物自带唯一生命周期工具 **`velactl`**（`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`） |
+| **离线 Docker 镜像自动导入** | ✅ | `velactl install` / `upgrade` 自动识别并执行 `docker load -i`，无需客户机联网拉取镜像 |
+| **运行数据目录保护** | ✅ | 重装与升级默认保护 `data`、`logs`（支持自定义 `preservePaths`）不被覆盖，默认备份自动跳过数据目录防打满磁盘 |
+| **声明式原地升级与自动回滚** | ✅ | `velactl upgrade` 内置 SHA-256 校验、防误降级与跨产品拦截，任一步骤或健康检查失败自动回滚至升级前快照 |
+| **Windows 双引擎安装向导（`.exe`）** | ✅ | 支持 **Inno Setup** 与 **NSIS** 双引擎，零手写脚本自动生成安装程序，全量锁定组件与配置自动打包 |
+| **Windows 品牌定制与可选签名** | ✅ | 可视化配置应用名称、App ID、发布者、版权、许可协议与 `.ico` 图标上传；构建与发布支持按需开启/跳过代码签名 |
+
+### 3. 发布治理与团队协作
+
+| 能力 | 状态 | 产品价值说明 |
+|---|:---:|---|
+| **不可变构建锁（`BuildLock`）** | ✅ | 每次构建锁定完整组件摘要、配置文件快照与运行时变量，支持实时 SSE 构建日志与构建运行图追踪 |
+| **QA 多通道门禁验收** | ✅ | 引导式核对阻塞项、按通道（`beta` / `rc` / `stable`）签发验收结论，`stable` 强制固定版本与职责分离 |
+| **正式发布单（`ProductRelease`）** | ✅ | 支持产品说明 / 研发说明双轨协作编辑、受控 `release_repackage` 正式封包与原子切换发布通道指针 |
+| **多账号站内信通知** | ✅ | 支持构建就绪、审批与发布事件推送，多账号独立已读状态、深链直达对应资源与定时清理策略 |
+
+### 4. 安全、身份与企业运维
+
+| 能力 | 状态 | 产品价值说明 |
+|---|:---:|---|
+| **内置本地账号 + OIDC / PKCE** | ✅ | 支持本地账号管理、首次登录强制改密、企业 IdP OIDC 接入与服务端会话持久化吊销 |
+| **细粒度角色权限（RBAC）** | ✅ | 区分 `admin` / `operator` / `qa` / `product` / `viewer` 与隔离的 `runner` 任务能力令牌 |
+| **零落库密钥引用治理** | ✅ | 统一管理 `secret:<name>` 元数据与轮换状态，支持 `env` / `file` / `sops` / `vault` / `nomad` 后端，明文不落库、不进浏览器 |
+| **安全基线与可观测性** | ✅ | 同源 CORS 收口、安全响应头、Webhook SSRF 防护、可签名 WORM 审计归档、Prometheus / Grafana / Alertmanager 全套规则 |
+
+---
+
+## 端到端交付流程
 
 ```mermaid
 flowchart LR
-  User[产品 / 研发 / QA / 运维] --> Studio[Vela Studio<br/>React 18 + Ant Design 5 + Strict TS]
-  Studio --> Conductor[Conductor API<br/>Go 控制面]
-
-  Conductor --> PG[(PostgreSQL 18<br/>默认存储 / JSON 兜底)]
-  Conductor --> Nomad[Nomad 调度层<br/>ACL + Task Variables]
-  Conductor --> Store[(S3 / RustFS / Astrum<br/>制品 / 安装包 / 审计归档)]
-
-  Nomad --> LinuxRunner[Linux Runner<br/>Docker + Bun + 可选 Dagger]
-  Nomad --> WinRunner[Windows Runner<br/>raw_exec + Bun + Inno / NSIS + 可选 SignTool]
-
-  LinuxRunner --> Conductor
-  WinRunner --> Conductor
+  A["1. 产品建模<br/>4 步引导配置平台、组件<br/>与四层在线配置文件"] --> B["2. 构建与锁包<br/>生成不可变 BuildLock<br/>产出 Linux .tar.gz / Win .exe"]
+  B --> C["3. QA 门禁与发布<br/>多通道验收、双轨发布说明<br/>原子切换 beta / rc / stable"]
+  C --> D["4. 客户现场交付<br/>Linux velactl 安装/自动回滚升级<br/>Windows 向导安装与签名校验"]
 ```
 
-更多架构与执行细节：
-- [系统架构与状态机](docs/architecture.md)
-- [Nomad 与 Dagger 架构专题](docs/nomad-and-dagger-architecture.md)
-- [velactl 运行时与升级契约](docs/velactl-runtime.md)
-
 ---
 
-## 仓库结构
+## 快速部署体验
 
-| 目录 | 说明 |
-|---|---|
-| `conductor/` | Go 控制面 API 服务（产品定义、构建锁解析、发布治理、RBAC/OIDC、Nomad 调度、S3/Astrum/GitLab 集成） |
-| `studio/` | 严格 TypeScript 的 React 18 + Ant Design 5 Web 控制台 |
-| `runner/` | TypeScript / Bun 轻量执行器（任务认领、组件校验下载、配置渲染、Linux `.tar.gz` 与 Windows `.exe` 打包） |
-| `velactl/` | Go 编写的 Linux 安装包内唯一生命周期管理工具（`doctor`/`install`/`start`/`stop`/`restart`/`status`/`restore`/`upgrade`/`uninstall`） |
-| `products/` | 示例产品定义与默认模板（如 `products/lsap/product.json`） |
-| `infra/` | 基础设施编排与运维资产：`deploy/`（生产 Compose 与定时备份单元）、`postgres/`（初始化 DDL）、`nomad/`、`dagger/`、`prometheus/`、`grafana/` |
-| `scripts/` | Python 3 统一验证门禁（`verify_cli.py`）、UI 质量门禁（`ui_quality_gate.py`）、Git Hooks（`git_hooks_cli.py`）、PG 备份（`pg_backup_cli.py`）与专项验收工具 |
-| `docs/` | 架构设计、API / OpenAPI 3.1 规范、生产部署运维手册与需求双文档（`docs/requirements/`） |
-
----
-
-## 快速开始
-
-### 1. 生产 / 预发环境一键部署（Docker Compose）
-
-官方生产编排位于 `infra/deploy/docker-compose.prod.yml`（内含 PostgreSQL 18、Conductor 与同源 Nginx 托管的 Studio）：
+通过官方生产编排（PostgreSQL 18 + Conductor + 同源 Studio Nginx）即可快速拉起完整控制台：
 
 ```bash
-# 1. 复制并填写私有环境变量文件（替换全部 CHANGE_ME，切勿提交到 Git）
+# 1. 准备私有环境变量（替换模板中的 CHANGE_ME 密钥）
 cp infra/deploy/.env.production.example /etc/vela/prod.env
 chmod 600 /etc/vela/prod.env
 
-# 2. 校验编排并启动服务
-docker compose -f infra/deploy/docker-compose.prod.yml --env-file /etc/vela/prod.env config --quiet
+# 2. 启动 Vela 完整服务
 docker compose -f infra/deploy/docker-compose.prod.yml --env-file /etc/vela/prod.env up -d --build
 
-# 3. 健康检查
+# 3. 检查服务健康状态
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-完整上线检查清单、TLS 反向代理（Nginx / Caddy）、PostgreSQL 定时备份/恢复演练与版本回滚步骤见 [生产部署、备份与回滚运维手册](docs/production-deployment-runbook.md)。
-
-### 2. 本地开发环境
-
-#### 依赖服务（PostgreSQL / RustFS / 可选 Nomad）
-
-```bash
-# 启动本地 PostgreSQL（或使用现有 PG 16+/18 实例）
-docker compose up -d postgres
-
-# 本地 S3 兼容制品存储测试默认使用 RustFS
-docker compose up -d rustfs
-
-# 可选：启动本地 Linux Nomad 节点（挂载 Docker socket，标签 meta.node_class=linux-packager）
-docker compose --profile nomad-container up -d nomad
-```
-
-#### 启动 Conductor API（Go）
-
-```bash
-cd conductor
-go run ./cmd/server
-```
-
-默认监听 `:8080`，默认使用 PostgreSQL 存储与 `DRY_RUN=true`（干跑调度）。设置 `DRY_RUN=false`、`NOMAD_ADDR` 与 `PACKAGING_RUNNER_IMAGE` 后可向真实 Nomad 提交打包任务。
-
-#### 启动 Studio 控制台（Node.js 22+）
-
-```bash
-cd studio
-npm ci
-npm run dev
-```
-
-#### 运行或构建 Runner（Bun）与 `velactl`
-
-```bash
-# 本地单次执行 Runner（调试排队中的构建任务）
-cd runner
-bun install --frozen-lockfile
-bun package-runner.ts
-
-# 构建 Linux Runner 容器镜像（从仓库根目录执行）
-docker build -f runner/Dockerfile -t packaging-runner:local .
-
-# 构建 velactl
-cd velactl
-go build -o ../dist/velactl .
-./../dist/velactl --help
-```
+> 完整的 TLS 反向代理配置、PostgreSQL 定时备份与恢复演练、本地开发环境搭建，请参阅下方技术文档。
 
 ---
 
-## 质量门禁与 CI 信任链
+## 技术文档与参考
 
-项目通过 `scripts/verify_cli.py` 提供分层累计验收门禁（不以本地或夹具检查替代真实 `live` 环境验收）：
+所有架构设计、环境参数、CLI 规范与运维细则均维护在 `docs/` 中，按需查阅：
 
-```bash
-# 安装本地跨平台 Git Hooks（pre-commit / pre-push）
-python scripts/git_hooks_cli.py install
-
-# 分层门禁：static -> unit -> e2e -> live（默认累计执行）
-python scripts/verify_cli.py check --suite static --json
-python scripts/verify_cli.py check --suite unit --json
-python scripts/verify_cli.py check --suite e2e --json
-
-# 单独运行某一集合（不代表其他集合已通过）
-python scripts/verify_cli.py check --suite static --only-suite --json
-
-# Studio 专项验证
-cd studio
-npm run typecheck
-npm test -- --run
-npm run build
-npm run test:e2e
-```
-
-CI 流水线（`.github/workflows/vela-ci.yml` 与 `.gitlab-ci.yml`）均以 `scripts/verify_cli.py` 与 `scripts/git_hooks_cli.py check` 作为唯一权威门禁来源：
-- **static**：`git diff --check`、TypeScript 棘轮（零新增非 TS 业务文件）、Go `go vet`、Studio `tsc --noEmit`、`ui_quality_gate.py`、Runner 类型/打包检查、Prometheus & Alertmanager 规则校验。
-- **unit**：Conductor 全量与核心包 `-race`、`velactl -race`、Studio Vitest、Runner `bun test`、Python `unittest`、Fixture Golden。
-- **e2e**：Studio 生产构建、Playwright 桌面 + 移动端 E2E、Nomad 生命周期与 Runner Auth 协议夹具。
-- **live**：受控隔离环境中的真实 PostgreSQL、S3/RustFS Object Lock、GitLab、Nomad Linux/Windows Runner、Inno Setup + SignTool、OIDC 与通知路由验收（详见 [生产就绪验收指南](docs/production-readiness.md)）。
-
----
-
-## 文档导航
-
-### 架构与运行时
-- [系统架构、数据流与状态机](docs/architecture.md)
-- [Nomad 与 Dagger 架构专题](docs/nomad-and-dagger-architecture.md)
-- [velactl 运行时、离线镜像加载与原地升级契约](docs/velactl-runtime.md)
-- [Nomad Runner 生命周期](docs/nomad-runner-lifecycle.md)
-- [构建运行图说明](docs/build-execution-graph.md)
-- [开发总览](docs/development-summary.md)
-
-### 部署、安全与运维
-- [生产部署、备份与回滚运维手册](docs/production-deployment-runbook.md)
-- [生产级身份、对象锁与运行环境验收](docs/production-readiness.md)
-- [日常运维操作指南](docs/operation-guide.md)
-- [本地一键验收说明](docs/local-acceptance.md)
-- [密钥引用治理规范](docs/secret-reference-management.md)
-- [认证模式 Runner E2E 契约](docs/runner-auth-e2e.md)
-
-### API 与 Schema 契约
-- [API 概览与认证说明](docs/api.md)
-- [OpenAPI 3.1 完整规范](docs/openapi.yaml)
-- [产品定义 Schema](docs/product-manifest.schema.json)
-- [组件输出清单契约](docs/component-output-manifest.md)
-- [GitLab 组件集成设计](docs/gitlab-component-integration.md)
-- [错误码与结构化错误处理](docs/error-handling.md)
-
-### 规划与核心需求文档
-- [当前 Milestone / Phase 进度看板](plans.md)
-- [产品编辑引导式重构](docs/requirements/product-editor-guided-ux.human.md)（[详细规格](docs/requirements/product-editor-guided-ux.ai-spec.md)）
-- [P0 双端安装包交付闭环](docs/requirements/p0-dual-target-packaging-delivery.human.md)（[详细规格](docs/requirements/p0-dual-target-packaging-delivery.ai-spec.md)）
-- [自定义组件、在线配置文件与升级制品锁定](docs/requirements/product-components-config-files-and-packaging.human.md)（[详细规格](docs/requirements/product-components-config-files-and-packaging.ai-spec.md)）
-- [Windows 可选签名、Manifest 体验与 CI 信任链](docs/requirements/optional-signing-manifest-ux-and-ci-trust.human.md)（[详细规格](docs/requirements/optional-signing-manifest-ux-and-ci-trust.ai-spec.md)）
-- [产品发布与 GitLab Hub](docs/requirements/release-and-gitlab-hub.human.md)（[详细规格](docs/requirements/release-and-gitlab-hub.ai-spec.md)）
-
----
-
-## 核心环境变量速查
-
-完整生产环境变量模板请直接参考 [`infra/deploy/.env.production.example`](infra/deploy/.env.production.example)。常用启动参数如下：
-
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `PORT` | `8080` | Conductor API 监听端口 |
-| `STORE_DRIVER` | `postgres` | 存储驱动（默认 `postgres`，仅本地兜底可用 `json`） |
-| `DATABASE_URL` | `postgres://packaging:packaging@127.0.0.1:5432/packaging?sslmode=disable` | PostgreSQL 连接串 |
-| `DRY_RUN` | `true` | 为 `false` 时向 Nomad 提交真实打包作业 |
-| `AUTH_ENABLED` | `false` | 生产环境必须设为 `true`，开启登录会话/OIDC/RBAC 鉴权 |
-| `AUTH_SESSION_STORE_ENABLED` | `false` | 设为 `true` 时持久化平台会话并支持服务端注销吊销 |
-| `AUTH_SESSION_HMAC_KEY` | — | 平台会话签名密钥（生产环境必填，>= 32 字节随机值） |
-| `AUTH_RUNNER_TOKEN` | — | Runner 认证令牌（仅注入 Nomad Task Variables，不进环境变量/日志） |
-| `RUNNER_EXECUTION_HMAC_KEY` | — | 单次构建执行能力签名密钥（仅 Conductor 持有） |
-| `CORS_ALLOWED_ORIGINS` | 空 | `DRY_RUN=false` 时留空即默认同源收口，不放行任意跨域 |
-| `NOTIFICATION_ALLOW_PRIVATE_NETWORKS` | `false` | 默认拦截指向内网/回环/元数据 IP 的 Webhook（防 SSRF） |
-| `ARTIFACT_STORE` | `local` / `s3` | 启动期兜底存储；运行时可在 Studio「系统设置 → 制品存储」热切换 |
-| `SECRET_BACKEND` | `env` | 密钥后端：`env` / `file` / `sops` / `vault` / `nomad`，可在 Studio 热验证与切换 |
-| `PACKAGING_RUNNER_COMMAND` | `bun /app/package-runner.ts` | Linux Nomad Runner 启动命令 |
-| `WINDOWS_RUNNER_COMMAND` | `bun C:\packaging-runner\package-runner.ts` | Windows Nomad Runner 启动命令 |
-| `WINDOWS_SIGNING_CMD` | — | 可选 Windows 签名命令；请求签名但未配置时直接 Fail-Closed 拦截 |
-
----
-
-## 开发规范
-
-- **脚本语言**：自动化脚本统一使用 Python 3，不新增通用 PowerShell 自动化脚本。
-- **TypeScript 严格模式**：`studio/` 与 `runner/` 新增或重构模块必须使用 `.ts` / `.tsx`，开启 `strict`，通过棘轮检查禁止新增 JS 业务文件。
-- **命名约定**：
-  - Go 标识符使用 `MixedCaps`（如 `RequestID`、`BuildLock`）；
-  - API JSON 字段使用 `camelCase`（如 `productId`、`correlationId`）；
-  - 结构化日志与 Prometheus 指标字段使用 `snake_case`（如 `request_id`、`duration_ms`）；
-  - 错误码使用 `SCREAMING_SNAKE_CASE`（如 `BUILD_STATE_CONFLICT`）；
-  - 门禁与校验 ID 使用点分 `kebab-case`（如 `release.fixed-version`）。
-- 仓库完整协作与门禁规则见 [`AGENTS.md`](AGENTS.md)。
+| 文档分类 | 推荐入口 |
+|---|---|
+| **架构与执行引擎** | [系统架构、数据流与状态机](docs/architecture.md) · [Nomad 与 Dagger 架构专题](docs/nomad-and-dagger-architecture.md) · [Nomad Runner 生命周期](docs/nomad-runner-lifecycle.md) · [Runner 说明](runner/README.md) |
+| **包内运维 CLI** | [`velactl` 运行时、离线镜像加载与原地升级契约](docs/velactl-runtime.md) |
+| **部署、运维与验收** | [生产部署、备份与回滚运维手册](docs/production-deployment-runbook.md) · [生产就绪与 Live 验收指南](docs/production-readiness.md) · [日常运维与本地开发指南](docs/operation-guide.md) · [本地一键验收](docs/local-acceptance.md) · [生产环境变量模板](infra/deploy/.env.production.example) |
+| **安全与治理** | [密钥引用治理规范](docs/secret-reference-management.md) · [认证模式 Runner E2E 契约](docs/runner-auth-e2e.md) |
+| **API 与契约规范** | [API 概览与认证](docs/api.md) · [OpenAPI 3.1 规范](docs/openapi.yaml) · [产品定义 Schema](docs/product-manifest.schema.json) · [GitLab 组件集成](docs/gitlab-component-integration.md) · [错误码规范](docs/error-handling.md) |
+| **规划与协作规范** | [当前 Milestone / Phase 进度看板](plans.md) · [需求双文档目录](docs/requirements/) · [仓库开发与门禁规范](AGENTS.md) |
